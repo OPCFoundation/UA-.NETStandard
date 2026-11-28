@@ -516,7 +516,8 @@ namespace Opc.Ua.Redundancy.Server
                     if (entry.Type != Kind.Retire)
                     {
                         await m_reporter.ApplyConditionOccurrenceAsync(context, root, entry.BranchId, identity,
-                            target => ApplyCondition(context, (AcknowledgeableConditionState)target, entry), publish)
+                            target => ApplyCondition(context, (AcknowledgeableConditionState)target, entry), publish,
+                            notifyFieldChanges: entry.Type == Kind.NativeCondition)
                             .ConfigureAwait(false);
                     }
                     if (!entry.BranchId.IsNull)
@@ -590,12 +591,15 @@ namespace Opc.Ua.Redundancy.Server
                 {
                     throw new ServiceResultException(StatusCodes.BadDecodingError, "Invalid native condition payload.");
                 }
+                bool wasAcknowledged = target.AckedState?.Id?.Value == true;
+                bool wasConfirmed = target.ConfirmedState?.Id?.Value == true;
                 foreach ((BaseVariableState field, BaseVariableState saved) in
                     NativeConditionFields.ReadUpdates(context, target, payload))
                 {
                     field.WrappedValue = saved.WrappedValue;
                     field.StatusCode = saved.StatusCode;
                 }
+                target.RecordReplicatedMethodTransitions(wasAcknowledged, wasConfirmed);
                 return;
             }
             if (entry.Type == Kind.Condition)

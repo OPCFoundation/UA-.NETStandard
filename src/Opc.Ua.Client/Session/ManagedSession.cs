@@ -2861,18 +2861,20 @@ namespace Opc.Ua.Client
             {
                 refresh = FetchRedundancySnapshotAsync(operation, ct);
                 m_redundancyRefreshTask = refresh;
-                ServerRedundancyInfo? previousSnapshot = m_redundancyInfo;
                 m_redundancyInfo = ApplyMemberConnections(
                     await refresh.WaitAsync(m_redundancyRefreshTimeout, m_timeProvider, ct)
                         .ConfigureAwait(false)
                         ?? throw ServiceResultException.Unexpected("The redundancy handler returned no snapshot."),
                     ConfiguredEndpoint);
-                if (previousSnapshot is { Mode: RedundancySupport.Transparent, CurrentServerId.Length: > 0 } &&
-                    m_redundancyInfo is { Mode: RedundancySupport.Transparent, CurrentServerId.Length: > 0 } &&
-                    !string.Equals(
-                        previousSnapshot.CurrentServerId, m_redundancyInfo.CurrentServerId, StringComparison.Ordinal))
+                if (m_redundancyInfo is { Mode: RedundancySupport.Transparent, CurrentServerId.Length: > 0 })
                 {
-                    m_refreshConditionsAfterFailover = true;
+                    string currentServerId = m_redundancyInfo.CurrentServerId;
+                    string? previousServerId = Interlocked.Exchange(ref m_lastTransparentServerId, currentServerId);
+                    if (previousServerId != null &&
+                        !string.Equals(previousServerId, currentServerId, StringComparison.Ordinal))
+                    {
+                        m_refreshConditionsAfterFailover = true;
+                    }
                 }
                 if (handler is IServerRedundancyEndpointCache cache &&
                     m_redundancyInfo.Mode is not (RedundancySupport.None or RedundancySupport.Transparent))

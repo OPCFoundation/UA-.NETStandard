@@ -210,6 +210,41 @@ namespace Opc.Ua.Server.Tests.Redundancy
             await writer.CatchUpAsync(false, default).ConfigureAwait(false);
             Assert.That(conditionA.GetBranchCount(), Is.Zero);
 
+            AcknowledgeableConditionState nativeDraft = CreateCondition(serverB.DefaultSystemContext);
+            nativeDraft.Time!.Value = DateTimeUtc.Now;
+            nativeDraft.AckedState!.Id!.Value = false;
+            BaseVariableState enabledField = nativeDraft.EnabledState!.Id!;
+            enabledField.WrappedValue = Variant.From("not a Boolean");
+            ByteString previousTrunkId = conditionB.EventId!.Value;
+            await Assert.ThatAsync(
+                () => standby.PublishNativeConditionAsync(conditionB.NodeId, default, Uuid.NewUuid(), nativeDraft)
+                    .AsTask(),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadTypeMismatch)).ConfigureAwait(false);
+            Assert.That(conditionB.EventId.Value, Is.EqualTo(previousTrunkId));
+            Assert.That(standby.IsReady, Is.True);
+            enabledField.WrappedValue = Variant.From(true);
+
+            var observedTransitions = new List<(bool Acknowledged, ByteString EventId)>();
+            conditionB.AckedState!.Id!.OnStateChanged = (_, _, _) =>
+                observedTransitions.Add((conditionB.AckedState.Id.Value, conditionB.EventId.Value));
+            ByteString stale = await standby.PublishNativeConditionAsync(
+                conditionB.NodeId, default, Uuid.NewUuid(), nativeDraft).ConfigureAwait(false);
+            observedTransitions.Clear();
+            nativeDraft.AckedState.Id.Value = true;
+            nativeDraft.ConfirmedState!.Id!.Value = true;
+            ByteString transition = await standby.PublishNativeConditionAsync(
+                conditionB.NodeId, default, Uuid.NewUuid(), nativeDraft).ConfigureAwait(false);
+            nativeDraft.AckedState.Id.Value = false;
+            nativeDraft.ConfirmedState.Id.Value = false;
+            ByteString newest = await standby.PublishNativeConditionAsync(
+                conditionB.NodeId, default, Uuid.NewUuid(), nativeDraft).ConfigureAwait(false);
+            Assert.That(observedTransitions, Is.EqualTo(new[] { (true, transition), (false, newest) }));
+            Assert.That(await CallAsync(conditionB.Acknowledge!, stale).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(await CallAsync(conditionB.Confirm!, stale).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyConfirmed));
+
             async Task<StatusCode> CallAsync(MethodState method, ByteString eventId, LocalizedText comment = default)
             {
                 ServiceResult result = await method.CallAsync(serverB.DefaultSystemContext, conditionB.NodeId,
@@ -294,7 +329,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.SetupGet(x => x.NamespaceUris).Returns(messageContext.NamespaceUris);
             server.SetupGet(x => x.ServerUris).Returns(messageContext.ServerUris);
             server.SetupGet(x => x.Factory).Returns(messageContext.Factory);
-            server.SetupGet(x => x.TypeTree).Returns(new TypeTable(messageContext.NamespaceUris));
+            var types = new TypeTable(messageContext.NamespaceUris);
+            types.AddSubtype(DataTypeIds.DateTime, NodeId.Null);
+            types.AddSubtype(DataTypeIds.UtcTime, DataTypeIds.DateTime);
+            server.SetupGet(x => x.TypeTree).Returns(types);
             server.SetupGet(x => x.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             if (audits != null)
             {

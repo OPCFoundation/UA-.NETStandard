@@ -15,7 +15,8 @@ namespace Opc.Ua
             ISystemContext context,
             NodeId branchId,
             ByteString eventId,
-            Action<ConditionState> apply)
+            Action<ConditionState> apply,
+            out ConditionState target)
         {
             if (BranchId is not { Value.IsNull: true } || EventId == null || AutoReportStateChanges)
             {
@@ -28,7 +29,7 @@ namespace Opc.Ua
             }
 
             ConditionState? existing = branchId.IsNull ? this : FindReplicatedBranch(branchId);
-            ConditionState target = existing ?? CreateReplicatedBranch(context, branchId);
+            target = existing ?? CreateReplicatedBranch(context, branchId);
             apply(target);
 
             target.BranchId!.Value = branchId;

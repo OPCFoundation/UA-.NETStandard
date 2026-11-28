@@ -185,6 +185,21 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Records committed acknowledgement and confirmation transitions without changing their field values.
+        /// </summary>
+        internal void RecordReplicatedMethodTransitions(bool wasAcknowledged, bool wasConfirmed)
+        {
+            if (!wasAcknowledged && AckedState?.Id?.Value == true)
+            {
+                m_acknowledgeCount++;
+            }
+            if (!wasConfirmed && ConfirmedState?.Id?.Value == true)
+            {
+                m_confirmCount++;
+            }
+        }
+
+        /// <summary>
         /// Raised when a condition is acknowledged.
         /// </summary>
         /// <remarks>

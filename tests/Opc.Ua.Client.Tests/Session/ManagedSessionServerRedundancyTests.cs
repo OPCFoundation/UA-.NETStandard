@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.TestFramework;
@@ -618,7 +619,18 @@ namespace Opc.Ua.Client.Tests
             set.Backup.SetServiceLevel(ServiceLevels.NoData);
             await using UaManagedSession session = await set.ConnectAsync(
                 new ServerRedundancyOptions { ServiceLevelMonitoringInterval = TimeSpan.FromMilliseconds(100) },
-                timeout.Token, channelManager: channels).ConfigureAwait(false);
+                timeout.Token, channelManager: channels, engineFactory: ClassicSubscriptionEngineFactory.Instance)
+                .ConfigureAwait(false);
+            using var subscription = new Subscription(set.Telemetry)
+            {
+                PublishingEnabled = true,
+                PublishingInterval = 1000,
+                KeepAliveCount = 30,
+                LifetimeCount = 100
+            };
+            Assert.That(session.AddSubscription(subscription), Is.True);
+            await subscription.CreateAsync(timeout.Token).ConfigureAwait(false);
+            await WaitUntilAsync(() => session.GoodPublishRequestCount > 0, timeout.Token).ConfigureAwait(false);
 
             set.Primary.SetServiceLevel(ServiceLevels.Maintenance);
             await WaitUntilAsync(() => session.StateMachine.State == ConnectionState.Disconnected, timeout.Token)
@@ -636,6 +648,61 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// A failed CurrentServerId read does not hide a later transparent takeover.
+        /// </summary>
+        [Test]
+        public async Task TransparentReconnectRefreshesConditionsAfterMissingServerIdAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            var handler = new Mock<IServerRedundancyHandler>();
+            string serverId = "server-a";
+            handler.Setup(value => value.FetchRedundancyInfoAsync(
+                    It.IsAny<ISession>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<ServerRedundancyInfo>(new ServerRedundancyInfo
+                {
+                    Mode = RedundancySupport.Transparent,
+                    CurrentServerId = Volatile.Read(ref serverId)
+                }));
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions(), timeout.Token, redundancyHandler: handler.Object)
+                .ConfigureAwait(false);
+            var recorder = new FailoverNotificationRecorder();
+            ISubscription subscription = session.RequireSubscriptionManager().Add(
+                recorder,
+                OptionsFactory.Create(new Subscriptions.SubscriptionOptions
+                {
+                    PublishingEnabled = true,
+                    PublishingInterval = TimeSpan.FromMilliseconds(100)
+                }));
+            Assert.That(subscription.MonitoredItems.TryAdd(
+                "Conditions",
+                OptionsFactory.Create(new Subscriptions.MonitoredItems.MonitoredItemOptions
+                {
+                    StartNodeId = ObjectIds.Server,
+                    AttributeId = Attributes.EventNotifier,
+                    QueueSize = 10,
+                    Filter = CreateRefreshEventFilter()
+                }),
+                out Subscriptions.MonitoredItems.IMonitoredItem? conditions), Is.True);
+            await WaitUntilAsync(() => conditions?.Created == true, timeout.Token).ConfigureAwait(false);
+
+            Volatile.Write(ref serverId, string.Empty);
+            await session.ReconnectAsync(null, null, timeout.Token).ConfigureAwait(false);
+            Assert.That(session.RedundancyInfo?.CurrentServerId, Is.Empty);
+            Assert.That(recorder.RefreshMarkers, Is.Empty);
+
+            Volatile.Write(ref serverId, "server-b");
+            await session.ReconnectAsync(null, null, timeout.Token).ConfigureAwait(false);
+            await WaitUntilAsync(() => recorder.RefreshMarkers.Contains(ObjectTypeIds.RefreshEndEventType),
+                timeout.Token).ConfigureAwait(false);
+            Assert.That(recorder.RefreshMarkers, Is.EqualTo(new[]
+            {
+                ObjectTypeIds.RefreshStartEventType, ObjectTypeIds.RefreshEndEventType
+            }));
+        }
+
+        /// <summary>
         /// A new session restores local subscriptions after the announced Maintenance interval.
         /// </summary>
         [Test]
@@ -649,6 +716,8 @@ namespace Opc.Ua.Client.Tests
                 new ServerRedundancyOptions { ServiceLevelMonitoringInterval = TimeSpan.FromMilliseconds(100) },
                 timeout.Token).ConfigureAwait(false);
 
+            NamespaceTable namespaceUris = session.NamespaceUris;
+            StringTable serverUris = session.ServerUris;
             var recorder = new FailoverNotificationRecorder();
             ISubscriptionManager manager = session.RequireSubscriptionManager();
             ISubscription subscription = manager.Add(
@@ -682,6 +751,8 @@ namespace Opc.Ua.Client.Tests
             await WaitUntilAsync(() => session.StateMachine.IsConnected, timeout.Token).ConfigureAwait(false);
             await WaitUntilAsync(() => recorder.LatestSourceTimestamp > restoredAt, timeout.Token)
                 .ConfigureAwait(false);
+            Assert.That(session.MessageContext.NamespaceUris, Is.SameAs(namespaceUris));
+            Assert.That(session.MessageContext.ServerUris, Is.SameAs(serverUris));
             Assert.That(manager.Items.Single(), Is.SameAs(subscription));
             Assert.That(recorder.Errors, Is.Empty);
         }
@@ -915,7 +986,8 @@ namespace Opc.Ua.Client.Tests
                 ConfiguredEndpoint? backupEndpoint = null,
                 IUserIdentity? identity = null,
                 IClientChannelManager? channelManager = null,
-                ISubscriptionEngineFactory? engineFactory = null)
+                ISubscriptionEngineFactory? engineFactory = null,
+                IServerRedundancyHandler? redundancyHandler = null)
             {
                 var resolver = new MemberEndpointResolver(new Dictionary<string, ConfiguredEndpoint>
                 {
@@ -927,9 +999,9 @@ namespace Opc.Ua.Client.Tests
                     Primary.Endpoint,
                     Client.SessionFactory,
                     identity: identity,
-                    redundancyHandler: withRedundancyHandler
+                    redundancyHandler: redundancyHandler ?? (withRedundancyHandler
                         ? new DefaultServerRedundancyHandler(resolver, options: options)
-                        : null,
+                        : null),
                     telemetry: Telemetry,
                     channelManager: channelManager,
                     engineFactory: engineFactory,

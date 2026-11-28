@@ -4043,8 +4043,8 @@ namespace Opc.Ua.Client
                 else
                 {
                     ITransportChannel newChannel;
-                    IServiceMessageContext messageContext =
-                        NullableTransportChannel?.MessageContext ?? m_configuration.CreateMessageContext(Factory);
+                    IServiceMessageContext messageContext = NullableTransportChannel?.MessageContext ??
+                        CreateMaintenanceRecoveryMessageContext();
 
                     if (connection != null)
                     {
@@ -4517,10 +4517,33 @@ namespace Opc.Ua.Client
         }
 
         /// <inheritdoc/>
-        public virtual async Task<StatusCode> CloseAsync(
+        public virtual Task<StatusCode> CloseAsync(
             int timeout,
             bool closeChannel,
             CancellationToken ct = default)
+        {
+            return CloseCoreAsync(timeout, closeChannel, drainPublishRequests: true, ct);
+        }
+
+        /// <summary>
+        /// Creates a raw channel context that shares the session's current address tables.
+        /// </summary>
+        private ServiceMessageContext CreateMaintenanceRecoveryMessageContext()
+        {
+            ServiceMessageContext context = m_configuration.CreateMessageContext(Factory);
+            context.NamespaceUris = NamespaceUris;
+            context.ServerUris = ServerUris;
+            return context;
+        }
+
+        /// <summary>
+        /// Closes the session, optionally waiting for pending Publish requests first.
+        /// </summary>
+        private async Task<StatusCode> CloseCoreAsync(
+            int timeout,
+            bool closeChannel,
+            bool drainPublishRequests,
+            CancellationToken ct)
         {
             // check if already called.
             if (Disposed)
@@ -4569,9 +4592,11 @@ namespace Opc.Ua.Client
                             using CancellationTokenSource timeoutCts =
                                 CreateCloseRequestCancellationTokenSource(timeout, ct);
 
-                            // Wait for or cancel outstanding publish requests before closing session.
-                            await WaitForOrCancelOutstandingPublishRequestsAsync(timeoutCts.Token)
-                                .ConfigureAwait(false);
+                            if (drainPublishRequests)
+                            {
+                                await WaitForOrCancelOutstandingPublishRequestsAsync(timeoutCts.Token)
+                                    .ConfigureAwait(false);
+                            }
 
                             // close the session and delete all subscriptions if specified.
                             var requestHeader = new RequestHeader
@@ -4651,7 +4676,9 @@ namespace Opc.Ua.Client
             }
             try
             {
-                await CloseAsync(timeout: 2000, closeChannel: false, ct).ConfigureAwait(false);
+                // CloseSession ends pending Publish requests without spending the close budget draining them.
+                await CloseCoreAsync(timeout: 2000, closeChannel: false, drainPublishRequests: false, ct)
+                    .ConfigureAwait(false);
             }
             finally
             {

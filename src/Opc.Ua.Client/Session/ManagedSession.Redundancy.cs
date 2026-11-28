@@ -958,6 +958,7 @@ namespace Opc.Ua.Client
         private readonly IUserIdentity? m_probeIdentity;
         private string? m_suspendedMaintenanceUri;
         private bool m_refreshConditionsAfterFailover;
+        private string? m_lastTransparentServerId;
 
         private RetryBudget CreateRecoveryBudget()
         {

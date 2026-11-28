@@ -55,10 +55,16 @@ namespace Opc.Ua.Redundancy.Server
                 }
                 if (live is BaseVariableState variable && field is BaseVariableState saved)
                 {
-                    if (variable.DataType != saved.DataType || variable.ValueRank != saved.ValueRank)
+                    Variant value = saved.WrappedValue;
+                    if (variable.DataType != saved.DataType || variable.ValueRank != saved.ValueRank ||
+                        (!value.IsNull && TypeInfo.IsInstanceOfDataType(
+                            value, variable.DataType, variable.ValueRank, context.NamespaceUris, context.TypeTable)
+                            .IsUnknown))
                     {
-                        throw new ServiceResultException(StatusCodes.BadTypeMismatch,
-                            "A native condition variable has the wrong type or value rank.");
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadTypeMismatch,
+                            "Native condition field '{0}' has value type {1}; expected DataType {2} and ValueRank {3}.",
+                            field.BrowseName, value.TypeInfo, variable.DataType, variable.ValueRank);
                     }
                     updates.Add((variable, saved));
                 }

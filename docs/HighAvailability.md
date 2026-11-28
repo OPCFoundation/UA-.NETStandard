@@ -549,7 +549,8 @@ Notes:
   until it has caught up under its own writer grant. An administrator's
   `Maintenance` override still takes precedence. Managed failover calls
   `ConditionRefresh` after recovering subscriptions that monitor events. For
-  Transparent sets, it needs a changed `CurrentServerId` to detect the takeover.
+  Transparent sets, it detects takeover by comparing successful reads of
+  `CurrentServerId`, even if an intermediate read fails.
   Other clients call `ConditionRefresh` to retrieve retained events and their IDs.
 - For a native event, call `PublishNativeEventAsync` with the populated
   `BaseEventState`, or pass `CreateNativeEventPublishOptions` to a fluent
@@ -558,9 +559,11 @@ Notes:
   condition transition, prepare a detached `AcknowledgeableConditionState`
   with the same type and field layout as the bound node, then await
   `PublishNativeConditionAsync`. The feed applies the values and status
-  codes to the live condition after committing; it does not copy methods or
-  permissions. Do not separately report it through a synchronous callback or
-  mutate the bound node before commit. Deploy readers that support these
+  codes to the live condition after committing; it rejects incompatible field
+  values before commit and notifies variable observers after installing the
+  canonical EventId. It does not copy methods or permissions. Do not separately
+  report it through a synchronous callback or mutate the bound node before
+  commit. Deploy readers that support these
   record kinds to every replica before using the native publication methods.
 - Verify the authority in the deployment you intend to run. Use separate
   server processes and exercise both replica roles: publish an ordinary
