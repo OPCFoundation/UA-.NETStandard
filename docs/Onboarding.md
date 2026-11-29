@@ -1479,6 +1479,90 @@ The sample does not establish interoperability with another FDO implementation.
 For device-only enrollment against running FDO roles, see the
 [OnboardingClient FDO mode](../samples/Gds/README.md#enroll-a-provisioned-fdo-device).
 
+#### Configure a single-host deployment
+
+Use a private `FileFdoEnrollmentReceiptStore` directory for each Owner
+enrollment scope and a different private directory for the Device journal.
+Inject the Owner store into `FdoRegistrarEnrollmentPolicy`; wrap Device
+enrollment with `FdoDeviceEnrollmentJournal.BeginAsync` before starting TO2.
+The host must keep the original CSR and its private key in its configured
+credential store. The journal stores fingerprints, not private keys or
+voucher secrets.
+
+The file store acquires an exclusive writer lease and publishes records by
+flushing a staging file before an atomic move in the same directory. It is
+a process-restart reference for a local filesystem, not a guarantee against
+media failure or rollback. Don't use it on a shared filesystem. A distributed
+provider must make creation and expected-value replacement atomic across
+writers, fence expired owners, and return success only after durable publication.
+
+To qualify the deployment, run the Owner and Rendezvous separately from the
+Device, with HTTPS and provisioned credentials. Verify that the exact leaf
+persisted with the retained key opens a fresh encrypted OPC UA connection
+and that `GetManagers` succeeds. Repeat with a withheld `DoneAck20` and a
+restart between credential persistence and activation. Verify that neither
+case causes a new issuance automatically. The local demo does not qualify
+this deployment or establish independent FDO interoperability.
+
+For provisioned credentials, resolve the attestation and DCA keys through the
+host's certificate management. Assign a protected, versioned voucher secret
+reference to `FdoDeviceSessionOptions.VoucherHmacSecretHandle`:
+
+```csharp
+var voucherHandle = new SecretStoreFdoVoucherHandle(
+    protectedSecretRegistry, provisionedSecretId, FdoDeviceHmacAlgorithm.HmacSha256);
+using var deviceStore = new FileFdoEnrollmentReceiptStore(deviceJournalDirectory);
+var journal = new FdoDeviceEnrollmentJournal(deviceStore);
+FdoDeviceEnrollmentHandler enrollment = await journal.BeginAsync(
+    deviceGuid, originalCsr, validateLeafAgainstRetainedKey, persistAndActivate, ct);
+// Set VoucherHmacSecretHandle to voucherHandle and EnrollmentHandler to enrollment.
+// Do not also set VoucherHmacSecret.
+```
+
+Register a protected backend with the host's `ISecretRegistry`; the handle
+doesn't register a default store or return secret bytes to the FDO role. Use
+a host-provided hardware handle instead when the secret must never be
+materialized in process memory. Load the attestation key from the configured
+store without exporting it to the enrollment journal. Configure FDO HTTPS
+trust, Owner-side Device attestation trust, Device-side DCA enrollment CA
+trust, and OPC UA peer trust independently. Use CA anchors and current
+revocation data for enrollment trust; installing a DCA certificate must not
+change the registrar peer trust.
+
+#### Reconcile an interrupted enrollment
+
+The Owner records intent before asking GDS to sign. A retained intent without
+an issued receipt means the signing outcome is uncertain; a subsequent
+startup must not issue again. A committed Owner receipt proves acceptance of
+`Done20`, not delivery of `DoneAck20`. On the Device, a validated fingerprint
+alone doesn't permit installation. Entering the installation callback records
+that the FDO role delivered its authenticated completion callback; installation
+is recorded as complete only after the host callback returns successfully.
+
+Neither adapter automatically replays FDO or clears a retained attempt. Stop
+both enrollment writers before reconciliation. Compare the Owner's retained
+evidence with issuer records and the Device's retained key and installed
+certificate. `MatchesCompletedInstallationAsync` checks the completed Device
+journal against the original CSR and installed leaf. The host still needs to
+verify that the matching private key is available. If completion cannot be
+established, revoke or invalidate the
+uncertain issuance before clearing the enrollment scope and starting a fresh
+run. Do not copy an old receipt into a new scope to assert completion.
+
+#### Withdraw an admitted device
+
+Changing the configured pin or the enrollment receipt does not withdraw a
+device already registered by the DeviceRegistrar. Stop new FDO issuance for
+the identity, then revoke the credential at the issuing CA and publish the
+updated revocation data to the registrar's channel trust. Removing a peer
+pin alone is insufficient if the registrar still trusts its issuing CA.
+Terminate already authenticated sessions as part of the deployment's
+withdrawal procedure; don't assume a trust store update closes them. A
+custom lifecycle provider must also remove the affected identity candidate,
+device authorization, and application associations as required by its
+policy before reusing the identity. Setting software status to unapproved
+restricts issuance but does not withdraw registrar access.
+
 ## Part 21 requirements and implementation boundaries
 
 The SDK provides **Full** support for the Part 21 pull and push onboarding

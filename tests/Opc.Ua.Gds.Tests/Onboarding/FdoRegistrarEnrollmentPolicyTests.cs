@@ -7,6 +7,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using global::Fdo.Enrollment;
 using FdoOnboarding;
 using Moq;
 using NUnit.Framework;
@@ -27,6 +28,93 @@ namespace Opc.Ua.Gds.Tests.Onboarding
     [Category("Onboarding")]
     public sealed class FdoRegistrarEnrollmentPolicyTests
     {
+        /// <summary>
+        /// A staged first publication cannot be mistaken for an unused enrollment.
+        /// </summary>
+        [Test]
+        public async Task OrphanedStagingFileBlocksNewIssuance()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            try
+            {
+                Directory.CreateDirectory(directory);
+                await File.WriteAllBytesAsync(Path.Combine(directory, "enrollment.bin.pending"), [1])
+                    .ConfigureAwait(false);
+                using var store = new FileFdoEnrollmentReceiptStore(directory);
+                bool invoked = false;
+                await Assert.ThrowsAsync<InvalidDataException>(() => store.CreateAsync(_ =>
+                {
+                    invoked = true;
+                    return ValueTask.FromResult(s_csr);
+                }).AsTask());
+                Assert.That(invoked, Is.False);
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
+        /// <summary>
+        /// The voucher handle checks registry material on each operation rather than caching stale bytes.
+        /// </summary>
+        [Test]
+        public async Task VoucherHandleRejectsMissingOrWrongSizedSecret()
+        {
+            var secrets = new InMemorySecretStore();
+            var id = new SecretIdentifier("test-voucher", secrets.StoreType);
+            var handle = new SecretStoreFdoVoucherHandle(
+                new SecretRegistry(secrets), id, FdoDeviceHmacAlgorithm.HmacSha256);
+            await Assert.ThrowsAsync<ServiceResultException>(() => handle.ComputeAsync(default, default).AsTask());
+            await secrets.SetAsync(id, new byte[31]).ConfigureAwait(false);
+            await Assert.ThrowsAsync<ServiceResultException>(() => handle.ComputeAsync(default, default).AsTask());
+            byte[] key = new byte[32];
+            byte[] payload = [1, 2, 3];
+            await secrets.SetAsync(id, key).ConfigureAwait(false);
+            ReadOnlyMemory<byte> result = await handle.ComputeAsync(payload, default).ConfigureAwait(false);
+            Assert.That(result.ToArray(), Is.EqualTo(HMACSHA256.HashData(key, payload)));
+            await secrets.RemoveAsync(id).ConfigureAwait(false);
+            await Assert.ThrowsAsync<ServiceResultException>(() => handle.ComputeAsync(default, default).AsTask());
+        }
+
+        /// <summary>
+        /// A failed signing outcome leaves a restart fence without admitting the device.
+        /// </summary>
+        [Test]
+        public async Task UncertainSigningBlocksNewIssuanceAfterRestart()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            try
+            {
+                var error = new InvalidOperationException("Signing outcome unknown.");
+                var issuer = new Mock<ICertificateGroupWithAuthenticatedSigningRequest>(MockBehavior.Strict);
+                issuer.Setup(group => group.SigningRequestForAuthenticatedEvidenceAsync(
+                        CoreObjectTypeIds.RsaSha256ApplicationCertificateType, Subject, Application, Product,
+                        It.IsAny<ArrayOf<string>>(), It.IsAny<ArrayOf<string>>(), s_csr, CancellationToken.None))
+                    .ThrowsAsync(error);
+                Guid run = Guid.NewGuid();
+                using (var store = new FileFdoEnrollmentReceiptStore(directory))
+                {
+                    FdoRegistrarEnrollmentPolicy policy = CreatePolicy(store, issuer.Object);
+                    Assert.That(await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        policy.AuthorizeAndIssueAsync(run, s_device, s_attestation, s_csr).AsTask()),
+                        Is.SameAs(error));
+                }
+                using var reopened = new FileFdoEnrollmentReceiptStore(directory);
+                FdoRegistrarEnrollmentPolicy restarted = CreatePolicy(reopened, issuer.Object);
+                ServiceResultException blocked = await Assert.ThrowsAsync<ServiceResultException>(() =>
+                    restarted.AuthorizeAndIssueAsync(Guid.NewGuid(), s_device, s_attestation, s_csr).AsTask());
+                Assert.That(blocked.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                await AssertDeniedAsync(restarted, s_otherCertificate, [Product, Application]).ConfigureAwait(false);
+                issuer.VerifyAll();
+                Assert.That(issuer.Invocations, Has.Count.EqualTo(1));
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
         /// <summary>
         /// In-memory enrollment storage admits one issuance and changes only the matching receipt.
         /// </summary>
@@ -75,7 +163,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 using Certificate issued = CertificateBuilder.Create(Subject).CreateForRSA();
                 Mock<ICertificateGroupWithAuthenticatedSigningRequest> issuer = CreateIssuer(issued);
                 ByteString certificate;
-                using (var receipts = new FdoSampleReceiptStore(directory, Product, Application))
+                using (var receipts = new FileFdoEnrollmentReceiptStore(directory))
                 {
                     FdoRegistrarEnrollmentPolicy policy = CreatePolicy(receipts, issuer.Object);
                     certificate = await policy.AuthorizeAndIssueAsync(run, s_device, s_attestation, s_csr)
@@ -84,7 +172,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     await AssertDeniedAsync(policy, certificate, [Product, Application]).ConfigureAwait(false);
                 }
 
-                using (var receipts = new FdoSampleReceiptStore(directory, Product, Application))
+                using (var receipts = new FileFdoEnrollmentReceiptStore(directory))
                 {
                     FdoRegistrarEnrollmentPolicy policy = CreatePolicy(receipts, issuer.Object);
                     await AssertDeniedAsync(policy, certificate, [Product, Application]).ConfigureAwait(false);
@@ -94,9 +182,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         .ConfigureAwait(false);
                 }
 
-                using (var receipts = new FdoSampleReceiptStore(directory, Product, Application))
+                using (var receipts = new FileFdoEnrollmentReceiptStore(directory))
                 {
                     FdoRegistrarEnrollmentPolicy restarted = CreatePolicy(receipts, issuer.Object);
+                    ServiceResultException blocked = await Assert.ThrowsAsync<ServiceResultException>(() =>
+                        restarted.AuthorizeAndIssueAsync(Guid.NewGuid(), s_device, s_attestation, s_csr).AsTask());
+                    Assert.That(blocked.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
                     await AssertDeniedAsync(restarted, s_otherCertificate, [Product, Application])
                         .ConfigureAwait(false);
                     await AssertDeniedAsync(restarted, certificate, [Product]).ConfigureAwait(false);
@@ -106,7 +197,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     Assert.That(decision.Decision.Application.ApplicationUri, Is.EqualTo(Application));
                 }
 
-                using var changedReceipts = new FdoSampleReceiptStore(directory, Product, Application);
+                using var changedReceipts = new FileFdoEnrollmentReceiptStore(directory);
                 var changedApproval = new FdoRegistrarEnrollmentPolicy(
                     changedReceipts, new PullRegistrarPolicy(Product, Application), Product, Application, Subject,
                     s_device, ByteString.From(SHA256.HashData(s_otherCertificate.Span)), issuer.Object);

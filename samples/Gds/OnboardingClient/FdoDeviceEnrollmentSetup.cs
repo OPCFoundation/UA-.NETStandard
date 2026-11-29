@@ -26,9 +26,10 @@ namespace OnboardingClientSample
             ByteString csr,
             Action? beforeInstall = null)
         {
-            if (authority.TrustedCertificates.Count == 0)
+            if (authority.TrustedCertificates.Count == 0 ||
+                authority.TrustedCertificates.Any(certificate => !X509Utils.IsCertificateAuthority(certificate)))
             {
-                throw new InvalidOperationException("Configure at least one trusted enrollment CA.");
+                throw new InvalidOperationException("Configure enrollment trust with CA certificates only.");
             }
             var trust = new CertificateValidationScope(
                 authority.TrustedCertificates.Select(cert => ByteString.From(cert.RawData.AsSpan())).ToArrayOf(),

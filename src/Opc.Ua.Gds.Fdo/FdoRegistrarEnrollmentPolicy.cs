@@ -103,19 +103,22 @@ namespace Opc.Ua.Gds.Fdo
             {
                 throw new ServiceResultException(StatusCodes.BadUserAccessDenied, "The Device is not approved.");
             }
-            ByteString certificate = default;
-            await m_receipts.CreateAsync(async token =>
+            byte[] intent = CreateReceipt(runId, deviceGuid, attestationCertificate, certificateSigningRequest);
+            intent[1] = IssuanceStarted;
+            ByteString expected = ByteString.From(intent);
+            await m_receipts.CreateAsync(_ => ValueTask.FromResult(ByteString.From(expected.Span)), ct)
+                .ConfigureAwait(false);
+
+            using Certificate issued = await m_issuer.SigningRequestForAuthenticatedEvidenceAsync(
+                global::Opc.Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType, m_subjectName, m_applicationUri,
+                m_productInstanceUri, [], [], certificateSigningRequest, ct).ConfigureAwait(false);
+            ByteString certificate = ByteString.From(issued.RawData.AsSpan());
+            byte[] receipt =
+                CreateReceipt(runId, deviceGuid, attestationCertificate, certificateSigningRequest, certificate);
+            if (!await m_receipts.TryReplaceAsync(expected, ByteString.From(receipt), ct).ConfigureAwait(false))
             {
-                using Certificate issued = await m_issuer.SigningRequestForAuthenticatedEvidenceAsync(
-                    global::Opc.Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType, m_subjectName, m_applicationUri,
-                    m_productInstanceUri, [], [], certificateSigningRequest, token).ConfigureAwait(false);
-                certificate = ByteString.From(issued.RawData.AsSpan());
-                return ByteString.From(
-                    CreateReceipt(runId, deviceGuid, attestationCertificate, certificateSigningRequest, certificate));
-            }, ct).ConfigureAwait(false);
-            if (certificate.IsEmpty)
-            {
-                throw new ServiceResultException(StatusCodes.BadInvalidState, "No enrollment receipt was created.");
+                throw new ServiceResultException(
+                    StatusCodes.BadInvalidState, "Issuance intent changed before the receipt could be retained.");
             }
             return certificate;
         }
@@ -137,7 +140,7 @@ namespace Opc.Ua.Gds.Fdo
             while (true)
             {
                 byte[]? current = await ReadReceiptAsync(ct).ConfigureAwait(false);
-                if (current == null || !MatchesDeviceApproval(current) ||
+                if (current == null || current[1] == IssuanceStarted || !MatchesDeviceApproval(current) ||
                     !CryptographicOperations.FixedTimeEquals(current.AsSpan(2), expected.AsSpan(2)))
                 {
                     throw new ServiceResultException(
@@ -216,7 +219,8 @@ namespace Opc.Ua.Gds.Fdo
             ByteString stored = await m_receipts.ReadAsync(ct).ConfigureAwait(false);
             byte[]? receipt = stored.IsNull ? null : stored.Span.ToArray();
             if (receipt != null &&
-                (receipt.Length != ReceiptSize || receipt[0] != Version || receipt[1] is not (Pending or Committed)))
+                (receipt.Length != ReceiptSize || receipt[0] != Version ||
+                    receipt[1] is not (Pending or Committed or IssuanceStarted)))
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError, "The enrollment receipt is invalid.");
             }
@@ -238,6 +242,18 @@ namespace Opc.Ua.Gds.Fdo
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidArgument, "The issued certificate is missing.");
             }
+            byte[] receipt = CreateReceipt(runId, deviceGuid, attestationCertificate, certificateSigningRequest);
+            SHA256.HashData(certificate.Span, receipt.AsSpan(CertificateDigestOffset));
+            return receipt;
+        }
+
+        private static byte[] CreateReceipt(
+            Guid runId,
+            ByteString deviceGuid,
+            ByteString attestationCertificate,
+            ByteString certificateSigningRequest)
+        {
+            ValidateEvidence(runId, deviceGuid, attestationCertificate, certificateSigningRequest);
             var receipt = new byte[ReceiptSize];
             receipt[0] = Version;
             receipt[1] = Pending;
@@ -248,7 +264,6 @@ namespace Opc.Ua.Gds.Fdo
             SHA256.HashData(
                 certificateSigningRequest.Span,
                 receipt.AsSpan(AttestationDigestOffset + SHA256.HashSizeInBytes, SHA256.HashSizeInBytes));
-            SHA256.HashData(certificate.Span, receipt.AsSpan(CertificateDigestOffset));
             return receipt;
         }
 
@@ -277,6 +292,9 @@ namespace Opc.Ua.Gds.Fdo
 
         /// <summary>The matching authenticated Done20 was committed.</summary>
         private const byte Committed = 1;
+
+        /// <summary>Signing was authorized, but no complete issued receipt has been retained.</summary>
+        private const byte IssuanceStarted = 2;
 
         /// <summary>The size of a wire-order Device GUID.</summary>
         private const int DeviceGuidSize = 16;

@@ -31,10 +31,26 @@ namespace Opc.Ua.Gds.Fdo
             {
                 throw new ArgumentException("The wire-order Device GUID and exact CSR are required.");
             }
-            m_validate = validate ?? throw new ArgumentNullException(nameof(validate));
+            ArgumentNullException.ThrowIfNull(validate);
+            m_validate = (_, certificate, ct) => validate(certificate, ct);
             m_install = install ?? throw new ArgumentNullException(nameof(install));
             m_deviceGuid = ByteString.From(deviceGuid.Span);
             m_csr = ByteString.From(csr.Span);
+        }
+
+        /// <summary>
+        /// Exposes the authenticated Device run identifier to the restart journal.
+        /// </summary>
+        internal FdoDeviceEnrollmentHandler(
+            ByteString deviceGuid,
+            ByteString csr,
+            Func<Guid, ByteString, CancellationToken, ValueTask> validate,
+            Func<ByteString, CancellationToken, ValueTask> install)
+        {
+            m_deviceGuid = deviceGuid;
+            m_csr = csr;
+            m_validate = validate;
+            m_install = install;
         }
 
         /// <inheritdoc/>
@@ -49,7 +65,7 @@ namespace Opc.Ua.Gds.Fdo
                     StatusCodes.BadSecurityChecksFailed, "Unexpected enrollment evidence.");
             }
             ByteString certificate = ByteString.From(enrollment.Certificate.Span);
-            await m_validate(certificate, cancellationToken).ConfigureAwait(false);
+            await m_validate(enrollment.RunId, certificate, cancellationToken).ConfigureAwait(false);
             m_certificate = certificate;
             m_runId = enrollment.RunId;
             Volatile.Write(ref m_state, 2);
@@ -81,7 +97,7 @@ namespace Opc.Ua.Gds.Fdo
 
         private readonly ByteString m_deviceGuid;
         private readonly ByteString m_csr;
-        private readonly Func<ByteString, CancellationToken, ValueTask> m_validate;
+        private readonly Func<Guid, ByteString, CancellationToken, ValueTask> m_validate;
         private readonly Func<ByteString, CancellationToken, ValueTask> m_install;
         private ByteString m_certificate;
         private Guid m_runId;

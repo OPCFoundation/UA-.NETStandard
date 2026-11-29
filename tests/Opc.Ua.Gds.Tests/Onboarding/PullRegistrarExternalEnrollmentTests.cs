@@ -29,8 +29,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// A completed external enrollment can install a DCA key pair and use it on a fresh encrypted UA channel.
         /// The test supplies the role's authenticated evidence and completion, not an FDO wire exchange.
         /// </summary>
-        [Test]
-        public async Task CommittedExternalEnrollmentAuthenticatesOnFreshChannel()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CommittedExternalEnrollmentAuthenticatesOnFreshChannel(bool withdraw)
         {
             string root = Path.Combine(m_root, "external-enrollment");
             var configuration = new CertificateGroupConfiguration
@@ -99,6 +100,37 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             finally
             {
                 await CloseSessionAsync(session).ConfigureAwait(false);
+            }
+            if (withdraw)
+            {
+                m_externalAuthentication.Setup(value => value.EvaluateAsync(issued, It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new ServiceResultException(StatusCodes.BadUserAccessDenied));
+                session = await ConnectAsync(m_device).ConfigureAwait(false);
+                try
+                {
+                    Assert.That(await Registrar(session).GetManagersAsync().ConfigureAwait(false), Is.Empty);
+                    m_externalAuthentication.Verify(value => value.EvaluateAsync(
+                        issued, It.IsAny<CancellationToken>()), Times.Once);
+                }
+                finally
+                {
+                    await CloseSessionAsync(session).ConfigureAwait(false);
+                }
+
+                using Certificate issuedCertificate = Certificate.FromRawData(issued);
+                X509CRL revoked = await group.RevokeCertificateAsync(issuedCertificate).ConfigureAwait(false);
+                ICertificateManager channelTrust = m_registrarChannelTrust() ??
+                    throw new AssertionException("The registrar channel trust manager is unavailable.");
+                using (ICertificateStore peers = channelTrust.OpenTrustedStore(TrustListIdentifier.Peers))
+                {
+                    await peers.AddCRLAsync(revoked).ConfigureAwait(false);
+                }
+                channelTrust.NotifyTrustListChanged(
+                    TrustListIdentifier.Peers, trustChanged: false, crlChanged: true);
+                ServiceResultException denied = await Assert.ThrowsAsync<ServiceResultException>(
+                    () => ConnectAsync(m_device));
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed)
+                    .Or.EqualTo(StatusCodes.BadCertificateRevoked));
             }
         }
 

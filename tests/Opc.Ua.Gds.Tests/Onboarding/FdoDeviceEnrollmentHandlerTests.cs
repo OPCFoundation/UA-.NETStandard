@@ -3,6 +3,7 @@
 
 #if NET10_0_OR_GREATER
 using System;
+using System.IO;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,6 +21,67 @@ namespace Opc.Ua.Gds.Tests.Onboarding
     [Category("Onboarding")]
     public sealed class FdoDeviceEnrollmentHandlerTests
     {
+        /// <summary>
+        /// A missing acknowledgement or uncertain installation stays fenced across a reopen.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task InstallationRecordFencesRestartAndDistinguishesCompletion(
+            bool installStarts, bool installSucceeds)
+        {
+            string directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            try
+            {
+                var failure = new InvalidOperationException("Installation outcome unknown.");
+                Mock<Func<ByteString, CancellationToken, ValueTask>> install = CreateCallback();
+                if (installStarts && !installSucceeds)
+                {
+                    install.Setup(callback => callback(s_leafBytes, default))
+                        .Returns(() => ValueTask.FromException(failure));
+                }
+                ByteString device = ByteString.From(s_deviceGuid.Span);
+                ByteString csr = ByteString.From(s_csr.Span);
+                Mock<Func<ByteString, CancellationToken, ValueTask>> validate = CreateCallback();
+                FdoDeviceEnrollment enrollment = CreateEnrollment();
+                using (var store = new FileFdoEnrollmentReceiptStore(directory))
+                {
+                    var journal = new FdoDeviceEnrollmentJournal(store);
+                    IFdoDeviceEnrollmentHandler handler = await journal.BeginAsync(device, csr,
+                        validate.Object, install.Object).ConfigureAwait(false);
+                    await handler.ValidateCertificateAsync(enrollment, default).ConfigureAwait(false);
+                    if (installSucceeds)
+                    {
+                        await handler.InstallAsync(enrollment, default).ConfigureAwait(false);
+                    }
+                    else if (installStarts)
+                    {
+                        Assert.That(await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                            handler.InstallAsync(enrollment, default).AsTask()), Is.SameAs(failure));
+                    }
+                    if (installStarts)
+                    {
+                        await AssertRejectedAsync(() => handler.InstallAsync(enrollment, default)).ConfigureAwait(false);
+                    }
+                }
+                using var reopened = new FileFdoEnrollmentReceiptStore(directory);
+                var restarted = new FdoDeviceEnrollmentJournal(reopened);
+                Assert.That(await restarted.MatchesCompletedInstallationAsync(csr, s_leafBytes).ConfigureAwait(false),
+                    Is.EqualTo(installSucceeds));
+                Assert.That(await restarted.MatchesCompletedInstallationAsync(
+                    csr, ByteString.From(s_otherEvidence.Span)).ConfigureAwait(false), Is.False);
+                ServiceResultException blocked = await Assert.ThrowsAsync<ServiceResultException>(() =>
+                    restarted.BeginAsync(device, csr, validate.Object, install.Object).AsTask());
+                Assert.That(blocked.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                install.Verify(callback => callback(s_leafBytes, default), installStarts ? Times.Once() : Times.Never());
+                install.VerifyNoOtherCalls();
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+
         /// <summary>
         /// Validation is separate from installation, and accepted evidence installs exactly once.
         /// </summary>
