@@ -168,14 +168,16 @@ namespace Opc.Ua.Redundancy.Server
         /// <param name="identity">The committed occurrence identity.</param>
         /// <param name="apply">Applies the committed attributes to the resolved trunk or branch.</param>
         /// <param name="publish">Whether to deliver the occurrence to local event subscribers.</param>
+        /// <param name="notifyFieldChanges">Whether to notify variable observers after installing the occurrence.</param>
         /// <param name="cancellationToken">Cancellation is observed before changing the condition.</param>
-        public ValueTask ApplyConditionOccurrenceAsync(
+        public async ValueTask ApplyConditionOccurrenceAsync(
             ISystemContext context,
             ConditionState condition,
             NodeId branchId,
             ReplicatedEventIdentity identity,
             Action<ConditionState> apply,
             bool publish = true,
+            bool notifyFieldChanges = false,
             CancellationToken cancellationToken = default)
         {
             if (context == null)
@@ -193,8 +195,16 @@ namespace Opc.Ua.Redundancy.Server
 
             cancellationToken.ThrowIfCancellationRequested();
             InstanceStateSnapshot snapshot = condition.ApplyReplicatedOccurrence(
-                context, branchId, GetEventId(identity), apply);
-            return publish ? condition.ReportEventAsync(context, snapshot, CancellationToken.None) : default;
+                context, branchId, GetEventId(identity), apply, out ConditionState target);
+            if (notifyFieldChanges)
+            {
+                await target.ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            if (publish)
+            {
+                await condition.ReportEventAsync(context, snapshot, CancellationToken.None).ConfigureAwait(false);
+            }
         }
 
         /// <summary>
