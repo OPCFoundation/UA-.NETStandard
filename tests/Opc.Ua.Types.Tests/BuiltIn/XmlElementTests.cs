@@ -519,6 +519,85 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
         }
 
+        [Test]
+        public void EqualsComparesStructurallyUpToTheDepthLimit()
+        {
+            // 257 nested elements reach depth 256, the deepest compared
+            // structurally; one more level falls back to the raw text.
+            string atLimit = CreateNestedXml(257);
+            string overLimit = CreateNestedXml(258);
+
+            bool equalAtLimit = new XmlElement(atLimit).Equals(
+                new XmlElement(atLimit.Replace("<a><a>", "<a>\n  <a>", StringComparison.Ordinal)));
+            bool equalOverLimit = new XmlElement(overLimit).Equals(
+                new XmlElement(overLimit.Replace("<a><a>", "<a>\n  <a>", StringComparison.Ordinal)));
+
+            Assert.That(equalAtLimit, Is.True);
+            Assert.That(equalOverLimit, Is.False);
+        }
+
+        [Test]
+        public void EqualsChecksTheDepthOfTextWithAnXmlDeclaration()
+        {
+            // UTF-7 (still decoded on .NET Framework) writes '<' as "+ADw-", so
+            // the depth cannot be read from the '<' characters of the text.
+            var builder = new System.Text.StringBuilder("<?xml version=\"1.0\" encoding=\"utf-7\"?><a>");
+            for (int ii = 0; ii < 300; ii++)
+            {
+                builder.Append("+ADw-a+AD4-");
+            }
+            for (int ii = 0; ii < 300; ii++)
+            {
+                builder.Append("+ADw-/a+AD4-");
+            }
+            builder.Append("</a>");
+            string xml = builder.ToString();
+            var first = new XmlElement(xml);
+            var second = new XmlElement(xml + " ");
+
+            bool equal = first.Equals(second);
+            int hash = first.GetHashCode();
+
+            // never compared structurally (too deep, or no UTF-7 decoder)
+            Assert.That(equal, Is.False);
+            Assert.That(hash, Is.EqualTo(xml.GetHashCode(StringComparison.Ordinal)));
+        }
+
+        [Test]
+        public void EqualsComparesWideShallowElementsStructurally()
+        {
+            // more '<' characters than the depth limit, but only two levels
+            var builder = new System.Text.StringBuilder("<a>");
+            for (int ii = 0; ii < 1000; ii++)
+            {
+                builder.Append("<b x=\"1\"/>");
+            }
+            builder.Append("</a>");
+            string xml = builder.ToString();
+            var first = new XmlElement(xml);
+            var second = new XmlElement(xml.Replace("/><b", "/>\n  <b", StringComparison.Ordinal));
+
+            bool equal = first.Equals(second);
+
+            Assert.That(equal, Is.True);
+            Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
+        }
+
+        [Test]
+        public void EqualsReturnsTrueForTheSameMalformedText()
+        {
+            var first = new XmlElement("<a><b></a>");
+            var second = new XmlElement(new string("<a><b></a>".ToCharArray()));
+            var other = new XmlElement("<a><c></a>");
+
+            bool equal = first.Equals(second);
+            bool equalToOther = first.Equals(other);
+
+            Assert.That(equal, Is.True);
+            Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
+            Assert.That(equalToOther, Is.False);
+        }
+
         private static string CreateNestedXml(int depth)
         {
             var builder = new System.Text.StringBuilder(depth * 7);
