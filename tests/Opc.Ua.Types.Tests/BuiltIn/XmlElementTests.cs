@@ -537,6 +537,33 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         }
 
         [Test]
+        public void EqualsChecksTheDepthOfTextWithAnXmlDeclaration()
+        {
+            // UTF-7 (still decoded on .NET Framework) writes '<' as "+ADw-", so
+            // the depth cannot be read from the '<' characters of the text.
+            var builder = new System.Text.StringBuilder("<?xml version=\"1.0\" encoding=\"utf-7\"?><a>");
+            for (int ii = 0; ii < 300; ii++)
+            {
+                builder.Append("+ADw-a+AD4-");
+            }
+            for (int ii = 0; ii < 300; ii++)
+            {
+                builder.Append("+ADw-/a+AD4-");
+            }
+            builder.Append("</a>");
+            string xml = builder.ToString();
+            var first = new XmlElement(xml);
+            var second = new XmlElement(xml + " ");
+
+            bool equal = first.Equals(second);
+            int hash = first.GetHashCode();
+
+            // never compared structurally (too deep, or no UTF-7 decoder)
+            Assert.That(equal, Is.False);
+            Assert.That(hash, Is.EqualTo(xml.GetHashCode(StringComparison.Ordinal)));
+        }
+
+        [Test]
         public void EqualsComparesWideShallowElementsStructurally()
         {
             // more '<' characters than the depth limit, but only two levels

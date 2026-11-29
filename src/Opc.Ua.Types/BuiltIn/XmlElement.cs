@@ -378,7 +378,13 @@ namespace Opc.Ua
             // ancestors, so a text with at most kMaxComparisonDepth '<'
             // characters cannot nest too deep (entities are never expanded,
             // see ToXElement). Most values are that small: load them directly.
-            if (!HasMoreThan(OuterXml, '<', kMaxComparisonDepth))
+            // Not when the text has an XML declaration: the reader decodes the
+            // rest in the declared encoding, where (UTF-7 on .NET Framework)
+            // '<' need not appear as that character.
+            string? text = OuterXml;
+            if (text != null &&
+                text.IndexOf("<?", StringComparison.Ordinal) < 0 &&
+                !HasMoreThan(text, '<', kMaxComparisonDepth))
             {
                 return AsXElement();
             }
