@@ -615,11 +615,12 @@ One session can carry several concurrent HistoryRead requests. The context
 identifies the request a point belongs to, so the server can pin the point
 until the response returns it and keep the slot of a continued operation
 (Part 4 §7.9). The context-free `ISessionContinuationPoints.SaveHistory`,
-`SaveHistoryAsync`, `RestoreHistory` and `RestoreHistoryAsync` find the request
-through execution-context flow instead. They are obsolete and will be removed
-with the next breaking release. A point that one of them saves from a task
-started without the caller's execution context is not attributed to any
-request. `ReleaseHistory` needs no request and is not obsolete.
+`SaveHistoryAsync`, `RestoreHistory` and `RestoreHistoryAsync` are obsolete and
+will be removed with the next breaking release. They know no request: a point
+they save is not pinned and can be evicted before the response returns it, its
+token binds to the returning callback only once, and a restore reserves no slot
+and returns null for the point of a resumed read. `ReleaseHistory` needs no
+request and is not obsolete.
 
 Implement `IHistoryContinuationPoint` on whatever type you store. The session
 previously disposed only those points that happened to implement `IDisposable`
@@ -1638,6 +1639,7 @@ unregisters a serving namespace alias on the preparing thread is still rejected
 with `InvalidOperationException`; a getter that blocks on such a change made on
 another thread deadlocks the publication. Register aliases from the node
 manager's creation or from a durable-decision callback instead.
+
 ## Migrating from 1.05.377 to 1.05.378
 
 ### Asynchronous as default
