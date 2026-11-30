@@ -145,22 +145,22 @@ namespace Opc.Ua.Server.UserManagement
             if (state.AddUser != null)
             {
                 state.AddUser.OnCall = null;
-                state.AddUser.OnCallAsync = OnAddUserAsync;
+                state.AddUser.OnCallAsync = OnAuditedAddUserAsync;
             }
             if (state.ModifyUser != null)
             {
                 state.ModifyUser.OnCall = null;
-                state.ModifyUser.OnCallAsync = OnModifyUserAsync;
+                state.ModifyUser.OnCallAsync = OnAuditedModifyUserAsync;
             }
             if (state.RemoveUser != null)
             {
                 state.RemoveUser.OnCall = null;
-                state.RemoveUser.OnCallAsync = OnRemoveUserAsync;
+                state.RemoveUser.OnCallAsync = OnAuditedRemoveUserAsync;
             }
             if (state.ChangePassword != null)
             {
                 state.ChangePassword.OnCall = null;
-                state.ChangePassword.OnCallAsync = OnChangePasswordAsync;
+                state.ChangePassword.OnCallAsync = OnAuditedChangePasswordAsync;
             }
 
             SyncProperties();
@@ -180,6 +180,114 @@ namespace Opc.Ua.Server.UserManagement
             m_state.PasswordRestrictions?.Value = m_userManagement.PasswordRestrictions
                 ?? LocalizedText.Null;
         }
+
+        // OPC 10000-18 defines no audit event type for user management, so every call is
+        // audited with the AuditUpdateMethodEventType that OPC 10000-4 §6.5.9 requires for a
+        // method that changes the state of the system, on success and on failure (including
+        // a denied call). Passwords are never copied into the event: they are replaced by a
+        // null Variant, which keeps the position of every other input argument.
+
+        private async ValueTask<AddUserMethodStateResult> OnAuditedAddUserAsync(
+            ISystemContext context,
+            MethodState method,
+            NodeId objectId,
+            string userName,
+            string password,
+            uint userConfiguration,
+            string description,
+            CancellationToken cancellationToken)
+        {
+            AddUserMethodStateResult result = await OnAddUserAsync(
+                context, method, objectId, userName, password, userConfiguration, description, cancellationToken)
+                .ConfigureAwait(false);
+            if (m_server.Auditing)
+            {
+                ReportAudit(context, method, objectId, result.ServiceResult,
+                    Variant.From(userName), s_redacted, Variant.From(userConfiguration), Variant.From(description));
+            }
+            return result;
+        }
+
+        private async ValueTask<ModifyUserMethodStateResult> OnAuditedModifyUserAsync(
+            ISystemContext context,
+            MethodState method,
+            NodeId objectId,
+            string userName,
+            bool modifyPassword,
+            string password,
+            bool modifyUserConfiguration,
+            uint userConfiguration,
+            bool modifyDescription,
+            string description,
+            CancellationToken cancellationToken)
+        {
+            ModifyUserMethodStateResult result = await OnModifyUserAsync(
+                context, method, objectId, userName, modifyPassword, password, modifyUserConfiguration,
+                userConfiguration, modifyDescription, description, cancellationToken).ConfigureAwait(false);
+            if (m_server.Auditing)
+            {
+                ReportAudit(context, method, objectId, result.ServiceResult,
+                    Variant.From(userName), Variant.From(modifyPassword), s_redacted,
+                    Variant.From(modifyUserConfiguration), Variant.From(userConfiguration),
+                    Variant.From(modifyDescription), Variant.From(description));
+            }
+            return result;
+        }
+
+        private async ValueTask<RemoveUserMethodStateResult> OnAuditedRemoveUserAsync(
+            ISystemContext context,
+            MethodState method,
+            NodeId objectId,
+            string userName,
+            CancellationToken cancellationToken)
+        {
+            RemoveUserMethodStateResult result = await OnRemoveUserAsync(
+                context, method, objectId, userName, cancellationToken).ConfigureAwait(false);
+            if (m_server.Auditing)
+            {
+                ReportAudit(context, method, objectId, result.ServiceResult, Variant.From(userName));
+            }
+            return result;
+        }
+
+        private async ValueTask<ChangePasswordMethodStateResult> OnAuditedChangePasswordAsync(
+            ISystemContext context,
+            MethodState method,
+            NodeId objectId,
+            string oldPassword,
+            string newPassword,
+            CancellationToken cancellationToken)
+        {
+            ChangePasswordMethodStateResult result = await OnChangePasswordAsync(
+                context, method, objectId, oldPassword, newPassword, cancellationToken).ConfigureAwait(false);
+            if (m_server.Auditing)
+            {
+                ReportAudit(context, method, objectId, result.ServiceResult, s_redacted, s_redacted);
+            }
+            return result;
+        }
+
+        private void ReportAudit(
+            ISystemContext context,
+            MethodState method,
+            NodeId objectId,
+            ServiceResult? result,
+            params Variant[] inputArguments)
+        {
+            m_server.ReportAuditMethodCallEvent(
+                context,
+                objectId,
+                method.NodeId,
+                ArrayOf.Wrapped(inputArguments),
+                result,
+                static () => new AuditUpdateMethodEventState(null),
+                m_logger);
+        }
+
+        /// <summary>
+        /// Stands in for a password in the input arguments of an audit event.
+        /// </summary>
+        private static readonly Variant s_redacted = Variant.Null;
 
         private async ValueTask<AddUserMethodStateResult> OnAddUserAsync(
             ISystemContext context,

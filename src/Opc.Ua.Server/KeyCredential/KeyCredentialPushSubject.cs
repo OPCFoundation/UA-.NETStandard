@@ -17,7 +17,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Binds OPC 10000-12 §8 KeyCredentialConfiguration nodes to an <see cref="IKeyCredentialStore"/>.
     /// </summary>
-    public sealed class KeyCredentialPushSubject
+    public sealed partial class KeyCredentialPushSubject
     {
         /// <summary>
         /// Fallback namespace URI used for standalone credential configuration instances.
@@ -103,7 +103,7 @@ namespace Opc.Ua.Server
             folder.AddCreateCredential(context, c =>
             {
                 c.OnCall = null;
-                c.OnCallAsync = OnCreateCredentialAsync;
+                c.OnCallAsync = OnAuditedCreateCredentialAsync;
             });
 
             IList<BaseInstanceState> children = [];
@@ -568,12 +568,12 @@ namespace Opc.Ua.Server
                 .AddUpdateCredential(context, c =>
                 {
                     c.OnCall = null;
-                    c.OnCallAsync = OnUpdateCredentialAsync;
+                    c.OnCallAsync = OnAuditedUpdateCredentialAsync;
                 })
                 .AddDeleteCredential(context, c =>
                 {
                     c.OnCallMethod2 = null;
-                    c.OnCallMethod2Async = OnDeleteCredentialAsync;
+                    c.OnCallMethod2Async = OnAuditedDeleteCredentialAsync;
                 });
         }
 
