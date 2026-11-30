@@ -804,8 +804,10 @@ namespace Opc.Ua.Server
             TRequest request);
 
         /// <summary>
-        /// Reports the audit event of a session service that failed with a service fault,
-        /// before the fault is translated for the client.
+        /// Reports the specific audit event of a session service that failed with a service
+        /// fault, for the services whose audit event carries details of the request
+        /// (NodeManagement, Cancel). It replaces the envelope's generic failure audit
+        /// (<see cref="ReportServiceFaultAudit"/>), so the failure is audited once.
         /// </summary>
         /// <typeparam name="TRequest">The service parameters.</typeparam>
         private delegate void ServiceFaultAudit<TRequest>(
@@ -817,13 +819,22 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The service envelope shared by the session services: validates the request
         /// (which creates the operation context), runs the service, and on a service fault
-        /// counts the rejected request, reports the service's fault audit (if it has one)
-        /// and translates the fault for the client; the request is completed in any case.
+        /// counts the rejected request, reports the failure audit while auditing is on
+        /// (the service's specific <paramref name="faultAudit"/>, or else the generic one
+        /// of <see cref="ReportServiceFaultAudit"/>) and translates the fault for the
+        /// client; the request is completed in any case.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// The success path adds no audit work: services audited on success report their
+        /// specific events themselves (CloseSession, Cancel, NodeManagement, and per operation
+        /// Write, HistoryUpdate, Call and TransferSubscriptions).
+        /// </para>
+        /// <para>
         /// When the service has no fault audit, the envelope drops its copy of the request
         /// parameters once the service started, so a request that waits long (a held
         /// Publish) does not keep them alive for the whole wait.
+        /// </para>
         /// </remarks>
         /// <typeparam name="TRequest">The service parameters (a tuple for several).</typeparam>
         /// <typeparam name="TResponse">The service response.</typeparam>
@@ -864,13 +875,75 @@ namespace Opc.Ua.Server
             {
                 CountRejectedServiceRequest(context, e.StatusCode);
 
-                faultAudit?.Invoke(this, context, request, e);
+                if (ServerInternal.Auditing)
+                {
+                    if (faultAudit != null)
+                    {
+                        faultAudit(this, context, request, e);
+                    }
+                    else
+                    {
+                        ReportServiceFaultAudit(requestType, context, e);
+                    }
+                }
 
                 throw TranslateException(context, e);
             }
             finally
             {
                 OnRequestComplete(context);
+            }
+        }
+
+        /// <summary>
+        /// Reports the generic audit event of a session service that failed with a service
+        /// fault (OPC 10000-4 §6.5), for the service sets that audit failed invocations:
+        /// <list type="bullet">
+        /// <item>Attribute (§6.5.8): Read, HistoryRead, Write and HistoryUpdate raise an
+        /// AuditEventType event with SourceName <c>Attribute/&lt;Service&gt;</c>.</item>
+        /// <item>Method (§6.5.9): Call raises an AuditEventType event with SourceName
+        /// <c>Method/Call</c>; the per-call AuditUpdateMethodEventType events need a
+        /// method, which a service fault does not have.</item>
+        /// <item>Session (§6.5.6): CloseSession raises an AuditSessionEventType event with
+        /// Status false and SourceName <c>Session/CloseSession</c>.</item>
+        /// <item>Subscription (§6.5.10): TransferSubscriptions raises an AuditSessionEventType
+        /// event with SourceName <c>Session/TransferSubscriptions</c>.</item>
+        /// </list>
+        /// The other services of the View, Query, MonitoredItem and Subscription service sets
+        /// are not audited (§6.5.10). NodeManagement and Cancel pass a specific fault audit
+        /// that carries the request; CreateSession and ActivateSession have their own
+        /// envelope; the SecureChannel services are audited by the transport.
+        /// </summary>
+        internal void ReportServiceFaultAudit(
+            RequestType requestType,
+            OperationContext context,
+            ServiceResultException fault)
+        {
+            switch (requestType)
+            {
+                case RequestType.Read:
+                    ServerInternal.ReportAuditEvent(context, "Read", fault, m_logger);
+                    break;
+                case RequestType.HistoryRead:
+                    ServerInternal.ReportAuditEvent(context, "HistoryRead", fault, m_logger);
+                    break;
+                case RequestType.Write:
+                    ServerInternal.ReportAuditEvent(context, "Write", fault, m_logger);
+                    break;
+                case RequestType.HistoryUpdate:
+                    ServerInternal.ReportAuditEvent(context, "HistoryUpdate", fault, m_logger);
+                    break;
+                case RequestType.Call:
+                    ServerInternal.ReportMethodServiceAuditEvent(context, "Call", fault, m_logger);
+                    break;
+                case RequestType.CloseSession:
+                    ServerInternal.ReportAuditSessionServiceFaultEvent(
+                        context, "Session/CloseSession", fault, m_logger);
+                    break;
+                case RequestType.TransferSubscriptions:
+                    ServerInternal.ReportAuditSessionServiceFaultEvent(
+                        context, AuditEvents.kTransferSubscriptionsSourceName, fault, m_logger);
+                    break;
             }
         }
 
@@ -937,7 +1010,14 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return new ValueTask<CancelResponse>(response);
-                });
+                },
+                // OPC 10000-4 §6.5.6: a failed Cancel is audited like a successful one
+                static (server, context, requestHandle, e) =>
+                    server.ServerInternal.ReportAuditCancelEvent(
+                        context,
+                        requestHandle,
+                        e.StatusCode,
+                        server.m_logger));
         }
 
         /// <inheritdoc/>
@@ -1464,9 +1544,7 @@ namespace Opc.Ua.Server
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
                 },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportAuditEvent(context, "Read", e, server.m_logger),
-                readiness);
+                readiness: readiness);
         }
 
         /// <inheritdoc/>
@@ -1542,9 +1620,7 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
-                },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportAuditEvent(context, "HistoryRead", e, server.m_logger));
+                });
         }
 
         /// <inheritdoc/>
@@ -1578,9 +1654,7 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
-                },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportAuditEvent(context, "Write", e, server.m_logger));
+                });
         }
 
         /// <inheritdoc/>
@@ -1614,9 +1688,7 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
-                },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportAuditEvent(context, "HistoryUpdate", e, server.m_logger));
+                });
         }
 
         /// <summary>
@@ -2152,9 +2224,7 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
-                },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportMethodServiceAuditEvent(context, "Call", e, server.m_logger));
+                });
         }
 
         /// <inheritdoc/>

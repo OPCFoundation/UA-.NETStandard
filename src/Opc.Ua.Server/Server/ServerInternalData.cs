@@ -684,7 +684,7 @@ namespace Opc.Ua.Server
         /// <param name="e">The audit event.</param>
         public void PublishAuditEvent(ISystemContext context, AuditEventState e)
         {
-            ReportEvent(context, e);
+            PublishEvent(context, e);
         }
 
         /// <inheritdoc/>
@@ -1248,14 +1248,29 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The context.</param>
         /// <param name="e">The event.</param>
+        /// <remarks>
+        /// An audit event (an <see cref="AuditEventState"/>) is not published directly: it is
+        /// dropped while <see cref="Auditing"/> is off and otherwise handed to
+        /// <see cref="AuditEventSink"/>, like the events of the <c>AuditEvents.Report*</c>
+        /// helpers, so a host sink also sees the audit events that node managers raise
+        /// (condition, program and configuration audit events).
+        /// </remarks>
         public void ReportEvent(ISystemContext context, IFilterTarget e)
         {
-            if ((!Auditing) && (e is AuditEventState))
+            if (e is AuditEventState auditEvent)
             {
-                // do not report auditing events if server Auditing flag is false
+                ReportAuditEvent(context, auditEvent);
                 return;
             }
 
+            PublishEvent(context, e);
+        }
+
+        /// <summary>
+        /// Publishes an event through the event manager and the Server object.
+        /// </summary>
+        private void PublishEvent(ISystemContext context, IFilterTarget e)
+        {
             EventManager?.AdmitEvent(context, e);
             ServerObject?.ReportEvent(context, e);
         }
@@ -1282,10 +1297,22 @@ namespace Opc.Ua.Server
             IFilterTarget e,
             CancellationToken cancellationToken = default)
         {
-            if ((!Auditing) && (e is AuditEventState))
+            if (e is AuditEventState auditEvent)
             {
-                // do not report auditing events if server Auditing flag is false
-                return default;
+                if (!Auditing)
+                {
+                    // do not report auditing events if server Auditing flag is false
+                    return default;
+                }
+
+                IAuditEventSink sink = AuditEventSink;
+                if (sink is not AddressSpaceAuditEventSink)
+                {
+                    // A host sink sees every audit event (a sink that wraps the default
+                    // publishes through PublishAuditEvent); the default keeps the async path.
+                    sink.ReportAuditEvent(context, auditEvent);
+                    return default;
+                }
             }
 
             NodeState? serverObject = ServerObject;

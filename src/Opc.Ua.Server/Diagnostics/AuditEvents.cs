@@ -1770,6 +1770,153 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Reports the AuditSessionEventType event of a Session service set request
+        /// (CloseSession) or a TransferSubscriptions request that failed with a service fault
+        /// (OPC 10000-4 §6.5.6, §6.5.10): Status is false and the Message carries the fault.
+        /// </summary>
+        /// <param name="server">The server which reports audit events.</param>
+        /// <param name="context">The operation context of the failed request.</param>
+        /// <param name="sourceName">The SourceName, for example <c>Session/CloseSession</c>.</param>
+        /// <param name="fault">The service fault.</param>
+        /// <param name="logger">A contextual logger to log to</param>
+        internal static void ReportAuditSessionServiceFaultEvent(
+            this IAuditEventServer? server,
+            OperationContext context,
+            string sourceName,
+            ServiceResultException fault,
+            ILogger logger)
+        {
+            if (server?.Auditing != true)
+            {
+                // current server does not support auditing
+                return;
+            }
+
+            try
+            {
+                ISystemContext systemContext = server.DefaultAuditContext;
+
+                var e = new AuditSessionEventState(null);
+
+                var message = new TranslationInfo(
+                    "AuditSessionEvent",
+                    "en-US",
+                    $"{sourceName} for session ID:{context.SessionId} failed. Result: {fault.Message}.");
+
+                InitializeAuditSessionEvent(
+                    systemContext,
+                    e,
+                    message,
+                    false,
+                    context.Session!,
+                    context.AuditEntryId!);
+
+                // a session-less context (or one whose session is gone) still names the caller
+                if (context.Session == null)
+                {
+                    e.SetChildValue(systemContext, BrowseNames.ClientUserId, context.ClientUserId!, false);
+                    e.SetChildValue(systemContext, BrowseNames.SessionId, context.SessionId, false);
+                }
+
+                e.SetChildValue(systemContext, BrowseNames.SourceName, sourceName, false);
+                if (sourceName == kTransferSubscriptionsSourceName)
+                {
+                    // OPC 10000-5 §6.4.7: the session is the SourceNode of a TransferSubscriptions
+                    // audit event, as in ReportAuditTransferSubscriptionEvent
+                    e.SetChildValue(systemContext, BrowseNames.SourceNode, context.SessionId, false);
+                }
+
+                server.ReportAuditEvent(systemContext, e);
+            }
+            catch (Exception ex)
+            {
+                logger.ErrorWhileReportingAuditEventEvent(ex);
+            }
+        }
+
+        /// <summary>
+        /// The SourceName of the audit events of the TransferSubscriptions service.
+        /// </summary>
+        internal const string kTransferSubscriptionsSourceName = "Session/TransferSubscriptions";
+
+        /// <summary>
+        /// Reports an <see cref="AuditUpdateMethodEventState"/> (or a subtype that
+        /// <paramref name="factory"/> creates) for a completed method call, the event every
+        /// state-changing method raises on success and on failure (OPC 10000-4 §6.5.9). The
+        /// SourceName is <c>Attribute/Call</c> (OPC 10000-5 §6.4.27), and the ClientUserId and
+        /// ClientAuditEntryId come from <paramref name="systemContext"/>.
+        /// </summary>
+        /// <remarks>
+        /// The caller passes the input arguments it may disclose: an argument that carries a
+        /// secret (a password, a key, a credential secret) must be replaced before it is passed,
+        /// because audit events are kept and forwarded.
+        /// </remarks>
+        /// <typeparam name="TEvent">The audit event type.</typeparam>
+        /// <param name="server">The server which reports audit events.</param>
+        /// <param name="systemContext">The context of the method call.</param>
+        /// <param name="objectId">The Object the Method was called on (the SourceNode).</param>
+        /// <param name="methodId">The Method.</param>
+        /// <param name="inputArguments">The input arguments, with secrets removed.</param>
+        /// <param name="result">The result of the call.</param>
+        /// <param name="factory">Creates the event.</param>
+        /// <param name="logger">A contextual logger to log to</param>
+        /// <param name="configure">Sets the fields of the subtype, if any.</param>
+        public static void ReportAuditMethodCallEvent<TEvent>(
+            this IAuditEventServer? server,
+            ISystemContext systemContext,
+            NodeId objectId,
+            NodeId methodId,
+            ArrayOf<Variant> inputArguments,
+            ServiceResult? result,
+            Func<TEvent> factory,
+            ILogger logger,
+            Action<ISystemContext, TEvent>? configure = null)
+            where TEvent : AuditUpdateMethodEventState
+        {
+            if (server?.Auditing != true || factory == null)
+            {
+                // current server does not support auditing
+                return;
+            }
+
+            try
+            {
+                TEvent e = factory();
+                StatusCode statusCode = result?.StatusCode ?? StatusCodes.Good;
+                string eventName = e.GetType().Name;
+                var message = new TranslationInfo(
+                    eventName,
+                    "en-US",
+                    $"Method {methodId} on {objectId} returns StatusCode: {statusCode.ToString(null, CultureInfo.InvariantCulture)}.");
+
+                e.Initialize(
+                    systemContext,
+                    null,
+                    EventSeverity.Min,
+                    new LocalizedText(message),
+                    StatusCode.IsGood(statusCode),
+                    DateTime.UtcNow
+                ); // initializes Status, ActionTimeStamp, ServerId, ClientAuditEntryId, ClientUserId
+
+                e.SetChildValue(systemContext, BrowseNames.SourceNode, objectId, false);
+                e.SetChildValue(systemContext, BrowseNames.SourceName, "Attribute/Call", false);
+                e.SetChildValue(systemContext, BrowseNames.LocalTime, TimeZoneDataType.Local, false);
+                e.SetChildValue(systemContext, BrowseNames.ClientUserId, systemContext.UserId!, false);
+                e.SetChildValue(systemContext, BrowseNames.ClientAuditEntryId, systemContext.AuditEntryId!, false);
+                e.SetChildValue(systemContext, BrowseNames.MethodId, methodId, false);
+                e.SetChildValue(systemContext, BrowseNames.InputArguments, inputArguments, false);
+
+                configure?.Invoke(systemContext, e);
+
+                server.ReportAuditEvent(systemContext, e);
+            }
+            catch (Exception ex)
+            {
+                logger.ErrorWhileReportingAuditEventEvent(ex);
+            }
+        }
+
+        /// <summary>
         /// Raise CertificateUpdatedAudit event
         /// </summary>
         /// <param name="server">The server which reports audit events.</param>
