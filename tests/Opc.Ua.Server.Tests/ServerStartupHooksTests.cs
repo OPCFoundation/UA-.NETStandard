@@ -1,0 +1,339 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
+
+namespace Opc.Ua.Server.Tests
+{
+    /// <summary>
+    /// The asynchronous startup hooks of <see cref="StandardServer"/>: the startup
+    /// awaits the node-manager hook with its cancellation token, keeps calling a
+    /// legacy synchronous override, and the server stop cancels and awaits a
+    /// configuration reload in flight.
+    /// </summary>
+    [TestFixture]
+    [Category("Server")]
+    [SetCulture("en-us")]
+    [SetUICulture("en-us")]
+    [NonParallelizable]
+    public class ServerStartupHooksTests
+    {
+        private static readonly TimeSpan s_timeout = TimeSpan.FromSeconds(30);
+
+        /// <summary>
+        /// The startup awaits an overridden <c>CreateMasterNodeManagerAsync</c> and passes it
+        /// the startup cancellation token.
+        /// </summary>
+        [Test]
+        public async Task StartupAwaitsCustomAsyncNodeManagerHookAsync()
+        {
+            var fixture = new ServerFixture<AsyncHookServer>(telemetry => new AsyncHookServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            await fixture.StartAsync().ConfigureAwait(false);
+            try
+            {
+                Assert.That(fixture.Server.AsyncCalls, Is.EqualTo(1));
+                Assert.That(fixture.Server.TokenCanBeCanceled, Is.True);
+                Assert.That(fixture.Server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A subclass that still overrides the obsolete synchronous
+        /// <c>CreateMasterNodeManager</c> keeps its override; its call to the base reaches
+        /// the asynchronous hook.
+        /// </summary>
+        [Test]
+        public async Task StartupCallsLegacySyncNodeManagerOverrideAsync()
+        {
+            var fixture = new ServerFixture<SyncHookServer>(telemetry => new SyncHookServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            await fixture.StartAsync().ConfigureAwait(false);
+            try
+            {
+                Assert.That(fixture.Server.SyncCalls, Is.EqualTo(1));
+                Assert.That(fixture.Server.AsyncCalls, Is.EqualTo(1));
+                Assert.That(fixture.Server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Cancelling the startup while the node-manager hook runs ends the startup with
+        /// an <see cref="OperationCanceledException"/>.
+        /// </summary>
+        [Test]
+        public async Task StartupCancellationReachesNodeManagerHookAsync()
+        {
+            using var startup = new CancellationTokenSource();
+            BlockingHookServer? server = null;
+            var fixture = new ServerFixture<BlockingHookServer>(telemetry =>
+                server = new BlockingHookServer(telemetry))
+            {
+                SecurityNone = true,
+                StartupCancellationToken = startup.Token
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            Task start = fixture.StartAsync();
+            try
+            {
+                await WaitAsync(start, BlockingHookServer.Entered(() => server)).ConfigureAwait(false);
+                startup.Cancel();
+
+                Assert.That(await WhenCompletedAsync(start).ConfigureAwait(false), Is.True,
+                    "The startup did not observe the cancellation.");
+                Assert.That(async () => await start.ConfigureAwait(false),
+                    Throws.InstanceOf<OperationCanceledException>());
+                Assert.That(server!.ObservedCancellation, Is.True);
+            }
+            finally
+            {
+                if (server is not null)
+                {
+                    await server.DisposeAsync().ConfigureAwait(false);
+                }
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The server stop cancels a configuration reload in flight and waits for it; a
+        /// change raised after the stop does not start another reload.
+        /// </summary>
+        [Test]
+        public async Task ConfigurationChangeDuringShutdownIsCancelledAndAwaitedAsync()
+        {
+            var fixture = new ServerFixture<ReloadProbeServer>(telemetry => new ReloadProbeServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            await fixture.StartAsync().ConfigureAwait(false);
+            ReloadProbeServer server = fixture.Server;
+            var args = new ConfigurationWatcherEventArgs(fixture.Config, "probe.xml");
+            try
+            {
+                server.RaiseConfigurationChanged(args);
+                Assert.That(await WhenCompletedAsync(server.FirstReloadEntered.Task).ConfigureAwait(false), Is.True,
+                    "The reload did not start.");
+
+                Assert.That(
+                    async () => await server.StopAsync(CancellationToken.None).ConfigureAwait(false),
+                    Throws.Nothing);
+
+                Assert.That(server.ReloadFinished, Is.True, "The stop returned before the reload finished.");
+                Assert.That(server.ReloadCancelled, Is.True, "The stop did not cancel the reload.");
+
+                Assert.That(() => server.RaiseConfigurationChanged(args), Throws.Nothing);
+                await Task.Delay(200).ConfigureAwait(false);
+                Assert.That(server.ReloadCalls, Is.EqualTo(1), "A change after the stop started a reload.");
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A reload that throws is logged instead of being lost on an async void handler,
+        /// and does not stop the next reload.
+        /// </summary>
+        [Test]
+        public async Task FailingConfigurationReloadDoesNotBlockNextReloadAsync()
+        {
+            var fixture = new ServerFixture<ReloadProbeServer>(telemetry => new ReloadProbeServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            await fixture.StartAsync().ConfigureAwait(false);
+            ReloadProbeServer server = fixture.Server;
+            server.ThrowFromReload = true;
+            var args = new ConfigurationWatcherEventArgs(fixture.Config, "probe.xml");
+            try
+            {
+                server.RaiseConfigurationChanged(args);
+                server.RaiseConfigurationChanged(args);
+                Assert.That(await server.Calls.WaitAsync(s_timeout).ConfigureAwait(false), Is.True);
+                Assert.That(await server.Calls.WaitAsync(s_timeout).ConfigureAwait(false), Is.True);
+                Assert.That(server.ReloadCalls, Is.EqualTo(2));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<bool> WhenCompletedAsync(Task task)
+        {
+            return await Task.WhenAny(task, Task.Delay(s_timeout)).ConfigureAwait(false) == task;
+        }
+
+        private static async Task WaitAsync(Task start, Func<Task> entered)
+        {
+            Task hook = entered();
+            Task completed = await Task.WhenAny(hook, start, Task.Delay(s_timeout)).ConfigureAwait(false);
+            if (completed == start)
+            {
+                await start.ConfigureAwait(false);
+                Assert.Fail("The startup completed without reaching the node-manager hook.");
+            }
+            Assert.That(completed, Is.SameAs(hook), "The startup did not reach the node-manager hook.");
+        }
+
+        private sealed class AsyncHookServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        {
+            public int AsyncCalls { get; private set; }
+
+            public bool TokenCanBeCanceled { get; private set; }
+
+            protected override ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                AsyncCalls++;
+                TokenCanBeCanceled = cancellationToken.CanBeCanceled;
+                return base.CreateMasterNodeManagerAsync(server, configuration, cancellationToken);
+            }
+        }
+
+#pragma warning disable CS0618, CS0672 // the legacy synchronous hook is obsolete
+        private sealed class SyncHookServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        {
+            public int SyncCalls { get; private set; }
+
+            public int AsyncCalls { get; private set; }
+
+            protected override IMasterNodeManager CreateMasterNodeManager(
+                IServerInternal server,
+                ApplicationConfiguration configuration)
+            {
+                SyncCalls++;
+                return base.CreateMasterNodeManager(server, configuration);
+            }
+
+            protected override ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                AsyncCalls++;
+                return base.CreateMasterNodeManagerAsync(server, configuration, cancellationToken);
+            }
+        }
+#pragma warning restore CS0618, CS0672
+
+        private sealed class BlockingHookServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        {
+            private readonly TaskCompletionSource<bool> m_entered =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private volatile bool m_observedCancellation;
+
+            public bool ObservedCancellation => m_observedCancellation;
+
+            /// <summary>
+            /// Waits until the server is created and its node-manager hook runs.
+            /// </summary>
+            public static Func<Task> Entered(Func<BlockingHookServer?> server)
+            {
+                return async () =>
+                {
+                    while (server() is null)
+                    {
+                        await Task.Delay(10).ConfigureAwait(false);
+                    }
+                    await server()!.m_entered.Task.ConfigureAwait(false);
+                };
+            }
+
+            protected override async ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                m_entered.TrySetResult(true);
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    m_observedCancellation = true;
+                    throw;
+                }
+                throw new InvalidOperationException("The startup was not cancelled.");
+            }
+        }
+
+        private sealed class ReloadProbeServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        {
+            private int m_reloadCalls;
+            private volatile bool m_reloadCancelled;
+            private volatile bool m_reloadFinished;
+
+            public TaskCompletionSource<bool> FirstReloadEntered { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public SemaphoreSlim Calls { get; } = new(0);
+
+            public bool ThrowFromReload { get; set; }
+
+            public int ReloadCalls => Volatile.Read(ref m_reloadCalls);
+
+            public bool ReloadCancelled => m_reloadCancelled;
+
+            public bool ReloadFinished => m_reloadFinished;
+
+            public void RaiseConfigurationChanged(ConfigurationWatcherEventArgs args)
+            {
+#pragma warning disable CS0618 // the event handler hook is obsolete
+                OnConfigurationChangedAsync(this, args);
+#pragma warning restore CS0618
+            }
+
+            protected override async Task OnConfigurationChangedAsync(
+                ConfigurationWatcherEventArgs args,
+                CancellationToken cancellationToken)
+            {
+                Interlocked.Increment(ref m_reloadCalls);
+                Calls.Release();
+                FirstReloadEntered.TrySetResult(true);
+                if (ThrowFromReload)
+                {
+                    throw new InvalidOperationException("Reload failed.");
+                }
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    m_reloadCancelled = true;
+                    throw;
+                }
+                finally
+                {
+                    m_reloadFinished = true;
+                }
+            }
+        }
+    }
+}

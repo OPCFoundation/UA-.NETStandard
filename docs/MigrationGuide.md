@@ -33,6 +33,7 @@ covers cross-cutting changes.
 - [Awaiting custom node-manager cleanup](#awaiting-custom-node-manager-cleanup)
 - [Migrating custom NodeManager interfaces](#migrating-custom-nodemanager-interfaces)
 - [Migrating NodeManager registration and runtime creation](#migrating-nodemanager-registration-and-runtime-creation)
+- [Migrating synchronous StandardServer startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks)
 - [Migrating code that called IServerInternal.Set\* mutators](#migrating-code-that-called-iserverinternalset-mutators)
 - [Migrating IServerStartupTask implementations to IServerContext](#migrating-iserverstartuptask-implementations-to-iservercontext)
 - [Removed members on IServerInternal](#removed-members-on-iserverinternal)
@@ -653,8 +654,8 @@ node by reference, rather than calling its `Equals` method.
 `MasterNodeManager` constructors that accept preconstructed application
 managers are obsolete. `StandardServer` rejects those managers during startup
 because it cannot isolate their prior construction from serving metadata.
-Register application managers as factories instead. In `CreateMasterNodeManager`
-or `CreateMasterNodeManagerAsync` overrides, combine
+Register application managers as factories instead. In `CreateMasterNodeManagerAsync`
+(or obsolete `CreateMasterNodeManager`) overrides, combine
 `GetInitialNodeManagerFactories()` with factories for any additional models and
 pass the factories to the master constructor without invoking them. The obsolete
 constructors remain available for standalone dispatch. See
@@ -666,6 +667,31 @@ obsolete and does not run unresolved monitored-item recovery. The asynchronous
 method creates and indexes the nodes before recovery, so cancellation or a
 recovery failure can throw after the nodes exist. Check the address space before
 retrying.
+
+## Migrating synchronous StandardServer startup and reload hooks
+
+The startup of `StandardServer` no longer blocks a thread on asynchronous work:
+
+- **`CreateMasterNodeManagerAsync` is the hook the startup awaits**, with the
+  startup cancellation token. The synchronous `CreateMasterNodeManager` is
+  obsolete. A subclass that still overrides it keeps working: the startup calls
+  that override instead of the asynchronous hook. Move the body to a
+  `CreateMasterNodeManagerAsync` override and pass the token on.
+- **`SetServerStateAsync` and `SetServerErrorAsync`** take the server lock with
+  `WaitAsync`. The startup calls `SetServerStateAsync`; it still calls an
+  override of the synchronous `SetServerState`, so existing overrides keep
+  observing the state changes. `OnServerStartingAsync` takes the server lock
+  for the synchronous `OnServerStarting` hook it calls, which then does not
+  take it again.
+- **`OnConfigurationChangedAsync(object, ConfigurationWatcherEventArgs)` is
+  obsolete.** It was an `async void` event handler that raced the server stop
+  and lost its exceptions. Override
+  `OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken)`
+  instead: reloads run one at a time, the server stop cancels the running reload
+  and waits for it, and an exception is logged. A change raised after the stop is
+  dropped.
+- **`ShutDownDelay()` is removed.** It blocked with `Thread.Sleep` and nothing
+  called it; `StopAsync` runs the shutdown countdown without blocking.
 
 ## Migrating code that called IServerInternal.Set* mutators
 
@@ -686,7 +712,7 @@ subsystem here:
 | `SetMonitoredItemQueueFactory` | `StandardServer.CreateMonitoredItemQueueFactory` | `IMonitoredItemQueueFactory` |
 | `SetSubscriptionStore` | `StandardServer.CreateSubscriptionStore` | `ISubscriptionStore` |
 | `SetMainNodeManagerFactory` | `StandardServer.CreateMainNodeManagerFactory` | — |
-| `SetNodeManager` | `StandardServer.CreateMasterNodeManager` | — |
+| `SetNodeManager` | `StandardServer.CreateMasterNodeManagerAsync` | — |
 | `SetSessionManager` | `StandardServer.CreateSessionManager` / `CreateSubscriptionManager` | `ISessionManager`, `ISubscriptionManager` |
 | `SetAggregateManager` | `StandardServer.CreateAggregateManagerAsync` | — |
 | `SetModellingRulesManager` | `StandardServer.CreateModellingRulesManagerAsync` | — |

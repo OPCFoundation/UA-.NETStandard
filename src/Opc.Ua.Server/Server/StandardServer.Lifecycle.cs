@@ -159,9 +159,10 @@ namespace Opc.Ua.Server
 
                     // create the master node manager.
                     m_server.m_logger.ServerCreateMasterNodeManager();
-                    IMasterNodeManager masterNodeManager = m_server.CreateMasterNodeManager(
+                    IMasterNodeManager masterNodeManager = await m_server.CreateMasterNodeManagerForStartupAsync(
                         m_server.m_serverInternal,
-                        configuration);
+                        configuration,
+                        cancellationToken).ConfigureAwait(false);
 
                     // add the node manager to the datastore.
                     m_server.m_serverInternal.SetNodeManager(masterNodeManager);
@@ -356,7 +357,8 @@ namespace Opc.Ua.Server
                         ServerUrisVersion.MarkStarted(startedServer);
                     }
                     // Application setup servers enter NoConfiguration (OPC 10000-12 G.2).
-                    m_server.SetServerState(m_server.StartupServerState);
+                    await m_server.SetServerStateAsync(m_server.StartupServerState, cancellationToken)
+                        .ConfigureAwait(false);
                     m_server.m_discoveryRegistration.StartAfterReadiness();
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -538,11 +540,9 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
                 await RunShutdownStageOnceAsync(
                     progress, ShutdownStage.Registration, failures, m_server.m_discoveryRegistration.StopAsync).ConfigureAwait(false);
-                await RunShutdownStageOnceAsync(progress, ShutdownStage.ConfigurationWatcher, failures, () =>
-                {
-                    m_server.m_configurationReload.DisposeConfigurationWatcher();
-                    return default;
-                }).ConfigureAwait(false);
+                await RunShutdownStageOnceAsync(
+                    progress, ShutdownStage.ConfigurationWatcher, failures, m_server.m_configurationReload.StopAsync)
+                    .ConfigureAwait(false);
                 await RunShutdownStageOnceAsync(progress, ShutdownStage.CertificateSubscription, failures, () =>
                 {
                     m_server.m_configurationReload.DisposeCertificateManagerSubscription();

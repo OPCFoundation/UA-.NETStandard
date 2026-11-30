@@ -77,16 +77,18 @@ namespace Opc.Ua.Client.TestFramework
             }
         }
 
-        protected override IMasterNodeManager CreateMasterNodeManager(
+        protected override ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
             IServerInternal server,
-            ApplicationConfiguration configuration)
+            ApplicationConfiguration configuration,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             MasterNodeManagerReference = new MasterNodeManagerWithLimits(
                 server,
                 configuration,
                 null,
                 GetReferenceInitialNodeManagerFactories());
-            return MasterNodeManagerReference;
+            return new ValueTask<IMasterNodeManager>(MasterNodeManagerReference);
         }
 
         protected override ISessionManager CreateSessionManager(
