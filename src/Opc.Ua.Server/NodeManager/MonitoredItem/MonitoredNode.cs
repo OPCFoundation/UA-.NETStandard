@@ -191,7 +191,7 @@ namespace Opc.Ua.Server
                     }
                     else
                     {
-                        generation = NodeManagerGenerationRegistry.GetOrCreate(m_nodeManager);
+                        generation = NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(m_nodeManager);
                     }
                     reference = generation!.Reference;
                     Volatile.Write(ref m_generation, reference);

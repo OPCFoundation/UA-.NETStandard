@@ -274,7 +274,7 @@ namespace Opc.Ua.Server.Tests
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -318,7 +318,7 @@ namespace Opc.Ua.Server.Tests
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -347,7 +347,7 @@ namespace Opc.Ua.Server.Tests
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = sameGeneration
                 ? original
-                : NodeManagerGenerationRegistry.CreateReplacement(original, new Mock<IAsyncNodeManager>().Object);
+                : original.Registry!.CreateReplacement(original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
             var binding = (IMonitoredItemGenerationBinding)item;
@@ -400,7 +400,7 @@ namespace Opc.Ua.Server.Tests
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = sameGeneration
                 ? original
-                : NodeManagerGenerationRegistry.CreateReplacement(original, Mock.Of<IAsyncNodeManager>());
+                : original.Registry!.CreateReplacement(original, Mock.Of<IAsyncNodeManager>());
             var owner = Mock.Of<ISubscription>();
             item.SubscriptionCallback = owner;
             var binding = (IMonitoredItemGenerationBinding)item;
@@ -452,7 +452,7 @@ namespace Opc.Ua.Server.Tests
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -491,7 +491,7 @@ namespace Opc.Ua.Server.Tests
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -583,7 +583,7 @@ namespace Opc.Ua.Server.Tests
             server.Setup(value => value.CoreNodeManager).Returns(new Mock<ICoreNodeManager>().Object);
             using MonitoredItem item = CreateItem(server);
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -902,14 +902,15 @@ namespace Opc.Ua.Server.Tests
 
             var manager = new Mock<IAsyncNodeManager>().Object;
             var handle = new object();
+            IServerInternal server = CreateServer(telemetry, queueFactory).Object;
             using var item = new MonitoredItem(
-                CreateServer(telemetry, queueFactory).Object,
+                server,
                 manager,
                 handle,
                 stored,
                 null);
 
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(manager);
             NodeManagerSlot slot = generation.Slot;
             Assert.That(slot.UnresolvedItems, Is.Empty);
             Assert.Multiple(() =>

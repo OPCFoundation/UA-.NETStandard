@@ -43,7 +43,7 @@ namespace Opc.Ua.Server
             out NodeManagerGeneration? generation)
         {
             if (!m_nodeManagers.Revision.ContainsSourceResource(nodeManager) &&
-                NodeManagerGenerationRegistry.TryGet(nodeManager, out generation) &&
+                Generations.TryGet(nodeManager, out generation) &&
                 generation is not null &&
                 ReferenceEquals(generation.NodeManager, nodeManager) &&
                 ReferenceEquals(generation.Slot.Current, generation))
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server
                 return master.m_nodeManagers.ResolveUnregisteredSource(
                     nodeManager, operationContext?.RoutingSnapshot);
             }
-            return NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            return NodeManagerGenerationRegistry.Of(server).GetOrCreate(nodeManager);
         }
 
         /// <summary>

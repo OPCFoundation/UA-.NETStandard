@@ -173,7 +173,8 @@ namespace Opc.Ua.Server
                 throw new ArgumentException("The generation belongs to another NodeManager.", nameof(generation));
             }
             if (replacedNodeManager is not null &&
-                (!NodeManagerGenerationRegistry.TryGet(replacedNodeManager, out NodeManagerGeneration? predecessor) ||
+                (generation.Registry is not { } registry ||
+                    !registry.TryGet(replacedNodeManager, out NodeManagerGeneration? predecessor) ||
                     !ReferenceEquals(predecessor!.Slot, generation.Slot) ||
                     predecessor.Number + 1 != generation.Number))
             {

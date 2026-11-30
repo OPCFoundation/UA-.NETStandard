@@ -19,7 +19,7 @@ namespace Opc.Ua.Server
             {
                 NodeManagerGeneration generation = slot.Current ??
                     throw new InvalidOperationException("A system role has no initial generation.");
-                var registration = new NodeManagerRegistration(slot.Id, generation.Number, generation.NodeManager);
+                var registration = new NodeManagerRegistration(slot.Id, generation.Number, generation);
                 var prepared = new PreparedNodeManager(generation.NodeManager, [], generation);
                 prepared.Publish();
                 lock (m_registrationLock)

@@ -96,14 +96,15 @@ namespace Opc.Ua.Server.Tests
                 {
                     await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                     Assert.That(sample.IsCompleted, Is.False);
-                    NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                    NodeManagerGeneration generation =
+                        NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager.Object);
                     if (retire)
                     {
                         generation.Gate.Retire();
                     }
                     if (rebind)
                     {
-                        NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+                        NodeManagerGeneration replacement = generation.Registry!.CreateReplacement(
                             generation, new Mock<IAsyncNodeManager>().Object);
                         ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
                     }
@@ -2780,7 +2781,7 @@ namespace Opc.Ua.Server.Tests
                 await using var monitored = new MonitoredNode2(
                     nodeManager.Object, server.Object, node, enableMultipleEventConsumers: true);
                 monitored.Add(firstItem.Object);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(nodeManager.Object);
 
                 try
                 {
@@ -3845,7 +3846,7 @@ namespace Opc.Ua.Server.Tests
 
                 await ((IDynamicNodeManagerHost)master).FinalizeRetiredGenerationNotificationsAsync(
                     manager.Object, CancellationToken.None).ConfigureAwait(false);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(manager.Object);
                 Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
                 Assert.That(MasterNodeManager.TryCaptureItemEmission(
                     server.Object, manager.Object, generation.Reference, out var rejected), Is.False);

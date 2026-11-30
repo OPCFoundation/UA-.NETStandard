@@ -53,6 +53,33 @@ namespace Opc.Ua.Server
             => ReadSnapshot.VisibleNamespaceManagers;
 
         /// <summary>
+        /// Gets the generation registry of the server this routing table serves.
+        /// </summary>
+        internal NodeManagerGenerationRegistry Generations => Volatile.Read(ref m_generations);
+
+        /// <summary>
+        /// Adopts the registry a server already handed out, while this table has not used its own registry
+        /// and routes nothing.
+        /// </summary>
+        /// <param name="registry">The server's existing registry.</param>
+        /// <returns><c>true</c> when the table now uses <paramref name="registry"/>.</returns>
+        internal bool TryAdoptGenerations(NodeManagerGenerationRegistry registry)
+        {
+            lock (m_lock)
+            {
+                NodeManagerGenerationRegistry current = m_generations;
+                if (current.IsUsed || m_snapshot.Owners.Length != 0 || m_snapshot.Routes.Count != 0)
+                {
+                    return false;
+                }
+                Volatile.Write(ref m_generations, registry);
+                return true;
+            }
+        }
+
+        private NodeManagerGenerationRegistry m_generations = new();
+
+        /// <summary>
         /// Resolves a manager to the generation carried by the current routing view.
         /// </summary>
         /// <param name="nodeManager">The manager present in the current view.</param>
@@ -81,7 +108,7 @@ namespace Opc.Ua.Server
                     throw new InvalidOperationException(
                         "The monitored source does not have a unique registered owner.");
                 }
-                return GetOrCreateSource(nodeManager);
+                return Generations.GetOrCreateSource(nodeManager);
             }
         }
 
@@ -230,7 +257,7 @@ namespace Opc.Ua.Server
             {
                 EnsureMutable();
                 RoutingSnapshot snapshot = m_snapshot;
-                var owner = new RoutingOwner(nodeManager, GetOrCreate(nodeManager));
+                var owner = new RoutingOwner(nodeManager, Generations.GetOrCreate(nodeManager));
                 PublishSnapshot(snapshot.With(owners: [.. snapshot.Owners, owner]));
             }
         }
@@ -259,7 +286,8 @@ namespace Opc.Ua.Server
                 var routes = new Dictionary<int, RoutingOwner[]>();
                 foreach (KeyValuePair<int, List<IAsyncNodeManager>> entry in namespaceManagers)
                 {
-                    routes[entry.Key] = [.. entry.Value.Select(snapshot.ResolveRouteOwner)];
+                    routes[entry.Key] =
+                        [.. entry.Value.Select(manager => snapshot.ResolveRouteOwner(manager, Generations))];
                 }
                 PublishSnapshot(new RoutingSnapshot(
                     snapshot.Owners,
@@ -303,7 +331,7 @@ namespace Opc.Ua.Server
                 {
                     throw new InvalidOperationException("The NodeManager is already registered.");
                 }
-                var owner = new RoutingOwner(nodeManager, CreateAddition(nodeManager));
+                var owner = new RoutingOwner(nodeManager, Generations.CreateAddition(nodeManager));
 
                 Dictionary<int, RoutingOwner[]> routes = CopyRoutes(snapshot.Routes);
                 foreach (int namespaceIndex in namespaceIndexes.Distinct())
@@ -418,7 +446,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Prepares an alias addition without modifying its source routing image.
         /// </summary>
-        private static RoutingSnapshot? PrepareNamespaceRegistration(
+        private RoutingSnapshot? PrepareNamespaceRegistration(
             RoutingSnapshot snapshot,
             int namespaceIndex,
             IAsyncNodeManager nodeManager,
@@ -426,7 +454,7 @@ namespace Opc.Ua.Server
         {
             RoutingOwner owner = snapshot.TryResolveOwner(nodeManager, out RoutingOwner? registered)
                 ? registered!
-                : snapshot.ResolveRouteOwner(nodeManager);
+                : snapshot.ResolveRouteOwner(nodeManager, Generations);
             snapshot.Routes.TryGetValue(namespaceIndex, out RoutingOwner[]? existing);
             if (existing is not null && IndexOf(existing, owner.Generation) >= 0)
             {
@@ -761,15 +789,18 @@ namespace Opc.Ua.Server
             /// <param name="typeTree">The type image published with these routes, if supplied.</param>
             /// <param name="factory">The factory image published with these routes, if supplied.</param>
             /// <param name="readImages">Immutable application state belonging to the registered owners.</param>
+            /// <param name="registry">The registry resolving each manager's generation, or null for a private one.</param>
             public RoutingSnapshot(
                 IAsyncNodeManager[] nodeManagers,
                 IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> namespaceManagers,
                 IAsyncNodeManager[] hiddenNodeManagers,
                 TypeTable? typeTree = null,
                 EncodeableFactory? factory = null,
-                IReadOnlyDictionary<IAsyncNodeManager, INodeManagerReadImage>? readImages = null)
+                IReadOnlyDictionary<IAsyncNodeManager, INodeManagerReadImage>? readImages = null,
+                NodeManagerGenerationRegistry? registry = null)
                 : this(
                     ResolveOwners(nodeManagers, namespaceManagers, hiddenNodeManagers,
+                        registry ?? new NodeManagerGenerationRegistry(),
                         out Dictionary<int, RoutingOwner[]> routes, out RoutingOwner[] hidden),
                     routes,
                     hidden,
@@ -1052,7 +1083,9 @@ namespace Opc.Ua.Server
             /// the manager is that exact object, an alias of the registered generation for a transparent
             /// adapter, or a route-only owner with the manager's legacy generation.
             /// </summary>
-            internal RoutingOwner ResolveRouteOwner(IAsyncNodeManager nodeManager)
+            internal RoutingOwner ResolveRouteOwner(
+                IAsyncNodeManager nodeManager,
+                NodeManagerGenerationRegistry registry)
             {
                 if (TryResolveOwner(nodeManager, out RoutingOwner? owner))
                 {
@@ -1067,7 +1100,7 @@ namespace Opc.Ua.Server
                 // TODO: Route-only managers are a legacy registration path; require registration instead.
                 // An unregistered manager gets a private placeholder generation, never a registry generation,
                 // and the owner that registers it later replaces the placeholder in every route.
-                return TryGet(nodeManager, out NodeManagerGeneration? generation)
+                return registry.TryGet(nodeManager, out NodeManagerGeneration? generation)
                     ? new RoutingOwner(nodeManager, generation!)
                     : new RoutingOwner(nodeManager, new NodeManagerGeneration(
                         new NodeManagerSlot(), 0, nodeManager, NodeManagerGenerationState.Prepared), routeOnly: true);
@@ -1305,11 +1338,12 @@ namespace Opc.Ua.Server
                 IAsyncNodeManager[] nodeManagers,
                 IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> namespaceManagers,
                 IAsyncNodeManager[] hiddenNodeManagers,
+                NodeManagerGenerationRegistry registry,
                 out Dictionary<int, RoutingOwner[]> routes,
                 out RoutingOwner[] hidden)
             {
                 RoutingOwner[] owners =
-                    [.. nodeManagers.Select(manager => new RoutingOwner(manager, GetOrCreate(manager)))];
+                    [.. nodeManagers.Select(manager => new RoutingOwner(manager, registry.GetOrCreate(manager)))];
                 RoutingOwner Resolve(IAsyncNodeManager manager)
                 {
                     foreach (RoutingOwner owner in owners)
@@ -1319,7 +1353,7 @@ namespace Opc.Ua.Server
                             return owner;
                         }
                     }
-                    return new RoutingOwner(manager, GetOrCreate(manager));
+                    return new RoutingOwner(manager, registry.GetOrCreate(manager));
                 }
                 routes = namespaceManagers.ToDictionary(
                     entry => entry.Key,
@@ -1661,7 +1695,7 @@ namespace Opc.Ua.Server
 
                 bool TryGetCandidateIdentity(PreparedNodeManager candidate)
                 {
-                    return TryGet(
+                    return Generations.TryGet(
                         candidate.NodeManager, out NodeManagerGeneration? identity) &&
                         ReferenceEquals(identity, candidate.Generation) &&
                         (candidate.ReplacedNodeManager is not { } predecessor ||
@@ -1837,7 +1871,7 @@ namespace Opc.Ua.Server
                         throw new InvalidOperationException("The namespace mutation conflicts with this publication.");
                     }
                     RoutingSnapshot? serving = register
-                        ? PrepareNamespaceRegistration(m_previous, namespaceIndex, nodeManager, visible)
+                        ? m_owner.PrepareNamespaceRegistration(m_previous, namespaceIndex, nodeManager, visible)
                         : PrepareNamespaceUnregistration(m_previous, namespaceIndex, nodeManager, null);
                     if (serving is null)
                     {
@@ -1847,7 +1881,7 @@ namespace Opc.Ua.Server
                     try
                     {
                         successor = (register
-                            ? PrepareNamespaceRegistration(m_next, namespaceIndex, nodeManager, visible)
+                            ? m_owner.PrepareNamespaceRegistration(m_next, namespaceIndex, nodeManager, visible)
                             : PrepareNamespaceUnregistration(m_next, namespaceIndex, nodeManager, null)) ??
                             throw new InvalidOperationException("The reserved namespace routes are inconsistent.");
                     }

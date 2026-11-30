@@ -410,7 +410,7 @@ namespace Opc.Ua.Server
             {
                 foreach (IAsyncNodeManager manager in nodeManager.AsyncNodeManagers)
                 {
-                    owners.Add((manager, NodeManagerGenerationRegistry.GetOrCreate(manager)));
+                    owners.Add((manager, NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(manager)));
                 }
             }
 

@@ -242,7 +242,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             public bool IsServing()
             {
                 if (server.NodeManager is IDynamicNodeManagerHost host &&
-                    NodeManagerGenerationRegistry.TryGet(owner, out NodeManagerGeneration? generation) &&
+                    NodeManagerGenerationRegistry.Of(server).TryGet(owner, out NodeManagerGeneration? generation) &&
                     generation is not null)
                 {
                     return NodeManagerLifecycle.IsSelected(host, generation);

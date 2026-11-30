@@ -72,7 +72,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new HistoryHarness(maxHistory: 1, store: store.Object);
             var point = new TrackingPoint();
             ByteString token = ToByteString(point.Id);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             using var release = new ManualResetEventSlim();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             store.Setup(value => value.RemoveContinuationPoint(
@@ -232,7 +232,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ByteString token = ToByteString(scoped.Object.Id);
             harness.Points.SaveHistory(scoped.Object);
             harness.Points.BindHistoryGeneration(
-                token, NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object));
+                token, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
             harness.Manager.Setup(value => value.HistoryReadAsync(
                     It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
                     It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
@@ -280,7 +280,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 clientToken = ToByteString(clientPoint.Id);
                 harness.Points.SaveHistory(clientPoint);
                 harness.Points.BindHistoryGeneration(
-                    clientToken, NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object));
+                    clientToken, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
             }
             var requestFailure = new InvalidOperationException("History read failed.");
             harness.Manager.Setup(value => value.HistoryReadAsync(
@@ -342,7 +342,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 clientToken = ToByteString(clientPoint.Id);
                 harness.Points.SaveHistory(clientPoint);
                 harness.Points.BindHistoryGeneration(
-                    clientToken, NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object));
+                    clientToken, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
             }
             harness.Manager.Setup(value => value.HistoryReadAsync(
                     It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
@@ -462,7 +462,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             original.SetupGet(point => point.Id).Returns(id);
             var replacement = new Mock<IHistoryContinuationPoint>();
             replacement.SetupGet(point => point.Id).Returns(id);
-            NodeManagerGeneration otherGeneration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration otherGeneration = harness.Master.Generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             harness.Manager.Setup(value => value.HistoryReadAsync(
                     It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
@@ -526,8 +526,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             original.SetupGet(point => point.Id).Returns(id);
             var replacement = new Mock<IHistoryContinuationPoint>();
             replacement.SetupGet(point => point.Id).Returns(id);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
-            NodeManagerGeneration other = NodeManagerGenerationRegistry.GetOrCreate(Mock.Of<IAsyncNodeManager>());
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration other = harness.Master.Generations.GetOrCreate(Mock.Of<IAsyncNodeManager>());
             harness.Points.SaveHistory(original.Object);
             harness.Points.BindHistoryGeneration(token, generation);
             harness.Manager.Setup(value => value.HistoryReadAsync(
@@ -590,7 +590,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var latePoint = new TrackingPoint();
             ByteString continuedToken = ToByteString(continued.Id);
             ByteString lateToken = ToByteString(latePoint.Id);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             harness.Points.SaveHistory(continued);
             harness.Points.BindHistoryGeneration(continuedToken, generation);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -704,7 +704,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.Points.SaveHistory(first);
             harness.Points.SaveHistory(other);
             harness.Points.BindHistoryGeneration(
-                firstToken, NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object));
+                firstToken, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
             harness.Manager.Setup(value => value.HistoryReadAsync(
                     It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
                     It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
@@ -966,7 +966,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(created, Has.Count.EqualTo(2));
             Assert.That(created[1].Disposed, Is.False);
 
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             Assert.That(harness.Points.HasHistoryForGeneration(generation), Is.True);
             generation.Gate.Retire();
 
@@ -996,7 +996,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new HistoryHarness(maxHistory: 2);
             var point = new BlockingPoint();
             ByteString token = ToByteString(point.Id);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             harness.Points.SaveHistory(point);
             harness.Points.BindHistoryGeneration(token, generation);
             harness.Manager.Setup(value => value.HistoryReadAsync(

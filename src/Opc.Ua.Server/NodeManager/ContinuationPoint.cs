@@ -106,9 +106,23 @@ namespace Opc.Ua.Server
                 {
                     throw new ArgumentNullException(nameof(value));
                 }
-                Generation = NodeManagerGenerationRegistry.GetOrCreate(value).Reference;
+                if (NodeManagerGenerationRegistry.TryGetHostServer(value, out IServerInternal? server))
+                {
+                    m_isolatedGeneration = null;
+                    Generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(value).Reference;
+                    return;
+                }
+                // A manager outside any known server gets an isolated generation that this point keeps alive.
+                m_isolatedGeneration = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, value, NodeManagerGenerationState.Live);
+                Generation = m_isolatedGeneration.Reference;
             }
         }
+
+        /// <summary>
+        /// Keeps the isolated generation of a manager assigned outside any known server alive with the point.
+        /// </summary>
+        private NodeManagerGeneration? m_isolatedGeneration;
 
         /// <summary>
         /// Gets or sets the weak identity of the generation recorded for this continuation.

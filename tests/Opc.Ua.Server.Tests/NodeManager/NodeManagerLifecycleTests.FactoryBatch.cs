@@ -117,12 +117,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             LifecycleResult publicationResult1 = await CommitChangeAsync(
                 lifecycle, LifecycleChange.Add(CreateFactory(originalStore)), ct).ConfigureAwait(false);
             NodeManagerRegistration current = RequireRegistration(publicationResult1.Registrations[0]);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(current.NodeManager);
+            NodeManagerGeneration generation = Generations.GetOrCreate(current.NodeManager);
             Assert.That(generation.Gate.TryEnter(out int stripe), Is.True);
             LifecycleResult? publication = null;
             try
             {
-                Assert.That(NodeManagerGenerationRegistry.TryGet(managers[0], out NodeManagerGeneration? original),
+                Assert.That(Generations.TryGet(managers[0], out NodeManagerGeneration? original),
                     Is.True);
                 Assert.That(original, Is.SameAs(generation));
                 ChangePreparer.StagingServer? claim = ChangePreparer.GetServer(current.NodeManager);
@@ -143,10 +143,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         publication = await replacement.CommitAsync(_ => default, ct).ConfigureAwait(false);
                         await exactWriter2.DisposeAsync().ConfigureAwait(false);
                         current = Registration(replacement.Registrations[0]);
-                        Assert.That(NodeManagerGenerationRegistry.GetOrCreate(current.NodeManager).Slot,
+                        Assert.That(Generations.GetOrCreate(current.NodeManager).Slot,
                             Is.SameAs(generation.Slot));
                         Assert.That(generation.Slot.Id, Is.EqualTo(current.Id));
-                        Assert.That(NodeManagerGenerationRegistry.TryGet(managers[1], out NodeManagerGeneration? next),
+                        Assert.That(Generations.TryGet(managers[1], out NodeManagerGeneration? next),
                             Is.True);
                         Assert.That(next, Is.SameAs(generation.Slot.Current));
                         Assert.That(publication.CleanupFailure, Is.Null);
@@ -571,7 +571,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     MonitoredNode2 source = RequireLifecycleValue(monitored);
                     TestableAsyncCustomNodeManager owner = RequireLifecycleValue(resource);
                     IServerInternal candidateServer = RequireLifecycleValue(staged);
-                    NodeManagerGeneration candidate = NodeManagerGenerationRegistry.GetOrCreate(facade.Object);
+                    NodeManagerGeneration candidate =
+                        NodeManagerGenerationRegistry.Of(candidateServer).GetOrCreate(facade.Object);
                     Assert.That(RequireLifecycleValue(source.Generation)
                         .TryGetGeneration(out NodeManagerGeneration? bound), Is.True);
                     Assert.Multiple(() =>
@@ -720,7 +721,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             LifecycleResult publicationResult2 = await CommitChangeAsync(
                 lifecycle, LifecycleChange.Add(factory.Object), timeout.Token).ConfigureAwait(false);
             NodeManagerRegistration original = RequireRegistration(publicationResult2.Registrations[0]);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(original.NodeManager);
+            NodeManagerGeneration generation = Generations.GetOrCreate(original.NodeManager);
             ChangePreparer.StagingServer? originalClaim = ChangePreparer.GetServer(original.NodeManager);
             Assert.That(originalClaim, Is.Not.Null);
             Assert.That(generation.Gate.TryEnter(out int stripe), Is.True);
@@ -745,7 +746,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Task drain = generation.Gate.WaitForDrainAsync();
                 Assert.That(drain.IsCompleted, Is.False);
                 NodeManagerGeneration replacementGeneration =
-                    NodeManagerGenerationRegistry.GetOrCreate(current.NodeManager);
+                    Generations.GetOrCreate(current.NodeManager);
                 Assert.That(replacementGeneration.Slot, Is.SameAs(generation.Slot));
                 var host = (IDynamicNodeManagerBatchHost)m_server.CurrentInstance.NodeManager;
                 NodeManagerRoutingTable.RoutingSnapshot view = host.RoutingRevision;
@@ -771,7 +772,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 reuseFactory.Verify(value => value.CreateAsync(
                     It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
                     Times.Once);
-                Assert.That(NodeManagerGenerationRegistry.TryGet(reused, out NodeManagerGeneration? retained), Is.True);
+                Assert.That(Generations.TryGet(reused, out NodeManagerGeneration? retained), Is.True);
                 Assert.That(retained, Is.SameAs(generation));
                 Assert.That(ChangePreparer.GetServer(reused), Is.SameAs(originalClaim));
                 Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));

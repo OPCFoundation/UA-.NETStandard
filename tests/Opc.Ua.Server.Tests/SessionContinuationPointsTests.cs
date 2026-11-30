@@ -26,6 +26,7 @@ namespace Opc.Ua.Server.Tests
     {
         private static readonly NodeId s_sessionId = new(1000);
         private static readonly NodeId s_ownerSessionId = new(2000);
+        private static readonly NodeManagerGenerationRegistry s_generations = new();
 
         /// <summary>
         /// Verifies that continuation storage construction rejects a null session-identifier provider.
@@ -366,7 +367,7 @@ namespace Opc.Ua.Server.Tests
             var point = new TrackingDisposable(Guid.NewGuid());
             ByteString token = ToByteString(point.Id);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             try
             {
                 await holder.SaveHistoryAsync(point).ConfigureAwait(false);
@@ -427,7 +428,7 @@ namespace Opc.Ua.Server.Tests
             }
             SessionContinuationPoints holder = NewHolder(store: store.Object);
             IAsyncNodeManager manager = NewNodeManager(Mock.Of<INodeManager>());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
             holder.SaveHistory(point.Object);
             ByteString token = ToByteString(id);
             holder.BindHistoryGeneration(token, generation);
@@ -483,7 +484,7 @@ namespace Opc.Ua.Server.Tests
             point.Setup(value => value.Dispose()).Throws(cleanupFailure);
             SessionContinuationPoints holder = NewHolder(store: store.Object);
             IAsyncNodeManager manager = NewNodeManager(Mock.Of<INodeManager>());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
             holder.SaveHistory(point.Object);
             holder.BindHistoryGeneration(ToByteString(id), generation);
 
@@ -519,7 +520,7 @@ namespace Opc.Ua.Server.Tests
             store.Setup(value => value.ScheduleRemove(s_sessionId, id)).Throws(schedulingFailure);
             SessionContinuationPoints holder = NewHolder(historyStore: store.Object, historyCodec: codec.Object);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             await holder.SaveHistoryAsync(point.Object).ConfigureAwait(false);
             holder.BindHistoryGeneration(ToByteString(id), generation);
 
@@ -548,7 +549,7 @@ namespace Opc.Ua.Server.Tests
             point.Setup(value => value.Dispose()).Throws(cleanupFailure);
             SessionContinuationPoints holder = NewHolder();
             IAsyncNodeManager manager = NewNodeManager(Mock.Of<INodeManager>());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
             holder.SaveHistory(point.Object);
             holder.BindHistoryGeneration(ToByteString(id), generation);
 
@@ -600,7 +601,7 @@ namespace Opc.Ua.Server.Tests
             point.SetupGet(value => value.Id).Returns(id);
             SessionContinuationPoints holder = NewHolder(store: store.Object);
             IAsyncNodeManager manager = NewNodeManager(Mock.Of<INodeManager>());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
             holder.SaveHistory(point.Object);
             holder.BindHistoryGeneration(ToByteString(id), generation);
 
@@ -627,7 +628,7 @@ namespace Opc.Ua.Server.Tests
             var replacement = new TrackingDisposable(Guid.NewGuid());
             SessionContinuationPoints holder = NewHolder(maxHistory: 1);
             IAsyncNodeManager manager = NewNodeManager(Mock.Of<INodeManager>());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
             holder.SaveHistory(point.Object);
             holder.BindHistoryGeneration(ToByteString(id), generation);
 
@@ -695,7 +696,7 @@ namespace Opc.Ua.Server.Tests
             point.SetupGet(value => value.Id).Returns(id);
             ByteString token = ToByteString(id);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             holder.SaveHistory(point.Object);
             holder.BindHistoryGeneration(token, generation);
             IHistoryContinuationPoint? restored = await holder.RestoreHistoryAsync(token).ConfigureAwait(false);
@@ -768,7 +769,7 @@ namespace Opc.Ua.Server.Tests
             borrowed.SetupGet(value => value.Id).Returns(id);
             ByteString token = ToByteString(id);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             holder.SaveHistory(borrowed.Object);
             holder.BindHistoryGeneration(token, generation);
             Assert.That(holder.RestoreHistory(token), Is.SameAs(borrowed.Object));
@@ -815,7 +816,7 @@ namespace Opc.Ua.Server.Tests
                 historyStore: portable ? historyStore.Object : null,
                 historyCodec: portable ? codec.Object : null);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             var cleanupOrder = new List<string>();
             store.Setup(value => value.RemoveContinuationPoint(s_sessionId, ContinuationPointKind.History, id))
                 .Callback(() =>
@@ -1190,7 +1191,7 @@ namespace Opc.Ua.Server.Tests
                 });
             SessionContinuationPoints holder = NewHolder(historyStore: store.Object, historyCodec: codec.Object);
             IAsyncNodeManager manager = NewNodeManager(Mock.Of<INodeManager>());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
             Task save = holder.SaveHistoryAsync(point.Object, timeout.Token).AsTask();
             StatusCode expectedStatus = closeSession
                 ? StatusCodes.BadSessionClosed
@@ -1302,7 +1303,7 @@ namespace Opc.Ua.Server.Tests
                 });
             SessionContinuationPoints holder = NewHolder(historyStore: store.Object, historyCodec: codec.Object);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             IDisposable request = holder.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             Task save = holder.SaveHistoryAsync(point.Object, timeout.Token).AsTask();
             try
@@ -1398,7 +1399,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns(new ValueTask<bool>(false));
             SessionContinuationPoints holder = NewHolder(historyStore: store.Object, historyCodec: codec.Object);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             await holder.SaveHistoryAsync(point.Object).ConfigureAwait(false);
             holder.BindHistoryGeneration(ToByteString(id), generation);
 
@@ -1459,7 +1460,7 @@ namespace Opc.Ua.Server.Tests
                 });
             SessionContinuationPoints holder = NewHolder(historyStore: store.Object, historyCodec: codec.Object);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             await holder.SaveHistoryAsync(point.Object).ConfigureAwait(false);
             holder.BindHistoryGeneration(ToByteString(id), generation);
             Task<IHistoryContinuationPoint?> restore = holder.RestoreHistoryAsync(ToByteString(id), timeout.Token)
@@ -1554,7 +1555,7 @@ namespace Opc.Ua.Server.Tests
                 });
             SessionContinuationPoints holder = NewHolder(historyStore: store.Object, historyCodec: codec.Object);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             IDisposable request = holder.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             Task<IHistoryContinuationPoint?>? restore = null;
             Exception? observedFailure = null;
@@ -1671,7 +1672,7 @@ namespace Opc.Ua.Server.Tests
                 NewPersistingHistoryMocks();
             SessionContinuationPoints holder = NewHolder(historyStore: store.Object, historyCodec: codec.Object);
             NodeManagerGeneration generation =
-                NodeManagerGenerationRegistry.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
+                s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             await holder.SaveHistoryAsync(point.Object).ConfigureAwait(false);
             holder.BindHistoryGeneration(ToByteString(id), generation);
             store.Setup(value => value.TryTakeAsync(s_sessionId, id, It.IsAny<CancellationToken>()))
@@ -1713,7 +1714,7 @@ namespace Opc.Ua.Server.Tests
             point.Setup(value => value.Dispose()).Throws(cleanupFailure);
             SessionContinuationPoints holder = NewHolder();
             IAsyncNodeManager manager = NewNodeManager(Mock.Of<INodeManager>());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
             using (IDisposable request = holder.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty))
             {
                 holder.SaveHistory(point.Object);

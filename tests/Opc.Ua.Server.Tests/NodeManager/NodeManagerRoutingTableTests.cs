@@ -92,7 +92,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             resource.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
             resource.SetupGet(value => value.SyncNodeManager)
                 .Returns(new SyncNodeManagerAdapter(resource.Object));
-            NodeManagerGeneration raw = NodeManagerGenerationRegistry.GetOrCreate(resource.Object);
+            NodeManagerGeneration raw = table.Generations.GetOrCreate(resource.Object);
             var failure = new InvalidOperationException("Historian retirement failed.");
             bool failRetirement = true;
             bool registered = false;
@@ -138,7 +138,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     facade.SetupGet(value => value.SyncNodeManager)
                         .Returns(new SyncNodeManagerAdapter(resource.Object));
                     NodeManagerGeneration facadeGeneration =
-                        NodeManagerGenerationRegistry.CreateAddition(facade.Object);
+                        table.Generations.CreateAddition(facade.Object);
                     var preparedFacade = new PreparedNodeManager(facade.Object, [], facadeGeneration);
                     routes = table.PrepareBatch(
                         [preparedFacade], [candidate], _ => BatchNamespaceIndexes,
@@ -416,7 +416,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration originalGeneration = table.GetGeneration(original);
             NodeManagerGeneration peerGeneration = table.GetGeneration(peer);
             NodeManagerGeneration replacementGeneration =
-                NodeManagerGenerationRegistry.CreateReplacement(originalGeneration, replacement);
+                table.Generations.CreateReplacement(originalGeneration, replacement);
             var candidate = new PreparedNodeManager(replacement, [], replacementGeneration, original);
             using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                 [candidate], [], _ => BatchNamespaceIndexes,
@@ -503,8 +503,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             table.RegisterNamespace(2, candidate, visible: false);
             table.RegisterNamespace(3, unrelated, visible: false);
             NodeManagerGeneration generation = replace
-                ? NodeManagerGenerationRegistry.CreateReplacement(table.GetGeneration(original), candidate)
-                : NodeManagerGenerationRegistry.CreateAddition(candidate);
+                ? table.Generations.CreateReplacement(table.GetGeneration(original), candidate)
+                : table.Generations.CreateAddition(candidate);
             var prepared = new PreparedNodeManager(candidate, [], generation, replace ? original : null);
             using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                 [prepared], [], _ => BatchNamespaceIndexes,
@@ -1650,7 +1650,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var prepared = new PreparedNodeManager(
                 replacement,
                 [],
-                NodeManagerGenerationRegistry.CreateReplacement(table.GetGeneration(current), replacement),
+                table.Generations.CreateReplacement(table.GetGeneration(current), replacement),
                 current);
             using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                 [prepared], [], _ => namespaceIndexes,

@@ -123,10 +123,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 (await CommitChangeAsync(
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(
                 factory.Object), timeout.Token).ConfigureAwait(false)).Registrations[0]);
-            NodeManagerGeneration application = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
-            NodeManagerGeneration core = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
+            NodeManagerGeneration application = generations.GetOrCreate(manager.Object);
+            NodeManagerGeneration core = generations.GetOrCreate(
                 server.NodeManager.CoreNodeManager!);
-            NodeManagerGeneration configuration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration configuration = generations.GetOrCreate(
                 server.NodeManager.ConfigurationNodeManager!);
             try
             {
@@ -248,11 +249,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             var lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
             IServerInternal server = m_server.CurrentInstance;
-            NodeManagerGeneration preparedGeneration = NodeManagerGenerationRegistry.GetOrCreate(prepared.Object);
-            NodeManagerGeneration retryingGeneration = NodeManagerGenerationRegistry.GetOrCreate(retrying.Object);
-            NodeManagerGeneration coreGeneration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
+            NodeManagerGeneration preparedGeneration = generations.GetOrCreate(prepared.Object);
+            NodeManagerGeneration retryingGeneration = generations.GetOrCreate(retrying.Object);
+            NodeManagerGeneration coreGeneration = generations.GetOrCreate(
                 server.NodeManager.CoreNodeManager!);
-            NodeManagerGeneration configurationGeneration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration configurationGeneration = generations.GetOrCreate(
                 server.NodeManager.ConfigurationNodeManager!);
             try
             {

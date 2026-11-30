@@ -59,7 +59,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 .ReturnsAsync(missingNode ? null! : new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId));
             await using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                 server, [manager.Object]);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+            NodeManagerGeneration generation = master.Generations.GetOrCreate(manager.Object);
             if (retiringOwner)
             {
                 generation.Gate.Retire();
@@ -91,7 +91,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var state = (HistorianContinuationState)decoded!;
             Assert.That(state.Ownership.Generation, Is.Not.Null);
             Assert.That(state.Ownership.Generation!.Identifies(
-                NodeManagerGenerationRegistry.GetOrCreate(manager.Object)), Is.True);
+                master.Generations.GetOrCreate(manager.Object)), Is.True);
             Assert.That(state.Provider, Is.SameAs(provider));
             Assert.That(original.Ownership.Generation, Is.Null,
                 "The decoded cursor must not borrow an issuing process's generation identity.");

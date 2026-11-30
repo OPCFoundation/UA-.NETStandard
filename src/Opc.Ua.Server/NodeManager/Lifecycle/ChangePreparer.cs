@@ -175,7 +175,7 @@ namespace Opc.Ua.Server
             }
             try
             {
-                NodeManagerGenerationRegistry.ReserveCandidate(manager);
+                NodeManagerGenerationRegistry.Of(server).ReserveCandidate(manager);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {

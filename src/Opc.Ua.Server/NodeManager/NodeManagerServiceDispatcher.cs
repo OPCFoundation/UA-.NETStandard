@@ -1571,7 +1571,7 @@ namespace Opc.Ua.Server
                         "A routing view resolved a NodeManager without a generation.");
             }
             // Legacy lookup overrides may return a proxy owner outside the managed routing view.
-            return NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            return m_nodeManagers.Generations.GetOrCreate(nodeManager);
         }
 
         /// <summary>
@@ -3388,7 +3388,7 @@ namespace Opc.Ua.Server
             }
             if (!m_owner.TryGetCurrentGeneration(nodeManager, out NodeManagerGeneration? generation))
             {
-                if (!unsubscribe || !NodeManagerGenerationRegistry.TryGet(nodeManager, out generation))
+                if (!unsubscribe || !m_nodeManagers.Generations.TryGet(nodeManager, out generation))
                 {
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 }

@@ -116,7 +116,7 @@ namespace Opc.Ua.Server.AliasNames
         {
             if (Options.RegisterWithServerRegistry)
             {
-                NodeManagerGenerationRegistry.TryGet(this, out NodeManagerGeneration? generation);
+                NodeManagerGenerationRegistry.Of(Server).TryGet(this, out NodeManagerGeneration? generation);
                 bool replacesRegistration = generation?.Slot.Current?.NodeManager is { } current &&
                     NodeManagerGenerationRegistry.GetIdentity(current) is AliasNameNodeManager previous &&
                     Volatile.Read(ref previous.m_registeredWithServer);
@@ -172,7 +172,7 @@ namespace Opc.Ua.Server.AliasNames
                     IAliasNameStoreRegistry? registry = ResolveServerRegistry(Server);
                     if (registry is not null)
                     {
-                        NodeManagerGenerationRegistry.TryGet(this, out NodeManagerGeneration? generation);
+                        NodeManagerGenerationRegistry.Of(Server).TryGet(this, out NodeManagerGeneration? generation);
                         ValidateRegistryRegistration(registry, Store, replacesRegisteredStore: false);
                         if (m_registrationDisposed)
                         {

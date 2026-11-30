@@ -162,7 +162,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .ConfigureAwait(false))!;
             oldRoot.Node.AddReference(ReferenceTypeIds.HasComponent, true, sourceId);
             objects.AddReference(ReferenceTypeIds.HasComponent, false, rootId);
-            NodeManagerGeneration owner = NodeManagerGenerationRegistry.GetOrCreate(source.NodeManager);
+            NodeManagerGeneration owner = Generations.GetOrCreate(source.NodeManager);
             long originalAdmissions = owner.Gate.ActiveCount;
             NodeStateReferenceRemoved? previous = objects.OnReferenceRemoved;
             int successful = 0;
@@ -243,7 +243,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 It.IsAny<OperationContext>(), handle, It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(replacement.Object).Gate.ActiveCount,
+                    Assert.That(Generations.GetOrCreate(replacement.Object).Gate.ActiveCount,
                         Is.GreaterThan(0), "Lazy validation must enter the exact replacement generation.");
                     return new ValueTask<NodeMetadata?>(targetExists ? new NodeMetadata(handle, rootId) : null!);
                 });
@@ -337,7 +337,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         .RemoveDestroyedExternalReferencesAsync(destroyed, timeout.Token).AsTask();
                     Assert.That(
                         cleanup.IsCompleted, Is.False, "A reserved publication is contention, not cleanup failure.");
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(owner.Object).Gate.ActiveCount, Is.Zero,
+                    Assert.That(NodeManagerGenerationRegistry.Of(server).GetOrCreate(owner.Object).Gate.ActiveCount,
+                        Is.Zero,
                         "Waiting cleanup must release its exact source admission before a publication can drain it.");
                     owner.Verify(value => value.DeleteReferenceAsync(
                         handle, ReferenceTypeIds.HasComponent, false, It.IsAny<ExpandedNodeId>(), false,
@@ -1986,8 +1987,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(secondFactory), timeout.Token).ConfigureAwait(false);
             NodeManagerRegistration second = RequireRegistration(publicationResult20.Registrations[0]);
             var firstOwner = (EqualReferenceNodeManager)first.NodeManager;
-            NodeManagerGeneration firstGeneration = NodeManagerGenerationRegistry.GetOrCreate(first.NodeManager);
-            NodeManagerGeneration secondGeneration = NodeManagerGenerationRegistry.GetOrCreate(second.NodeManager);
+            NodeManagerGeneration firstGeneration = Generations.GetOrCreate(first.NodeManager);
+            NodeManagerGeneration secondGeneration = Generations.GetOrCreate(second.NodeManager);
             long firstBaseline = firstGeneration.Gate.ActiveCount;
             long secondBaseline = secondGeneration.Gate.ActiveCount;
             ushort firstNamespace = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri);
@@ -2625,7 +2626,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Interlocked.Increment(ref m_validationCount);
-                Assert.That(NodeManagerGenerationRegistry.GetOrCreate(this).Gate.ActiveCount, Is.GreaterThan(0));
+                Assert.That(
+                    NodeManagerGenerationRegistry.Of(Server).GetOrCreate(this).Gate.ActiveCount, Is.GreaterThan(0));
                 return new ValueTask<NodeState>(Source is { } source
                     ? ValidationComplete(context, handle, source, cache)
                     : null!);

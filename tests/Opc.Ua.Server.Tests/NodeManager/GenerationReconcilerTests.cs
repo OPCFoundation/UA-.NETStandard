@@ -351,7 +351,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     registeredActivation && matchingTarget ? Times.Never() : Times.Once());
                 foreach (IAsyncNodeManager activeManager in master.AsyncNodeManagers)
                 {
-                    NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(activeManager);
+                    NodeManagerGeneration generation = master.Generations.GetOrCreate(activeManager);
                     using (Assert.EnterMultipleScope())
                     {
                         Assert.That(generation.SessionBindings, Is.Empty);
@@ -386,7 +386,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 foreach (IAsyncNodeManager manager in master.AsyncNodeManagers)
                 {
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(manager).Gate.ActiveCount, Is.Zero);
+                    Assert.That(master.Generations.GetOrCreate(manager).Gate.ActiveCount, Is.Zero);
                 }
             }
         }
@@ -424,7 +424,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var manager = new Mock<IAsyncNodeManager>();
                 await using MasterNodeManager master =
                     DeterministicServerMock.CreateMasterNodeManager(server, [manager.Object]);
-                generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                generation = master.Generations.GetOrCreate(manager.Object);
                 if (!retireDuringActivation)
                 {
                     Mock.Get(master.ConfigurationNodeManager!).Setup(value => value.SessionClosingAsync(
@@ -790,7 +790,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadNotSupported)));
                 IEventMonitoredItem item = CreateAllEventsItem(events, manager.Object, context);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                NodeManagerGeneration generation =
+                    NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager.Object);
 
                 GenerationReconciler.Bindings bindings = await reconciler.BindAsync(
                     generation, CancellationToken.None).ConfigureAwait(false);
@@ -936,12 +937,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
                         It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
+                // The item, its raw generation and the published facade share one server registry.
+                var routing = new NodeManagerRoutingTable();
+                NodeManagerGenerationRegistry.Bind(server.Object, routing.Generations);
                 IEventMonitoredItem item = CreateAllEventsItem(events, resource.Object, context);
-                NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(resource.Object);
+                NodeManagerGeneration original = routing.Generations.GetOrCreate(resource.Object);
                 var reconciler = new GenerationReconciler(server.Object);
                 await reconciler.BindAsync(original, CancellationToken.None).ConfigureAwait(false);
 
-                var routing = new NodeManagerRoutingTable();
                 routing.Add(facade.Object, [1]);
                 NodeManagerGeneration published = routing.Revision.GetGeneration(facade.Object);
                 NodeManagerGenerationReference? itemReference = ((MonitoredItem)item).Generation;
@@ -1030,7 +1033,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var manager = new Mock<IAsyncNodeManager>();
                 await using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [manager.Object]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(manager.Object);
                 using var context = new OperationContext(session.Object, DiagnosticsMasks.None);
                 await master.SessionActivatedAsync(context, sessionId).ConfigureAwait(false);
                 Assert.That(generation.SessionBindings, Has.Count.EqualTo(1));

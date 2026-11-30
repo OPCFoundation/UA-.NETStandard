@@ -498,14 +498,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         .ConfigureAwait(false);
                     NodeManagerSlot slot = systems[ii];
                     NodeManagerGeneration generation = slot.Current!;
-                    var registration = new NodeManagerRegistration(slot.Id, generation.Number, generation.NodeManager);
+                    var registration = new NodeManagerRegistration(slot.Id, generation.Number, generation);
                     await Assert.ThatAsync(
                         () => writer.PrepareAsync([LifecycleChange.Remove(registration.Slot)]).AsTask(),
                         Throws.InvalidOperationException.With.Message.Contains("System slots")).ConfigureAwait(false);
                 }
                 if (cancelDrain)
                 {
-                    NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(core);
+                    NodeManagerGeneration generation = master.Generations.GetOrCreate(core);
                     Assert.That(generation.Gate.TryEnter(out GenerationGate.Lease? admission), Is.True);
                     try
                     {
@@ -684,7 +684,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ? () => master.CoreNodeManager
                     : () => master.ConfigurationNodeManager;
                 IAsyncNodeManager original = read()!;
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(original);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(original);
                 var configuration = new Mock<IConfigurationNodeManager>();
                 configuration.As<IDiagnosticsNodeManager>();
                 IAsyncNodeManager replacement = core
