@@ -743,12 +743,13 @@ namespace Opc.Ua.Wot
             UANodeSet nodeSet,
             string defaultLocale,
             ReadableScalarContext scalarContext,
-            HashSet<string> ancestors)
+            HashSet<string> ancestors,
+            bool writeElementMetadata = true)
         {
             WriteRankedJsonType(
                 writer, dataType, valueRank, scalarContext,
                 elementWriter => WriteArgumentElement(
-                    elementWriter, dataType, valueRank != ScalarValueRank,
+                    elementWriter, dataType, writeElementMetadata && valueRank != ScalarValueRank,
                     nodeSet, defaultLocale, scalarContext, ancestors));
         }
 
@@ -954,7 +955,8 @@ namespace Opc.Ua.Wot
             /// <summary>
             /// Regenerates native argument value members so their annotations are not also stored as residue.
             /// </summary>
-            internal JsonDocument? CreateArgumentValueType(WotDocument document, JsonElement schema)
+            internal JsonDocument? CreateArgumentValueType(
+                WotDocument document, JsonElement schema, bool writeElementMetadata = true)
             {
                 string? dataType = GetElementString(schema, "uav:mapToType");
                 if (dataType is null)
@@ -969,7 +971,7 @@ namespace Opc.Ua.Wot
                         writer.WriteStartObject();
                         WriteArgumentValueType(
                             writer, dataType, ReadValueRank(schema), m_nodeSet, GetDocumentLocale(document, schema),
-                            this, new HashSet<string>(StringComparer.Ordinal));
+                            this, new HashSet<string>(StringComparer.Ordinal), writeElementMetadata);
                         writer.WriteEndObject();
                     }
                     catch (InvalidOperationException) when (writer.CurrentDepth >= m_maxDepth)

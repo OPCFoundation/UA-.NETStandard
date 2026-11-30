@@ -25,7 +25,9 @@ namespace Opc.Ua.Wot
         /// </summary>
         private static readonly IWotUnitMappingProvider s_unitMappingProvider = new WotQudtUnitMappingProvider();
 
-        /// <summary>Verified declaration-specific quantity kinds used outside dependency injection.</summary>
+        /// <summary>
+        /// Verified declaration-specific quantity kinds used outside dependency injection.
+        /// </summary>
         private static readonly IWotQuantityKindMappingProvider s_quantityKindMappingProvider =
             new WotCompanionQuantityKindMappingProvider();
 
@@ -1622,7 +1624,16 @@ namespace Opc.Ua.Wot
             string? dataType = isUnitAffordance
                 ? WotVocabulary.String
                 : variable.DataType;
-            WriteRankedJsonType(writer, dataType, variable.ValueRank, scalarContext);
+            if (scalarContext is null)
+            {
+                WriteRankedJsonType(writer, dataType, variable.ValueRank);
+            }
+            else
+            {
+                WriteArgumentValueType(
+                    writer, dataType, variable.ValueRank, nodeSet, defaultLocale, scalarContext,
+                    new HashSet<string>(StringComparer.Ordinal), writeElementMetadata: false);
+            }
 
             // §9.1 gives a DataType one readable channel, the DataSchema's json
             // type, and that channel carries six types — so a LocalizedText and

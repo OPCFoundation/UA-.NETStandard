@@ -982,10 +982,30 @@ namespace Opc.Ua.Wot
                         kind == "properties" ? "uav:variable" : kind == "actions" ? "uav:method" : "uav:eventType");
                     continue;
                 }
+                string? dataType = GetString(affordance.Value, "uav:mapToType");
+                if (dataType is null &&
+                    affordance.Value.TryGetProperty("uav:dataTypeDefinition", out JsonElement definition))
+                {
+                    dataType = resolveDefinitionBinding(definition);
+                }
+                bool hasStructureFields = isProperty &&
+                    scalarContext.TryGetDataType(dataType, out UADataType? nativeType) &&
+                    scalarContext.GetStructureDefinition(nativeType) is { IsUnion: false } structure &&
+                    structure.Field?.Any(field => !string.IsNullOrEmpty(field.DataType)) == true;
                 foreach (JsonProperty property in affordance.Value.EnumerateObject())
                 {
                     switch (property.Name)
                     {
+                        case "properties" when hasStructureFields && property.Value.ValueKind == JsonValueKind.Object:
+                            foreach (JsonProperty field in property.Value.EnumerateObject())
+                            {
+                                CaptureArgumentAnnotations(
+                                    document, field.Value, affordancePointer + "/properties/" + Escape(field.Name),
+                                    entries, scalarContext);
+                            }
+                            break;
+                        case "required" when hasStructureFields:
+                            break;
                         case "@type":
                             CaptureTypeAnnotations(affordance.Value, affordancePointer + "/@type", entries);
                             break;
@@ -1028,7 +1048,8 @@ namespace Opc.Ua.Wot
                                 string location = affordancePointer + "/" + Escape(property.Name);
                                 if (!isProperty ||
                                     property.Name != "items" ||
-                                    !CaptureRankedItems(affordance.Value, property.Value, location, entries, scalarContext))
+                                    !CaptureRankedItems(
+                                        document, affordance.Value, property.Value, location, entries, scalarContext))
                                 {
                                     Add(entries, location, property.Value);
                                 }
@@ -1425,6 +1446,7 @@ namespace Opc.Ua.Wot
         /// Keeps item constraints at their canonical rank depth without replacing regenerated schema facts.
         /// </summary>
         private static bool CaptureRankedItems(
+            WotDocument document,
             JsonElement schema,
             JsonElement items,
             string pointer,
@@ -1436,7 +1458,8 @@ namespace Opc.Ua.Wot
             {
                 return false;
             }
-            using JsonDocument? generated = WotNodeSetConverter.CreateRankedJsonType(schema, scalarContext);
+            using JsonDocument? generated = scalarContext.CreateArgumentValueType(
+                document, schema, writeElementMetadata: false);
             CaptureItemSchema(items, ItemsOf((generated?.RootElement) ?? default), rank - 1, pointer);
             return true;
 

@@ -80,15 +80,18 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Uses native datatype ancestry to describe structures, unions, enumerations and integer-backed option sets.
         /// </summary>
-        [TestCase(-1, "i=22", "object")]
-        [TestCase(1, "i=22", "object")]
-        [TestCase(2, "i=22", "object")]
-        [TestCase(-3, "i=22", "object")]
-        [TestCase(-2, "i=22", "object")]
-        [TestCase(-1, "i=12756", "object")]
-        [TestCase(1, "i=29", "integer")]
-        [TestCase(-1, "i=7", "integer")]
-        public void LocalDataTypeDefinitionsKeepReadableShapes(int rank, string parent, string expectedType)
+        [TestCase(-1, "i=22", "object", false)]
+        [TestCase(1, "i=22", "object", false)]
+        [TestCase(2, "i=22", "object", false)]
+        [TestCase(-3, "i=22", "object", false)]
+        [TestCase(-2, "i=22", "object", false)]
+        [TestCase(1, "i=22", "object", true)]
+        [TestCase(2, "i=22", "object", true)]
+        [TestCase(-1, "i=12756", "object", false)]
+        [TestCase(1, "i=29", "integer", false)]
+        [TestCase(-1, "i=7", "integer", false)]
+        public void LocalDataTypeDefinitionsKeepReadableShapes(
+            int rank, string parent, string expectedType, bool optionalNodeId)
         {
             UANodeSet source = CreateNodeSet(rank, null);
             source.Aliases = [.. source.Aliases!, new NodeIdAlias { Alias = "Reading", Value = "ns=1;i=2000" }];
@@ -115,7 +118,7 @@ namespace Opc.Ua.Types.Tests.Wot
                         Field = expectedType == "object"
                             ? [
                                 new DataTypeField { Name = "Name", DataType = "i=21" },
-                                new DataTypeField { Name = "NodeId", DataType = "i=17" }
+                                new DataTypeField { Name = "NodeId", DataType = "i=17", IsOptional = optionalNodeId }
                             ]
                             : [new DataTypeField { Name = "Ready", Value = 0 }]
                     }
@@ -132,11 +135,19 @@ namespace Opc.Ua.Types.Tests.Wot
                 Assert.That(schema.TryGetProperty("type", out _), Is.False);
                 JsonElement alternatives = schema.GetProperty("oneOf");
                 Assert.That(alternatives[0].GetProperty("type").GetString(), Is.EqualTo(expectedType));
+                if (parent == "i=22")
+                {
+                    AssertStructureFields(alternatives[0]);
+                }
                 Assert.That(alternatives[1].GetProperty("type").GetString(), Is.EqualTo("array"));
                 if (rank == ValueRanks.ScalarOrOneDimension)
                 {
                     Assert.That(alternatives[1].GetProperty("items").GetProperty("type").GetString(),
                         Is.EqualTo(expectedType));
+                    if (parent == "i=22")
+                    {
+                        AssertStructureFields(alternatives[1].GetProperty("items"));
+                    }
                 }
             }
             else
@@ -147,8 +158,25 @@ namespace Opc.Ua.Types.Tests.Wot
                     schema = schema.GetProperty("items");
                 }
                 Assert.That(schema.GetProperty("type").GetString(), Is.EqualTo(expectedType));
+                if (parent == "i=22")
+                {
+                    AssertStructureFields(schema);
+                }
             }
             Assert.That(WotTestData.Serialize(source), Is.EqualTo(original));
+
+            void AssertStructureFields(JsonElement element)
+            {
+                Assert.That(element.GetProperty("properties").GetProperty("Name").GetProperty("type").GetString(),
+                    Is.EqualTo("string"));
+                Assert.That(element.GetProperty("properties").GetProperty("NodeId").GetProperty("type").GetString(),
+                    Is.EqualTo("string"));
+                string?[] required = [.. element.GetProperty("required").EnumerateArray()
+                    .Select(value => value.GetString())];
+                Assert.That(required, Has.Length.EqualTo(optionalNodeId ? 1 : 2));
+                Assert.That(required, Does.Contain("Name"));
+                Assert.That(required.Contains("NodeId"), Is.EqualTo(!optionalNodeId));
+            }
         }
 
         /// <summary>
