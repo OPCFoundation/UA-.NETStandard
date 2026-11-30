@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
+using Quickstarts.ReferenceServer;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -47,6 +49,29 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     [LifecycleChange.Remove(registration.Slot)], timeout.Token).ConfigureAwait(false);
                 await removed.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// A completed stop releases the server's host binding, so a stopped server does not keep its old
+        /// master NodeManager and server internals alive.
+        /// </summary>
+        [Test]
+        public async Task StopReleasesNodeManagerHostAsync()
+        {
+            var fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
+            StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
+            var lifecycleHost = (INodeManagerLifecycleHost)server;
+            try
+            {
+                Assert.That(lifecycleHost.CurrentNodeManagerHost, Is.Not.Null);
+                Assert.That(lifecycleHost.CurrentNodeManagerHost, Is.SameAs(server.CurrentInstance.NodeManager));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+
+            Assert.That(lifecycleHost.CurrentNodeManagerHost, Is.Null);
         }
 
         /// <summary>
