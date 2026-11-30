@@ -1004,7 +1004,7 @@ namespace Opc.Ua.Server
             NodeManagerCallbackPermit? callbackPermit,
             CancellationToken cancellationToken)
         {
-            using BatchAdmission? admission = TryAcquireDynamicMutationAdmission(callbackPermit);
+            using BatchAdmission? admission = AcquireAdmissionForServingRemoval(callbackPermit);
             if (admission is null)
             {
                 ChangePreparer.StagingServer? staging = ChangePreparer.GetServer(owner);
@@ -1035,6 +1035,14 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
+                    // Applies the queued pruning at once when no other flow holds admission now.
+                    using (BatchAdmission? settled = TryAcquireDynamicMutationAdmission(null))
+                    {
+                        if (settled is not null)
+                        {
+                            ApplyDeferredReferencePrunes();
+                        }
+                    }
                     ScheduleDeferredReferenceDrain();
                 }
                 return;
@@ -1197,6 +1205,33 @@ namespace Opc.Ua.Server
                 throw new InvalidOperationException(
                     "The type table has a pending publication and cannot be changed.");
             }
+        }
+
+        /// <summary>
+        /// Selects whether a deletion removes serving references while holding mutation admission.
+        /// </summary>
+        /// <remarks>
+        /// Serving removal invokes the source owners' released <see cref="IAsyncNodeManager.DeleteReferenceAsync"/>
+        /// callbacks. A callback can re-enter context-free, for example to add a replacement reference, and such
+        /// a call cannot borrow admission from the deleting flow, so it would wait for that flow forever. Only a
+        /// flow that supplies its own explicit admission keeps holding it across the callbacks; a context-free
+        /// deletion applies the already queued pruning, releases admission and takes the unadmitted path, whose
+        /// pruning is applied right after the removal when admission is free and otherwise by the drain.
+        /// </remarks>
+        /// <param name="callbackPermit">The calling flow's explicit admission, if any.</param>
+        /// <returns>The admission to hold across serving removal, or null for the unadmitted path.</returns>
+        private BatchAdmission? AcquireAdmissionForServingRemoval(NodeManagerCallbackPermit? callbackPermit)
+        {
+            BatchAdmission? admission = TryAcquireDynamicMutationAdmission(callbackPermit);
+            if (admission is null || callbackPermit is not null)
+            {
+                return admission;
+            }
+            using (admission)
+            {
+                ApplyDeferredReferencePrunes();
+            }
+            return null;
         }
 
         /// <summary>
@@ -1396,11 +1431,19 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Applies queued contribution pruning and retries the queued serving removals.
         /// </summary>
+        /// <remarks>
+        /// Pruning and type removals run under mutation admission. The serving removals invoke the source owners'
+        /// released <see cref="IAsyncNodeManager.DeleteReferenceAsync"/> callbacks, which can re-enter context-free
+        /// and wait for admission, so they are retried after admission is released, like the unadmitted deletion
+        /// path. A source reserved by a pending publication rejects the removal and it stays queued.
+        /// </remarks>
         /// <param name="cancellationToken">Cancelled when the node managers are disposed.</param>
         /// <returns>Whether every queued removal completed, or why some remain queued.</returns>
         private async Task<DeferredReferenceDrainOutcome> ApplyDeferredReferenceChangesAsync(
             CancellationToken cancellationToken)
         {
+            var outcome = DeferredReferenceDrainOutcome.Completed;
+            var removals = new List<DeferredServingRemoval>();
             using (await AcquireDynamicMutationAdmissionAsync(null, cancellationToken).ConfigureAwait(false))
             {
                 ApplyDeferredReferencePrunes();
@@ -1408,9 +1451,7 @@ namespace Opc.Ua.Server
                 {
                     return DeferredReferenceDrainOutcome.Completed;
                 }
-                var outcome = DeferredReferenceDrainOutcome.Completed;
                 var retainedTypes = new List<DeferredTypeRemoval>();
-                var retained = new List<DeferredServingRemoval>();
                 try
                 {
                     while (m_deferredTypeRemovals.TryDequeue(out DeferredTypeRemoval? typeRemoval))
@@ -1434,35 +1475,6 @@ namespace Opc.Ua.Server
                             }
                         }
                     }
-                    while (m_deferredServingRemovals.TryDequeue(out DeferredServingRemoval? removal))
-                    {
-                        bool completed = false;
-                        try
-                        {
-                            (DeferredServingRemoval? remaining, bool faulted) =
-                                await RetryDeferredServingRemovalAsync(removal, cancellationToken).ConfigureAwait(false);
-                            if (remaining is not null)
-                            {
-                                retained.Add(remaining);
-                                if (faulted)
-                                {
-                                    outcome = DeferredReferenceDrainOutcome.Faulted;
-                                }
-                                else if (outcome == DeferredReferenceDrainOutcome.Completed)
-                                {
-                                    outcome = DeferredReferenceDrainOutcome.Reserved;
-                                }
-                            }
-                            completed = true;
-                        }
-                        finally
-                        {
-                            if (!completed)
-                            {
-                                m_deferredServingRemovals.Enqueue(removal);
-                            }
-                        }
-                    }
                 }
                 finally
                 {
@@ -1470,13 +1482,47 @@ namespace Opc.Ua.Server
                     {
                         m_deferredTypeRemovals.Enqueue(typeRemoval);
                     }
-                    foreach (DeferredServingRemoval removal in retained)
+                }
+                while (m_deferredServingRemovals.TryDequeue(out DeferredServingRemoval? removal))
+                {
+                    removals.Add(removal);
+                }
+            }
+
+            var retained = new List<DeferredServingRemoval>();
+            int next = 0;
+            try
+            {
+                for (; next < removals.Count; next++)
+                {
+                    (DeferredServingRemoval? remaining, bool faulted) =
+                        await RetryDeferredServingRemovalAsync(removals[next], cancellationToken).ConfigureAwait(false);
+                    if (remaining is not null)
                     {
-                        m_deferredServingRemovals.Enqueue(removal);
+                        retained.Add(remaining);
+                        if (faulted)
+                        {
+                            outcome = DeferredReferenceDrainOutcome.Faulted;
+                        }
+                        else if (outcome == DeferredReferenceDrainOutcome.Completed)
+                        {
+                            outcome = DeferredReferenceDrainOutcome.Reserved;
+                        }
                     }
                 }
-                return outcome;
             }
+            finally
+            {
+                foreach (DeferredServingRemoval removal in retained)
+                {
+                    m_deferredServingRemovals.Enqueue(removal);
+                }
+                for (; next < removals.Count; next++)
+                {
+                    m_deferredServingRemovals.Enqueue(removals[next]);
+                }
+            }
+            return outcome;
         }
 
         /// <summary>
