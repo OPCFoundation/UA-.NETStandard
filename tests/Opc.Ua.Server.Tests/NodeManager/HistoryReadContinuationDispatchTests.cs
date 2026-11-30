@@ -197,8 +197,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> _,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.Session.ContinuationPoints.SaveHistory(failed.Object);
-                    context.Session.ContinuationPoints.SaveHistory(other);
+                    context.SaveHistoryContinuationPoint(failed.Object);
+                    context.SaveHistoryContinuationPoint(other);
                     return new ValueTask(Task.FromException(requestFailure));
                 });
 
@@ -242,7 +242,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.Session.ContinuationPoints.SaveHistory(resultPoint.Object);
+                    context.SaveHistoryContinuationPoint(resultPoint.Object);
                     results[0] = new HistoryReadResult { ContinuationPoint = ToByteString(resultPoint.Object.Id) };
                     return new ValueTask(Task.FromException(requestFailure));
                 });
@@ -353,12 +353,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.Session.ContinuationPoints.SaveHistory(original.Object);
+                    context.SaveHistoryContinuationPoint(original.Object);
                     results[0] = new HistoryReadResult { ContinuationPoint = token };
                     if (sameInstance)
                     {
                         Assert.That(
-                            context.Session.ContinuationPoints.RestoreHistory(token),
+                            context.RestoreHistoryContinuationPoint(token),
                             Is.SameAs(original.Object));
                     }
                     else
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.Session.ContinuationPoints.SaveHistory(original.Object);
+                    context.SaveHistoryContinuationPoint(original.Object);
                     results[0] = new HistoryReadResult { ContinuationPoint = token };
                     return new ValueTask(Task.FromException(requestFailure));
                 });
@@ -473,7 +473,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
                     IList<ServiceResult> errors, CancellationToken _) =>
                 {
-                    context.Session.ContinuationPoints.SaveHistory(original.Object);
+                    context.SaveHistoryContinuationPoint(original.Object);
                     results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = token };
                     nodes[0].Processed = true;
                     errors[0] = ServiceResult.Good;
@@ -540,10 +540,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     IList<ServiceResult> errors, CancellationToken _) =>
                 {
                     IHistoryContinuationPoint restored =
-                        context.Session.ContinuationPoints.RestoreHistory(token) ??
+                        context.RestoreHistoryContinuationPoint(token) ??
                         throw new InvalidOperationException("The original history point was not restored.");
                     Assert.That(restored, Is.SameAs(original.Object));
-                    context.Session.ContinuationPoints.SaveHistory(restored);
+                    context.SaveHistoryContinuationPoint(restored);
                     Assert.That(context.Session.ContinuationPoints.ReleaseHistory(token), Is.True);
                     ExecutionContext.Run(
                         independentContext,
@@ -606,11 +606,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 if (Interlocked.Increment(ref calls) == 1)
                 {
+                    // The late save keeps the flow of the callback that started it.
+                    SessionContinuationPoints.HistoryFlow earlierFlow = context.HistoryFlow;
                     lateSave = Task.Run(async () =>
                     {
                         entered.TrySetResult(true);
                         await release.Task.ConfigureAwait(false);
-                        context.Session.ContinuationPoints.SaveHistory(latePoint);
+                        harness.Points.SaveHistory(latePoint, earlierFlow);
                     });
                     nodes[0].Processed = true;
                     results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good };
@@ -835,7 +837,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
-                    context.Session.ContinuationPoints.SaveHistory(point.Object);
+                    context.SaveHistoryContinuationPoint(point.Object);
                     if (assignResult)
                     {
                         results[0] = new HistoryReadResult { ContinuationPoint = token };
@@ -1351,11 +1353,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IList<HistoryReadResult> results,
                 CancellationToken cancellationToken)
             {
-                IHistoryContinuationPoint point = (await context.Session.ContinuationPoints
-                    .RestoreHistoryAsync(nodesToRead[0].ContinuationPoint, cancellationToken)
+                IHistoryContinuationPoint point = (await context
+                    .RestoreHistoryContinuationPointAsync(nodesToRead[0].ContinuationPoint, cancellationToken)
                     .ConfigureAwait(false))!;
-                await context.Session.ContinuationPoints
-                    .SaveHistoryAsync(point, cancellationToken).ConfigureAwait(false);
+                await context
+                    .SaveHistoryContinuationPointAsync(point, cancellationToken).ConfigureAwait(false);
                 results[0] = new HistoryReadResult
                 {
                     StatusCode = StatusCodes.Good,
@@ -1369,8 +1371,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 TrackingPoint point,
                 CancellationToken cancellationToken)
             {
-                await context.Session.ContinuationPoints
-                    .SaveHistoryAsync(point, cancellationToken).ConfigureAwait(false);
+                await context
+                    .SaveHistoryContinuationPointAsync(point, cancellationToken).ConfigureAwait(false);
                 throw new OperationCanceledException();
             }
 
@@ -1379,11 +1381,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ArrayOf<HistoryReadValueId> nodesToRead,
                 CancellationToken cancellationToken)
             {
-                IHistoryContinuationPoint point = (await context.Session.ContinuationPoints
-                    .RestoreHistoryAsync(nodesToRead[0].ContinuationPoint, cancellationToken)
+                IHistoryContinuationPoint point = (await context
+                    .RestoreHistoryContinuationPointAsync(nodesToRead[0].ContinuationPoint, cancellationToken)
                     .ConfigureAwait(false))!;
-                await context.Session.ContinuationPoints
-                    .SaveHistoryAsync(point!, cancellationToken).ConfigureAwait(false);
+                await context
+                    .SaveHistoryContinuationPointAsync(point!, cancellationToken).ConfigureAwait(false);
                 throw new OperationCanceledException();
             }
 
@@ -1407,8 +1409,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     created.Add(point);
                     try
                     {
-                        await context.Session.ContinuationPoints
-                            .SaveHistoryAsync(point, cancellationToken).ConfigureAwait(false);
+                        await context
+                            .SaveHistoryContinuationPointAsync(point, cancellationToken).ConfigureAwait(false);
                         results[ii] = new HistoryReadResult
                         {
                             StatusCode = StatusCodes.Good,

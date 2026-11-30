@@ -167,7 +167,6 @@ namespace Opc.Ua.Server
             SessionContinuationPoints.HistoryFlow requestFlow = context.HistoryFlow;
             using SessionContinuationPoints.HistoryReadScope use = await holder.RestoreHistoryReadAsync(
                 node.ContinuationPoint, requestFlow, cancellationToken).ConfigureAwait(false);
-            holder.ActivateHistoryRead(use);
             var result = new HistoryReadResult();
             if (use.Point is null ||
                 (use.Point is HistorianContinuationState saved &&
