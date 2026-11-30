@@ -193,8 +193,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IDiagnosticsNodeManager diagnostics)
         {
             var master = new Mock<IMasterNodeManager>();
+            Mock<IDynamicNodeManagerHost> host = master.As<IDynamicNodeManagerHost>();
             master.As<IDynamicNodeManagerBatchHost>()
                 .SetupGet(value => value.RoutingRevision).Returns(() => routing.Revision);
+            // The catalog reaches the host through the diagnostics NodeManager's slot, as the master binds it.
+            NodeManagerGenerationRegistry.GetOrCreate(diagnostics).Slot.BindHost(host.Object);
             var server = new Mock<IServerInternal>();
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
             server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics);

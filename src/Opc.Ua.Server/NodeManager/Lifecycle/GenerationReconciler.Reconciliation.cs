@@ -14,11 +14,18 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Creates unpublished reconciliation work. Ownership transfers here only after publication.
         /// </summary>
+        /// <param name="enterOperation">Admits one reconciliation attempt.</param>
+        /// <param name="isUnavailable">Distinguishes shutdown from a retryable admission conflict.</param>
+        /// <param name="viewHost">
+        /// The host whose routing view the work is published into. View-sensitive callbacks are superseded
+        /// when that view moves on, or always when no host is supplied.
+        /// </param>
         internal ReconciliationWork CreateReconciliation(
             Func<IDisposable> enterOperation,
-            Func<bool>? isUnavailable = null)
+            Func<bool>? isUnavailable = null,
+            IDynamicNodeManagerBatchHost? viewHost = null)
         {
-            return new ReconciliationWork(this, enterOperation, isUnavailable ?? (() => false));
+            return new ReconciliationWork(this, enterOperation, isUnavailable ?? (() => false), viewHost);
         }
 
         /// <summary>
@@ -118,11 +125,13 @@ namespace Opc.Ua.Server
             internal ReconciliationWork(
                 GenerationReconciler owner,
                 Func<IDisposable> enterOperation,
-                Func<bool> isUnavailable)
+                Func<bool> isUnavailable,
+                IDynamicNodeManagerBatchHost? viewHost = null)
             {
                 m_owner = owner;
                 m_enterOperation = enterOperation;
                 m_isUnavailable = isUnavailable;
+                m_viewHost = viewHost;
                 Ticket = new Reconciliation(this);
             }
 
@@ -369,8 +378,7 @@ namespace Opc.Ua.Server
             private bool IsViewSuperseded(bool requireOriginalView)
             {
                 return requireOriginalView &&
-                    (m_owner.m_server.NodeManager is not IDynamicNodeManagerBatchHost host ||
-                        host.RoutingRevision.Revision != m_revision);
+                    (m_viewHost is not { } host || host.RoutingRevision.Revision != m_revision);
             }
 
             /// <summary>
@@ -470,6 +478,9 @@ namespace Opc.Ua.Server
 
             /// <summary>Distinguishes shutdown from a retryable admission/context conflict.</summary>
             private readonly Func<bool> m_isUnavailable;
+
+            /// <summary>The host whose routing view the work was published into.</summary>
+            private readonly IDynamicNodeManagerBatchHost? m_viewHost;
 
             /// <summary>Protects checkpoints and shared retry admission.</summary>
             private readonly Lock m_lock = new();
