@@ -153,6 +153,77 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
+        /// Exposes AutoID unit properties as EUInformation objects regardless of dependency file order.
+        /// </summary>
+        [TestCase("A", "Z")]
+        [TestCase("Z", "A")]
+        public async Task AutoIdRotationalUnitExposesStructureSchemaAsync(string modelPrefix, string corePrefix)
+        {
+            const string model = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <NamespaceUris><Uri>http://opcfoundation.org/UA/AutoID/</Uri></NamespaceUris>
+                  <Models><Model ModelUri="http://opcfoundation.org/UA/AutoID/" Version="1.01" /></Models>
+                  <Aliases><Alias Alias="EUInformation">i=887</Alias></Aliases>
+                  <UAObjectType NodeId="ns=1;i=1012" BrowseName="1:RtlsDeviceType">
+                    <References>
+                      <Reference ReferenceType="i=45" IsForward="false">i=58</Reference>
+                      <Reference ReferenceType="i=46">ns=1;i=6216</Reference>
+                    </References>
+                  </UAObjectType>
+                  <UAVariable NodeId="ns=1;i=6216" BrowseName="1:RotationalUnit"
+                    ParentNodeId="ns=1;i=1012" DataType="EUInformation" AccessLevel="3" UserAccessLevel="3">
+                    <DisplayName>RotationalUnit</DisplayName>
+                    <References>
+                      <Reference ReferenceType="i=37">i=78</Reference>
+                      <Reference ReferenceType="i=40">i=68</Reference>
+                      <Reference ReferenceType="i=46" IsForward="false">ns=1;i=1012</Reference>
+                    </References>
+                  </UAVariable>
+                </UANodeSet>
+                """;
+            const string core = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <Models><Model ModelUri="http://opcfoundation.org/UA/" Version="1.05.07" /></Models>
+                  <UADataType NodeId="i=887" BrowseName="EUInformation">
+                    <DisplayName>EUInformation</DisplayName>
+                    <References><Reference ReferenceType="i=45" IsForward="false">i=22</Reference></References>
+                    <Definition Name="EUInformation">
+                      <Field Name="NamespaceUri" DataType="i=12" />
+                      <Field Name="UnitId" DataType="i=6" />
+                      <Field Name="DisplayName" DataType="i=21" />
+                      <Field Name="Description" DataType="i=21" />
+                    </Definition>
+                  </UADataType>
+                </UANodeSet>
+                """;
+            string modelName = modelPrefix + ".AutoID.NodeSet2.xml";
+            await File.WriteAllTextAsync(Path.Combine(m_folder, modelName), model).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(m_folder, corePrefix + ".Core.NodeSet2.xml"), core)
+                .ConfigureAwait(false);
+
+            int code = await m_command.RunAsync([m_folder]).ConfigureAwait(false);
+
+            Assert.That(code, Is.Zero, m_error.ToString());
+            string target = Path.Combine(m_folder, "out", modelName, "model.TM.json");
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(target).ConfigureAwait(false));
+            JsonElement property = document.RootElement.GetProperty("properties").GetProperty("RotationalUnit");
+            Assert.That(property.GetProperty("type").GetString(), Is.EqualTo("object"));
+            Assert.That(property.GetProperty("title").GetString(), Is.EqualTo("RotationalUnit"));
+            Assert.That(property.GetProperty("uav:mapToType").GetString(), Is.EqualTo("i=887"));
+            string[] expectedFields = ["NamespaceUri", "UnitId", "DisplayName", "Description"];
+            Assert.That(property.GetProperty("required").EnumerateArray().Select(value => value.GetString()),
+                Is.EquivalentTo(expectedFields));
+            JsonElement fields = property.GetProperty("properties");
+            Assert.That(fields.EnumerateObject().Select(field => field.Name),
+                Is.EquivalentTo(expectedFields));
+            Assert.That(fields.GetProperty("NamespaceUri").GetProperty("type").GetString(), Is.EqualTo("string"));
+            Assert.That(fields.GetProperty("UnitId").GetProperty("type").GetString(), Is.EqualTo("integer"));
+            Assert.That(fields.GetProperty("DisplayName").GetProperty("type").GetString(), Is.EqualTo("string"));
+            Assert.That(fields.GetProperty("Description").GetProperty("type").GetString(), Is.EqualTo("string"));
+            Assert.That(m_error.ToString(), Does.Not.Contain("No ordinary value schema"));
+        }
+
+        /// <summary>
         /// Rejects missing option values, duplicate options and registry URLs with ambiguous components.
         /// </summary>
         [TestCase("--registry-base-url")]
