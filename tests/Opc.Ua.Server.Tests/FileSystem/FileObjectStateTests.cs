@@ -310,11 +310,11 @@ namespace Opc.Ua.Server.Tests.FileSystem
 
             Assert.Multiple(() =>
             {
-                Assert.That(readResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(writeResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(getPositionResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(setPositionResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(closeResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(readResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(writeResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(getPositionResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(setPositionResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(closeResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             });
         }
 
@@ -347,7 +347,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 otherContext, state.Read, state.NodeId, otherFileHandle, 1, ref data);
             Variant openCount = await ReadPropertyAsync(state.OpenCount!).ConfigureAwait(false);
 
-            Assert.That(readResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(readResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
             Assert.That(ServiceResult.IsGood(otherReadResult), Is.True);
             Assert.That(openCount.TryGetValue(out ushort count), Is.True);
             Assert.That(count, Is.EqualTo(1));
@@ -385,7 +385,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [Test]
-        public void ReadWithUnknownHandleReturnsBadInvalidState()
+        public void ReadWithUnknownHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
@@ -393,7 +393,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ServiceResult result = state.Read!.OnCall!(
                 m_context, state.Read, state.NodeId, 999u, 4, ref data);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
@@ -419,7 +419,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [Test]
-        public void WriteWithUnknownHandleReturnsBadInvalidState()
+        public void WriteWithUnknownHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("out.txt");
 
@@ -427,7 +427,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ServiceResult result = state.Write!.OnCall!(
                 m_context, state.Write, state.NodeId, 999u, payload);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
@@ -450,18 +450,18 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [Test]
-        public void SetPositionWithUnknownHandleReturnsBadInvalidState()
+        public void SetPositionWithUnknownHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
             ServiceResult result = state.SetPosition!.OnCall!(
                 m_context, state.SetPosition, state.NodeId, 999u, 1u);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void GetPositionWithUnknownHandleReturnsBadInvalidState()
+        public void GetPositionWithUnknownHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
@@ -469,18 +469,18 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ServiceResult result = state.GetPosition!.OnCall!(
                 m_context, state.GetPosition, state.NodeId, 999u, ref position);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void CloseWithInvalidHandleReturnsBadInvalidState()
+        public void CloseWithInvalidHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
             ServiceResult result = state.Close!.OnCall!(
                 m_context, state.Close, state.NodeId, 999u);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]

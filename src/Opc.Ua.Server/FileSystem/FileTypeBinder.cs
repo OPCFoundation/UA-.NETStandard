@@ -463,7 +463,10 @@ namespace Opc.Ua.Server.FileSystem
                     {
                         if (!await m_handles.CloseAsync(session, handle).ConfigureAwait(false))
                         {
-                            throw Error(StatusCodes.BadInvalidArgument, "Unknown file handle.");
+                            ServiceResult validation = m_handles.Validate(session, handle);
+                            throw ServiceResult.IsBad(validation)
+                                ? new ServiceResultException(validation)
+                                : Error(StatusCodes.BadInvalidArgument, "Unknown file handle.");
                         }
                         UpdateOpenCount();
                         return;
@@ -685,15 +688,18 @@ namespace Opc.Ua.Server.FileSystem
                 {
                     throw Error(StatusCodes.BadInvalidState, "The file is being committed.");
                 }
-                if (m_handles.GetStream(session, handle, 0) == null)
+                // Unknown or closed: Bad_InvalidArgument; another Session's:
+                // Bad_UserAccessDenied; wrong mode: Bad_InvalidState.
+                ServiceResult validation = m_handles.Validate(session, handle, mode);
+                if (ServiceResult.IsBad(validation))
                 {
-                    throw Error(StatusCodes.BadInvalidArgument, "Unknown or foreign file handle.");
+                    throw new ServiceResultException(validation);
                 }
                 FileHandle.Operation? operation =
                     await m_handles.AcquireAsync(session, handle, mode, ct).ConfigureAwait(false);
                 if (operation == null)
                 {
-                    throw Error(StatusCodes.BadInvalidState, "The file was not opened for this operation.");
+                    throw Error(StatusCodes.BadInvalidArgument, "The file handle was closed.");
                 }
                 return operation;
             }
