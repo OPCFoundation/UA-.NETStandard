@@ -1545,6 +1545,44 @@ individual data/event callback unless the application knows the entire message c
 
 See [Subscriptions: Acknowledgement providers](Subscriptions.md#acknowledgement-providers).
 
+## Event subscription overloads
+
+The server now passes the owner of an all-events subscription change as a
+parameter instead of through execution-context flow. Two members without that
+parameter are obsolete and will be removed with the next breaking release:
+
+| Obsolete | Replacement |
+| --- | --- |
+| `IAsyncNodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, ct)` | `IAllEventsSubscriptionAsyncNodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, binding, ct)` |
+| `AsyncCustomNodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, ct)` | the overload with `AllEventsBinding? binding` |
+| protected `AsyncCustomNodeManager.SubscribeToEventsAsync(context, source, monitoredItem, unsubscribe, ct)` | the overload with `AllEventsRootChange? rootChange` |
+
+`IAllEventsSubscriptionAsyncNodeManager` is an optional interface. The server
+checks every node manager for it and calls it instead of
+`IAsyncNodeManager.SubscribeToAllEventsAsync`. `AsyncCustomNodeManager` and
+the sync/async adapters implement it. A facade that forwards all-events calls to
+another node manager implements it too and passes the `AllEventsBinding`
+unchanged:
+
+```csharp
+public ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+    OperationContext context, uint subscriptionId, IEventMonitoredItem monitoredItem,
+    bool unsubscribe, AllEventsBinding? binding, CancellationToken ct = default)
+{
+    return m_inner.SubscribeToAllEventsAsync(
+        context, subscriptionId, monitoredItem, unsubscribe, binding, ct);
+}
+```
+
+An `AsyncCustomNodeManager` subclass overrides the new overloads and passes
+`binding` or `rootChange` to the base implementation. An override of only an
+obsolete overload is still called from both entry points, but without the
+binding or root change. Every change of one monitored item then counts as one
+owner. When two node manager generations share a physical event subscription,
+for example a facade and the manager it forwards to, releasing one can remove
+the links the other still needs. A facade that forwards only the obsolete
+member has the same limitation.
+
 ## Migrating from 1.05.377 to 1.05.378
 
 ### Asynchronous as default

@@ -28,6 +28,7 @@ namespace Opc.Ua.Server
     /// </remarks>
     public partial class AsyncCustomNodeManager :
         IAsyncNodeManager,
+        IAllEventsSubscriptionAsyncNodeManager,
         IDisposable,
         IAsyncDisposable,
         ILocalAddressSpaceSource,
@@ -8905,7 +8906,9 @@ namespace Opc.Ua.Server
             }
 
             // subscribe to events.
-            return await SubscribeToEventsAsync(systemContext, source, monitoredItem, unsubscribe, cancellationToken).ConfigureAwait(false);
+            return await SubscribeToEventsAsync(
+                systemContext, source, monitoredItem, unsubscribe, rootChange: null, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         /// <summary>
@@ -8914,18 +8917,71 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// This method is called when a event subscription is created or deleted. The node
         /// manager must start/stop reporting events for all objects that it manages.
+        /// This overload has no binding: every call of one monitored item shares one logical owner.
+        /// When a derived type overrides the overload with a binding, this implementation forwards to it.
         /// </remarks>
-        public virtual async ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+        [Obsolete(EventSubscriptionDeprecation.AllEventsWithoutBinding)]
+        public virtual ValueTask<ServiceResult> SubscribeToAllEventsAsync(
             OperationContext context,
             uint subscriptionId,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,
             CancellationToken cancellationToken = default)
         {
+            if ((GetLegacyEventOverrides() & kAllEventsOverride) != 0)
+            {
+                return SubscribeToAllEventsAsync(
+                    context, subscriptionId, monitoredItem, unsubscribe, binding: null, cancellationToken);
+            }
+            return SubscribeToAllEventsCoreAsync(
+                context, monitoredItem, unsubscribe, binding: null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Subscribes or unsubscribes to events produced by all event sources for one logical binding.
+        /// </summary>
+        /// <remarks>
+        /// This method is called when a event subscription is created or deleted. The node
+        /// manager must start/stop reporting events for all objects that it manages.
+        /// When a derived type overrides only the obsolete overload without a binding, this
+        /// implementation forwards to that override and the binding is not used.
+        /// </remarks>
+        /// <param name="context">The operation context.</param>
+        /// <param name="subscriptionId">The subscription that owns the monitored item.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="unsubscribe">Whether to stop reporting the events.</param>
+        /// <param name="binding">The logical owner of the change, or <c>null</c> for a direct call.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>Any error.</returns>
+        public virtual ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+            OperationContext context,
+            uint subscriptionId,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsBinding? binding,
+            CancellationToken cancellationToken = default)
+        {
+            if ((GetLegacyEventOverrides() & kLegacyAllEventsOverride) != 0)
+            {
+#pragma warning disable CS0618 // Keeps an override of the obsolete overload in the call path.
+                return SubscribeToAllEventsAsync(
+                    context, subscriptionId, monitoredItem, unsubscribe, cancellationToken);
+#pragma warning restore CS0618
+            }
+            return SubscribeToAllEventsCoreAsync(context, monitoredItem, unsubscribe, binding, cancellationToken);
+        }
+
+        private async ValueTask<ServiceResult> SubscribeToAllEventsCoreAsync(
+            OperationContext context,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsBinding? binding,
+            CancellationToken cancellationToken)
+        {
             using NodeManagerOperation operation = BeginNodeManagerOperation();
             ServerSystemContext systemContext = GetOperationSystemContext(context);
             (AllEventsSubscription subscription, AllEventsOwner owner, NodeState[] sources) =
-                await PrepareAllEventsChangeAsync(monitoredItem, unsubscribe, cancellationToken)
+                await PrepareAllEventsChangeAsync(monitoredItem, unsubscribe, binding, cancellationToken)
                     .ConfigureAwait(false);
             ServiceResult firstError = ServiceResult.Good;
 
@@ -9317,15 +9373,73 @@ namespace Opc.Ua.Server
         /// <param name="unsubscribe">if set to <c>true</c> [unsubscribe].</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>Any error code.</returns>
-        protected virtual async ValueTask<ServiceResult> SubscribeToEventsAsync(
+        /// <remarks>
+        /// This overload has no root change: an all-events release through it detaches the root even when
+        /// another owner of the monitored item still needs it.
+        /// When a derived type overrides the overload with a root change, this implementation forwards to it.
+        /// </remarks>
+        [Obsolete(EventSubscriptionDeprecation.RootHookWithoutChange)]
+        protected virtual ValueTask<ServiceResult> SubscribeToEventsAsync(
             ServerSystemContext context,
             NodeState source,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,
             CancellationToken cancellationToken = default)
         {
+            if ((GetLegacyEventOverrides() & kRootHookOverride) != 0)
+            {
+                return SubscribeToEventsAsync(
+                    context, source, monitoredItem, unsubscribe, rootChange: null, cancellationToken);
+            }
+            return SubscribeToEventsCoreAsync(context, source, monitoredItem, unsubscribe, null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Subscribes to events of one source.
+        /// </summary>
+        /// <param name="context">The context.</param>
+        /// <param name="source">The source.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="unsubscribe">if set to <c>true</c> [unsubscribe].</param>
+        /// <param name="rootChange">
+        /// The all-events root change this call applies, or <c>null</c> when the call subscribes the source
+        /// directly. An override passes it unchanged to the base implementation.
+        /// </param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>Any error code.</returns>
+        /// <remarks>
+        /// When a derived type overrides only the obsolete overload without a root change, this
+        /// implementation forwards to that override and the root change is not used.
+        /// </remarks>
+        protected virtual ValueTask<ServiceResult> SubscribeToEventsAsync(
+            ServerSystemContext context,
+            NodeState source,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsRootChange? rootChange,
+            CancellationToken cancellationToken = default)
+        {
+            if ((GetLegacyEventOverrides() & kLegacyRootHookOverride) != 0)
+            {
+#pragma warning disable CS0618 // Keeps an override of the obsolete overload in the call path.
+                return SubscribeToEventsAsync(context, source, monitoredItem, unsubscribe, cancellationToken);
+#pragma warning restore CS0618
+            }
+            return SubscribeToEventsCoreAsync(context, source, monitoredItem, unsubscribe, rootChange, cancellationToken);
+        }
+
+        private async ValueTask<ServiceResult> SubscribeToEventsCoreAsync(
+            ServerSystemContext context,
+            NodeState source,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsRootChange? rootChange,
+            CancellationToken cancellationToken)
+        {
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
-            AllEventsRootChange? change = GetAllEventsRootChange(source, monitoredItem, unsubscribe);
+            AllEventsRootChange? change = rootChange?.Matches(source, monitoredItem, unsubscribe) == true
+                ? rootChange
+                : null;
             if (unsubscribe && change is not null)
             {
                 return await ReleaseAllEventsRootAsync(context, source, monitoredItem, change, cancellationToken)

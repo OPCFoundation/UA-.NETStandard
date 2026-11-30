@@ -3415,8 +3415,8 @@ namespace Opc.Ua.Server
                 return m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation!,
                     monitoredItem,
-                    (remove, ct) => nodeManager.SubscribeToAllEventsAsync(
-                        context, subscriptionId, monitoredItem, remove, ct),
+                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                        nodeManager, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: true,
                     cancellationToken);
             }
@@ -3451,8 +3451,8 @@ namespace Opc.Ua.Server
                 return await m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (remove, ct) => generation.NodeManager.SubscribeToAllEventsAsync(
-                        context, subscriptionId, monitoredItem, remove, ct),
+                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                        generation.NodeManager, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: false,
                     cancellationToken,
                     refreshExisting: refreshExisting).ConfigureAwait(false);
@@ -3886,8 +3886,14 @@ namespace Opc.Ua.Server
                             ServiceResult ownerResult = await DispatchEventSubscriptionAsync(
                                 dispatch.NodeManager,
                                 monitoredItem,
-                                (unsubscribe, ct) => dispatch.NodeManager.SubscribeToAllEventsAsync(
-                                    context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, ct),
+                                (unsubscribe, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                                    dispatch.NodeManager,
+                                    context,
+                                    monitoredItem.SubscriptionId,
+                                    monitoredItem,
+                                    unsubscribe,
+                                    binding,
+                                    ct),
                                 allEvents: true,
                                 unsubscribe: false,
                                 cancellationToken).ConfigureAwait(false);
@@ -3910,7 +3916,7 @@ namespace Opc.Ua.Server
                         subscriptionResult = await DispatchEventSubscriptionAsync(
                             owner,
                             monitoredItem,
-                            (unsubscribe, ct) => owner.SubscribeToEventsAsync(
+                            (unsubscribe, _, ct) => owner.SubscribeToEventsAsync(
                                 context, handle, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, ct),
                             allEvents: false,
                             unsubscribe: false,
@@ -4276,11 +4282,13 @@ namespace Opc.Ua.Server
                             ServiceResult unsubscribe = await DispatchEventSubscriptionAsync(
                                 dispatch.NodeManager,
                                 monitoredItem,
-                                (remove, ct) => dispatch.NodeManager.SubscribeToAllEventsAsync(
+                                (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                                    dispatch.NodeManager,
                                     context,
                                     subscriptionId,
                                     monitoredItem,
                                     remove,
+                                    binding,
                                     ct),
                                 allEvents: true,
                                 unsubscribe: true,
@@ -4313,7 +4321,7 @@ namespace Opc.Ua.Server
                         result = await DispatchEventSubscriptionAsync(
                             owningNodeManager,
                             monitoredItem,
-                            (unsubscribe, ct) => owningNodeManager.SubscribeToEventsAsync(
+                            (unsubscribe, _, ct) => owningNodeManager.SubscribeToEventsAsync(
                                 context, sourceHandle, subscriptionId, monitoredItem, unsubscribe, ct),
                             allEvents: false,
                             unsubscribe: true,
@@ -5415,7 +5423,7 @@ namespace Opc.Ua.Server
         private async ValueTask<ServiceResult> DispatchEventSubscriptionAsync(
             IAsyncNodeManager owner,
             IEventMonitoredItem monitoredItem,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> operation,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> operation,
             bool allEvents,
             bool unsubscribe,
             CancellationToken cancellationToken)
@@ -5436,7 +5444,7 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    result = await operation(unsubscribe, cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
+                    result = await operation(unsubscribe, null, cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
                 }
                 if (allEvents && result.StatusCode == StatusCodes.BadNotSupported)
                 {
@@ -5476,7 +5484,8 @@ namespace Opc.Ua.Server
                 ServiceResult result = await m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (remove, ct) => owner.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, remove, ct),
+                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                        owner, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: true,
                     cancellationToken).ConfigureAwait(false) ??
                     ServiceResult.Good;
