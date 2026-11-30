@@ -804,7 +804,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
-                NodeId nodeId, CancellationToken cancellationToken = default)
+                OperationContext? context, NodeId nodeId, CancellationToken cancellationToken = default)
             {
                 return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((m_handle, m_proxy));
             }

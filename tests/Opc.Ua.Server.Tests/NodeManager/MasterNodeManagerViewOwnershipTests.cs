@@ -402,9 +402,12 @@ namespace Opc.Ua.Server.Tests
             public ExecutionContext? CapturedContext { get; private set; }
 
             /// <inheritdoc/>
+            /// <remarks>Deliberately overrides the obsolete context-free override point.</remarks>
+#pragma warning disable CS0672 // Member overrides obsolete member
             public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
+#pragma warning restore CS0672 // Member overrides obsolete member
             {
                 LookupCount++;
                 CapturedContext = ExecutionContext.Capture();

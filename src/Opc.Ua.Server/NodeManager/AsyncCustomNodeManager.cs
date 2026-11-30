@@ -4599,7 +4599,7 @@ namespace Opc.Ua.Server
             }
             if (Server.NodeManager is MasterNodeManager master)
             {
-                await master.RemoveManagedNodeReferencesAsync(this, references, cancellationToken)
+                await master.RemoveManagedNodeReferencesAsync(this, references, null, cancellationToken)
                     .ConfigureAwait(false);
                 return;
             }
@@ -9294,6 +9294,7 @@ namespace Opc.Ua.Server
                                 new LocalReference(
                                     ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, notifier.NodeId)
                             ],
+                            null,
                             cancellationToken).ConfigureAwait(false);
                     }
                     else if (Server.ServerObject is { } serverObject &&

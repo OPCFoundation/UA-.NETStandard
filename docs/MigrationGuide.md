@@ -1583,6 +1583,61 @@ for example a facade and the manager it forwards to, releasing one can remove
 the links the other still needs. A facade that forwards only the obsolete
 member has the same limitation.
 
+
+## Master node manager callback and lookup overloads
+
+Three callbacks that a derived master node manager or a node manager can
+override now receive their state explicitly instead of through execution-context
+flow.
+
+**Session-closing callbacks.** `MasterNodeManager.SessionClosingAsync` passes
+each node manager an `OperationContext` that carries the closing admission for
+the duration of the callback. A callback that changes the address space or the
+lifecycle under that admission passes this context to the context-taking APIs,
+or copies it with `OperationContext.InheritNodeManagerAdmission`:
+
+```csharp
+public override async ValueTask SessionClosingAsync(
+    OperationContext context, NodeId sessionId, bool deleteSubscriptions, CancellationToken ct)
+{
+    // previously: lifecycle.PrepareAsync(changes, ct) found the admission through flow
+    await using IPreparedChanges prepared =
+        await lifecycle.PrepareFromCallbackAsync(changes, context, ct);
+    await prepared.CommitAsync(cancellationToken: ct);
+
+    addNodesContext.InheritNodeManagerAdmission(context);
+    await Server.NodeManager.AddNodesAsync(addNodesContext, items, ct);
+}
+```
+
+A context-free call made from the callback no longer borrows the closing
+admission. It waits for that admission like any other caller, so awaiting it
+inside the callback blocks until its cancellation token fires; started without
+awaiting, it runs after the close. Context-free reference changes made from
+released `IAsyncNodeManager` reference callbacks (`AddReferencesAsync`,
+`DeleteReferenceAsync`) likewise no longer borrow the caller's admission: a
+removal is deferred to the background reference drain, and an addition waits.
+
+**Handle lookup override.** Override
+`MasterNodeManager.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`.
+Service dispatch passes the operation's context, so a call to the base
+implementation resolves through the routing image the operation pinned and the
+readiness it carries; a null context resolves on live routing. Overriding the
+context-free `GetManagerHandleAsync(NodeId, CancellationToken)` is obsolete. Such
+an override is still called by service dispatch, but its base call resolves on
+live routing without the request's readiness, so a node manager whose
+initialization is still pending is not found. Dispatch still confines a managed
+owner to the pinned image. Callers keep using
+`IMasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)`, which
+reaches either override; code holding a `MasterNodeManager` reference calls the
+interface or the context overload.
+
+**Namespace getters.** `IAsyncNodeManager.NamespaceUris` is read synchronously
+while a lifecycle publication prepares its routes. A getter that registers or
+unregisters a serving namespace alias on the preparing thread is still rejected
+with `InvalidOperationException`; a getter that blocks on such a change made on
+another thread deadlocks the publication. Register aliases from the node
+manager's creation or from a durable-decision callback instead.
 ## Migrating from 1.05.377 to 1.05.378
 
 ### Asynchronous as default
