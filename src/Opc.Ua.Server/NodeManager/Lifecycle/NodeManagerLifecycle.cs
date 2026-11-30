@@ -864,14 +864,8 @@ namespace Opc.Ua.Server
         {
             lock (m_registrationLock)
             {
-                return m_registrations.Values.Any(state =>
-                        NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                            state.Registration.NodeManager,
-                            nodeManager)) ||
-                    m_reclaimer.Snapshot().Any(retired =>
-                        NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                            retired.NodeManager,
-                            nodeManager));
+                return m_registrations.Values.Any(state => state.Registration.Identity.Represents(nodeManager)) ||
+                    m_reclaimer.Snapshot().Any(retired => retired.Generation.Represents(nodeManager));
             }
         }
 

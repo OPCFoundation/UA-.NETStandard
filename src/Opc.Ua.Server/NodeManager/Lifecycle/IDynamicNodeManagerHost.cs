@@ -168,7 +168,7 @@ namespace Opc.Ua.Server
             NodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
             ExternalReferences = externalReferences ?? throw new ArgumentNullException(nameof(externalReferences));
             Generation = generation ?? throw new ArgumentNullException(nameof(generation));
-            if (!NodeManagerGenerationRegistry.HasSameGenerationIdentity(nodeManager, generation.NodeManager))
+            if (!generation.Represents(nodeManager))
             {
                 throw new ArgumentException("The generation belongs to another NodeManager.", nameof(generation));
             }

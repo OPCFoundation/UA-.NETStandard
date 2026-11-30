@@ -208,6 +208,7 @@ namespace Opc.Ua.Server
             Slot = slot ?? throw new ArgumentNullException(nameof(slot));
             Number = number;
             NodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
+            LookupKey = NodeManagerGenerationRegistry.GetGenerationIdentity(nodeManager);
             ResourceOwnership = resourceOwnership ?? new NodeManagerGenerationRegistry.ResourceLifetime();
             Gate = facade?.Gate ?? new GenerationGate(state, stateChanged: ResourceOwnership.NotifyStateChanged);
             CleanupRecoveryGate = facade?.CleanupRecoveryGate ?? new GenerationGate(NodeManagerGenerationState.Live);
@@ -238,6 +239,23 @@ namespace Opc.Ua.Server
         /// Gets the manager instance owned by this generation.
         /// </summary>
         internal IAsyncNodeManager NodeManager { get; }
+
+        /// <summary>
+        /// Gets the owner with the transparent stack adapter unwrapped, computed once when the generation is created.
+        /// </summary>
+        internal IAsyncNodeManager LookupKey { get; }
+
+        /// <summary>
+        /// Gets whether a manager stands for this generation's owner: the owner itself, or a transparent stack
+        /// adapter that wraps it. Custom facades over the same resource are distinct owners.
+        /// </summary>
+        /// <param name="nodeManager">The manager to test.</param>
+        /// <returns><c>true</c> when the manager is the owner or one of its transparent adapters.</returns>
+        internal bool Represents(IAsyncNodeManager nodeManager)
+        {
+            return ReferenceEquals(NodeManager, nodeManager) ||
+                ReferenceEquals(LookupKey, NodeManagerGenerationRegistry.GetGenerationIdentity(nodeManager));
+        }
 
         /// <summary>
         /// Gets the gate for background work that reaches the manager outside a pinned request.
@@ -2292,11 +2310,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Compares normalized generation-lookup keys rather than physical-resource identities.
+        /// Gets whether a manager is the owner of its physical resource itself, or a transparent stack adapter of
+        /// that owner, rather than a custom facade over a resource another object owns.
         /// </summary>
-        internal static bool HasSameGenerationIdentity(IAsyncNodeManager left, IAsyncNodeManager right)
+        /// <param name="nodeManager">The manager to test.</param>
+        /// <returns><c>true</c> when the manager normalizes to its canonical resource.</returns>
+        internal static bool IsResourceOwner(IAsyncNodeManager nodeManager)
         {
-            return ReferenceEquals(GetGenerationIdentity(left), GetGenerationIdentity(right));
+            return ReferenceEquals(
+                GetGenerationIdentity(nodeManager),
+                GetGenerationIdentity(GetIdentity(nodeManager)));
         }
 
         /// <summary>

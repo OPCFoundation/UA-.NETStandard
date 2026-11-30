@@ -658,14 +658,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             Assert.Multiple(() =>
             {
-                Assert.That(NodeManagerGenerationRegistry.HasSameGenerationIdentity(first, second), Is.False);
-                Assert.That(NodeManagerGenerationRegistry.HasSameGenerationIdentity(first, firstAlias), Is.True);
+                Assert.That(NodeManagerGenerationRegistry.GetGenerationIdentity(first),
+                    Is.Not.SameAs(NodeManagerGenerationRegistry.GetGenerationIdentity(second)));
+                Assert.That(NodeManagerGenerationRegistry.GetGenerationIdentity(firstAlias), Is.SameAs(first));
                 Assert.That(NodeManagerGenerationRegistry.GetIdentity(first),
                     Is.SameAs(NodeManagerGenerationRegistry.GetIdentity(second)));
-                Assert.That(NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                    adaptedDerivedSync, canonicalDerivedSync), Is.True);
-                Assert.That(NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                    adaptedDerivedSync, native.Object), Is.False);
+                Assert.That(NodeManagerGenerationRegistry.GetGenerationIdentity(adaptedDerivedSync),
+                    Is.SameAs(NodeManagerGenerationRegistry.GetGenerationIdentity(canonicalDerivedSync)));
+                Assert.That(NodeManagerGenerationRegistry.GetGenerationIdentity(adaptedDerivedSync),
+                    Is.Not.SameAs(native.Object));
                 Assert.That(NodeManagerGenerationRegistry.GetIdentity(adaptedDerivedSync), Is.SameAs(native.Object));
             });
         }
