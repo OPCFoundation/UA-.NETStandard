@@ -92,8 +92,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await m_coordinator.RefreshAsync(HandoffRequest("before-direct-validation")).ConfigureAwait(false);
             WotRegistryMutationResult bad = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = source.GroupId, ResourceId = source.ResourceId, Kind = source.Kind,
-                VersionId = "invalid-v2", SetAsDefault = defaultVersion,
+                GroupId = source.GroupId,
+                ResourceId = source.ResourceId,
+                Kind = source.Kind,
+                VersionId = "invalid-v2",
+                SetAsDefault = defaultVersion,
                 Content = ByteString.From(Encoding.UTF8.GetBytes("""
                     {
                       "id":"urn:validate-selected-version","title":"Selected Version",
@@ -209,7 +212,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .ConfigureAwait(false);
             WotRegistryMutationResult added = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = WotRegistryGroups.ThingDescriptions, ResourceId = "validation-decision", VersionId = "v1",
+                GroupId = WotRegistryGroups.ThingDescriptions,
+                ResourceId = "validation-decision",
+                VersionId = "v1",
                 Content = ByteString.From(Encoding.UTF8.GetBytes("""
                     {"id":"urn:validation-decision","title":"Decision","uav:metadata":{"nested":{"depth":3}}}
                     """))
@@ -300,7 +305,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 }, m_registry, m_coordinator))]).ConfigureAwait(false);
             WotRegistryMutationResult added = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = WotRegistryGroups.ThingDescriptions, ResourceId = "validation-warning", VersionId = "v1",
+                GroupId = WotRegistryGroups.ThingDescriptions,
+                ResourceId = "validation-warning",
+                VersionId = "v1",
                 Content = ByteString.From(Encoding.UTF8.GetBytes("""
                     {"id":"urn:validation-warning","title":"Warning","uav:metadata":{"nested":{"depth":3}}}
                     """))
@@ -409,15 +416,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Is.True);
             WotRegistryMutationResult first = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = WotRegistryGroups.ThingDescriptions, ResourceId = "validation-default-race", VersionId = "v1",
+                GroupId = WotRegistryGroups.ThingDescriptions,
+                ResourceId = "validation-default-race",
+                VersionId = "v1",
                 Content = ByteString.From(Encoding.UTF8.GetBytes("""
                     {"id":"urn:validation-default-race","title":"First"}
                     """))
             }).ConfigureAwait(false);
             WotRegistryMutationResult second = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = first.Resource!.GroupId, ResourceId = first.Resource.ResourceId,
-                VersionId = "v2", SetAsDefault = false,
+                GroupId = first.Resource!.GroupId,
+                ResourceId = first.Resource.ResourceId,
+                VersionId = "v2",
+                SetAsDefault = false,
                 Content = ByteString.From(Encoding.UTF8.GetBytes("""
                     {"id":"urn:validation-default-race","title":"Second","uav:metadata":{"nested":{"depth":3}}}
                     """))
@@ -490,7 +501,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .ConfigureAwait(false);
             WotRegistryMutationResult added = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = WotRegistryGroups.ThingDescriptions, ResourceId = "validation-recovery", VersionId = "v1",
+                GroupId = WotRegistryGroups.ThingDescriptions,
+                ResourceId = "validation-recovery",
+                VersionId = "v1",
                 Content = ByteString.From(Encoding.UTF8.GetBytes("""
                     {"id":"urn:validation-recovery","title":"Recovery","uav:metadata":{"nested":{"depth":3}}}
                     """))

@@ -704,7 +704,7 @@ namespace Opc.Ua.Server
             (Volatile.Read(ref m_readyToPublish) ||
                 Volatile.Read(ref m_readyToTrigger) ||
                 Volatile.Read(ref m_resendData) ||
-            // an aggregate becomes ready when its processing interval ends, without a new value.
+                // an aggregate becomes ready when its processing interval ends, without a new value.
                 AggregateFilter != null);
 
         /// <summary>

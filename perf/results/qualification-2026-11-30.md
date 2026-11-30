@@ -9,9 +9,11 @@ tracking issue is #4931. These gates were still open after the #5011 merge: stre
 Integration on the merge, the analyzer and formatting disposition, and the matched lifecycle
 coverage comparison.
 
-**Result: every gate passed. The runs found no product failure and no regression.** One commit on
-this branch fixes formatting in the lifecycle tests: whitespace, import order and doc-comment
-spacing, with no code change.
+**Result: every gate passed. The runs found no product failure and no regression.** This branch
+also clears every `dotnet format` finding in Opc.Ua.Types, Opc.Ua.Server, Opc.Ua.WotCon.Server,
+Opc.Ua.Server.Tests and Opc.Ua.WotCon.Tests. After it, `dotnet format --verify-no-changes` and
+`dotnet format analyzers --verify-no-changes` pass on all five projects. The fixes change only
+whitespace, import order, blank lines and doc comments. There is no code change.
 
 ## Setup
 
@@ -91,22 +93,28 @@ Findings by project and rule:
 
 How each finding is dispositioned:
 
-- **Fixed on this branch (18 findings, 10 files).** These are the whitespace, import-order and
-  RCS0009 findings in the lifecycle test area (`tests/Opc.Ua.Server.Tests/NodeManager/`), the
-  #4982/#5011 RCS0009 findings in `LifecycleInspection.cs` and
-  `WotLegacyNativeAdmissionLiveTests.ReciprocalReferences.cs`, and two whitespace findings in
-  `src/Opc.Ua.WotCon.Server/Registry/WotRegistryService.Lifecycle.cs`. After the fix, `dotnet format --verify-no-changes --include <files>`
-  passes for those files. No file was touched that an open lifecycle branch (N4, N8, N11, N14) changes.
-- **Pre-existing and left unchanged (143).** The whitespace, import and RCS findings outside the lifecycle area come
-  from commits before the redesign: the WoT runtime, the session audit and the SPDX change. Fixing them belongs in
-  a repo-wide `dotnet format` pass, not in this qualification.
-- **Reported only by `dotnet format` (CA1001, CA1859, CA2012).** These rules have severity `error` in `.editorconfig`, but
-  the Release compiler run doesn't report them. A non-incremental rebuild of `Opc.Ua.Server` for net10.0 reported 0
-  diagnostics, but `dotnet format` flags `OpcUaServerBuilderExtensions.cs:1725` (CA1859). So these come only from the
-  analyzer pass in `dotnet format` and are enforced by neither the build nor CI. Two of them are in #5011 test code:
-  `NodeManagerGenerationTests.cs:1294` and `DirectoryBrowserBoundedEnumerationTests.cs:1391`, both "use the concrete
-  return type" on test helpers. They are left unchanged: the suggested type change would weaken what the test helpers
-  express, and no gate enforces the rule.
+- **Fixed on this branch: all 121 style findings, in 49 files.** These are the WHITESPACE, IMPORTS, FINALNEWLINE,
+  RCS0009, RCS1139 and RCS1142 columns above.
+  - The first commit fixes the 18 findings in the lifecycle test area. The second commit runs
+    `dotnet format <project>` on the five projects (with master `aa5f140e4`, which includes #5211, merged in) and fixes the
+    rest by hand where the fixer left an empty doc comment.
+  - Where RCS1139/RCS1142 had generated empty `<summary>` or `<typeparam>` tags, those tags now have real text.
+  - After the fix, `dotnet format <project> --verify-no-changes` and
+    `dotnet format analyzers <project> --verify-no-changes` both exit 0 for all five projects, and the Release builds of
+    Opc.Ua.Server.Tests and Opc.Ua.WotCon.Tests (net10.0) still show 0 warnings.
+  - One touched file, `WotAtomicPublicationNativeTests.RetainedInputs.cs`, is also changed by the open #5212. The two
+    PRs change different lines (373–383 here, 191 there), so they merge cleanly.
+- **Not real: the 42 CA1001, CA1859 and CA2012 findings.** They appeared only in the first `dotnet format` run. That
+  run came straight after the `CustomTestTarget=net48` test builds, which left a restore that didn't match the
+  default evaluation, so the analyzers worked on a broken semantic model:
+  - The messages name `ILogger` without its namespace, meaning the type didn't resolve.
+  - They flag interface implementations as "use the concrete return type": `ILogger.CreateLogger` and
+    `ILogger.BeginScope` in test loggers, and `IXRegistryProjectionStrategy.CreateResourceFile` in
+    `WotRegistryProjection.cs`. Changing those signatures would not compile.
+
+  After a clean `dotnet restore UA.slnx`, `dotnet format analyzers --verify-no-changes` reports 0 diagnostics on all
+  five projects, and the Release compiler runs (net10.0 and net48) report none either. No source was changed for
+  them.
 
 ## Gate 3: lifecycle coverage, `233b3930e` vs master
 
@@ -207,7 +215,7 @@ Proposed replacement for the open item "Freeze and qualify the follow-up source"
 - [x] Qualify the follow-up source on master `567363fad`, which includes #5168, #5169, #5182, #5183 and #5206 ([results](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/perf/results/qualification-2026-11-30.md), PR #5214):
   - Stress, net10.0. Contract + Integration: 45/45 (39 Contract + 6 Integration, the #5011 selection). ChaosTCP seed 5011: 6/6. Subscription conformance stress without LongRunning: 154/154. The stress project has no net48 target.
   - Analyzers: Release builds of Opc.Ua.Types, Opc.Ua.Server and Opc.Ua.WotCon.Server (all TFMs) and Server.Tests/WotCon.Tests (net10.0, net48): 0 warnings.
-  - `dotnet format --verify-no-changes` on those five projects: 163 findings, 0 in `NodeManager/Lifecycle/` and `NodeManagerGeneration.cs`, 4 from #4982/#5011. The 18 findings in the lifecycle test area are fixed (whitespace, imports, RCS0009). The rest come from earlier commits. CA1001/CA1859/CA2012 appear only in `dotnet format`, not in the build.
+  - `dotnet format`: all 121 style findings in those five projects are fixed. 0 were in `NodeManager/Lifecycle/` or `NodeManagerGeneration.cs`, and 4 came from #4982/#5011. `dotnet format --verify-no-changes` and `dotnet format analyzers --verify-no-changes` now pass on all five. The first run also showed 42 CA1001/CA1859/CA2012 findings, but they came from a stale net48 restore and are gone after a clean restore.
   - Lifecycle coverage, `233b3930e` → master (Opc.Ua.Server.Tests NodeManager namespace, net10.0): lines 87.18 % → 89.67 %, branches 78.86 % → 81.92 %. Lifecycle tests 2,041 → 2,670, all passing. Per-file drops are in guard, compatibility and exception boilerplate. The largest are `IDynamicNodeManagerBatchHost` (branches −14.7) and `INodeManagerReadinessNotification` (branches −16.7).
   - Not run: Soak, LongRunning stress, net11.0 stress, full-solution coverage.
 ```

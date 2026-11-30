@@ -793,7 +793,8 @@ namespace Opc.Ua.Server.Tests.Network
 
             provider.Publish(SnapshotWithTable(canEdit: true));
             provider.Publish(SnapshotWithTable(
-                true, CreateEntry("urn:test:priority", "BestEffort", 0, 0)) with { Revision = 1 });
+                true, CreateEntry("urn:test:priority", "BestEffort", 0, 0)) with
+            { Revision = 1 });
 
             Assert.That(await updates.MoveNextAsync().ConfigureAwait(false), Is.True);
             Assert.That(updates.Current.Revision, Is.EqualTo(2));

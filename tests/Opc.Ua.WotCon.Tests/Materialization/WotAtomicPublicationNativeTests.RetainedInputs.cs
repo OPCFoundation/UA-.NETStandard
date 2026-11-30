@@ -371,14 +371,17 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// The none value of <c>RetainedInputDamage</c>.
             /// </summary>
             None,
+
             /// <summary>
             /// The missing value of <c>RetainedInputDamage</c>.
             /// </summary>
             Missing,
+
             /// <summary>
             /// The contradictory value of <c>RetainedInputDamage</c>.
             /// </summary>
             Contradictory,
+
             /// <summary>
             /// The active version mismatch value of <c>RetainedInputDamage</c>.
             /// </summary>

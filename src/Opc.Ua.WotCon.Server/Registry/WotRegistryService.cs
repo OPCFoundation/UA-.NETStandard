@@ -1519,7 +1519,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 WotDeleteOutcome result = await coordinator.DeleteAsync(new WotDeleteRequest
                 {
-                    GroupId = groupId, ResourceId = resourceId, Policy = policy, ExpectedEpoch = expectedEpoch
+                    GroupId = groupId,
+                    ResourceId = resourceId,
+                    Policy = policy,
+                    ExpectedEpoch = expectedEpoch
                 }, cancellationToken).ConfigureAwait(false);
                 return result.Delete;
             }
