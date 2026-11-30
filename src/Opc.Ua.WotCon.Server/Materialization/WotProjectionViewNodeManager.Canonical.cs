@@ -200,7 +200,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             foreach (ViewState view in views.Values)
             {
-                await AddPredefinedNodeAsync(SystemContext, view, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(view, cancellationToken).ConfigureAwait(false);
             }
         }
 

@@ -113,7 +113,7 @@ namespace Boiler
             UpdateDisplayName(boiler.FlowController!, unitLabel);
             UpdateDisplayName(boiler.CustomController!, unitLabel);
 
-            await AddPredefinedNodeAsync(context, boiler, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(context, boiler, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
 
             // Autostart boiler simulation state machine
             StartSimulation(context, boiler);

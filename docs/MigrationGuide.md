@@ -679,6 +679,36 @@ method creates and indexes the nodes before recovery, so cancellation or a
 recovery failure can throw after the nodes exist. Check the address space before
 retrying.
 
+## AddPredefinedNodeAsync registration overload
+
+`AsyncCustomNodeManager` has a new protected virtual
+`AddPredefinedNodeAsync(ISystemContext, NodeState, PredefinedNodeRegistration, CancellationToken)`.
+The `PredefinedNodeRegistration` argument carries the state of the subtree
+registration the call belongs to: whether the node is a nested child
+(`IsNested`) and the NodeId an AddNodes request reserved (`ReservedNodeId`).
+The framework calls only this overload, including for every child of a
+subtree, which it registers with `registration.ForChild()`.
+
+The overload without the registration,
+`AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)`, is
+obsolete:
+
+- Override the new overload and pass `registration` to the base call
+  unchanged.
+- To start a registration, call the public
+  `AddPredefinedNodeAsync(NodeState, CancellationToken)`, which uses
+  `SystemContext`, or pass `PredefinedNodeRegistration.TopLevel` with another
+  context.
+
+An override of the obsolete overload still runs once for every node, but its
+base call registers the node without the state of the enclosing registration:
+every node of the subtree is announced to the local address space (also when
+the local address space drove the add and announces the root itself), and a
+subtree created by AddNodes can replace a node that took one of its
+identifiers after they were reserved. A registration started from inside
+another one for a node that is not its child is now a separate top-level
+registration and announces its node.
+
 ## Migrating code that called IServerInternal.Set* mutators
 
 `IServerInternal` no longer exposes the twelve `Set*` binding methods or

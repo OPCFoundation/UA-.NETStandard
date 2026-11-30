@@ -72,7 +72,7 @@ namespace Opc.Ua.XRegistry.Tests
                 ns,
                 async (node, ct) =>
                 {
-                    await AddPredefinedNodeAsync(SystemContext, node, ct).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(node, ct).ConfigureAwait(false);
                     if (node is ResourceState resource && resource.Versions is not null)
                     {
                         LogicalResource = resource;
@@ -85,7 +85,7 @@ namespace Opc.Ua.XRegistry.Tests
                 new Strategy(ns, m_groupId, m_resourceId),
                 "TestRegistry");
 
-            await AddPredefinedNodeAsync(SystemContext, registry, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(registry, cancellationToken).ConfigureAwait(false);
             await m_engine.AttachAsync(registry, cancellationToken).ConfigureAwait(false);
         }
 

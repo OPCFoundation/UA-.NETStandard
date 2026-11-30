@@ -274,7 +274,7 @@ namespace Opc.Ua.XRegistry.Server
             registry.CreateGroup?.OnCallAsync = OnCreateGroupAsync;
             registry.GetOrCreateGroup?.OnCallAsync = OnGetOrCreateGroupAsync;
 
-            await AddPredefinedNodeAsync(SystemContext, registry, cancellationToken)
+            await AddPredefinedNodeAsync(registry, cancellationToken)
                 .ConfigureAwait(false);
             m_registry = registry;
         }
@@ -439,7 +439,7 @@ namespace Opc.Ua.XRegistry.Server
                     true,
                     m_registry.NodeId);
             }
-            await AddPredefinedNodeAsync(SystemContext, group, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(group, cancellationToken).ConfigureAwait(false);
             m_groups[groupId] = group;
 
             group.CreateResource?.OnCallAsync = OnCreateResourceAsync;
@@ -748,12 +748,12 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     group.AddChild(logical);
                     AddResourceNotifier(group, logical);
-                    await AddPredefinedNodeAsync(SystemContext, logical).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(logical).ConfigureAwait(false);
                     m_logicalResources.Add(identity, logical);
                 }
                 logical.Versions!.AddChild(resource);
                 AddResourceNotifier(logical, resource);
-                await AddPredefinedNodeAsync(SystemContext, resource).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(resource).ConfigureAwait(false);
                 published = true;
                 return resource;
             }
@@ -1961,7 +1961,7 @@ namespace Opc.Ua.XRegistry.Server
                 Value = new Variant(ByteString.From(document))
             };
 
-            await AddPredefinedNodeAsync(SystemContext, node).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(node).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -3486,7 +3486,7 @@ namespace Opc.Ua.XRegistry.Server
             attribute.UserAccessLevel = AccessLevels.CurrentRead;
             labels.AddChild(attribute);
             m_dynamicAttributes.Add(attribute.NodeId, attribute);
-            await AddPredefinedNodeAsync(SystemContext, attribute).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(attribute).ConfigureAwait(false);
             return true;
         }
 
