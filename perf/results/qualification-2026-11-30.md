@@ -118,15 +118,19 @@ How each finding is dispositioned:
 
 ## Gate 3: lifecycle coverage, `233b3930e` vs master
 
-Both sides ran the same command, with the coverlet settings of current master (`tests/coverlet.runsettings.xml`,
-copied so that both sides used the same file):
+Both sides ran the same command from the repository root, with the coverlet settings of current master. Before
+running the `233b3930e` side, copy current master's `tests/coverlet.runsettings.xml` over that checkout's copy, so
+that both sides use the same settings:
 
 ```
 dotnet build tests/Opc.Ua.Server.Tests -c Release -f net10.0 -p:CustomTestTarget=net10.0 -p:CollectCoverage=true
 dotnet test  tests/Opc.Ua.Server.Tests --no-build -c Release -f net10.0 -p:CustomTestTarget=net10.0 -p:CollectCoverage=true \
-  --collect:"XPlat Code Coverage" --settings coverlet.runsettings.xml \
+  --collect:"XPlat Code Coverage" --settings tests/coverlet.runsettings.xml \
   --filter "FullyQualifiedName~Opc.Ua.Server.Tests.NodeManager"
 ```
+
+This is a scoped comparison of the lifecycle sources. It is not the overall matched CI coverage comparison that
+#4931 asks for, which has not been run (see the #4931 text below).
 
 The filter is the NodeManager test namespace. The CI lifecycle shards select from that namespace too
 (`server-node-lifecycle` and `server-node-management` in `get-ci-matrix.ps1`).
@@ -209,13 +213,14 @@ coverage. The one behaviour path worth a test is `LifecycleWriter`'s post-decisi
 
 ## For #4931 ("Qualification and performance")
 
-Proposed replacement for the open item "Freeze and qualify the follow-up source":
+Proposed sub-items for the open item "Freeze and qualify the follow-up source". The item itself stays unchecked: it
+asks for an overall matched coverage comparison, and this record only has the scoped lifecycle comparison.
 
 ```markdown
-- [x] Qualify the follow-up source on master `567363fad`, which includes #5168, #5169, #5182, #5183 and #5206 ([results](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/perf/results/qualification-2026-11-30.md), PR #5214):
+- [ ] Freeze and qualify the follow-up source on master `567363fad`, which includes #5168, #5169, #5182, #5183 and #5206 ([results](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/perf/results/qualification-2026-11-30.md), PR #5214). Still open: the overall matched CI coverage comparison, and the final net48/net10 managed and non-Windows NativeAOT verdicts on the final revision.
   - Stress, net10.0. Contract + Integration: 45/45 (39 Contract + 6 Integration, the #5011 selection). ChaosTCP seed 5011: 6/6. Subscription conformance stress without LongRunning: 154/154. The stress project has no net48 target.
   - Analyzers: Release builds of Opc.Ua.Types, Opc.Ua.Server and Opc.Ua.WotCon.Server (all TFMs) and Server.Tests/WotCon.Tests (net10.0, net48): 0 warnings.
   - `dotnet format`: all 121 style findings in those five projects are fixed. 0 were in `NodeManager/Lifecycle/` or `NodeManagerGeneration.cs`, and 4 came from #4982/#5011. `dotnet format --verify-no-changes` and `dotnet format analyzers --verify-no-changes` now pass on all five. The first run also showed 42 CA1001/CA1859/CA2012 findings, but they came from a stale net48 restore and are gone after a clean restore.
-  - Lifecycle coverage, `233b3930e` → master (Opc.Ua.Server.Tests NodeManager namespace, net10.0): lines 87.18 % → 89.67 %, branches 78.86 % → 81.92 %. Lifecycle tests 2,041 → 2,670, all passing. Per-file drops are in guard, compatibility and exception boilerplate. The largest are `IDynamicNodeManagerBatchHost` (branches −14.7) and `INodeManagerReadinessNotification` (branches −16.7).
-  - Not run: Soak, LongRunning stress, net11.0 stress, full-solution coverage.
+  - Scoped lifecycle coverage only (not the overall matched comparison), `233b3930e` → master (Opc.Ua.Server.Tests NodeManager namespace, net10.0): lines 87.18 % → 89.67 %, branches 78.86 % → 81.92 %. Lifecycle tests 2,041 → 2,670, all passing. Per-file drops are in guard, compatibility and exception boilerplate. The largest are `IDynamicNodeManagerBatchHost` (branches −14.7) and `INodeManagerReadinessNotification` (branches −16.7).
+  - Not run: overall matched CI coverage, Soak, LongRunning stress, net11.0 stress.
 ```
