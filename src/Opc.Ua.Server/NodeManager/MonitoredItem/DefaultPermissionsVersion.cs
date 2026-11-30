@@ -64,15 +64,24 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Subscribes once. The factory of <see cref="ConditionalWeakTable{TKey, TValue}"/> may
-        /// run more than once under a race, so the losing instance must not subscribe.
+        /// Subscribes once and returns only after the handler is attached, so no caller can
+        /// stamp a verdict with <see cref="Value"/> while a notification could still be missed.
+        /// The factory of <see cref="ConditionalWeakTable{TKey, TValue}"/> may run more than once
+        /// under a race, so only the published instance subscribes.
         /// </summary>
         private void EnsureSubscribed()
         {
-            if (Volatile.Read(ref m_subscribed) == 0 &&
-                Interlocked.CompareExchange(ref m_subscribed, 1, 0) == 0)
+            if (Volatile.Read(ref m_subscribed))
             {
-                Owner.DefaultPermissionsChanged += OnDefaultPermissionsChanged;
+                return;
+            }
+            lock (m_subscribeLock)
+            {
+                if (!m_subscribed)
+                {
+                    Owner.DefaultPermissionsChanged += OnDefaultPermissionsChanged;
+                    Volatile.Write(ref m_subscribed, true);
+                }
             }
         }
 
@@ -84,7 +93,8 @@ namespace Opc.Ua.Server
         private static readonly ConditionalWeakTable<IConfigurationNodeManager, DefaultPermissionsVersion>
             s_versions = new();
         private static long s_nextBase;
+        private readonly Lock m_subscribeLock = new();
         private long m_value;
-        private int m_subscribed;
+        private bool m_subscribed;
     }
 }

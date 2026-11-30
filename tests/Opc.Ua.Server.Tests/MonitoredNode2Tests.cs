@@ -342,6 +342,51 @@ namespace Opc.Ua.Server.Tests
 #endif
 
         [Test]
+        public async Task DefaultPermissionsVersionReturnsOnlyAfterTheHandlerIsAttachedAsync()
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            EventHandler? handlers = null;
+            var configuration = new Mock<IConfigurationNodeManager>();
+            configuration.SetupAdd(value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>())
+                .Callback<EventHandler>(handler =>
+                {
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(10));
+                    handlers += handler;
+                });
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+            DefaultPermissionsVersion? firstCache = null;
+            DefaultPermissionsVersion? secondCache = null;
+            try
+            {
+                Task<DefaultPermissionsVersion?> first = Task.Run(
+                    () => DefaultPermissionsVersion.Get(server.Object, ref firstCache));
+                Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+                Task<long> second = Task.Run(
+                    () => DefaultPermissionsVersion.Get(server.Object, ref secondCache)!.Value);
+
+                // a stamp taken while the handler is not attached could miss a notification.
+                Task completed = await Task.WhenAny(second, Task.Delay(200)).ConfigureAwait(false);
+                Assert.That(completed, Is.Not.SameAs(second),
+                    "A concurrent caller must wait until the handler is attached.");
+
+                release.Set();
+                long stamp = await second.ConfigureAwait(false);
+                handlers!.Invoke(configuration.Object, EventArgs.Empty);
+                DefaultPermissionsVersion? version = await first.ConfigureAwait(false);
+                Assert.That(version!.Value, Is.Not.EqualTo(stamp));
+                configuration.VerifyAdd(
+                    value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>(), Times.Once);
+            }
+            finally
+            {
+                release.Set();
+            }
+        }
+
+        [Test]
         public async Task MonitoredNodesShareOneDefaultPermissionsSubscriptionAsync()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
