@@ -693,10 +693,87 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
-        /// Disambiguates duplicate native names in source order, including instance names.
+        /// Keeps a DataType's catalogue identity when dictionary descriptions share its BrowseName.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DataTypeModelIdIgnoresDictionaryDescriptionNamesAsync(bool descriptionsFirst)
+        {
+            const string dataType = """
+              <UADataType NodeId="ns=1;i=3023" BrowseName="1:DhcpGeoConfCoordinate">
+                <DisplayName>DhcpGeoConfCoordinate</DisplayName>
+                <References>
+                  <Reference ReferenceType="i=45" IsForward="false">i=22</Reference>
+                </References>
+                <Definition Name="1:DhcpGeoConfCoordinate">
+                  <Field Name="LatitudeInteger" DataType="i=4" />
+                </Definition>
+              </UADataType>
+            """;
+            const string descriptions = """
+              <UAVariable NodeId="ns=1;i=6016" BrowseName="1:BinarySchema" DataType="i=15">
+                <References><Reference ReferenceType="i=40">i=72</Reference></References>
+              </UAVariable>
+              <UAVariable NodeId="ns=1;i=6018" BrowseName="1:XmlSchema" DataType="i=15">
+                <References><Reference ReferenceType="i=40">i=72</Reference></References>
+              </UAVariable>
+              <UAVariable NodeId="ns=1;i=6189" BrowseName="1:DhcpGeoConfCoordinate"
+                  ParentNodeId="ns=1;i=6016" DataType="i=12">
+                <References>
+                  <Reference ReferenceType="i=40">i=69</Reference>
+                  <Reference ReferenceType="i=47" IsForward="false">ns=1;i=6016</Reference>
+                </References>
+              </UAVariable>
+              <UAVariable NodeId="ns=1;i=6190" BrowseName="1:DhcpGeoConfCoordinate"
+                  ParentNodeId="ns=1;i=6018" DataType="i=12">
+                <References>
+                  <Reference ReferenceType="i=40">i=69</Reference>
+                  <Reference ReferenceType="i=47" IsForward="false">ns=1;i=6018</Reference>
+                </References>
+              </UAVariable>
+            """;
+            string xml = $$"""
+            <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+              <NamespaceUris><Uri>http://opcfoundation.org/UA/AutoID/</Uri></NamespaceUris>
+              <Models><Model ModelUri="http://opcfoundation.org/UA/AutoID/" Version="1.01" /></Models>
+              {{(descriptionsFirst ? descriptions + dataType : dataType + descriptions)}}
+            </UANodeSet>
+            """;
+            string source = Path.Combine(m_folder, "AutoID.NodeSet2.xml");
+            await File.WriteAllTextAsync(source, xml).ConfigureAwait(false);
+            string metadata = Path.Combine(m_folder, "metadata.json");
+            await File.WriteAllTextAsync(metadata, /*lang=json,strict*/ """
+                {
+                  "i=69": {"name": "org.opcfoundation.UA.DataTypeDescriptionType"},
+                  "i=72": {"name": "org.opcfoundation.UA.DataTypeDictionaryType"},
+                  "nsu=http://opcfoundation.org/UA/AutoID/;i=6189": {"name": "AutoID.BinarySchema.Coordinate"},
+                  "nsu=http://opcfoundation.org/UA/AutoID/;i=6190": {"name": "AutoID.XmlSchema.Coordinate"}
+                }
+                """).ConfigureAwait(false);
+
+            Assert.That(await m_command.RunAsync([source, "--metadata", metadata]).ConfigureAwait(false),
+                Is.Zero, m_error.ToString());
+
+            string target = Path.Combine(m_folder, "out", "AutoID.NodeSet2.xml");
+            var ids = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (string path in Directory.GetFiles(target))
+            {
+                using var document = JsonDocument.Parse(await File.ReadAllTextAsync(path).ConfigureAwait(false));
+                JsonElement root = document.RootElement;
+                if (root.TryGetProperty("id", out JsonElement id))
+                {
+                    ids.Add(root.GetProperty("uav:id").GetString()!, id.GetString());
+                }
+            }
+            Assert.That(ids["nsu=http://opcfoundation.org/UA/AutoID/;i=3023"],
+                Is.EqualTo("urn:org.opcfoundation.UA.AutoID.DhcpGeoConfCoordinate"));
+        }
+
+        /// <summary>
+        /// Disambiguates actual model roots in source order without counting instance names.
         /// </summary>
         [Test]
-        public async Task DuplicateNamesReceiveBaselineSuffixesAsync()
+        public async Task DuplicateModelNamesReceiveBaselineSuffixesAsync()
         {
             const string xml = """
             <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
@@ -742,9 +819,9 @@ namespace Opc.Ua.Wot.Exporter.Tests
             }
             Assert.That(ids, Has.Count.EqualTo(2));
             Assert.That(ids["nsu=http://opcfoundation.org/UA/AMLLibs/;i=40"],
-                Is.EqualTo("urn:org.opcfoundation.UA.AMLLibs.Communication_2"));
+                Is.EqualTo("urn:org.opcfoundation.UA.AMLLibs.Communication_1"));
             Assert.That(ids["nsu=http://opcfoundation.org/UA/AMLLibs/;i=179"],
-                Is.EqualTo("urn:org.opcfoundation.UA.AMLLibs.Communication_3"));
+                Is.EqualTo("urn:org.opcfoundation.UA.AMLLibs.Communication_2"));
         }
 
         /// <summary>
