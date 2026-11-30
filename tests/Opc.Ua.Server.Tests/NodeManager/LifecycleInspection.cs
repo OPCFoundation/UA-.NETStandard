@@ -127,6 +127,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(result.Issues, Is.Empty);
             return result;
         }
+
         /// <summary>
         /// Publishes on evidence captured before exact registration inspection, retaining the full result.
         /// </summary>

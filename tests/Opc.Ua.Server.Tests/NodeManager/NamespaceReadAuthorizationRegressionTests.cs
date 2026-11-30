@@ -256,6 +256,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <summary>The real service dispatcher.</summary>
             private readonly MasterNodeManager m_dispatcher;
+
             /// <summary>The backing queue factory.</summary>
             private readonly MonitoredItemQueueFactory m_queues;
         }

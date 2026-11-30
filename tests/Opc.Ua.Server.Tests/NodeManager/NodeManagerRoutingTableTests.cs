@@ -265,10 +265,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         servingOwners.Add(owner);
                     }
                 });
-                var failure = new InvalidOperationException("The second historian retirement failed.");
-                var probeNodeId = new NodeId("failed-batch-historian", 0);
-                bool failRetirement = true;
-                int retirementCalls = 0;
+            var failure = new InvalidOperationException("The second historian retirement failed.");
+            var probeNodeId = new NodeId("failed-batch-historian", 0);
+            bool failRetirement = true;
+            int retirementCalls = 0;
             ownedHistorian.Setup(value => value.RemoveOwnedRegistrations(It.IsAny<object>()))
                 .Callback<object>(owner =>
                 {
