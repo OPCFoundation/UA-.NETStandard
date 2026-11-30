@@ -15,8 +15,8 @@ namespace Opc.Ua.Server
     /// One session can carry several concurrent HistoryRead requests. The context that the server passes to
     /// a node manager's HistoryRead identifies the request, the manager callback and the resumed read, so a
     /// point saved through it is pinned and attributed to that request and callback (Part 4 §7.9). The
-    /// context-free <see cref="ISessionContinuationPoints"/> methods recover that identity from the execution
-    /// context instead and are obsolete.
+    /// context-free <see cref="ISessionContinuationPoints"/> methods do not know the request: a point they save
+    /// is not pinned or attributed, and they cannot restore the point of a resumed read. They are obsolete.
     /// </remarks>
     public static class HistoryContinuationPointExtensions
     {
@@ -222,15 +222,15 @@ namespace Opc.Ua.Server
         /// </summary>
         public const string ContextFreeSave =
             "Use OperationContext.SaveHistoryContinuationPoint or SaveHistoryContinuationPointAsync with the " +
-            "context passed to the node manager; a context-free save relies on execution-context flow to find " +
-            "its HistoryRead request.";
+            "context passed to the node manager; a context-free save is not pinned to or attributed to its " +
+            "HistoryRead request.";
 
         /// <summary>
         /// The context-free restore cannot tell which concurrent HistoryRead request it belongs to.
         /// </summary>
         public const string ContextFreeRestore =
             "Use OperationContext.RestoreHistoryContinuationPoint or RestoreHistoryContinuationPointAsync with the " +
-            "context passed to the node manager; a context-free restore relies on execution-context flow to find " +
-            "its HistoryRead request.";
+            "context passed to the node manager; a context-free restore does not reserve a slot for its " +
+            "HistoryRead request and cannot resume the point the request is reading.";
     }
 }
