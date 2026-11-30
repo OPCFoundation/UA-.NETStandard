@@ -118,7 +118,6 @@ namespace Opc.Ua.Server
                 lock (m_lock)
                 {
                     (samplingCts, samplingTask) = DetachSamplingLoop();
-                    UnsubscribePermissionChanges();
                 }
 
                 CancelSamplingLoop(samplingCts, samplingTask);
@@ -142,7 +141,6 @@ namespace Opc.Ua.Server
                 m_samplingCts = samplingCts;
                 CancellationToken token = samplingCts.Token;
                 double samplingInterval = m_samplingInterval;
-                SubscribePermissionChanges();
                 m_samplingTask = Task.Run(
                     () => SampleMonitoredItemsAsync(samplingInterval, samplingCts, token).AsTask(),
                     CancellationToken.None);
@@ -157,50 +155,20 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 StopSamplingLoop();
-                UnsubscribePermissionChanges();
                 m_items.Clear();
                 m_itemSnapshot = null;
             }
         }
 
         /// <summary>
-        /// Invalidates the cached role permission verdicts of the sampled items when the
-        /// default permissions of a namespace change. Must be called while holding the lock.
-        /// </summary>
-        private void SubscribePermissionChanges()
-        {
-            if (m_configurationNodeManager != null)
-            {
-                return;
-            }
-
-            IConfigurationNodeManager? configurationNodeManager = m_server.ConfigurationNodeManager;
-            if (configurationNodeManager != null)
-            {
-                configurationNodeManager.DefaultPermissionsChanged += OnDefaultPermissionsChanged;
-                m_configurationNodeManager = configurationNodeManager;
-            }
-        }
-
-        /// <summary>
-        /// Stops observing namespace default permission changes. Must be called while holding the lock.
-        /// </summary>
-        private void UnsubscribePermissionChanges()
-        {
-            m_configurationNodeManager?.DefaultPermissionsChanged -= OnDefaultPermissionsChanged;
-            m_configurationNodeManager = null;
-        }
-
-        private void OnDefaultPermissionsChanged(object? sender, EventArgs e)
-        {
-            Interlocked.Increment(ref m_permissionEpoch);
-        }
-
-        /// <summary>
         /// Changes whenever a cached role permission verdict of an item may be stale: the role
-        /// permissions of a node or the default permissions of a namespace changed.
+        /// permissions of a node or the default permissions of a namespace changed. The defaults
+        /// are observed through the server-wide <see cref="DefaultPermissionsVersion"/>, not a
+        /// subscription per group.
         /// </summary>
-        private long PermissionEpoch => Interlocked.Read(ref m_permissionEpoch) + NodeState.RolePermissionsVersion;
+        private long PermissionEpoch =>
+            (DefaultPermissionsVersion.Get(m_server, ref m_defaultPermissionsVersion)?.Value ?? 0) +
+            NodeState.RolePermissionsVersion;
 
         /// <summary>
         /// Stops the running sampling loop. Must be called while holding the lock.
@@ -1275,8 +1243,7 @@ namespace Opc.Ua.Server
         private readonly Dictionary<uint, ISampledDataChangeMonitoredItem> m_items;
         private readonly List<SamplingRateGroup> m_samplingRates;
         private ISampledDataChangeMonitoredItem[]? m_itemSnapshot;
-        private IConfigurationNodeManager? m_configurationNodeManager;
-        private long m_permissionEpoch;
+        private DefaultPermissionsVersion? m_defaultPermissionsVersion;
         private Task? m_samplingTask;
         // Dispose detaches the source and CancelSamplingLoop disposes it once the loop completes.
         // TODO: Remove the pragma when CA2213 recognizes deferred ownership transfer.
