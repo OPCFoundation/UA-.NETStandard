@@ -1101,6 +1101,33 @@ The source-slot inventory and owning control fixtures are recorded in
 [`NativeLifecycleAmbientScopes.csv`](../tests/Opc.Ua.Server.Tests/NodeManager/NativeLifecycleAmbientScopes.csv).
 The generic guard and callback-permit types hold references to their caller's
 slots; those references are not additional `AsyncLocal` allocations.
+`AmbientScopeInventoryTests` fails when an `AsyncLocal` field in `Opc.Ua.Server`
+or `Opc.Ua.Types` has no row in the inventory, or when a row names a field that no longer exists.
+Each declaration carries a `// Ambient (<disposition>): <reason>` comment that
+matches its row.
+
+Explicit parameters or context objects replace an ambient slot wherever the
+call chain is internal. A slot remains only where a released contract sits
+between the code that sets it and the code that reads it. The `Removal` column
+records one of these dispositions:
+
+| Disposition | Meaning | Slots |
+| --- | --- | --- |
+| next breaking release | The contract that the slot serves will change in the next breaking release, and the slot will be removed then | namespace getter, session-close callback permit, legacy virtual lookup, the three HistoryRead slots, all-events dispatch and root change, `AddPredefinedNodeAsync` registration, AddNodes and driving-operation guards |
+| keep | The slot serves a public callback, event or re-entrant API that the server does not plan to change | operation admission, `DisposeAsyncCore` admission, permission-read snapshot, NodeVersion guard, user-change attribution, restored-queue staging, event propagation, `AmbientMessageContext` |
+| internal follow-up | The call chain is internal and could take an explicit parameter | push certificate rotation collector |
+| reference | The field holds another field's slot | `NodeManagerAmbientScope<T>`, `LegacyNodeManagerCallbackScope` |
+
+The HistoryRead slots in `SessionContinuationPoints` exist because node
+managers save, restore and release history continuation points through the
+released, context-free `ISessionContinuationPoints` methods on
+`context.Session.ContinuationPoints`. One session can carry several
+concurrent HistoryRead requests, so `SaveHistory(point)` cannot otherwise tell
+which request it belongs to. That request's pins, its continuation-slot
+reservations (Part 4 §7.9) and the issuing manager callback all depend on it.
+The dispatcher already passes the request and dispatch scopes explicitly to
+its own calls. The ambient copies serve only calls that arrive through the
+released interface.
 `AmbientMessageContext` is deliberately separate: it carries deserialization
 and telemetry context, not lifecycle admission or route selection. Its ordinary
 execution-context flow is not suppressed or treated as a revocable lifetime lease.

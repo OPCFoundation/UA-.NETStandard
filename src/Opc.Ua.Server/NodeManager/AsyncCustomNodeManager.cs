@@ -12734,6 +12734,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Supplies the resolved namespace defaults only during the current synchronous attribute read.
         /// </summary>
+        // Ambient (keep): crosses the public NodeState.OnReadRolePermissions delegate, which only receives the system
+        // context.
         private static readonly AsyncLocal<PermissionReadSnapshot?> s_permissionReadSnapshot = new();
 
         /// <summary>
@@ -12820,6 +12822,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Identifies execution flowing through the subclass's asynchronous teardown callback.
         /// </summary>
+        // Ambient (keep): admits calls a DisposeAsyncCore override makes through the public, context-free manager
+        // API.
         private readonly AsyncLocal<bool> m_disposeAsyncCoreContext = new();
 
         /// <summary>
@@ -12843,6 +12847,8 @@ namespace Opc.Ua.Server
         private const int kLockedOperationSlot = -1;
 
         /// <summary>The admitted operation inherited by nested callbacks.</summary>
+        // Ambient (keep): re-entrant calls from overrides and NodeState callbacks join the admitted operation; the
+        // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();
         /// <summary>
         /// the sync NodeManager adapter
@@ -12872,11 +12878,15 @@ namespace Opc.Ua.Server
         /// </summary>
         private IRebasableNodeIdFactory m_nodeIdFactory;
         private PredefinedNodesAddressSpace? m_localAddressSpace;
+        // Ambient (remove with the next breaking release): detects nesting through the protected virtual
+        // AddPredefinedNodeAsync, which overrides re-enter via base.
         private readonly AsyncLocal<NodeManagerAmbientScope<bool>?> m_registrationScope = new();
 
         /// <summary>
         /// Carries the NodeId reserved for the current asynchronous AddNodes operation.
         /// </summary>
+        // Ambient (remove with the next breaking release): carries the AddNodes reservation through the virtual
+        // AddPredefinedNodeAsync, which has no NodeId parameter.
         private readonly AsyncLocal<NodeManagerAmbientScope<NodeId>?> m_addNodesNodeId = new();
 
         /// <summary>

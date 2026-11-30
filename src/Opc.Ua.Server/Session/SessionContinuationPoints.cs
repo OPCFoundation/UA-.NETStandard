@@ -3608,6 +3608,8 @@ namespace Opc.Ua.Server
         private List<BrowseContinuationPoint>? m_browse;
         private int m_availableBrowse;
         private readonly List<HistoryContinuationPoint> m_checkedOutHistory = [];
+        // Ambient (remove with the next breaking release): binds context-free RestoreHistory calls (via
+        // context.Session) to the dispatcher's checked-out read.
         private readonly AsyncLocal<HistoryReadScope?> m_historyRead = new();
         private List<HistoryContinuationPoint>? m_history;
         private Dictionary<Guid, IHistoryContinuationPoint>? m_pendingMirroredHistorySaves;
@@ -3620,11 +3622,15 @@ namespace Opc.Ua.Server
         /// The HistoryRead request of the current asynchronous flow; it pins the history
         /// continuation points saved while it is in flight.
         /// </summary>
+        // Ambient (remove with the next breaking release): attributes context-free SaveHistory/RestoreHistory calls
+        // to the request for pins and slot reservations.
         private static readonly AsyncLocal<HistoryRequestScope?> s_currentHistoryRequest = new();
 
         /// <summary>
         /// The exact manager callback whose execution context is saving a history point.
         /// </summary>
+        // Ambient (remove with the next breaking release): attributes context-free SaveHistory calls to the exact
+        // manager callback and its issuing generation.
         private static readonly AsyncLocal<HistoryDispatchScope?> s_currentHistoryDispatch = new();
     }
 }

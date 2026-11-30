@@ -912,6 +912,8 @@ namespace Opc.Ua.Server
         private readonly Lock m_state = new();
 
         /// <summary>The adapter for context-free namespace getters.</summary>
+        // Ambient (remove with the next breaking release): serves the released context-free namespace getters, which
+        // cannot receive a decision context.
         private readonly AsyncLocal<NodeManagerDecisionContext?> m_namespaceGetter = new();
 
         /// <summary>Identifies this writer without retaining it in a callback context.</summary>

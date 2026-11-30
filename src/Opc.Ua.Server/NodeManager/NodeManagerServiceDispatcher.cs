@@ -5529,6 +5529,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Carries the captured view through a legacy virtual lookup that delegates to the base implementation.
         /// </summary>
+        // Ambient (remove with the next breaking release): pins the routing image through the virtual
+        // GetManagerHandleAsync; only for derived master managers.
         private readonly AsyncLocal<LegacyLookupScope?>? m_legacyLookupContext;
 
         /// <summary>

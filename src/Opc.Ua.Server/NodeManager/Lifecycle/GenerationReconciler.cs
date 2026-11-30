@@ -885,6 +885,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>Identifies the binding being dispatched without retaining it in escaped contexts.</summary>
+        // Ambient (remove with the next breaking release): crosses INodeManager.SubscribeToAllEventsAsync, whose
+        // released signature has no binding parameter.
         private static readonly AsyncLocal<NodeManagerAmbientScope<(
             WeakReference<GenerationEventBindingRecord>? Binding, bool Unsubscribe)>?> s_eventDispatch = new();
 

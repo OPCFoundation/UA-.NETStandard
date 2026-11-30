@@ -273,6 +273,8 @@ namespace Opc.Ua.Server
             new();
 
         /// <summary>Carries per-root state through the virtual event subscription hook.</summary>
+        // Ambient (remove with the next breaking release): crosses the virtual SubscribeToEventsAsync hook, which has
+        // no root-change parameter.
         private readonly AsyncLocal<NodeManagerAmbientScope<(
             WeakReference<AllEventsRootChange>? Change, bool Unsubscribe)>?> m_allEventsRootChange = new();
     }

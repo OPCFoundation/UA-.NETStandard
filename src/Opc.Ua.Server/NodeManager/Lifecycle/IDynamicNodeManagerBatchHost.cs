@@ -312,6 +312,8 @@ namespace Opc.Ua.Server
             return disposal;
         }
 
+        // Ambient (reference): the caller's slot (MasterNodeManager.m_lifecycleCallbackPermit), not a slot of its
+        // own.
         private readonly AsyncLocal<NodeManagerCallbackPermit?> m_current;
     }
 

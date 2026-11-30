@@ -3320,6 +3320,8 @@ namespace Opc.Ua.Server
 
         /// <summary>The boundary supplied before the host is bound to the server.</summary>
         private readonly INodeManagerHostBoundary? m_hostBoundary;
+        // Ambient (remove with the next breaking release): serves released session callbacks (SessionClosing) that
+        // cannot receive a callback permit.
         private readonly AsyncLocal<NodeManagerCallbackPermit?> m_lifecycleCallbackPermit = new();
         private readonly Guid m_nodeManagementHostId = Guid.NewGuid();
         private LifecycleDecisionWindow? m_lifecycleDecisionWindow;

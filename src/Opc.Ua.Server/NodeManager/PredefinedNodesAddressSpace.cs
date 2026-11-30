@@ -153,6 +153,8 @@ namespace Opc.Ua.Server
         private readonly PredefinedNodeDictionary m_predefinedNodes;
         private readonly Func<NodeState, CancellationToken, ValueTask> m_addAsync;
         private readonly Func<NodeId, CancellationToken, ValueTask<bool>> m_removeAsync;
+        // Ambient (remove with the next breaking release): suppresses notifications raised inside the virtual
+        // AddPredefinedNodeAsync pipeline (see m_registrationScope).
         private readonly AsyncLocal<NodeManagerAmbientScope<bool>?> m_drivingOperation = new();
     }
 }
