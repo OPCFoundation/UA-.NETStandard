@@ -685,22 +685,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Restores an unpublished retirement only before any producer-shutdown attempt has started.
-        /// </summary>
-        /// <returns>Whether the generation can still be restored without reviving stopped producers.</returns>
-        internal bool TryRestoreBeforeShutdown()
-        {
-            lock (m_retirementResourcesLock)
-            {
-                if (m_shutdownPreparation is not null || !IsQuiescent)
-                {
-                    return false;
-                }
-                return ResourceOwnership.TryRestore(this);
-            }
-        }
-
-        /// <summary>
         /// Seals the all-events bindings.
         /// </summary>
         /// <returns><c>true</c> when this call sealed the bindings.</returns>
@@ -2626,22 +2610,6 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
-            /// Restores an exact tentative retirement atomically with the physical cleanup decision.
-            /// </summary>
-            internal bool TryRestore(NodeManagerGeneration owner)
-            {
-                lock (m_sync)
-                {
-                    if (m_cleanupStarted || !m_owners.Contains(owner))
-                    {
-                        return false;
-                    }
-                    owner.Gate.Restore();
-                    return true;
-                }
-            }
-
-            /// <summary>
             /// Reserves ownership before the logical generation can be published.
             /// </summary>
             /// <exception cref="InvalidOperationException">
@@ -3117,8 +3085,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reopens a retired generation when an unpublished replacement is rolled back.
+        /// Reopens a retired gate, such as a cleanup-recovery gate whose verification attempt was abandoned.
         /// </summary>
+        /// <exception cref="InvalidOperationException">The gate is not retiring.</exception>
         internal void Restore()
         {
             lock (m_waitLock)
@@ -3130,7 +3099,7 @@ namespace Opc.Ua.Server
                 if (previous != (int)NodeManagerGenerationState.Retiring)
                 {
                     throw new InvalidOperationException(
-                        "Only a retired generation can be restored after replacement rollback.");
+                        "Only a retiring gate can be restored.");
                 }
                 m_drained = null;
                 m_drainCompleted = false;

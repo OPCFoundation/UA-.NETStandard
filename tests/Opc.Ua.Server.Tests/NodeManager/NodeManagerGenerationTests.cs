@@ -528,7 +528,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(pending.IsCompleted, Is.False);
                 Assert.That(second.CleanupRecoveryGate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
                 Assert.That(first.ResourceOwnership.CleanupStarted, Is.True);
-                Assert.That(first.TryRestoreBeforeShutdown(), Is.False);
                 verifier!.Dispose();
                 using NodeManagerGenerationRegistry.ResourceLifetime.CleanupLease cleanup =
                     await pending.WaitAsync(timeout.Token).ConfigureAwait(false);
