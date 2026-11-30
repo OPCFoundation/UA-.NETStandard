@@ -17,6 +17,11 @@ namespace Opc.Ua.Server
     /// adapter can drive either the synchronous or the asynchronous predefined
     /// node pipeline without duplicating the boilerplate.
     /// </summary>
+    /// <remarks>
+    /// The supplied add and remove operations must not announce the node they change
+    /// through <see cref="NotifyAdded"/> or <see cref="NotifyRemoved"/>: the adapter
+    /// announces it itself once the operation completes.
+    /// </remarks>
     internal sealed class PredefinedNodesAddressSpace : ILocalAddressSpace
     {
         /// <summary>
@@ -86,10 +91,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(node));
             }
 
-            using (new NodeManagerAmbientScope<bool>(m_drivingOperation, true))
-            {
-                await m_addAsync(node, cancellationToken).ConfigureAwait(false);
-            }
+            await m_addAsync(node, cancellationToken).ConfigureAwait(false);
             if (!m_predefinedNodes.TryGetValue(node.NodeId, out NodeState? activeNode))
             {
                 throw new InvalidOperationException(
@@ -111,21 +113,14 @@ namespace Opc.Ua.Server
             foreach (NodeState node in nodes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                using (new NodeManagerAmbientScope<bool>(m_drivingOperation, true))
-                {
-                    await m_addAsync(node, cancellationToken).ConfigureAwait(false);
-                }
+                await m_addAsync(node, cancellationToken).ConfigureAwait(false);
             }
         }
 
         /// <inheritdoc/>
         public async ValueTask<bool> RemoveNodeAsync(NodeId nodeId, CancellationToken cancellationToken = default)
         {
-            bool removed;
-            using (new NodeManagerAmbientScope<bool>(m_drivingOperation, true))
-            {
-                removed = await m_removeAsync(nodeId, cancellationToken).ConfigureAwait(false);
-            }
+            bool removed = await m_removeAsync(nodeId, cancellationToken).ConfigureAwait(false);
             if (removed)
             {
                 NodeRemoved?.Invoke(nodeId);
@@ -134,27 +129,24 @@ namespace Opc.Ua.Server
             return removed;
         }
 
+        /// <summary>
+        /// Announces a node the owning node manager added outside this adapter.
+        /// </summary>
         internal void NotifyAdded(NodeState node)
         {
-            if (!NodeManagerAmbientScope<bool>.GetValue(m_drivingOperation))
-            {
-                NodeAdded?.Invoke(node);
-            }
+            NodeAdded?.Invoke(node);
         }
 
+        /// <summary>
+        /// Announces a node the owning node manager removed outside this adapter.
+        /// </summary>
         internal void NotifyRemoved(NodeId nodeId)
         {
-            if (!NodeManagerAmbientScope<bool>.GetValue(m_drivingOperation))
-            {
-                NodeRemoved?.Invoke(nodeId);
-            }
+            NodeRemoved?.Invoke(nodeId);
         }
 
         private readonly PredefinedNodeDictionary m_predefinedNodes;
         private readonly Func<NodeState, CancellationToken, ValueTask> m_addAsync;
         private readonly Func<NodeId, CancellationToken, ValueTask<bool>> m_removeAsync;
-        // Ambient (remove with the next breaking release): suppresses notifications raised inside the virtual
-        // AddPredefinedNodeAsync pipeline (see m_registrationScope).
-        private readonly AsyncLocal<NodeManagerAmbientScope<bool>?> m_drivingOperation = new();
     }
 }

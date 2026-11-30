@@ -268,7 +268,7 @@ namespace Opc.Ua.Gds.Server
 
             appNode.IsNonUaApplication?.Value = info.IsNonUaApplication;
 
-            await AddPredefinedNodeAsync(SystemContext, appNode).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(appNode).ConfigureAwait(false);
 
             // Wire an Organizes reference from the ManagedApplications
             // folder to this node via the external-references dictionary
