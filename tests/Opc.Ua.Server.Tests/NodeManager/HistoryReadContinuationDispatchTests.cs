@@ -1054,8 +1054,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         /// <summary>
         /// A save through the operation context is attributed to the request and callback even where no
-        /// execution context flows; the obsolete context-free save then loses that attribution and its
-        /// result is rejected.
+        /// execution context flows; the obsolete context-free save loses that attribution and is not pinned,
+        /// but its returned token still binds once so legacy managers keep paging.
         /// </summary>
         [TestCase(true)]
         [TestCase(false)]
@@ -1088,17 +1088,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             (ArrayOf<HistoryReadResult> results, _) = await harness.ReadAsync(1).ConfigureAwait(false);
 
-            if (contextBound)
-            {
-                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-                Assert.That(results[0].ContinuationPoint, Is.EqualTo(ToByteString(point.Id)));
-                Assert.That(harness.Points.HasHistoryForGeneration(generation), Is.True);
-            }
-            else
-            {
-                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
-                Assert.That(harness.Points.HasHistoryForGeneration(generation), Is.False);
-            }
+            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(results[0].ContinuationPoint, Is.EqualTo(ToByteString(point.Id)));
+            Assert.That(harness.Points.HasHistoryForGeneration(generation), Is.True);
         }
 
         /// <summary>

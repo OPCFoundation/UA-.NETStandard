@@ -1840,6 +1840,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     [new HistoryReadValueId { ContinuationPoint = token }]);
                 using IDisposable dispatch = points.BeginHistoryDispatch(request, generation);
                 points.SaveHistory(point);
+                // The unattributed save still binds once, so a legacy manager can page.
+                Assert.That(points.TryBindHistoryResult(request, dispatch, token, generation), Is.True);
                 Assert.That(points.TryBindHistoryResult(request, dispatch, token, generation), Is.False);
                 await points.SaveHistoryAsync(asyncPoint).ConfigureAwait(false);
                 Assert.That(point.DisposeCount, Is.EqualTo(1));

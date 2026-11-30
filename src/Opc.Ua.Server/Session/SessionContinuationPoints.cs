@@ -678,15 +678,31 @@ namespace Opc.Ua.Server
                     !ReferenceEquals(scope.Owner, this) ||
                     scope.Ended ||
                     historyDispatch is not HistoryDispatchScope dispatch ||
-                    !dispatch.CanBind(scope, generation) ||
-                    !scope.TryFindSavedFor(id, dispatch, out SavedHistoryPoint saved))
+                    !dispatch.CanBind(scope, generation))
                 {
                     return false;
                 }
-                HistoryContinuationPoint entry = saved.Entry;
-                if (entry.Id != id ||
-                    entry.SaveSequence != saved.SaveSequence ||
-                    m_history?.Contains(entry) != true ||
+                HistoryContinuationPoint entry;
+                if (scope.TryFindSavedFor(id, dispatch, out SavedHistoryPoint saved))
+                {
+                    entry = saved.Entry;
+                    if (entry.Id != id || entry.SaveSequence != saved.SaveSequence)
+                    {
+                        return false;
+                    }
+                }
+                else if (m_history?.Find(candidate => candidate.Id == id && candidate.Unattributed) is { } unattributed)
+                {
+                    // An obsolete context-free save carries no request or callback; bind it once without the
+                    // attribution guarantees the explicit flow provides.
+                    entry = unattributed;
+                    entry.Unattributed = false;
+                }
+                else
+                {
+                    return false;
+                }
+                if (m_history?.Contains(entry) != true ||
                     entry.Invalidated ||
                     entry.PendingPersistence ||
                     entry.Claiming ||
@@ -2175,6 +2191,7 @@ namespace Opc.Ua.Server
                     stored.Claiming = false;
                     stored.Timestamp = DateTime.UtcNow;
                     stored.ReservedBy = null;
+                    stored.Unattributed = current is null;
                     stored.Generation = continuationPoint is Historian.HistorianContinuationState generationState
                         ? generationState.Ownership.Generation
                         : stored.Generation;
@@ -3570,6 +3587,12 @@ namespace Opc.Ua.Server
             /// Whether its issuing generation or session invalidated this point.
             /// </summary>
             public bool Invalidated;
+
+            /// <summary>
+            /// Whether an obsolete context-free save stored the point outside any request, so a manager callback
+            /// that returns its token may still bind it once.
+            /// </summary>
+            public bool Unattributed;
 
             public bool Claiming;
             public int Pins;
