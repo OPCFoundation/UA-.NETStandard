@@ -907,7 +907,7 @@ namespace Opc.Ua.History.Tests
             }
 
             Assert.That(borrowerSlot.TryGetCurrent(out NodeManagerSlotSnapshot survivor), Is.True);
-            (object? handle, IAsyncNodeManager? routedManager) = await harness.Master
+            (object? handle, IAsyncNodeManager? routedManager) = await ((IMasterNodeManager)harness.Master)
                 .GetManagerHandleAsync(borrowerNodeId).ConfigureAwait(false);
             Assert.That(handle, Is.Not.Null);
             Assert.That(routedManager, Is.SameAs(survivor.NodeManager),

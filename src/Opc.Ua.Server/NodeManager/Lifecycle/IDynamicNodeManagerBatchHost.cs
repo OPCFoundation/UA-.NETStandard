@@ -280,44 +280,6 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// Adapts released session callbacks that cannot pass a lifecycle permit.
-    /// </summary>
-    internal readonly struct LegacyNodeManagerCallbackScope : IAsyncDisposable
-    {
-        /// <summary>
-        /// Installs a callback permit for context-free calls made by the legacy callback.
-        /// </summary>
-        internal LegacyNodeManagerCallbackScope(
-            AsyncLocal<NodeManagerCallbackPermit?> current,
-            NodeManagerAdmissionCapability capabilities)
-        {
-            m_current = current;
-            Permit = new NodeManagerCallbackPermit(capabilities, current.Value);
-            current.Value = Permit;
-        }
-
-        /// <summary>
-        /// Gets the permit granted to this callback.
-        /// </summary>
-        internal NodeManagerCallbackPermit Permit { get; }
-
-        /// <inheritdoc/>
-        public ValueTask DisposeAsync()
-        {
-            ValueTask disposal = Permit.DisposeAsync();
-            if (ReferenceEquals(m_current.Value, Permit))
-            {
-                m_current.Value = Permit.Previous;
-            }
-            return disposal;
-        }
-
-        // Ambient (reference): the caller's slot (MasterNodeManager.m_lifecycleCallbackPermit), not a slot of its
-        // own.
-        private readonly AsyncLocal<NodeManagerCallbackPermit?> m_current;
-    }
-
-    /// <summary>
     /// Owns the lifecycle decision and atomic registration publication, independently of host reservations.
     /// </summary>
     internal interface INodeManagerPublicationCommit
@@ -437,12 +399,6 @@ namespace Opc.Ua.Server
         /// Gets the current live routing image whose identity is the preparation revision.
         /// </summary>
         NodeManagerRoutingTable.RoutingSnapshot RoutingRevision { get; }
-
-        /// <summary>
-        /// Captures the callback permit associated with the current asynchronous execution context.
-        /// </summary>
-        /// <returns>The current callback permit, if present.</returns>
-        NodeManagerCallbackPermit? CaptureLifecycleCallbackPermit();
 
         /// <summary>
         /// Stops routing item deletions to a retired generation after its all-events bindings were released.

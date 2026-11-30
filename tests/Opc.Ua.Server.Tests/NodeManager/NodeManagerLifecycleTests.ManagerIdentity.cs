@@ -390,10 +390,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Allows a rollback callback to add a different live reference without waiting on its own admission.
+        /// A released rollback callback (context-free DeleteReferenceAsync) cannot borrow the addition's admission.
+        /// A different live reference it adds without awaiting completes after the failed addition released its
+        /// admission.
         /// </summary>
         [Test]
-        public async Task LiveReferenceRollbackAllowsReentrantAdditionAsync()
+        public async Task LiveReferenceRollbackDefersContextFreeReentrantAdditionAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             CancellationToken ct = timeout.Token;
@@ -441,21 +443,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return default;
                 };
                 int callbacks = 0;
-                currentFirst.BeforeReferenceDeleteAsync = async _ =>
+                Task? reentrant = null;
+                currentFirst.BeforeReferenceDeleteAsync = _ =>
                 {
                     currentFirst.BeforeReferenceDeleteAsync = null;
                     callbacks++;
-                    using var reentry = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    reentry.CancelAfter(TimeSpan.FromSeconds(5));
-                    await currentPeer.AddReferenceFromNodeAsync(
-                        nested, currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, reentry.Token)
-                        .ConfigureAwait(false);
+                    reentrant = currentPeer.AddReferenceFromNodeAsync(
+                        nested, currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, ct).AsTask();
+                    return default;
                 };
 
                 SentinelException? failure = await Assert.ThrowsAsync<SentinelException>(async () =>
                     await currentPeer.AddReferenceFromNodeAsync(
                         failed, currentFirst.Source.NodeId, ReferenceTypeIds.Organizes, false, ct)
                         .ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(reentrant, Is.Not.Null);
+                await reentrant!.WaitAsync(ct).ConfigureAwait(false);
                 currentPeer.AfterReferenceAddAsync = null;
                 currentFirst.BeforeReferenceDeleteAsync = null;
 
@@ -747,10 +750,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Rejects reentrant addition instead of waiting for a decision that is awaiting the deletion callback.
+        /// A context-free reentrant addition from a released reference-deletion callback can no longer be told
+        /// apart from an unrelated caller, so it waits for the decision that awaits the deletion callback. Its
+        /// own cancellation ends the wait without changing the address space, and the deletion and the decision
+        /// then complete.
         /// </summary>
         [Test]
-        public async Task LiveReferenceAdditionFromUnadmittedDeletionCallbackDoesNotWaitAsync()
+        public async Task LiveReferenceAdditionFromUnadmittedDeletionCallbackEndsByCancellationAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             CancellationToken ct = timeout.Token;
@@ -784,15 +790,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     currentSource.BeforeReferenceDeleteAsync = null;
                     Interlocked.Increment(ref callbacks);
                     using var reentry = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    reentry.CancelAfter(TimeSpan.FromSeconds(5));
-                    InvalidOperationException? rejected = await Assert.ThrowsAsync<InvalidOperationException>(
+                    reentry.CancelAfter(TimeSpan.FromSeconds(1));
+                    await Assert.CatchAsync<OperationCanceledException>(
                         async () => await targetOwner.AddReferenceFromNodeAsync(
                             addition,
                             currentSource.Source.NodeId,
                             ReferenceTypeIds.Organizes,
                             false,
                             reentry.Token).ConfigureAwait(false)).ConfigureAwait(false);
-                    Assert.That(rejected!.Message, Does.Contain("deletion callback"));
+                    Assert.That(token.IsCancellationRequested, Is.False);
                 };
                 var decidingFactory = new EqualLifecycleFactory(
                     kModelNamespaceUri + ":reentrant-deletion-decision", ObjectIds.RootFolder);
@@ -841,7 +847,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Lets a source callback publish its retirement while retaining the source until the callback returns.
+        /// A retirement that a released source callback starts context-free publishes after the live addition
+        /// returns, and the recorded reference survives the retirement.
         /// </summary>
         [Test]
         public async Task LiveReferenceSourceRetirementCompletesAfterItsCallbackAsync()
@@ -875,27 +882,37 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType
                 };
                 await targetOwner.AddPredefinedNodeAsync(target, ct).ConfigureAwait(false);
-                currentSource.AfterReferenceAddAsync = async (references, token) =>
+                Task? retirement = null;
+                NodeManagerRegistration sourceRegistration = owned[0];
+                currentSource.AfterReferenceAddAsync = (references, _) =>
                 {
                     if (references.TryGetValue(currentSource.Source.NodeId, out IList<IReference>? added) &&
                         added.Any(reference => reference.TargetId == target.NodeId))
                     {
-                        await using IPreparedChanges removal = await lifecycle.PrepareAsync(
-                            [LifecycleChange.Remove(owned[0].Slot)], token).ConfigureAwait(false);
-                        LifecycleResult result = await removal.CommitAsync(_ => default, token)
-                            .ConfigureAwait(false);
-                        retired.TrySetResult(result);
-                        owned.RemoveAt(0);
-                        Assert.That(result.CleanupFailure, Is.Null);
-                        Assert.That(result.Retired.IsCompleted, Is.False);
+                        // The released callback cannot borrow the addition's admission, so the context-free
+                        // retirement it starts publishes after the addition returns.
+                        retirement = RetireAsync();
                     }
+                    return default;
                 };
+
+                async Task RetireAsync()
+                {
+                    await using IPreparedChanges removal = await lifecycle.PrepareAsync(
+                        [LifecycleChange.Remove(sourceRegistration.Slot)], ct).ConfigureAwait(false);
+                    LifecycleResult result = await removal.CommitAsync(_ => default, ct)
+                        .ConfigureAwait(false);
+                    retired.TrySetResult(result);
+                    Assert.That(result.CleanupFailure, Is.Null);
+                }
 
                 await targetOwner.AddReferenceFromNodeAsync(
                     target, currentSource.Source.NodeId, ReferenceTypeIds.Organizes, false, ct)
                     .ConfigureAwait(false);
                 currentSource.AfterReferenceAddAsync = null;
-                Assert.That(retired.Task.IsCompleted, Is.True, "The source retirement was not published.");
+                Assert.That(retirement, Is.Not.Null, "The source retirement was not started.");
+                await retirement!.WaitAsync(ct).ConfigureAwait(false);
+                owned.Remove(sourceRegistration);
                 LifecycleResult removalResult = await retired.Task.ConfigureAwait(false);
                 await removalResult.Retired.WaitAsync(ct).ConfigureAwait(false);
                 Assert.That(target.ReferenceExists(
@@ -995,7 +1012,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             removal = Task.Run(async () =>
                                 await ((MasterNodeManager)m_server.CurrentInstance.NodeManager)
-                                    .RemoveManagedNodeReferencesAsync(targetOwner, [reference], token)
+                                    .RemoveManagedNodeReferencesAsync(targetOwner, [reference], null, token)
                                     .ConfigureAwait(false), token);
                         }
                         if (failRemoval)
