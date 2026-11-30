@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Export;
+using Opc.Ua.Types;
 
 namespace Opc.Ua.Wot
 {
@@ -746,11 +747,13 @@ namespace Opc.Ua.Wot
             HashSet<string> ancestors,
             bool writeElementMetadata = true)
         {
+            scalarContext.CheckOutputSize(writer);
             WriteRankedJsonType(
                 writer, dataType, valueRank, scalarContext,
                 elementWriter => WriteArgumentElement(
                     elementWriter, dataType, writeElementMetadata && valueRank != ScalarValueRank,
                     nodeSet, defaultLocale, scalarContext, ancestors));
+            scalarContext.CheckOutputSize(writer);
         }
 
         /// <summary>
@@ -896,17 +899,26 @@ namespace Opc.Ua.Wot
             /// Builds the lookup state once for a conversion or residue capture.
             /// </summary>
             internal ReadableScalarContext(
-                UANodeSet nodeSet, Dictionary<string, UANode>? index = null, int maxDepth = 128)
+                UANodeSet nodeSet,
+                Dictionary<string, UANode>? index = null,
+                int maxDepth = 128,
+                int maxJsonDocumentSize = 16 * 1024 * 1024)
             {
                 m_nodeSet = nodeSet;
                 m_maxDepth = maxDepth;
+                m_maxJsonDocumentSize = maxJsonDocumentSize;
                 m_aliases = NodeSetDeclaredAliases.FromNodeSet(nodeSet, WotNodeSetAliases.Instance);
                 m_index = index ?? BuildIndex(nodeSet);
                 foreach (UANode node in m_index.Values)
                 {
-                    if (node is not UADataType)
+                    if (node is not UADataType dataType)
                     {
                         continue;
+                    }
+                    string? name = ToPortableQualifiedName(dataType.BrowseName, nodeSet.NamespaceUris);
+                    if (name is not null && !m_dataTypeNames.TryAdd(name, dataType))
+                    {
+                        m_dataTypeNames[name] = null;
                     }
                     string identity = Normalize(node.NodeId);
                     foreach (Reference reference in node.References ?? [])
@@ -956,9 +968,24 @@ namespace Opc.Ua.Wot
             /// Regenerates native argument value members so their annotations are not also stored as residue.
             /// </summary>
             internal JsonDocument? CreateArgumentValueType(
-                WotDocument document, JsonElement schema, bool writeElementMetadata = true)
+                WotDocument document,
+                JsonElement schema,
+                bool writeElementMetadata = true,
+                string? dataType = null)
             {
-                string? dataType = GetElementString(schema, "uav:mapToType");
+                dataType ??= GetElementString(schema, "uav:mapToType") ??
+                    GetElementString(schema, "uav:dataTypeId");
+                if (dataType is null &&
+                    GetElementString(schema, "uav:dataTypeName") is { } name &&
+                    WotPortableIdentity.TryResolveQualifiedName(
+                        name, document, schema, out WotBrowsePathElement qualifiedName))
+                {
+                    string portableName = "nsu=" + qualifiedName.NamespaceUri + ";" + qualifiedName.Name;
+                    if (m_dataTypeNames.TryGetValue(portableName, out UADataType? nativeType))
+                    {
+                        dataType = nativeType?.NodeId;
+                    }
+                }
                 if (dataType is null)
                 {
                     return null;
@@ -973,6 +1000,7 @@ namespace Opc.Ua.Wot
                             writer, dataType, ReadValueRank(schema), m_nodeSet, GetDocumentLocale(document, schema),
                             this, new HashSet<string>(StringComparer.Ordinal), writeElementMetadata);
                         writer.WriteEndObject();
+                        CheckOutputSize(writer);
                     }
                     catch (InvalidOperationException) when (writer.CurrentDepth >= m_maxDepth)
                     {
@@ -980,6 +1008,19 @@ namespace Opc.Ua.Wot
                     }
                 }
                 return JsonDocument.Parse(output.ToArray(), new JsonDocumentOptions { MaxDepth = m_maxDepth });
+            }
+
+            /// <summary>
+            /// Bounds the entire writer output, including pending bytes, before schema expansion continues.
+            /// </summary>
+            internal void CheckOutputSize(Utf8JsonWriter writer)
+            {
+                if (writer.BytesCommitted + writer.BytesPending > m_maxJsonDocumentSize)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadEncodingLimitsExceeded,
+                        $"Generated WoT schema exceeds the configured {m_maxJsonDocumentSize} byte limit.");
+                }
             }
 
             /// <summary>
@@ -1067,11 +1108,17 @@ namespace Opc.Ua.Wot
             /// <summary>Bounds regenerated argument schemas during residue capture.</summary>
             private readonly int m_maxDepth;
 
+            /// <summary>Bounds expanded schemas during both export and residue regeneration.</summary>
+            private readonly int m_maxJsonDocumentSize;
+
             /// <summary>Resolves declared and standard aliases.</summary>
             private readonly INodeSetAliasResolver m_aliases;
 
             /// <summary>Indexes the conversion's nodes once.</summary>
             private readonly Dictionary<string, UANode> m_index;
+
+            /// <summary>Resolves unambiguous declared DataType BrowseNames without repeated index scans.</summary>
+            private readonly Dictionary<string, UADataType?> m_dataTypeNames = new(StringComparer.Ordinal);
 
             /// <summary>Indexes both directions of subtype edges; null marks conflicting parents.</summary>
             private readonly Dictionary<string, string?> m_supertypes = new(StringComparer.Ordinal);

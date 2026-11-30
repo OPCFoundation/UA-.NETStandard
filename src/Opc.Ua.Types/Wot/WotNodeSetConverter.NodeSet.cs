@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Opc.Ua.Export;
+using Opc.Ua.Types;
 
 namespace Opc.Ua.Wot
 {
@@ -146,6 +147,10 @@ namespace Opc.Ua.Wot
                 emitEnvelope: false,
                 options,
                 diagnostics);
+            if (json.Length == 0)
+            {
+                return new WotConversionResult<WotDocument>(null, diagnostics);
+            }
             json = WotJsonResidue.Apply(json, nodeSet, options, diagnostics);
             if (json.Length > options.MaxJsonDocumentSize)
             {
@@ -233,6 +238,10 @@ namespace Opc.Ua.Wot
                     emitEnvelope,
                     options,
                     diagnostics);
+                if (json.Length == 0)
+                {
+                    return new WotConversionResult<WotDocument>(null, diagnostics);
+                }
                 json = WotJsonResidue.Apply(json, nodeSet, options, diagnostics);
             }
             else if (options.PreservationMode == WotNodeSetPreservationMode.Always)
@@ -247,6 +256,10 @@ namespace Opc.Ua.Wot
                     emitEnvelope: true,
                     options,
                     diagnostics);
+                if (json.Length == 0)
+                {
+                    return new WotConversionResult<WotDocument>(null, diagnostics);
+                }
                 json = WotJsonResidue.Apply(json, nodeSet, options, diagnostics);
             }
 
@@ -412,6 +425,12 @@ namespace Opc.Ua.Wot
             catch (InvalidOperationException exception) when (writer.CurrentDepth >= options.MaxJsonDepth)
             {
                 throw new JsonException("The readable projection exceeds the configured JSON depth.", exception);
+            }
+            catch (ServiceResultException exception) when (exception.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+            {
+                diagnostics.Add(new WotDiagnostic(
+                    WotDiagnosticSeverity.Error, WotDiagnosticCode.JsonDocumentTooLarge, exception.Message));
+                return [];
             }
             return output.ToArray();
         }
@@ -784,7 +803,8 @@ namespace Opc.Ua.Wot
             }
 
             Dictionary<string, UANode> index = BuildIndex(nodeSet);
-            var scalarContext = new ReadableScalarContext(nodeSet, index);
+            var scalarContext = new ReadableScalarContext(
+                nodeSet, index, options.MaxJsonDepth, options.MaxJsonDocumentSize);
             string[]? namespaceUris = nodeSet.NamespaceUris;
             var properties = new List<UAVariable>();
             var actions = new List<UAMethod>();

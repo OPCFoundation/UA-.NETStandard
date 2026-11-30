@@ -12,6 +12,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml;
 using Opc.Ua.Export;
+using Opc.Ua.Types;
 
 namespace Opc.Ua.Wot
 {
@@ -111,8 +112,18 @@ namespace Opc.Ua.Wot
             Func<JsonElement, string?>? resolvedDefinitionBinding = null,
             UANodeSet? schemaContext = null)
         {
-            List<Entry> entries = Capture(
-                document, nodeSet, diagnostics, resolvedDefinitionBinding, options, schemaContext);
+            List<Entry> entries;
+            try
+            {
+                entries = Capture(
+                    document, nodeSet, diagnostics, resolvedDefinitionBinding, options, schemaContext);
+            }
+            catch (ServiceResultException exception) when (exception.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+            {
+                diagnostics.Add(new WotDiagnostic(
+                    WotDiagnosticSeverity.Error, WotDiagnosticCode.JsonDocumentTooLarge, exception.Message));
+                return;
+            }
             var extensions = new List<System.Xml.XmlElement>();
             if (nodeSet.Extensions is not null)
             {
@@ -562,7 +573,8 @@ namespace Opc.Ua.Wot
                 return entries;
             }
             var scalarContext = new WotNodeSetConverter.ReadableScalarContext(
-                schemaContext ?? nodeSet, maxDepth: options.MaxJsonDepth);
+                schemaContext ?? nodeSet, maxDepth: options.MaxJsonDepth,
+                maxJsonDocumentSize: options.MaxJsonDocumentSize);
             var schemas = new HashSet<JsonElement>(document.ElementComparer);
             foreach (JsonElement schema in WotNodeSetConverter.ReadDataSchemaOccurrences(document))
             {
@@ -988,23 +1000,30 @@ namespace Opc.Ua.Wot
                 {
                     dataType = resolveDefinitionBinding(definition);
                 }
-                bool hasStructureFields = isProperty &&
-                    scalarContext.TryGetDataType(dataType, out UADataType? nativeType) &&
-                    scalarContext.GetStructureDefinition(nativeType) is { IsUnion: false } structure &&
-                    structure.Field?.Any(field => !string.IsNullOrEmpty(field.DataType)) == true;
+                using JsonDocument? generated = isProperty
+                    ? scalarContext.CreateArgumentValueType(
+                        document, affordance.Value, writeElementMetadata: false, dataType: dataType)
+                    : null;
                 foreach (JsonProperty property in affordance.Value.EnumerateObject())
                 {
+                    JsonElement expected = default;
+                    if (generated is not null &&
+                        generated.RootElement.TryGetProperty(property.Name, out expected) &&
+                        JsonElement.DeepEquals(property.Value, expected))
+                    {
+                        continue;
+                    }
                     switch (property.Name)
                     {
-                        case "properties" when hasStructureFields && property.Value.ValueKind == JsonValueKind.Object:
+                        case "properties" when expected.ValueKind == JsonValueKind.Object &&
+                            property.Value.ValueKind == JsonValueKind.Object:
                             foreach (JsonProperty field in property.Value.EnumerateObject())
                             {
-                                CaptureArgumentAnnotations(
-                                    document, field.Value, affordancePointer + "/properties/" + Escape(field.Name),
-                                    entries, scalarContext);
+                                expected.TryGetProperty(field.Name, out JsonElement expectedField);
+                                CaptureSchemaAnnotations(
+                                    field.Value, expectedField, affordancePointer + "/properties/" + Escape(field.Name),
+                                    entries);
                             }
-                            break;
-                        case "required" when hasStructureFields:
                             break;
                         case "@type":
                             CaptureTypeAnnotations(affordance.Value, affordancePointer + "/@type", entries);
@@ -1298,6 +1317,52 @@ namespace Opc.Ua.Wot
                                 property.Value);
                             break;
                     }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Retains per-use structure field annotations that the complete native field schema cannot regenerate.
+        /// </summary>
+        private static void CaptureSchemaAnnotations(
+            JsonElement schema, JsonElement expected, string pointer, List<Entry> entries)
+        {
+            if (schema.ValueKind != JsonValueKind.Object || expected.ValueKind != JsonValueKind.Object)
+            {
+                Add(entries, pointer, schema);
+                return;
+            }
+            foreach (JsonProperty member in schema.EnumerateObject())
+            {
+                expected.TryGetProperty(member.Name, out JsonElement mapped);
+                if (mapped.ValueKind != JsonValueKind.Undefined && JsonElement.DeepEquals(member.Value, mapped))
+                {
+                    continue;
+                }
+                string location = pointer + "/" + Escape(member.Name);
+                if (member.Name == "properties" && member.Value.ValueKind == JsonValueKind.Object &&
+                    mapped.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty field in member.Value.EnumerateObject())
+                    {
+                        mapped.TryGetProperty(field.Name, out JsonElement expectedField);
+                        CaptureSchemaAnnotations(field.Value, expectedField, location + "/" + Escape(field.Name), entries);
+                    }
+                }
+                else if (member.Name == "items" && member.Value.ValueKind == JsonValueKind.Object)
+                {
+                    while (GetString(member.Value, "type") != "array" &&
+                        GetString(mapped, "type") == "array" &&
+                        mapped.TryGetProperty("items", out JsonElement nested))
+                    {
+                        location += "/items";
+                        mapped = nested;
+                    }
+                    CaptureSchemaAnnotations(member.Value, mapped, location, entries);
+                }
+                else
+                {
+                    Add(entries, location, member.Value);
                 }
             }
         }
@@ -2241,6 +2306,12 @@ namespace Opc.Ua.Wot
                     {
                         return targetObject[leaf];
                     }
+                    if (IsStructureFieldTextPointer(tokens))
+                    {
+                        // Shared field text is a fallback, not the property's per-use annotation.
+                        targetObject[leaf] = value;
+                        return value;
+                    }
                     if (IsGeneratedDefaultPointer(pointer) ||
                         (tokens.Length == 3 &&
                             tokens[0] == "properties" &&
@@ -2664,6 +2735,36 @@ namespace Opc.Ua.Wot
                 "/" + WotBindingConformance.BindingVersionTerm,
                 StringComparison.Ordinal) ||
                 IsEventDataPointer(pointer);
+        }
+
+        /// <summary>
+        /// Identifies per-use field text without allowing residue to replace native value-shape facts.
+        /// </summary>
+        private static bool IsStructureFieldTextPointer(string[] tokens)
+        {
+            if (tokens.Length < 5 || tokens[0] != "properties" ||
+                tokens[^1] is not ("title" or "description" or "titles" or "descriptions"))
+            {
+                return false;
+            }
+            bool field = false;
+            for (int index = 2; index < tokens.Length - 1;)
+            {
+                if (tokens[index] == "items")
+                {
+                    index++;
+                }
+                else if (tokens[index] == "properties" && index + 1 < tokens.Length - 1)
+                {
+                    field = true;
+                    index += 2;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            return field;
         }
 
         /// <summary>
