@@ -72,6 +72,105 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
+        /// Exposes required fields of BACnet structure array arguments in the final exported payload schema.
+        /// </summary>
+        [TestCase("InputArguments", "input", false)]
+        [TestCase("InputArguments", "input", true)]
+        [TestCase("OutputArguments", "output", false)]
+        [TestCase("OutputArguments", "output", true)]
+        public async Task BacnetStructureArrayArgumentsRetainNestedRequiredFieldsAsync(
+            string argumentProperty, string member, bool optionalAddress)
+        {
+            string optionalAttribute = optionalAddress ? " IsOptional=\"true\"" : string.Empty;
+            string source = $$"""
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <NamespaceUris><Uri>http://opcfoundation.org/UA/BACnet_V2/</Uri></NamespaceUris>
+                  <Models>
+                    <Model ModelUri="http://opcfoundation.org/UA/BACnet_V2/" Version="2.00.1" />
+                  </Models>
+                  <Aliases>
+                    <Alias Alias="BACnetObjectIdentifier">ns=1;i=3020</Alias>
+                    <Alias Alias="BACnetAddress">ns=1;i=3022</Alias>
+                    <Alias Alias="UInt16">i=5</Alias>
+                    <Alias Alias="ByteString">i=15</Alias>
+                    <Alias Alias="HasSubtype">i=45</Alias>
+                  </Aliases>
+                  <UAObjectType NodeId="ns=1;i=1011" BrowseName="1:BACnetDeviceType">
+                    <References><Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference></References>
+                  </UAObjectType>
+                  <UADataType NodeId="ns=1;i=3020" BrowseName="1:BACnetObjectIdentifier">
+                    <References><Reference ReferenceType="HasSubtype" IsForward="false">i=7</Reference></References>
+                  </UADataType>
+                  <UADataType NodeId="ns=1;i=3022" BrowseName="1:BACnetAddress">
+                    <References><Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference></References>
+                    <Definition Name="1:BACnetAddress">
+                      <Field Name="NetworkNumber" DataType="UInt16" />
+                      <Field Name="MacAddress" DataType="ByteString" />
+                    </Definition>
+                  </UADataType>
+                  <UADataType NodeId="ns=1;i=103015" BrowseName="1:BACnetAddressBinding">
+                    <References><Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference></References>
+                    <Definition Name="1:BACnetAddressBinding">
+                      <Field Name="DeviceObjectIdentifier" DataType="BACnetObjectIdentifier" />
+                      <Field Name="DeviceAddress" DataType="BACnetAddress"{{optionalAttribute}} />
+                    </Definition>
+                  </UADataType>
+                  <UAMethod NodeId="ns=1;i=7024" BrowseName="1:AddDeviceAddressBindings" ParentNodeId="ns=1;i=1011">
+                    <References>
+                      <Reference ReferenceType="i=47" IsForward="false">ns=1;i=1011</Reference>
+                      <Reference ReferenceType="i=46">ns=1;i=6271</Reference>
+                    </References>
+                  </UAMethod>
+                  <UAVariable NodeId="ns=1;i=6271" BrowseName="{{argumentProperty}}"
+                    ParentNodeId="ns=1;i=7024" DataType="i=296" ValueRank="1" ArrayDimensions="1">
+                    <References>
+                      <Reference ReferenceType="i=40">i=68</Reference>
+                      <Reference ReferenceType="i=46" IsForward="false">ns=1;i=7024</Reference>
+                    </References>
+                    <Value>
+                      <ListOfExtensionObject xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">
+                        <ExtensionObject><TypeId><Identifier>i=297</Identifier></TypeId><Body>
+                          <Argument><Name>AddressBindings</Name>
+                            <DataType><Identifier>ns=1;i=103015</Identifier></DataType>
+                            <ValueRank>1</ValueRank><ArrayDimensions /><Description />
+                          </Argument>
+                        </Body></ExtensionObject>
+                      </ListOfExtensionObject>
+                    </Value>
+                  </UAVariable>
+                </UANodeSet>
+                """;
+            string path = Path.Combine(m_folder, "BACnet.NodeSet2.xml");
+            await File.WriteAllTextAsync(path, source).ConfigureAwait(false);
+
+            int code = await m_command.RunAsync([path]).ConfigureAwait(false);
+
+            Assert.That(code, Is.Zero, m_error.ToString());
+            Assert.That(m_error.ToString(), Does.Not.Contain("Incomplete generic WoT schema"));
+            string target = Path.Combine(m_folder, "out", "BACnet.NodeSet2.xml", "model.TM.json");
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(target).ConfigureAwait(false));
+            JsonElement payload = document.RootElement.GetProperty("actions").GetProperty("AddDeviceAddressBindings")
+                .GetProperty(member);
+            JsonElement argument = payload.GetProperty("properties").GetProperty("AddressBindings");
+            JsonElement item = argument.GetProperty("items");
+            Assert.That(item.TryGetProperty("required", out JsonElement required), Is.True,
+                "A native type annotation cannot replace the ordinary item schema's required fields.");
+            string[] expectedRequired = optionalAddress
+                ? ["DeviceObjectIdentifier"]
+                : ["DeviceObjectIdentifier", "DeviceAddress"];
+            Assert.That(required.EnumerateArray().Select(value => value.GetString()),
+                Is.EquivalentTo(expectedRequired));
+            JsonElement properties = item.GetProperty("properties");
+            Assert.That(properties.GetProperty("DeviceObjectIdentifier").GetProperty("type").GetString(),
+                Is.EqualTo("integer"));
+            JsonElement address = properties.GetProperty("DeviceAddress");
+            Assert.That(address.GetProperty("required").EnumerateArray().Select(value => value.GetString()),
+                Is.EquivalentTo(["NetworkNumber", "MacAddress"]));
+            Assert.That(address.GetProperty("properties").GetProperty("MacAddress")
+                .GetProperty("contentEncoding").GetString(), Is.EqualTo("base64"));
+        }
+
+        /// <summary>
         /// Exposes cross-model enum argument schemas independently of source file order.
         /// </summary>
         [TestCase("A", "Z", -1)]
