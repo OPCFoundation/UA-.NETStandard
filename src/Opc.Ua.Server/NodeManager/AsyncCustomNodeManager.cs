@@ -7113,8 +7113,9 @@ namespace Opc.Ua.Server
         /// <returns>The provider to use, or null if the node has no historian.</returns>
         private IHistorianProvider? ResolveHistoryReadProvider(ServerSystemContext context, NodeState node)
         {
-            return (context.OperationContext?.Session?.ContinuationPoints as SessionContinuationPoints)?
-                .GetRestoredHistoryProvider(node.NodeId) ?? ResolveHistorianProvider(node);
+            OperationContext? operation = context.OperationContext;
+            return (operation?.Session?.ContinuationPoints as SessionContinuationPoints)?
+                .GetRestoredHistoryProvider(node.NodeId, operation!.HistoryFlow) ?? ResolveHistorianProvider(node);
         }
 
         /// <summary>

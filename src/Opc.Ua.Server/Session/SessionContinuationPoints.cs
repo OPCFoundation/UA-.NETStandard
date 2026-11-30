@@ -577,8 +577,24 @@ namespace Opc.Ua.Server
         /// <param name="token">The continuation point token.</param>
         /// <param name="cancellationToken">The token used to cancel restoration.</param>
         /// <returns>A scope that the caller activates before invoking the node manager.</returns>
+        internal ValueTask<HistoryReadScope> RestoreHistoryReadAsync(
+            ByteString token,
+            CancellationToken cancellationToken)
+        {
+            return RestoreHistoryReadAsync(token, default, cancellationToken);
+        }
+
+        /// <summary>
+        /// Restores a point for the explicit HistoryRead flow and reserves its read ownership before another
+        /// operation can release it.
+        /// </summary>
+        /// <param name="token">The continuation point token.</param>
+        /// <param name="flow">The request and enclosing read that restore the point.</param>
+        /// <param name="cancellationToken">The token used to cancel restoration.</param>
+        /// <returns>A scope that the caller activates before invoking the node manager.</returns>
         internal async ValueTask<HistoryReadScope> RestoreHistoryReadAsync(
             ByteString token,
+            HistoryFlow flow,
             CancellationToken cancellationToken)
         {
             ByteString capturedToken = token.Length == 16 ? token.Copy() : token;
@@ -586,7 +602,7 @@ namespace Opc.Ua.Server
             try
             {
                 IHistoryContinuationPoint? point = await RestoreHistoryCoreAsync(
-                    capturedToken, scope, cancellationToken).ConfigureAwait(false);
+                    capturedToken, scope, flow, cancellationToken).ConfigureAwait(false);
                 scope.SetRestoredPoint(point);
                 return scope;
             }
@@ -600,7 +616,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Activates a restored read scope in the caller's asynchronous flow.
         /// </summary>
-        /// <param name="scope">The scope returned by <see cref="RestoreHistoryReadAsync"/>.</param>
+        /// <param name="scope">
+        /// The scope returned by <see cref="RestoreHistoryReadAsync(ByteString, HistoryFlow, CancellationToken)"/>.
+        /// </param>
         /// <exception cref="InvalidOperationException">
         /// The scope is inactive, belongs to another holder or does not follow the current flow's read scope.
         /// </exception>
@@ -747,19 +765,44 @@ namespace Opc.Ua.Server
         /// <returns>The provider, or null if no matching continuation is being resumed.</returns>
         internal Historian.IHistorianProvider? GetRestoredHistoryProvider(NodeId nodeId)
         {
-            return m_historyRead.Value?.GetRestoredProvider(nodeId);
+            return GetRestoredHistoryProvider(nodeId, default);
+        }
+
+        /// <summary>
+        /// Gets the provider of the history continuation the explicit flow is resuming for a node.
+        /// </summary>
+        /// <param name="nodeId">The node being read.</param>
+        /// <param name="flow">The HistoryRead flow of the caller.</param>
+        /// <returns>The provider, or null if no matching continuation is being resumed.</returns>
+        internal Historian.IHistorianProvider? GetRestoredHistoryProvider(NodeId nodeId, HistoryFlow flow)
+        {
+            return GetHistoryRead(ResolveHistoryFlow(flow))?.GetRestoredProvider(nodeId);
         }
 
         /// <inheritdoc/>
         /// <remarks>
         /// A failed resave preserves ownership already transferred to an opaque point's caller.
         /// </remarks>
+        [Obsolete(HistoryContinuationDeprecation.ContextFreeSave)]
         public void SaveHistory(IHistoryContinuationPoint continuationPoint)
+        {
+            SaveHistory(continuationPoint, default);
+        }
+
+        /// <summary>
+        /// Saves a history continuation point for the HistoryRead request, callback and read of the flow.
+        /// </summary>
+        /// <param name="continuationPoint">The point to save.</param>
+        /// <param name="flow">The HistoryRead flow; an unbound flow uses the ambient flow of obsolete callers.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="continuationPoint"/> is <c>null</c>.</exception>
+        /// <exception cref="AggregateException">Saving and cleaning up the point both fail.</exception>
+        internal void SaveHistory(IHistoryContinuationPoint continuationPoint, HistoryFlow flow)
         {
             if (continuationPoint == null)
             {
                 throw new ArgumentNullException(nameof(continuationPoint));
             }
+            flow = ResolveHistoryFlow(flow);
 
             bool persisted = false;
             bool reserved = false;
@@ -782,6 +825,7 @@ namespace Opc.Ua.Server
                 }
                 _ = AddHistoryContinuationPoint(
                     continuationPoint,
+                    flow,
                     reserved ? ownerSessionId : Id,
                     portable: false,
                     mirroredSaveReservation: reserved ? reservedId : null);
@@ -834,14 +878,33 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// A failed resave preserves ownership already transferred to an opaque point's caller.
         /// </remarks>
-        public async ValueTask SaveHistoryAsync(
+        [Obsolete(HistoryContinuationDeprecation.ContextFreeSave)]
+        public ValueTask SaveHistoryAsync(
             IHistoryContinuationPoint continuationPoint,
             CancellationToken cancellationToken = default)
+        {
+            return SaveHistoryAsync(continuationPoint, default, cancellationToken);
+        }
+
+        /// <summary>
+        /// Saves a history continuation point for the HistoryRead request, callback and read of the flow, and
+        /// persists it when a history store is configured.
+        /// </summary>
+        /// <param name="continuationPoint">The point to save.</param>
+        /// <param name="flow">The HistoryRead flow; an unbound flow uses the ambient flow of obsolete callers.</param>
+        /// <param name="cancellationToken">The token used to cancel persistence.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="continuationPoint"/> is <c>null</c>.</exception>
+        /// <exception cref="AggregateException">Saving and cleaning up the point both fail.</exception>
+        internal async ValueTask SaveHistoryAsync(
+            IHistoryContinuationPoint continuationPoint,
+            HistoryFlow flow,
+            CancellationToken cancellationToken)
         {
             if (continuationPoint == null)
             {
                 throw new ArgumentNullException(nameof(continuationPoint));
             }
+            flow = ResolveHistoryFlow(flow);
 
             HistoryContinuationPoint local;
             bool callerOwned;
@@ -849,6 +912,7 @@ namespace Opc.Ua.Server
             {
                 (local, callerOwned) = AddHistoryContinuationPoint(
                     continuationPoint,
+                    flow,
                     Id,
                     portable: false,
                     pendingPersistence:
@@ -959,9 +1023,23 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Restores (and removes) a previously saved history continuation point, or <c>null</c> when not found.
         /// </summary>
+        [Obsolete(HistoryContinuationDeprecation.ContextFreeRestore)]
         public IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint)
         {
-            if (m_historyRead.Value is { } current)
+            return RestoreHistory(continuationPoint, default);
+        }
+
+        /// <summary>
+        /// Restores (and removes) a previously saved history continuation point for the HistoryRead flow, or
+        /// <c>null</c> when not found.
+        /// </summary>
+        /// <param name="continuationPoint">The token supplied by the caller.</param>
+        /// <param name="flow">The HistoryRead flow; an unbound flow uses the ambient flow of obsolete callers.</param>
+        /// <returns>The restored point, or null.</returns>
+        internal IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint, HistoryFlow flow)
+        {
+            flow = ResolveHistoryFlow(flow);
+            if (GetHistoryRead(flow) is { } current)
             {
                 if (current.TryRestore(
                     continuationPoint, requirePoint: false, out IHistoryContinuationPoint? scopedPoint,
@@ -1003,7 +1081,7 @@ namespace Opc.Ua.Server
                         m_history.RemoveAt(i);
                         point = restored.Value;
                         TrackCheckedOutHistory(restored, includeOpaque: true, callerOwned: true);
-                        ReserveForContinuedOperation(id);
+                        ReserveForContinuedOperation(id, flow);
                         break;
                     }
                 }
@@ -1109,11 +1187,28 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        [Obsolete(HistoryContinuationDeprecation.ContextFreeRestore)]
         public ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
             ByteString continuationPoint,
             CancellationToken cancellationToken = default)
         {
-            return RestoreHistoryCoreAsync(continuationPoint, readScope: null, cancellationToken);
+            return RestoreHistoryCoreAsync(continuationPoint, readScope: null, default, cancellationToken);
+        }
+
+        /// <summary>
+        /// Restores (and removes) a previously saved history continuation point for the HistoryRead flow,
+        /// claiming a portable point from the history store.
+        /// </summary>
+        /// <param name="continuationPoint">The token supplied by the caller.</param>
+        /// <param name="flow">The HistoryRead flow; an unbound flow uses the ambient flow of obsolete callers.</param>
+        /// <param name="cancellationToken">The token used to cancel a portable claim.</param>
+        /// <returns>The restored point, or null if it is unavailable.</returns>
+        internal ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
+            ByteString continuationPoint,
+            HistoryFlow flow,
+            CancellationToken cancellationToken)
+        {
+            return RestoreHistoryCoreAsync(continuationPoint, readScope: null, flow, cancellationToken);
         }
 
         /// <summary>
@@ -1121,6 +1216,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="continuationPoint">The token supplied by the caller.</param>
         /// <param name="readScope">The read owner, or null for a caller-owned restore.</param>
+        /// <param name="flow">The HistoryRead flow; an unbound flow uses the ambient flow of obsolete callers.</param>
         /// <param name="cancellationToken">The token used to cancel a portable claim.</param>
         /// <returns>The restored point, or null if it is unavailable.</returns>
         /// <exception cref="AggregateException">
@@ -1130,10 +1226,12 @@ namespace Opc.Ua.Server
         private async ValueTask<IHistoryContinuationPoint?> RestoreHistoryCoreAsync(
             ByteString continuationPoint,
             HistoryReadScope? readScope,
+            HistoryFlow flow,
             CancellationToken cancellationToken)
         {
+            flow = ResolveHistoryFlow(flow);
             bool admitRead = readScope is not null;
-            if (m_historyRead.Value is { } current)
+            if (GetHistoryRead(flow) is { } current)
             {
                 if (admitRead)
                 {
@@ -1204,7 +1302,7 @@ namespace Opc.Ua.Server
                         m_history.RemoveAt(i);
                         localPoint = candidate.Value;
                         TrackCheckedOutHistory(candidate, includeOpaque: true, callerOwned: !admitRead);
-                        ReserveForContinuedOperation(id);
+                        ReserveForContinuedOperation(id, flow);
                         if (admitRead)
                         {
                             AdmitHistoryRead(candidate);
@@ -1279,6 +1377,7 @@ namespace Opc.Ua.Server
                 portablePoint,
                 reserve: claimed,
                 admitRead: admitRead && claimed,
+                flow,
                 out bool invalidated);
             if (!removed)
             {
@@ -1326,6 +1425,7 @@ namespace Opc.Ua.Server
             HistoryContinuationPoint continuationPoint,
             bool reserve,
             bool admitRead,
+            HistoryFlow flow,
             out bool invalidated)
         {
             lock (m_lock)
@@ -1354,7 +1454,7 @@ namespace Opc.Ua.Server
                 }
                 if (reserve && !invalidated)
                 {
-                    ReserveForContinuedOperation(continuationPoint.Id);
+                    ReserveForContinuedOperation(continuationPoint.Id, flow);
                 }
                 return true;
             }
@@ -1861,13 +1961,13 @@ namespace Opc.Ua.Server
         /// for lack of continuation points (Part 4 §7.9). The reservation is consumed by the next
         /// point the request saves, or released when the request ends. Called under the lock.
         /// </summary>
-        private void ReserveForContinuedOperation(Guid id)
+        private void ReserveForContinuedOperation(Guid id, HistoryFlow flow)
         {
             if (m_maxHistory == 0)
             {
                 return;
             }
-            HistoryRequestScope? current = GetCurrentHistoryRequest();
+            HistoryRequestScope? current = GetHistoryRequest(flow.Request);
             if (current == null || !current.IsClientSupplied(id))
             {
                 return;
@@ -1877,17 +1977,34 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Returns the in-flight HistoryRead request of the calling asynchronous flow that
-        /// belongs to this holder, or <c>null</c>.
+        /// Returns the request if it is an in-flight HistoryRead request of this holder, or <c>null</c>.
         /// </summary>
-        private HistoryRequestScope? GetCurrentHistoryRequest()
+        private HistoryRequestScope? GetHistoryRequest(IDisposable? request)
         {
-            HistoryRequestScope? current = s_currentHistoryRequest.Value;
-            return current != null &&
+            return request is HistoryRequestScope current &&
                 ReferenceEquals(current.Owner, this) &&
                 !current.Ended
                 ? current
                 : null;
+        }
+
+        /// <summary>
+        /// Returns the flow's resumed read if it belongs to this holder, or <c>null</c>.
+        /// </summary>
+        private HistoryReadScope? GetHistoryRead(HistoryFlow flow)
+        {
+            return flow.Read is { } read && read.IsOwnedBy(this) ? read : null;
+        }
+
+        /// <summary>
+        /// Returns a flow the dispatcher bound explicitly, or else the ambient flow that obsolete,
+        /// context-free <see cref="ISessionContinuationPoints"/> callers rely on.
+        /// </summary>
+        private HistoryFlow ResolveHistoryFlow(HistoryFlow flow)
+        {
+            return flow.IsBound
+                ? flow
+                : new HistoryFlow(s_currentHistoryRequest.Value, s_currentHistoryDispatch.Value, m_historyRead.Value);
         }
 
         private static bool TryGetHistoryContinuationPointId(
@@ -2047,6 +2164,7 @@ namespace Opc.Ua.Server
         /// </exception>
         private (HistoryContinuationPoint Point, bool CallerOwned) AddHistoryContinuationPoint(
             IHistoryContinuationPoint continuationPoint,
+            HistoryFlow flow,
             NodeId ownerSessionId,
             bool portable,
             bool pendingPersistence = false,
@@ -2064,7 +2182,7 @@ namespace Opc.Ua.Server
                     Guid id = continuationPoint.Id;
                     ValidateHistoryAdmission(continuationPoint, id, mirroredSaveReservation);
                     m_history ??= [];
-                    HistoryRequestScope? current = GetCurrentHistoryRequest();
+                    HistoryRequestScope? current = GetHistoryRequest(flow.Request);
                     HistoryContinuationPoint? stored = FindCheckedOutHistory(continuationPoint);
                     callerOwned = stored?.IsCallerOwned == true;
                     if (stored?.SaveSequence == ulong.MaxValue)
@@ -2132,7 +2250,7 @@ namespace Opc.Ua.Server
                             stored.ReservedBy = current;
                         }
                         current.Pin(stored);
-                        HistoryDispatchScope? dispatch = s_currentHistoryDispatch.Value;
+                        HistoryDispatchScope? dispatch = flow.Dispatch as HistoryDispatchScope;
                         // A flowed context keeps its original issuer even after that callback exits.
                         current.RecordSaved(
                             stored,
@@ -2439,9 +2557,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reports whether the current request saved a continuation with the supplied identifier.
         /// </summary>
+        /// <param name="historyRequest">The request returned by <see cref="BeginHistoryRequest"/>, or null.</param>
         /// <param name="token">The continuation token.</param>
         /// <returns>True when the request recorded that identifier.</returns>
-        internal bool IsSavedByCurrentHistoryRequest(ByteString token)
+        internal bool IsSavedByHistoryRequest(IDisposable? historyRequest, ByteString token)
         {
             if (!TryGetHistoryContinuationPointId(token, out Guid id))
             {
@@ -2449,7 +2568,7 @@ namespace Opc.Ua.Server
             }
             lock (m_lock)
             {
-                return GetCurrentHistoryRequest()?.HasSavedId(id) == true;
+                return GetHistoryRequest(historyRequest)?.HasSavedId(id) == true;
             }
         }
 
@@ -2916,6 +3035,7 @@ namespace Opc.Ua.Server
                     {
                         _ = AddHistoryContinuationPoint(
                             continuationPoint,
+                            ResolveHistoryFlow(default),
                             localEnvelope.OwnerSessionId,
                             portable: true);
                     }
@@ -3287,6 +3407,16 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
+            /// Checks that the scope belongs to the holder.
+            /// </summary>
+            /// <param name="owner">The holder to compare.</param>
+            /// <returns>True when the scope was created by the holder.</returns>
+            internal bool IsOwnedBy(SessionContinuationPoints owner)
+            {
+                return ReferenceEquals(m_owner, owner);
+            }
+
+            /// <summary>
             /// Checks that the scope is active and is being installed over its captured parent.
             /// </summary>
             /// <param name="owner">The holder activating the scope.</param>
@@ -3598,6 +3728,82 @@ namespace Opc.Ua.Server
             private WeakReference<IHistoryContinuationPoint>? m_callerOwnedValue;
         }
 
+        /// <summary>
+        /// The HistoryRead request, manager callback and resumed read that a history continuation call belongs to.
+        /// The dispatcher binds it to the <see cref="OperationContext"/> it passes to the node manager, so a save or
+        /// restore made through that context does not depend on execution-context flow.
+        /// </summary>
+        internal readonly struct HistoryFlow
+        {
+            /// <summary>
+            /// Creates a bound flow.
+            /// </summary>
+            /// <param name="request">The HistoryRead request, or null.</param>
+            /// <param name="dispatch">The manager callback within the request, or null.</param>
+            /// <param name="read">The resumed read within the callback, or null.</param>
+            internal HistoryFlow(
+                IDisposable? request,
+                IDisposable? dispatch,
+                HistoryReadScope? read)
+            {
+                Request = request;
+                Dispatch = dispatch;
+                Read = read;
+                IsBound = true;
+            }
+
+            /// <summary>
+            /// Gets the HistoryRead request, or null.
+            /// </summary>
+            internal IDisposable? Request { get; }
+
+            /// <summary>
+            /// Gets the manager callback, or null.
+            /// </summary>
+            internal IDisposable? Dispatch { get; }
+
+            /// <summary>
+            /// Gets the resumed read, or null.
+            /// </summary>
+            internal HistoryReadScope? Read { get; }
+
+            /// <summary>
+            /// Gets whether the dispatcher bound the flow. An unbound flow falls back to the ambient flow
+            /// that obsolete, context-free callers rely on.
+            /// </summary>
+            internal bool IsBound { get; }
+
+            /// <summary>
+            /// Creates the flow of a request returned by <see cref="BeginHistoryRequest"/>.
+            /// </summary>
+            /// <param name="historyRequest">The request, or null for a release-only request.</param>
+            /// <returns>The bound flow.</returns>
+            internal static HistoryFlow ForRequest(IDisposable? historyRequest)
+            {
+                return new HistoryFlow(historyRequest as HistoryRequestScope, null, null);
+            }
+
+            /// <summary>
+            /// Adds the manager callback returned by <see cref="BeginHistoryDispatch"/>.
+            /// </summary>
+            /// <param name="historyDispatch">The callback, or null.</param>
+            /// <returns>The bound flow.</returns>
+            internal HistoryFlow WithDispatch(IDisposable? historyDispatch)
+            {
+                return new HistoryFlow(Request, historyDispatch as HistoryDispatchScope, Read);
+            }
+
+            /// <summary>
+            /// Adds the resumed read that the dispatcher activated.
+            /// </summary>
+            /// <param name="read">The read.</param>
+            /// <returns>The bound flow.</returns>
+            internal HistoryFlow WithRead(HistoryReadScope read)
+            {
+                return new HistoryFlow(Request, Dispatch, read);
+            }
+        }
+
         private readonly Func<NodeId> m_sessionIdProvider;
         private readonly int m_maxHistory;
         private readonly IContinuationPointStore? m_store;
@@ -3608,8 +3814,8 @@ namespace Opc.Ua.Server
         private List<BrowseContinuationPoint>? m_browse;
         private int m_availableBrowse;
         private readonly List<HistoryContinuationPoint> m_checkedOutHistory = [];
-        // Ambient (remove with the next breaking release): binds context-free RestoreHistory calls (via
-        // context.Session) to the dispatcher's checked-out read.
+        // Ambient (remove with the next breaking release): binds the obsolete context-free RestoreHistory calls
+        // to the dispatcher's checked-out read; OperationContext callers use the explicit HistoryFlow.
         private readonly AsyncLocal<HistoryReadScope?> m_historyRead = new();
         private List<HistoryContinuationPoint>? m_history;
         private Dictionary<Guid, IHistoryContinuationPoint>? m_pendingMirroredHistorySaves;
@@ -3622,15 +3828,15 @@ namespace Opc.Ua.Server
         /// The HistoryRead request of the current asynchronous flow; it pins the history
         /// continuation points saved while it is in flight.
         /// </summary>
-        // Ambient (remove with the next breaking release): attributes context-free SaveHistory/RestoreHistory calls
-        // to the request for pins and slot reservations.
+        // Ambient (remove with the next breaking release): attributes the obsolete context-free SaveHistory and
+        // RestoreHistory calls to the request for pins and slot reservations; see HistoryFlow.
         private static readonly AsyncLocal<HistoryRequestScope?> s_currentHistoryRequest = new();
 
         /// <summary>
         /// The exact manager callback whose execution context is saving a history point.
         /// </summary>
-        // Ambient (remove with the next breaking release): attributes context-free SaveHistory calls to the exact
-        // manager callback and its issuing generation.
+        // Ambient (remove with the next breaking release): attributes the obsolete context-free SaveHistory calls
+        // to the exact manager callback and its issuing generation; see HistoryFlow.
         private static readonly AsyncLocal<HistoryDispatchScope?> s_currentHistoryDispatch = new();
     }
 }

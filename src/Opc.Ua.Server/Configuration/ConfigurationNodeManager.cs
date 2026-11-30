@@ -1272,8 +1272,8 @@ namespace Opc.Ua.Server
         private readonly BackgroundTaskScope m_backgroundWork =
             new(nameof(ConfigurationNodeManager), AmbientMessageContext.Telemetry);
         /// <summary>The revocable rotation collector for the current apply callback.</summary>
-        // Ambient (internal follow-up): staged push commit closures run inside ApplyChanges; the coordinator commit
-        // delegate takes no collector.
+        // Ambient (keep): staged push commit closures run inside ApplyChanges through the public, pluggable
+        // IPushConfigurationTransactionCoordinator, whose commit delegate takes no collector.
         private readonly AsyncLocal<NodeManagerAmbientScope<RotationCollector>?> m_activeRotationCollector = new();
 
         private static readonly ICertificateFactory s_certificateFactory = DefaultCertificateFactory.Instance;

@@ -204,6 +204,7 @@ namespace Opc.Ua.Server
             Readiness = request.Readiness;
             PublicationDecision = request.PublicationDecision;
             NodeManagerCallbackPermit = callbackPermit;
+            HistoryFlow = request.HistoryFlow;
             m_callbackRequest = Volatile.Read(ref request.m_callbackRequest) ?? request;
         }
 
@@ -248,6 +249,12 @@ namespace Opc.Ua.Server
         /// Gets or sets the revocable permit for a node-management callback.
         /// </summary>
         internal NodeManagerCallbackPermit? NodeManagerCallbackPermit { get; set; }
+
+        /// <summary>
+        /// Gets or sets the HistoryRead request, manager callback and resumed read that history continuation
+        /// calls made through this context belong to. The dispatcher sets it around each manager callback.
+        /// </summary>
+        internal SessionContinuationPoints.HistoryFlow HistoryFlow { get; set; }
 
         /// <summary>
         /// Passes a node-management callback's admission to a nested local operation.

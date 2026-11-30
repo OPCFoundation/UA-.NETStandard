@@ -1050,6 +1050,107 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
+        /// <summary>
+        /// A save through the operation context is attributed to the request and callback even where no
+        /// execution context flows; the obsolete context-free save then loses that attribution and its
+        /// result is rejected.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ContextBoundSaveDoesNotNeedExecutionContextFlowAsync(bool contextBound)
+        {
+            using var harness = new HistoryHarness(maxHistory: 10);
+            var point = new TrackingPoint();
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            harness.Manager.Setup(value => value.HistoryReadAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
+                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
+                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
+                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                    ArrayOf<HistoryReadValueId> nodesToRead, IList<HistoryReadResult> results,
+                    IList<ServiceResult> _, CancellationToken _) =>
+                    new ValueTask(RunWithoutExecutionContextFlowAsync(() =>
+                    {
+                        if (contextBound)
+                        {
+                            context.SaveHistoryContinuationPoint(point);
+                        }
+                        else
+                        {
+                            context.Session.ContinuationPoints.SaveHistory(point);
+                        }
+                        nodesToRead[0].Processed = true;
+                        results[0] = new HistoryReadResult { ContinuationPoint = ToByteString(point.Id) };
+                    })));
+
+            (ArrayOf<HistoryReadResult> results, _) = await harness.ReadAsync(1).ConfigureAwait(false);
+
+            if (contextBound)
+            {
+                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(results[0].ContinuationPoint, Is.EqualTo(ToByteString(point.Id)));
+                Assert.That(harness.Points.HasHistoryForGeneration(generation), Is.True);
+            }
+            else
+            {
+                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
+                Assert.That(harness.Points.HasHistoryForGeneration(generation), Is.False);
+            }
+        }
+
+        /// <summary>
+        /// A restore through the operation context finds the point the dispatcher checked out for the resumed
+        /// read even where no execution context flows; the obsolete context-free restore does not.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ContextBoundRestoreDoesNotNeedExecutionContextFlowAsync(bool contextBound)
+        {
+            using var harness = new HistoryHarness(maxHistory: 10);
+            var clientPoint = new TrackingPoint();
+            ByteString clientToken = ToByteString(clientPoint.Id);
+            harness.Points.SaveHistory(clientPoint);
+            harness.Points.BindHistoryGeneration(
+                clientToken, NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object));
+            IHistoryContinuationPoint? restored = null;
+            harness.Manager.Setup(value => value.HistoryReadAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
+                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
+                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
+                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                    ArrayOf<HistoryReadValueId> nodesToRead, IList<HistoryReadResult> results,
+                    IList<ServiceResult> _, CancellationToken _) =>
+                    new ValueTask(RunWithoutExecutionContextFlowAsync(() =>
+                    {
+                        restored = contextBound
+                            ? context.RestoreHistoryContinuationPoint(nodesToRead[0].ContinuationPoint)
+                            : context.Session.ContinuationPoints.RestoreHistory(nodesToRead[0].ContinuationPoint);
+                        restored?.Dispose();
+                        nodesToRead[0].Processed = true;
+                        results[0] = new HistoryReadResult();
+                    })));
+
+            (ArrayOf<HistoryReadResult> results, _) = await harness.ReadAsync(1, clientToken).ConfigureAwait(false);
+
+            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(restored, contextBound ? Is.SameAs(clientPoint) : Is.Null);
+        }
+
+        /// <summary>
+        /// Runs a node manager's work on a thread-pool thread without the caller's execution context.
+        /// </summary>
+        private static Task RunWithoutExecutionContextFlowAsync(Action action)
+        {
+            Task work;
+            using (ExecutionContext.SuppressFlow())
+            {
+                work = Task.Run(action);
+            }
+            return work;
+        }
+
         private static ByteString ToByteString(Guid id)
         {
             return new ByteString(id.ToByteArray());

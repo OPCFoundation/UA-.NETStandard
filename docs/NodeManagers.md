@@ -1113,21 +1113,27 @@ records one of these dispositions:
 
 | Disposition | Meaning | Slots |
 | --- | --- | --- |
-| next breaking release | The contract that the slot serves will change in the next breaking release, and the slot will be removed then | namespace getter, session-close callback permit, legacy virtual lookup, the three HistoryRead slots, all-events dispatch and root change, `AddPredefinedNodeAsync` registration, AddNodes and driving-operation guards |
-| keep | The slot serves a public callback, event or re-entrant API that the server does not plan to change | operation admission, `DisposeAsyncCore` admission, permission-read snapshot, NodeVersion guard, user-change attribution, restored-queue staging, event propagation, `AmbientMessageContext` |
-| internal follow-up | The call chain is internal and could take an explicit parameter | push certificate rotation collector |
+| next breaking release | The contract that the slot serves will change in the next breaking release, and the slot will be removed then | namespace getter, session-close callback permit, legacy virtual lookup, the three HistoryRead slots (obsolete callers only), all-events dispatch and root change, `AddPredefinedNodeAsync` registration, AddNodes and driving-operation guards |
+| keep | The slot serves a public callback, event, extension point or re-entrant API that the server does not plan to change | operation admission, `DisposeAsyncCore` admission, permission-read snapshot, push certificate rotation collector, NodeVersion guard, user-change attribution, restored-queue staging, event propagation, `AmbientMessageContext` |
 | reference | The field holds another field's slot | `NodeManagerAmbientScope<T>`, `LegacyNodeManagerCallbackScope` |
 
-The HistoryRead slots in `SessionContinuationPoints` exist because node
-managers save, restore and release history continuation points through the
-released, context-free `ISessionContinuationPoints` methods on
-`context.Session.ContinuationPoints`. One session can carry several
-concurrent HistoryRead requests, so `SaveHistory(point)` cannot otherwise tell
-which request it belongs to. That request's pins, its continuation-slot
-reservations (Part 4 §7.9) and the issuing manager callback all depend on it.
-The dispatcher already passes the request and dispatch scopes explicitly to
-its own calls. The ambient copies serve only calls that arrive through the
-released interface.
+One session can carry several concurrent HistoryRead requests. A saved or
+restored history continuation point must therefore be attributed to its
+request: the request pins the point, holds the continuation-slot reservation
+(Part 4 §7.9), and records the issuing manager callback. The dispatcher binds
+this request, the manager callback and the resumed read to the
+`OperationContext` it passes to `HistoryReadAsync`, as
+`SessionContinuationPoints.HistoryFlow`. Calls through
+`SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` and their
+asynchronous variants use that explicit flow. So do the historian and every
+other in-tree caller. Only the obsolete, context-free
+`ISessionContinuationPoints` save and restore methods still read the three
+HistoryRead slots. A flow that the dispatcher did not bind, such as a test
+that drives `SessionContinuationPoints` directly, also falls back to them.
+`HistoryReadContinuationDispatchTests.ContextBoundSaveDoesNotNeedExecutionContextFlowAsync`
+and `ContextBoundRestoreDoesNotNeedExecutionContextFlowAsync` run the node
+manager's work without the caller's execution context. Their test cases pass
+the context-bound calls and show that the obsolete calls lose the request.
 `AmbientMessageContext` is deliberately separate: it carries deserialization
 and telemetry context, not lifecycle admission or route selection. Its ordinary
 execution-context flow is not suppressed or treated as a revocable lifetime lease.

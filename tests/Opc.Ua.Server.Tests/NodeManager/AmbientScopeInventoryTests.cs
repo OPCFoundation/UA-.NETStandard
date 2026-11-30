@@ -52,7 +52,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public void EveryInventoryRowHasReasonAndDisposition()
         {
-            string[] dispositions = ["keep", "next breaking release", "internal follow-up", "reference"];
+            string[] dispositions = ["keep", "next breaking release", "reference"];
             foreach (InventoryRow row in ReadInventory())
             {
                 Assert.That(row.Reason, Is.Not.Empty, row.Key);

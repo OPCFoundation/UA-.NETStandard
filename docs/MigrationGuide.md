@@ -594,9 +594,9 @@ The synchronous overload could not verify a user token that required
 decryption, so on a secure endpoint it failed closed and directed callers to
 the asynchronous path anyway.
 
-The history continuation points moved off `ISession` onto
-`ISession.ContinuationPoints`, and no longer pass `object`. `SaveHistory` and
-`RestoreHistory` use `IHistoryContinuationPoint`, which carries the point's own
+The history continuation points moved off `ISession`, no longer pass `object`,
+and are saved and restored through the `OperationContext` that the server
+passes to the node manager. `IHistoryContinuationPoint` carries the point's own
 `Guid Id` and extends `IDisposable`:
 
 ```csharp
@@ -604,10 +604,22 @@ The history continuation points moved off `ISession` onto
 session.SaveHistoryContinuationPoint(state.Id, state);
 object? restored = session.RestoreHistoryContinuationPoint(bytes);
 
-// now
-session.ContinuationPoints.SaveHistory(state);   // the point carries its Id
-IHistoryContinuationPoint? restored = session.ContinuationPoints.RestoreHistory(bytes);
+// now: context is the OperationContext passed to HistoryReadAsync
+context.SaveHistoryContinuationPoint(state);   // the point carries its Id
+IHistoryContinuationPoint? restored = context.RestoreHistoryContinuationPoint(bytes);
 ```
+
+The asynchronous `SaveHistoryContinuationPointAsync` and
+`RestoreHistoryContinuationPointAsync` also persist and claim portable points.
+One session can carry several concurrent HistoryRead requests. The context
+identifies the request a point belongs to, so the server can pin the point
+until the response returns it and keep the slot of a continued operation
+(Part 4 §7.9). The context-free `ISessionContinuationPoints.SaveHistory`,
+`SaveHistoryAsync`, `RestoreHistory` and `RestoreHistoryAsync` find the request
+through execution-context flow instead. They are obsolete and will be removed
+with the next breaking release. A point that one of them saves from a task
+started without the caller's execution context is not attributed to any
+request. `ReleaseHistory` needs no request and is not obsolete.
 
 Implement `IHistoryContinuationPoint` on whatever type you store. The session
 previously disposed only those points that happened to implement `IDisposable`

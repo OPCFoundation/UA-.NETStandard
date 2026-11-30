@@ -2161,15 +2161,24 @@ namespace Opc.Ua.Server
                         continuationPoints is not null && currentRequest is not null && generation is not null
                             ? continuationPoints.BeginHistoryDispatch(currentRequest, generation)
                             : null;
-                    await nodeManager.HistoryReadAsync(
-                        context,
-                        details!,
-                        timestampsToReturn,
-                        releaseContinuationPoints,
-                        nodesToRead,
-                        results,
-                        errors,
-                        cancellationToken).ConfigureAwait(false);
+                    SessionContinuationPoints.HistoryFlow requestFlow = context.HistoryFlow;
+                    context.HistoryFlow = requestFlow.WithDispatch(historyDispatch);
+                    try
+                    {
+                        await nodeManager.HistoryReadAsync(
+                            context,
+                            details!,
+                            timestampsToReturn,
+                            releaseContinuationPoints,
+                            nodesToRead,
+                            results,
+                            errors,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        context.HistoryFlow = requestFlow;
+                    }
                     if (continuationPoints is not null &&
                         currentRequest is not null &&
                         generation is not null &&
@@ -2276,7 +2285,8 @@ namespace Opc.Ua.Server
                 if (result == null ||
                     result.ContinuationPoint.IsEmpty ||
                     IsClientSupplied(clientTokens, result) ||
-                    sessionContinuationPoints?.IsSavedByCurrentHistoryRequest(result.ContinuationPoint) == true)
+                    sessionContinuationPoints?.IsSavedByHistoryRequest(
+                        historyRequest, result.ContinuationPoint) == true)
                 {
                     continue;
                 }
