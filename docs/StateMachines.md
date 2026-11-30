@@ -311,13 +311,48 @@ public partial class MyNodeManager
 ensures the underlying node is a `FiniteStateMachineState` subclass
 at compile time — no runtime casts.
 
-The fluent pipeline retries an expired timed cause on subsequent simulation
-ticks if a guard rejects it. It warns only once for an unchanged rejected
-state, state revision, and status code; changing the status or entering a
-new state revision permits another warning. `BadInvalidState` remains
-silent but resets the previous rejection, so a later different failure is
-reported. Warning suppression does not delay retries or prevent recovery
-when the guard starts allowing the transition.
+### Which `AsStateMachine()` you get
+
+There are two `AsStateMachine()` extension methods. Both wire hooks
+through the same `StateMachineBuilder<TState>` dispatcher:
+
+| Namespace imported | Returns | Notes |
+|---|---|---|
+| `Opc.Ua.Server.StateMachines` (alone or together with `Opc.Ua.Server.Fluent`) | `StateMachineBuilder<TState>` | The full builder (this page). |
+| `Opc.Ua.Server.Fluent` only | `IStateMachineBuilder<TState>` | A narrow facade over `StateMachineBuilder<TState>`, ending with `.Done()`. |
+
+A file that imports both namespaces compiles and binds to the
+StateMachines builder: the Fluent overload takes an optional
+`timedTransitionTickInterval` parameter, so the StateMachines overload is
+the better match.
+
+The Fluent facade keeps three semantics of its own:
+
+* `OnBeforeTransition((ctx, sm, fromStateId) => ...)` receives the source
+  state and runs **after** the machine's pre-existing
+  `OnBeforeTransition`. A guard exception becomes the transition result.
+  The StateMachines guard `(ctx, sm, transitionId, causeId)` runs before
+  the pre-existing handler.
+* `WithCause(methodNodeId, causeId)` resolves the method anywhere in the
+  node manager and refuses a method that already has a handler. On the
+  StateMachines builder, use `WithCause(MethodState, causeId)` for the
+  same explicit cause id.
+* `WithTimedTransition(fromStateId, timeout, causeId)` fires a **cause**
+  from the node manager's simulation loop, and retries it on every tick
+  while a guard rejects it. It needs a `FluentNodeManagerBase`. The
+  StateMachines `WithTimedCause(fromStateId, timeout, causeId)` fires the
+  same cause once, from a timer.
+
+For the Fluent facade's retry: a rejected cause is retried on later
+simulation ticks. It warns only once for an unchanged rejected state,
+state revision, and status code; changing the status or entering a new
+state revision allows another warning. `BadInvalidState` stays silent but
+resets the previous rejection, so a later, different failure is reported.
+Suppressing warnings does not delay retries or prevent recovery once the
+guard starts allowing the transition.
+
+Enter, exit and transition callbacks run in the dispatcher order below
+for both entry points.
 
 ### Lifecycle ordering
 
@@ -709,7 +744,13 @@ Callers that passed the state machine's `ObjectId` to
   underlying FSM declared (`OnCause(...)` in definition mode or
   hardcoded in a stack/vendor subclass). It also answers the method's
   `Executable` / `UserExecutable` attributes from `IsCausePermitted`
-  — see [Executable causes](#executable-causes).
+  — see [Executable causes](#executable-causes). When the NodeId does
+  not carry the cause id, or the method is not a child of the machine,
+  use `WithCause(methodState, causeId)`.
+* **Fire a cause after a timeout.** `WithTimedCause(fromStateId,
+  timeout, causeId)` arms the same timer as `WithTimedTransition`, but
+  fires `DoCause(causeId)`, so the machine's cause mapping picks the
+  transition.
 * **Drive auto-transitions.** `WithTimedTransition(fromStateId,
   timeout, transitionId, causeId)` uses the server's `TimeProvider`
   to arm one timer on entry into `fromStateId`, including the initial

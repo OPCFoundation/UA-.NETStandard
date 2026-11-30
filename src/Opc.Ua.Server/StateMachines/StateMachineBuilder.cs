@@ -30,7 +30,7 @@ namespace Opc.Ua.Server.StateMachines
     /// or vendor) and wires
     /// <see cref="OnEnterState"/> / <see cref="OnExitState"/> /
     /// <see cref="OnTransition"/> / <see cref="OnBeforeTransition"/> /
-    /// <see cref="WithCause"/> / <see cref="WithTimedTransition"/>
+    /// <see cref="WithCause(NodeId, bool)"/> / <see cref="WithTimedTransition"/>
     /// behavior on top of the existing tables.
     /// </description></item>
     /// </list>
@@ -1056,6 +1056,50 @@ namespace Opc.Ua.Server.StateMachines
                     "machine's children.",
                     nameof(methodNodeId));
 
+            InstallCause(method, causeId, reportExecutable);
+            return this;
+        }
+
+        /// <summary>
+        /// Binds an inbound call on <paramref name="method"/> to
+        /// <c>FiniteStateMachineState.DoCause</c> with an explicit
+        /// <paramref name="causeId"/>. Use this overload when the method
+        /// node is not a child of the state machine, or when its NodeId
+        /// does not carry the cause id (string or GUID NodeIds, or a
+        /// vendor cause numbering). The cause-to-transition mapping must
+        /// already exist on the state machine.
+        /// </summary>
+        /// <param name="method">The method node whose
+        /// <c>OnCallMethod2</c> handler will be installed.</param>
+        /// <param name="causeId">The internal cause id (for example
+        /// <c>Methods.ProgramStateMachineType_Start</c>).</param>
+        /// <param name="reportExecutable">See
+        /// <see cref="WithCause(NodeId, bool)"/>.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="method"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="causeId"/> is zero.</exception>
+        public StateMachineBuilder<TState> WithCause(
+            MethodState method,
+            uint causeId,
+            bool reportExecutable = true)
+        {
+            if (method is null)
+            {
+                throw new ArgumentNullException(nameof(method));
+            }
+            if (causeId == 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(causeId), causeId, "Cause ID must be non-zero.");
+            }
+            FreezeDefinition();
+            InstallCause(method, causeId, reportExecutable);
+            return this;
+        }
+
+        private void InstallCause(MethodState method, uint causeId, bool reportExecutable)
+        {
             m_dispatcher.InstallCauseMethod(method, causeId, reportExecutable);
 
             // Part 16 §4.4.11: every transition this cause can trigger
@@ -1066,7 +1110,64 @@ namespace Opc.Ua.Server.StateMachines
             {
                 fluent.AddCauseReferences(causeId, method);
             }
+        }
+
+        /// <summary>
+        /// Registers an automatic cause that fires after the machine has
+        /// been in <paramref name="fromStateId"/> for at least
+        /// <paramref name="timeout"/>. Unlike
+        /// <see cref="WithTimedTransition"/> the transition is resolved
+        /// from the machine's cause mappings
+        /// (<c>FiniteStateMachineState.DoCause</c>), so the same cause a
+        /// client could call fires automatically. The timer arms and
+        /// cancels exactly like <see cref="WithTimedTransition"/>.
+        /// </summary>
+        /// <param name="fromStateId">The state whose entry arms the
+        /// timer.</param>
+        /// <param name="timeout">The duration to wait before firing
+        /// the cause.</param>
+        /// <param name="causeId">The cause to fire.</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="timeout"/> is zero or negative, or
+        /// <paramref name="causeId"/> is zero.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// In definition mode, <paramref name="fromStateId"/> is not a
+        /// declared state.</exception>
+        public StateMachineBuilder<TState> WithTimedCause(
+            uint fromStateId,
+            TimeSpan timeout,
+            uint causeId)
+        {
+            if (timeout <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(timeout),
+                    "Timeout must be positive.");
+            }
+            if (causeId == 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(causeId), causeId, "Cause ID must be non-zero.");
+            }
+            FreezeDefinition();
+            ValidateDefinitionStateExists(fromStateId);
+            m_dispatcher.AddTimedTransition(
+                fromStateId, timeout, transitionId: 0, causeId);
             return this;
+        }
+
+        /// <summary>
+        /// Registers a guard that runs AFTER the machine's pre-existing
+        /// <c>OnBeforeTransition</c> handler and receives the captured
+        /// source state. Backs the Fluent
+        /// <see cref="Fluent.IStateMachineBuilder{TState}.OnBeforeTransition"/>
+        /// contract, which differs from <see cref="OnBeforeTransition"/>
+        /// in both order and arguments.
+        /// </summary>
+        internal void AddSourceStateGuard(
+            Func<ISystemContext, TState, uint, ServiceResult> guard)
+        {
+            FreezeDefinition();
+            m_dispatcher.AddSourceStateGuard(guard);
         }
 
         /// <summary>
@@ -1543,6 +1644,11 @@ namespace Opc.Ua.Server.StateMachines
         private readonly Dictionary<uint, List<Action<ISystemContext, TState>>> m_exitHandlers = [];
         private readonly List<Action<ISystemContext, TState, uint, uint>> m_transitionObservers = [];
         private readonly List<Func<ISystemContext, TState, uint, uint, ServiceResult>> m_guards = [];
+
+        /// <summary>
+        /// Guards evaluated after the original pre-transition callback with the captured source state.
+        /// </summary>
+        private readonly List<Func<ISystemContext, TState, uint, ServiceResult>> m_sourceStateGuards = [];
         private readonly Dictionary<uint, TimedTransitionEntry> m_timedTransitions = [];
 
         /// <summary>
@@ -1797,6 +1903,16 @@ namespace Opc.Ua.Server.StateMachines
             EnsureInstalled();
         }
 
+        /// <summary>
+        /// Registers a guard that runs after the original pre-transition callback and receives the source state.
+        /// </summary>
+        public void AddSourceStateGuard(
+            Func<ISystemContext, TState, uint, ServiceResult> guard)
+        {
+            m_sourceStateGuards.Add(guard);
+            EnsureInstalled();
+        }
+
         public void InstallCauseMethod(
             MethodState method,
             uint causeId,
@@ -1901,7 +2017,7 @@ namespace Opc.Ua.Server.StateMachines
             }
             return (
                 (context, machine, transition, cause, inputs, outputs) =>
-                    DispatchBefore(context, machine, transition, cause, inputs, outputs, before),
+                    DispatchBefore(context, machine, transition, cause, inputs, outputs, from, before),
                 (context, machine, transition, cause, inputs, outputs) =>
                     DispatchAfter(context, machine, transition, cause, inputs, outputs, from, to, after));
         }
@@ -1928,7 +2044,7 @@ namespace Opc.Ua.Server.StateMachines
             }
             return (
                 (context, machine, transition, cause, inputs, outputs) =>
-                    DispatchBefore(context, machine, transition, cause, inputs, outputs, before),
+                    DispatchBefore(context, machine, transition, cause, inputs, outputs, from, before),
                 (context, machine, transition, cause, inputs, outputs, ct) =>
                     DispatchAfterAsync(
                         context, machine, transition, cause, inputs, outputs, from, to, after, originalAfterAsync));
@@ -2005,6 +2121,7 @@ namespace Opc.Ua.Server.StateMachines
             uint causeId,
             ArrayOf<Variant> inputArguments,
             List<Variant>? outputArguments,
+            uint from,
             StateMachineTransitionHandler? originalBefore)
         {
             // Builder guards run before any pre-existing OnBefore.
@@ -2018,9 +2135,24 @@ namespace Opc.Ua.Server.StateMachines
             }
             if (originalBefore != null)
             {
-                return originalBefore(
+                ServiceResult originalResult = originalBefore(
                     context, machine, transitionId, causeId,
                     inputArguments, outputArguments);
+                if (m_sourceStateGuards.Count == 0 || ServiceResult.IsBad(originalResult))
+                {
+                    return originalResult;
+                }
+            }
+            // Source-state guards (the Fluent IStateMachineBuilder
+            // contract) run after the pre-existing OnBefore, so its veto
+            // short-circuits them.
+            foreach (Func<ISystemContext, TState, uint, ServiceResult> g in m_sourceStateGuards)
+            {
+                ServiceResult r = g(context, m_stateMachine, from);
+                if (ServiceResult.IsBad(r))
+                {
+                    return r;
+                }
             }
             return ServiceResult.Good;
         }
@@ -2633,5 +2765,13 @@ namespace Opc.Ua.Server.StateMachines
         [LoggerMessage(EventId = ServerEventIds.StateMachineBuilder + 2, Level = LogLevel.Error,
             Message = "State machine lifecycle handler (from state {FromState}, to state {ToState}) failed.")]
         public static partial void LifecycleHandlerFailed(this ILogger logger, Exception exception, uint fromState, uint toState);
+
+        /// <summary>
+        /// Reports a polled timed cause (Fluent <c>IStateMachineBuilder.WithTimedTransition</c>)
+        /// rejected while its source state remains current.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.FluentStateMachineBuilder, Level = LogLevel.Warning,
+            Message = "Timed cause from state {StateId} was rejected: {Result}.")]
+        public static partial void FluentTimedTransitionRejected(this ILogger logger, uint stateId, ServiceResult result);
     }
 }
