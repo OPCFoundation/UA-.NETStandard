@@ -1989,11 +1989,11 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Returns the flow's resumed read if it belongs to this holder, or <c>null</c>.
+        /// Returns the flow's resumed read if it belongs to this holder or has ended, or <c>null</c>.
         /// </summary>
         private HistoryReadScope? GetHistoryRead(HistoryFlow flow)
         {
-            return flow.Read is { } read && read.IsOwnedBy(this) ? read : null;
+            return flow.Read is { } read && read.CanAnswerFor(this) ? read : null;
         }
 
         /// <summary>
@@ -3407,13 +3407,15 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
-            /// Checks that the scope belongs to the holder.
+            /// Checks that the scope can answer a restore for the holder: it belongs to the holder, or it has
+            /// ended and dropped its owner, so that it still reports its own token as expired.
             /// </summary>
             /// <param name="owner">The holder to compare.</param>
-            /// <returns>True when the scope was created by the holder.</returns>
-            internal bool IsOwnedBy(SessionContinuationPoints owner)
+            /// <returns>True when the scope must be consulted for the holder.</returns>
+            internal bool CanAnswerFor(SessionContinuationPoints owner)
             {
-                return ReferenceEquals(m_owner, owner);
+                SessionContinuationPoints? current = Volatile.Read(ref m_owner);
+                return current is null || ReferenceEquals(current, owner);
             }
 
             /// <summary>
