@@ -140,8 +140,8 @@ namespace Opc.Ua.Server
                 await ChangeAllEventsSubscriptionAsync(
                     generation,
                     binding.Key,
-                    (unsubscribe, ct) => InvokeAllEventsAsync(
-                        nodeManager, binding.Key, unsubscribe, ct),
+                    (unsubscribe, eventBinding, ct) => InvokeAllEventsAsync(
+                        nodeManager, binding.Key, unsubscribe, eventBinding, ct),
                     unsubscribe: true,
                     cancellationToken).ConfigureAwait(false);
                 bindings.EventMonitoredItems.Remove(binding.Key.Id);
@@ -252,7 +252,7 @@ namespace Opc.Ua.Server
                     ServiceResult result = await ChangeAllEventsSubscriptionAsync(
                         generation,
                         target,
-                        (unsubscribe, ct) => InvokeAllEventsAsync(nodeManager, target, unsubscribe, ct),
+                        (unsubscribe, eventBinding, ct) => InvokeAllEventsAsync(nodeManager, target, unsubscribe, eventBinding, ct),
                         unsubscribe: true,
                         cancellationToken).ConfigureAwait(false);
                     if (ServiceResult.IsBad(result) && result.StatusCode != StatusCodes.BadNotSupported)
@@ -294,7 +294,7 @@ namespace Opc.Ua.Server
                 ServiceResult result = await ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (unsubscribe, ct) => InvokeAllEventsAsync(nodeManager, monitoredItem, unsubscribe, ct),
+                    (unsubscribe, eventBinding, ct) => InvokeAllEventsAsync(nodeManager, monitoredItem, unsubscribe, eventBinding, ct),
                     unsubscribe: true,
                     cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(result) && result.StatusCode != StatusCodes.BadNotSupported)
@@ -489,13 +489,8 @@ namespace Opc.Ua.Server
             ServiceResult result = await ChangeAllEventsSubscriptionAsync(
                 generation,
                 monitoredItem,
-                async (unsubscribe, ct) =>
-                {
-                    using var context = new OperationContext(monitoredItem);
-                    return await nodeManager.SubscribeToAllEventsAsync(
-                        context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, ct)
-                        .ConfigureAwait(false);
-                },
+                (unsubscribe, eventBinding, ct) => InvokeAllEventsAsync(
+                    nodeManager, monitoredItem, unsubscribe, eventBinding, ct),
                 unsubscribe: false,
                 cancellationToken,
                 refreshExisting: false).ConfigureAwait(false);
@@ -511,7 +506,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="generation">The generation owning the binding.</param>
         /// <param name="monitoredItem">The exact item instance being changed.</param>
-        /// <param name="dispatchAsync">The callback that changes the binding.</param>
+        /// <param name="dispatchAsync">The callback that changes the binding; it receives the record's binding.</param>
         /// <param name="unsubscribe">Whether to remove the binding.</param>
         /// <param name="cancellationToken">The operation cancellation token.</param>
         /// <param name="refreshExisting">
@@ -522,7 +517,7 @@ namespace Opc.Ua.Server
         internal ValueTask<ServiceResult> ChangeAllEventsSubscriptionAsync(
             NodeManagerGeneration generation,
             IEventMonitoredItem monitoredItem,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
             bool unsubscribe,
             CancellationToken cancellationToken,
             bool refreshExisting = true)
@@ -546,7 +541,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration generation,
             IEventMonitoredItem monitoredItem,
             GenerationEventBindingRecord record,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
             bool refreshExisting,
             CancellationToken cancellationToken)
         {
@@ -674,7 +669,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration generation,
             IEventMonitoredItem monitoredItem,
             GenerationEventBindingRecord record,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
             CancellationToken cancellationToken)
         {
             Task<bool>? pending = null;
@@ -772,27 +767,17 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Resolves the exact logical binding across cooperating facades, even when they replace the context.
+        /// Dispatches one change with the record's binding, which identifies the exact logical owner to the
+        /// manager and to every facade that forwards it.
         /// </summary>
-        internal static GenerationEventBindingRecord? GetDispatchBinding(IEventMonitoredItem item, bool unsubscribe)
-        {
-            var dispatch = NodeManagerAmbientScope<(
-                WeakReference<GenerationEventBindingRecord>? Binding, bool Unsubscribe)>.GetValue(s_eventDispatch);
-            return dispatch.Unsubscribe == unsubscribe &&
-                dispatch.Binding?.TryGetTarget(out GenerationEventBindingRecord? record) == true &&
-                record is not null && ReferenceEquals(record.Item, item) ? record : null;
-        }
-
         private static async ValueTask<ServiceResult> DispatchAllEventsAsync(
             GenerationEventBindingRecord record,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
             bool unsubscribe,
             CancellationToken cancellationToken)
         {
-            using var dispatch = new NodeManagerAmbientScope<(
-                WeakReference<GenerationEventBindingRecord>? Binding, bool Unsubscribe)>(
-                    s_eventDispatch, (new WeakReference<GenerationEventBindingRecord>(record), unsubscribe));
-            return await dispatchAsync(unsubscribe, cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
+            return await dispatchAsync(unsubscribe, record.Binding, cancellationToken).ConfigureAwait(false) ??
+                ServiceResult.Good;
         }
 
         private static void MarkRemoved(
@@ -826,12 +811,13 @@ namespace Opc.Ua.Server
             IAsyncNodeManager nodeManager,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,
+            AllEventsBinding? binding,
             CancellationToken cancellationToken)
         {
             using var context = new OperationContext(monitoredItem);
-            return await nodeManager.SubscribeToAllEventsAsync(
-                context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, cancellationToken)
-                .ConfigureAwait(false);
+            return await AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                nodeManager, context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, binding,
+                cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -883,12 +869,6 @@ namespace Opc.Ua.Server
             /// </summary>
             internal NodeManagerGenerationReference Generation { get; }
         }
-
-        /// <summary>Identifies the binding being dispatched without retaining it in escaped contexts.</summary>
-        // Ambient (remove with the next breaking release): crosses INodeManager.SubscribeToAllEventsAsync, whose
-        // released signature has no binding parameter.
-        private static readonly AsyncLocal<NodeManagerAmbientScope<(
-            WeakReference<GenerationEventBindingRecord>? Binding, bool Unsubscribe)>?> s_eventDispatch = new();
 
         private readonly IServerInternal m_server;
     }
