@@ -204,7 +204,7 @@ coverage. The one behaviour path worth a test is `LifecycleWriter`'s post-decisi
 Proposed replacement for the open item "Freeze and qualify the follow-up source":
 
 ```markdown
-- [x] Qualify the follow-up source on master `567363fad`, which includes #5168, #5169, #5182, #5183 and #5206 ([results](perf/results/qualification-2026-11-30.md), PR #<this PR>):
+- [x] Qualify the follow-up source on master `567363fad`, which includes #5168, #5169, #5182, #5183 and #5206 ([results](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/perf/results/qualification-2026-11-30.md), PR #5214):
   - Stress, net10.0. Contract + Integration: 45/45 (39 Contract + 6 Integration, the #5011 selection). ChaosTCP seed 5011: 6/6. Subscription conformance stress without LongRunning: 154/154. The stress project has no net48 target.
   - Analyzers: Release builds of Opc.Ua.Types, Opc.Ua.Server and Opc.Ua.WotCon.Server (all TFMs) and Server.Tests/WotCon.Tests (net10.0, net48): 0 warnings.
   - `dotnet format --verify-no-changes` on those five projects: 163 findings, 0 in `NodeManager/Lifecycle/` and `NodeManagerGeneration.cs`, 4 from #4982/#5011. The 18 findings in the lifecycle test area are fixed (whitespace, imports, RCS0009). The rest come from earlier commits. CA1001/CA1859/CA2012 appear only in `dotnet format`, not in the build.
