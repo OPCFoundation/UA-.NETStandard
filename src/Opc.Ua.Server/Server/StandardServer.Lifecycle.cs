@@ -71,7 +71,8 @@ namespace Opc.Ua.Server
                     // Setup the minimum nonce length
                     Nonce.SetMinNonceValue((uint)configuration.SecurityConfiguration.NonceLength);
 
-                    // create the datastore for the instance.
+                    // create the datastore for the instance; its host is bound with its master below.
+                    Volatile.Write(ref m_server.m_nodeManagerHost, null);
                     m_server.m_serverInternal = new ServerInternalData(
                         m_server.ServerProperties!,
                         configuration,
@@ -165,23 +166,30 @@ namespace Opc.Ua.Server
 
                     // add the node manager to the datastore.
                     m_server.m_serverInternal.SetNodeManager(masterNodeManager);
-                    if (masterNodeManager is IDynamicNodeManagerHost startupHost)
+
+                    // Bind the dynamic host once, at the composition root that created the master.
+                    // CreateMasterNodeManager is an extensibility point returning the public
+                    // IMasterNodeManager, so this is the single place the internal capability is
+                    // resolved; the lifecycle and hosted NodeManagers receive it explicitly.
+                    IDynamicNodeManagerHost? host = masterNodeManager as IDynamicNodeManagerHost;
+                    Volatile.Write(ref m_server.m_nodeManagerHost, host);
+                    if (host is not null)
                     {
-                        m_server.m_nodeManagerLifecycle.InitializeSystemSlots(m_server.m_serverInternal, startupHost);
-                        startupHost.SetLifetimeOwner(
+                        m_server.m_nodeManagerLifecycle.InitializeSystemSlots(m_server.m_serverInternal, host);
+                        host.SetLifetimeOwner(
                             m_server.StopBaseAsync,
                             () => !m_server.m_nodeManagerLifecycle.HasPendingShutdownCleanup);
-                        startupHost.ValidateStartupFactories();
+                        host.ValidateStartupFactories();
                     }
 
                     // put the node manager into a state that allows it to be used by other objects.
                     await masterNodeManager.StartupAsync(cancellationToken)
                         .ConfigureAwait(false);
-                    if (masterNodeManager is IDynamicNodeManagerHost initialHost)
+                    if (host is not null)
                     {
                         initialPublication = await m_server.m_nodeManagerLifecycle
                             .BeginInitialPublicationAsync(
-                                m_server.m_serverInternal, initialHost.InitialFactories, cancellationToken)
+                                m_server.m_serverInternal, host.InitialFactories, cancellationToken)
                             .ConfigureAwait(false);
                     }
 
@@ -771,7 +779,7 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
                 if (!m_server.m_nodeManagerLifecycle.HasPendingShutdownCleanup &&
                     serverInternal.NodeManager is { } master &&
-                    master is not IDynamicNodeManagerHost)
+                    !ReferenceEquals(master, Volatile.Read(ref m_server.m_nodeManagerHost)))
                 {
                     await RunShutdownStageAsync(
                         failures,
