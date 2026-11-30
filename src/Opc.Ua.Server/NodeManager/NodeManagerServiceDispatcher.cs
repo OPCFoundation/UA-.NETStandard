@@ -3296,7 +3296,7 @@ namespace Opc.Ua.Server
                     bool captured = false;
                     for (int ii = 0; ii < eventManagers.Count; ii++)
                     {
-                        captured |= NodeManagerGenerationRegistry.HasSameGenerationIdentity(manager, eventManagers[ii]);
+                        captured |= ReferenceEquals(manager, eventManagers[ii]);
                     }
                     if (!captured)
                     {
@@ -5834,11 +5834,14 @@ namespace Opc.Ua.Server
                 return false;
             }
 
+            /// <summary>
+            /// Matches by reference: a routing view's namespace routes hold its registered owner objects.
+            /// </summary>
             private static bool Contains(IReadOnlyList<IAsyncNodeManager> route, IAsyncNodeManager nodeManager)
             {
                 for (int ii = 0; ii < route.Count; ii++)
                 {
-                    if (NodeManagerGenerationRegistry.HasSameGenerationIdentity(route[ii], nodeManager))
+                    if (ReferenceEquals(route[ii], nodeManager))
                     {
                         return true;
                     }

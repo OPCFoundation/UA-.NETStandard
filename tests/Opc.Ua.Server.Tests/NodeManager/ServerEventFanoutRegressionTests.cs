@@ -1122,8 +1122,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(view.Generations[1], Is.SameAs(original));
             if (conflicting)
             {
-                view.Generations[1] = new NodeManagerGeneration(
-                    new NodeManagerSlot(), 1, second, NodeManagerGenerationState.Live);
+                var secondOwner = new NodeManagerRoutingTable.RoutingOwner(
+                    second,
+                    new NodeManagerGeneration(new NodeManagerSlot(), 1, second, NodeManagerGenerationState.Live));
+                view = new NodeManagerRoutingTable.RoutingSnapshot(
+                    [new NodeManagerRoutingTable.RoutingOwner(first, original), secondOwner],
+                    new Dictionary<int, NodeManagerRoutingTable.RoutingOwner[]>(),
+                    hideSecond ? [secondOwner] : [],
+                    null,
+                    null,
+                    null);
             }
 
             bool found = view.TryGetSourceGeneration(source, out NodeManagerGeneration? generation);
