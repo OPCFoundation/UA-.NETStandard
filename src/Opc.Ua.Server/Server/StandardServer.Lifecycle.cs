@@ -505,7 +505,6 @@ namespace Opc.Ua.Server
                 ServerInternalData? serverInternal = m_server.m_serverInternal;
                 if (serverInternal is not null)
                 {
-                    IMasterNodeManager? startedMaster = serverInternal.NodeManager;
                     await RunShutdownStageAsync(failures, serverInternal.DrainRoleStateBindingAsync).ConfigureAwait(false);
                     if (serverInternal.NodeManager is not null)
                     {
@@ -519,7 +518,7 @@ namespace Opc.Ua.Server
                     {
                         await RunShutdownStageAsync(failures, serverInternal.DisposeAsync).ConfigureAwait(false);
                         m_server.m_serverInternal = null;
-                        ReleaseNodeManagerHost(startedMaster);
+                        ReleaseNodeManagerHost();
                     }
                 }
                 return failures.Count == 0
@@ -566,7 +565,6 @@ namespace Opc.Ua.Server
 
                 if (serverInternal is not null)
                 {
-                    IMasterNodeManager? stoppedMaster = serverInternal.NodeManager;
                     await TearDownServerInternalAsync(serverInternal, progress, failures, cancellationToken)
                         .ConfigureAwait(false);
                     if ((progress.CompletedStages & ShutdownStage.Internals) != 0)
@@ -577,7 +575,7 @@ namespace Opc.Ua.Server
                             if (ReferenceEquals(m_server.m_serverInternal, serverInternal))
                             {
                                 m_server.m_serverInternal = null;
-                                ReleaseNodeManagerHost(stoppedMaster);
+                                ReleaseNodeManagerHost();
                             }
                         }
                         finally
@@ -793,16 +791,15 @@ namespace Opc.Ua.Server
 
             /// <summary>
             /// Drops the host binding once the server internals that own it are released, so a stopped
-            /// server does not keep its old master NodeManager and server internals alive. A binding that a
-            /// newer start replaced is left alone.
+            /// server does not keep its old master NodeManager and server internals alive. Callers invoke it
+            /// only when they clear <c>m_serverInternal</c> for the internals they tore down; every start
+            /// resets the binding before creating new internals, so the binding always belongs to them. It
+            /// does not depend on <see cref="ServerInternalData.NodeManager"/>, which a failed disposal may
+            /// already have cleared before a retried stop gets here.
             /// </summary>
-            private void ReleaseNodeManagerHost(IMasterNodeManager? master)
+            private void ReleaseNodeManagerHost()
             {
-                IDynamicNodeManagerHost? host = Volatile.Read(ref m_server.m_nodeManagerHost);
-                if (host is not null && ReferenceEquals(master, host))
-                {
-                    Interlocked.CompareExchange(ref m_server.m_nodeManagerHost, null, host);
-                }
+                Volatile.Write(ref m_server.m_nodeManagerHost, null);
             }
 
             /// <summary>Retains successful shutdown stages without extending a stopped server's lifetime.</summary>
