@@ -915,10 +915,14 @@ namespace Opc.Ua.Wot
                     {
                         continue;
                     }
-                    string? name = ToPortableQualifiedName(dataType.BrowseName, nodeSet.NamespaceUris);
-                    if (name is not null && !m_dataTypeNames.TryAdd(name, dataType))
+                    if (TryResolveQualifiedName(
+                        nodeSet, dataType.BrowseName, out string namespaceUri, out string localName))
                     {
-                        m_dataTypeNames[name] = null;
+                        string name = "nsu=" + namespaceUri + ";" + localName;
+                        if (!m_dataTypeNames.TryAdd(name, dataType))
+                        {
+                            m_dataTypeNames[name] = null;
+                        }
                     }
                     string identity = Normalize(node.NodeId);
                     foreach (Reference reference in node.References ?? [])
