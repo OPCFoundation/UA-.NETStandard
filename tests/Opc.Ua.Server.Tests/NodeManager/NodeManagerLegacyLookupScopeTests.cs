@@ -110,7 +110,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 object handle = new();
                 manager.Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(handle);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(manager.Object);
+                NodeManagerGeneration generation = table.Generations.CreateAddition(manager.Object);
                 generation.ReadinessPending = true;
                 table.Add(manager.Object, [1]);
 
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var pendingId = new NodeId("LegacyPending", 1);
                 pending.Setup(value => value.GetManagerHandleAsync(pendingId, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new object());
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(pending.Object);
+                NodeManagerGeneration generation = table.Generations.CreateAddition(pending.Object);
                 generation.ReadinessPending = true;
                 table.Add(pending.Object, [1]);
 

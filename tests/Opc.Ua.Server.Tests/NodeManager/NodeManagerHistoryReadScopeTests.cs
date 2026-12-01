@@ -23,6 +23,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed class NodeManagerHistoryReadScopeTests
     {
         /// <summary>
+        /// Registry for the generations of the standalone continuation point stores built by these tests.
+        /// </summary>
+        private static readonly NodeManagerGenerationRegistry s_generations = new();
+
+        /// <summary>
         /// A result can bind only a point saved by its own dispatch.
         /// </summary>
         [Test]
@@ -33,7 +38,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var current = new TrackingPoint(Guid.NewGuid());
             var earlierToken = new ByteString(earlier.Id.ToByteArray());
             var currentToken = new ByteString(current.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             using IDisposable request = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             IHistoryContinuationPoint? restored = null;
@@ -75,7 +80,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var original = new TrackingPoint(Guid.NewGuid());
             var replacement = new TrackingPoint(original.Id);
             var token = new ByteString(original.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             using IDisposable request = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             IHistoryContinuationPoint? restored = null;
@@ -110,7 +115,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             using IDisposable request = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             IHistoryContinuationPoint? restored = null;
@@ -147,8 +152,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(Mock.Of<IAsyncNodeManager>());
-            NodeManagerGeneration other = NodeManagerGenerationRegistry.GetOrCreate(Mock.Of<IAsyncNodeManager>());
+            NodeManagerGeneration original = s_generations.GetOrCreate(Mock.Of<IAsyncNodeManager>());
+            NodeManagerGeneration other = s_generations.GetOrCreate(Mock.Of<IAsyncNodeManager>());
             using IDisposable request = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             IHistoryContinuationPoint? restored = null;
             try
@@ -186,7 +191,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             using IDisposable request = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             IDisposable dispatch = points.BeginHistoryDispatch(request, generation);
@@ -227,9 +232,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var current = new TrackingPoint(Guid.NewGuid());
             var earlierToken = new ByteString(earlier.Id.ToByteArray());
             var currentToken = new ByteString(current.Id.ToByteArray());
-            NodeManagerGeneration firstGeneration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration firstGeneration = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
-            NodeManagerGeneration secondGeneration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration secondGeneration = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             using IDisposable request = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -375,7 +380,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             if (restoredFromSession)
             {
                 var manager = new Mock<IAsyncNodeManager>();
-                generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                generation = s_generations.GetOrCreate(manager.Object);
                 points.SaveHistory(point.Object);
                 points.BindHistoryGeneration(token, generation);
                 Assert.That(points.RestoreHistory(token), Is.SameAs(point.Object));
@@ -432,7 +437,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             points.SaveHistory(point);
             points.BindHistoryGeneration(token, generation);
@@ -486,7 +491,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var failure = new InvalidOperationException("History point cleanup failed.");
             var point = new FailingPoint(Guid.NewGuid(), failure);
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             points.SaveHistory(point);
             points.BindHistoryGeneration(token, generation);
@@ -536,7 +541,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             points.SaveHistory(point);
             points.BindHistoryGeneration(token, generation);
@@ -589,7 +594,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             points.SaveHistory(point);
             points.BindHistoryGeneration(token, generation);
@@ -643,7 +648,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var cleanupFailure = new InvalidOperationException("History point cleanup failed.");
             var failed = new FailingPoint(Guid.NewGuid(), cleanupFailure);
             var independent = new TrackingPoint(Guid.NewGuid());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             points.SaveHistory(failed);
             points.BindHistoryGeneration(new ByteString(failed.Id.ToByteArray()), generation);
@@ -724,7 +729,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, store.Object);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             var failure = new IOException("History mirror removal failed.");
             using var release = new ManualResetEventSlim();
@@ -807,7 +812,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, store.Object);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             using var release = new ManualResetEventSlim();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -872,7 +877,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var failure = new InvalidOperationException("History disposal failed.");
             point.SetupGet(value => value.Id).Returns(id);
             point.Setup(value => value.Dispose()).Throws(failure);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             using var release = new ManualResetEventSlim();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -942,7 +947,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             points.SaveHistory(point);
             points.BindHistoryGeneration(token, generation);
@@ -993,7 +998,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns(() => new ValueTask<bool>(ClaimAsync()));
             var points = new SessionContinuationPoints(
                 () => new NodeId(1, 1), 1, 2, null, store.Object, codec.Object, new NamespaceTable());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             await points.SaveHistoryAsync(point).ConfigureAwait(false);
             points.BindHistoryGeneration(token, generation);
@@ -1224,7 +1229,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     throw failure;
                 }
             });
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             var state = new HistorianContinuationState
             {
@@ -1294,7 +1299,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     throw failure;
                 }
             });
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             var state = new HistorianContinuationState
             {
@@ -1545,7 +1550,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void CallerOwnedOpaqueHistoryCanBeCollectedAfterDisposal(bool throughReadScope)
         {
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             try
             {
@@ -1571,7 +1576,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void FailedHistoryCleanupRetainsPointAfterCallerReleasesIt()
         {
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             try
             {
@@ -1599,7 +1604,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             try
             {
@@ -1648,7 +1653,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             var point = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             try
             {
@@ -1794,7 +1799,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var failure = new InvalidOperationException("History point cleanup failed.");
             var point = new FailingPoint(Guid.NewGuid(), failure);
             var token = new ByteString(point.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             points.SaveHistory(point);
             points.BindHistoryGeneration(token, generation);
@@ -1827,7 +1832,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var asyncPoint = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
             var asyncToken = new ByteString(asyncPoint.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             try
             {
@@ -1970,7 +1975,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             WeakReference<NodeManagerGeneration> Generation) CaptureClosedNestedDispatch()
         {
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             IDisposable outer = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             IDisposable outerDispatch = points.BeginHistoryDispatch(outer, generation);

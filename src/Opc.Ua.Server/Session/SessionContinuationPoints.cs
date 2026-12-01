@@ -114,10 +114,10 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(nodeManager));
             }
-            return HasBrowseForGeneration(NodeManagerGenerationRegistry.GetOrCreate(nodeManager));
+            return HasBrowseForGeneration(ContinuationOwner.ForManager(nodeManager));
         }
 
-        internal bool HasBrowseForGeneration(NodeManagerGeneration generation)
+        internal bool HasBrowseForGeneration(ContinuationOwner generation)
         {
             lock (m_lock)
             {
@@ -272,10 +272,10 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(nodeManager));
             }
-            RemoveForGeneration(NodeManagerGenerationRegistry.GetOrCreate(nodeManager));
+            RemoveForGeneration(ContinuationOwner.ForManager(nodeManager));
         }
 
-        internal void RemoveForGeneration(NodeManagerGeneration generation)
+        internal void RemoveForGeneration(ContinuationOwner generation)
         {
             var failures = new List<Exception>();
             try
@@ -314,10 +314,10 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(nodeManager));
             }
-            RemoveBrowseForGeneration(NodeManagerGenerationRegistry.GetOrCreate(nodeManager));
+            RemoveBrowseForGeneration(ContinuationOwner.ForManager(nodeManager));
         }
 
-        internal void RemoveBrowseForGeneration(NodeManagerGeneration generation)
+        internal void RemoveBrowseForGeneration(ContinuationOwner generation)
         {
             List<ContinuationPoint>? removed = null;
             lock (m_lock)
@@ -362,9 +362,9 @@ namespace Opc.Ua.Server
         /// <param name="point">The continuation point.</param>
         /// <param name="generation">The generation represented by the continuation point.</param>
         /// <returns>True if the continuation point was issued by the generation.</returns>
-        private static bool IsOwnedBy(ContinuationPoint point, NodeManagerGeneration generation)
+        private static bool IsOwnedBy(ContinuationPoint point, ContinuationOwner generation)
         {
-            return point.Generation is { } reference && reference.Identifies(generation);
+            return generation.Matches(point.Generation);
         }
 
         /// <summary>
@@ -429,10 +429,10 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(nodeManager));
             }
-            RemoveHistoryForGeneration(NodeManagerGenerationRegistry.GetOrCreate(nodeManager));
+            RemoveHistoryForGeneration(ContinuationOwner.ForManager(nodeManager));
         }
 
-        internal void RemoveHistoryForGeneration(NodeManagerGeneration generation)
+        internal void RemoveHistoryForGeneration(ContinuationOwner generation)
         {
             List<HistoryContinuationPoint>? removed = null;
             List<Exception>? failures = null;
@@ -509,10 +509,9 @@ namespace Opc.Ua.Server
         /// </summary>
         private static bool IsOwnedBy(
             HistoryContinuationPoint continuationPoint,
-            NodeManagerGeneration generation)
+            ContinuationOwner generation)
         {
-            return continuationPoint.Generation is { } reference &&
-                reference.Identifies(generation);
+            return generation.Matches(continuationPoint.Generation);
         }
 
         /// <inheritdoc/>
@@ -522,10 +521,10 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(nodeManager));
             }
-            return HasHistoryForGeneration(NodeManagerGenerationRegistry.GetOrCreate(nodeManager));
+            return HasHistoryForGeneration(ContinuationOwner.ForManager(nodeManager));
         }
 
-        internal bool HasHistoryForGeneration(NodeManagerGeneration generation)
+        internal bool HasHistoryForGeneration(ContinuationOwner generation)
         {
             lock (m_lock)
             {
@@ -3739,5 +3738,61 @@ namespace Opc.Ua.Server
         private Dictionary<Guid, NodeId>? m_mirroredHistoryOwners;
         private int m_reservedHistory;
         private bool m_closed;
+
+        /// <summary>
+        /// Selects the continuation points of one owner: an exact generation, or every generation that a manager
+        /// (or a transparent stack adapter of it) represents.
+        /// </summary>
+        internal readonly struct ContinuationOwner
+        {
+            private ContinuationOwner(NodeManagerGeneration? generation, IAsyncNodeManager? manager)
+            {
+                m_generation = generation;
+                m_manager = manager;
+            }
+
+            /// <summary>
+            /// Selects the points recorded for a manager, without resolving it through a registry.
+            /// </summary>
+            /// <param name="nodeManager">The manager whose points are selected.</param>
+            /// <returns>The owner filter.</returns>
+            public static ContinuationOwner ForManager(IAsyncNodeManager nodeManager)
+            {
+                return new ContinuationOwner(null, nodeManager);
+            }
+
+            /// <summary>
+            /// Selects the points recorded for an exact generation.
+            /// </summary>
+            /// <param name="generation">The generation whose points are selected.</param>
+            public static implicit operator ContinuationOwner(NodeManagerGeneration generation)
+            {
+                return new ContinuationOwner(generation, null);
+            }
+
+            /// <summary>
+            /// Gets whether a recorded generation belongs to this owner.
+            /// </summary>
+            /// <param name="reference">The generation recorded with a point, or null when none was recorded.</param>
+            /// <returns><c>true</c> when the point belongs to the owner.</returns>
+            public bool Matches(NodeManagerGenerationReference? reference)
+            {
+                if (reference is null)
+                {
+                    return false;
+                }
+                if (m_generation is not null)
+                {
+                    return reference.Identifies(m_generation);
+                }
+                return m_manager is not null &&
+                    reference.TryGetGeneration(out NodeManagerGeneration? generation) &&
+                    generation is not null &&
+                    generation.Represents(m_manager);
+            }
+
+            private readonly NodeManagerGeneration? m_generation;
+            private readonly IAsyncNodeManager? m_manager;
+        }
     }
 }

@@ -338,7 +338,8 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             nodeManager
                 .SetupGet(n => n.NamespaceUris)
                 .Returns([kModelNamespaceUri]);
-            return new NodeManagerRegistration(Guid.NewGuid(), 1, nodeManager.Object);
+            return new NodeManagerRegistration(
+                Guid.NewGuid(), 1, new NodeManagerGenerationRegistry().GetOrCreate(nodeManager.Object));
         }
 
         private const string kModelNamespaceUri =

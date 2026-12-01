@@ -207,7 +207,8 @@ namespace Opc.Ua.Server
         {
             IAsyncNodeManager source = NodeManagerGenerationRegistry.GetIdentity(generation.NodeManager);
             // An independently routed source owns its own retirement, even if it is already retiring.
-            return NodeManagerGenerationRegistry.TryGet(source, out NodeManagerGeneration? owner) &&
+            return generation.Registry is { } registry &&
+                registry.TryGet(source, out NodeManagerGeneration? owner) &&
                 owner is not null &&
                 !ReferenceEquals(owner, generation) &&
                 generation.ResourceOwnership.OwnsUnroutedBindings(generation, owner)

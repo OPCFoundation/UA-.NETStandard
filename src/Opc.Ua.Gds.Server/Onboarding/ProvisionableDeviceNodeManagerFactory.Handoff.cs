@@ -241,7 +241,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
 
             public bool IsServing()
             {
-                if (NodeManagerGenerationRegistry.GetHost(owner, out NodeManagerGeneration? generation) is { } host)
+                if (NodeManagerGenerationRegistry.Of(server)
+                    .GetHost(owner, out NodeManagerGeneration? generation) is { } host)
                 {
                     return NodeManagerLifecycle.IsSelected(host, generation!);
                 }

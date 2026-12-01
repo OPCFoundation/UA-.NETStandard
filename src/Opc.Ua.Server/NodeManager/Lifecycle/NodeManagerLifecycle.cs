@@ -857,14 +857,8 @@ namespace Opc.Ua.Server
         {
             lock (m_registrationLock)
             {
-                return m_registrations.Values.Any(state =>
-                        NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                            state.Registration.NodeManager,
-                            nodeManager)) ||
-                    m_reclaimer.Snapshot().Any(retired =>
-                        NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                            retired.NodeManager,
-                            nodeManager));
+                return m_registrations.Values.Any(state => state.Registration.Identity.Represents(nodeManager)) ||
+                    m_reclaimer.Snapshot().Any(retired => retired.Generation.Represents(nodeManager));
             }
         }
 
@@ -922,6 +916,7 @@ namespace Opc.Ua.Server
         {
             MonitoredItemTransition monitoredItemTransition =
                 await PrepareMonitoredItemTransitionAsync(
+                    server,
                     nodeManager,
                     replacement: null,
                     CancellationToken.None).ConfigureAwait(false);
@@ -997,13 +992,14 @@ namespace Opc.Ua.Server
             IAsyncNodeManager replacement)
         {
             if (!HasActiveMonitoredItems(server, retired) &&
-                !NodeManagerGenerationRegistry.GetOrCreate(retired).HasPendingSourceReleases)
+                !NodeManagerGenerationRegistry.Of(server).GetOrCreate(retired).HasPendingSourceReleases)
             {
                 return;
             }
 
             MonitoredItemTransition monitoredItemTransition =
                 await PrepareMonitoredItemTransitionAsync(
+                    server,
                     retired,
                     replacement,
                     CancellationToken.None).ConfigureAwait(false);
@@ -1035,12 +1031,13 @@ namespace Opc.Ua.Server
         /// </exception>
         private static async ValueTask<MonitoredItemTransition>
             PrepareMonitoredItemTransitionAsync(
+                IServerInternal server,
                 IAsyncNodeManager current,
                 IAsyncNodeManager? replacement,
                 CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(current);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(current);
             var ownedItems = new HashSet<IMonitoredItem>(generation.MonitoredItems.Keys.Where(item =>
                 (item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
                 item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true }),
@@ -1151,7 +1148,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(server));
             }
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(nodeManager);
             foreach (IMonitoredItem item in generation.MonitoredItems.Keys)
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
@@ -2068,8 +2065,8 @@ namespace Opc.Ua.Server
                             ChangePreparer.ValidateHistorianReadiness(entry.Manager);
                             stagingServer.Attach(entry.Manager);
                             NodeManagerGeneration generation = current is null
-                                ? NodeManagerGenerationRegistry.CreateAddition(entry.Manager)
-                                : NodeManagerGenerationRegistry.CreateReplacement(
+                                ? NodeManagerGenerationRegistry.Of(stagingServer).CreateAddition(entry.Manager)
+                                : NodeManagerGenerationRegistry.Of(stagingServer).CreateReplacement(
                                     current.Registration.Identity, entry.Manager);
                             stagingServer.BindForwardedSource(generation);
                             entry.Prepared = await host.PrepareAsync(
@@ -2102,7 +2099,7 @@ namespace Opc.Ua.Server
                             var registration = new NodeManagerRegistration(
                                 current?.Registration.Id ?? Guid.NewGuid(),
                                 (current?.Registration.Generation ?? 0) + 1,
-                                entry.Manager);
+                                generation);
                             entry.Next = new RegistrationState(registration, entry.Prepared)
                             {
                                 ReadinessPending = NodeManagerReadiness.IsParticipant(entry.Manager)
@@ -2425,6 +2422,7 @@ namespace Opc.Ua.Server
                         if (!validationOnly)
                         {
                             MonitoredItemTransition transition = await PrepareMonitoredItemTransitionAsync(
+                                batch.Server,
                                 entry.Current.Prepared.NodeManager,
                                 entry.Change.TransitionMode == NodeManagerMonitoredItemTransitionMode.Migrate
                                     ? entry.Manager
@@ -3079,9 +3077,9 @@ namespace Opc.Ua.Server
                 if (entry.TakePrivateManager() is { } manager)
                 {
                     NodeManagerGeneration generation = entry.Prepared?.Generation ??
-                        (NodeManagerGenerationRegistry.TryGet(manager, out NodeManagerGeneration? reserved)
+                        (NodeManagerGenerationRegistry.Of(server).TryGet(manager, out NodeManagerGeneration? reserved)
                             ? reserved!
-                            : NodeManagerGenerationRegistry.CreateAddition(manager));
+                            : NodeManagerGenerationRegistry.Of(server).CreateAddition(manager));
                     candidates.Add(new PrivateCandidateCleanup(manager, entry.Prepared, generation));
                 }
             }
@@ -4032,7 +4030,8 @@ namespace Opc.Ua.Server
                 {
                     PreparationPayload payload = GetOpenPayload();
                     if (metadata.Owner is not { } owner ||
-                        !NodeManagerGenerationRegistry.TryGet(owner, out NodeManagerGeneration? generation) ||
+                        !NodeManagerGenerationRegistry.Of(payload.Server).TryGet(
+                            owner, out NodeManagerGeneration? generation) ||
                         generation is null ||
                         (slot is not null && !ReferenceEquals(generation.Slot, slot)))
                     {

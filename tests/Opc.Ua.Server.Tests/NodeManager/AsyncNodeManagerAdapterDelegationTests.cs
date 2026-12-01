@@ -79,10 +79,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager first = manager.Object.ToAsyncNodeManager();
             IAsyncNodeManager second = manager.Object.ToAsyncNodeManager();
 
+            var registry = new NodeManagerGenerationRegistry();
+
             Assert.That(second, Is.SameAs(first));
             Assert.That(
-                NodeManagerGenerationRegistry.GetOrCreate(second),
-                Is.SameAs(NodeManagerGenerationRegistry.GetOrCreate(first)));
+                registry.GetOrCreate(second),
+                Is.SameAs(registry.GetOrCreate(first)));
             Assert.That(new Mock<INodeManager>().Object.ToAsyncNodeManager(), Is.Not.SameAs(first));
         }
 
@@ -117,23 +119,24 @@ namespace Opc.Ua.Server.Tests.NodeManager
             INodeManager manager = new Mock<INodeManager>().Object;
             using var first = new AsyncNodeManagerAdapter(manager);
             using var second = new AsyncNodeManagerAdapter(manager);
-            NodeManagerGeneration current = NodeManagerGenerationRegistry.GetOrCreate(
+            var registry = new NodeManagerGenerationRegistry();
+            NodeManagerGeneration current = registry.GetOrCreate(
                 new Mock<IAsyncNodeManager>().Object);
             NodeManagerGeneration generation = replacement
-                ? NodeManagerGenerationRegistry.CreateReplacement(current, first)
+                ? registry.CreateReplacement(current, first)
                 : prepared
-                    ? NodeManagerGenerationRegistry.CreateAddition(first)
-                    : NodeManagerGenerationRegistry.GetOrCreate(first);
+                    ? registry.CreateAddition(first)
+                    : registry.GetOrCreate(first);
             NodeManagerGeneration alias = replacement
-                ? NodeManagerGenerationRegistry.CreateReplacement(current, second)
+                ? registry.CreateReplacement(current, second)
                 : prepared
-                    ? NodeManagerGenerationRegistry.CreateAddition(second)
-                    : NodeManagerGenerationRegistry.GetOrCreate(second);
+                    ? registry.CreateAddition(second)
+                    : registry.GetOrCreate(second);
 
             Assert.That(alias, Is.SameAs(generation));
             Assert.That(generation.NodeManager, Is.SameAs(first));
             var view = new NodeManagerRoutingTable.RoutingSnapshot(
-                [first], new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(), []);
+                [first], new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(), [], registry: registry);
             Assert.That(view.TryGetGeneration(manager.ToAsyncNodeManager(), out NodeManagerGeneration? canonical),
                 Is.True);
             Assert.That(canonical, Is.SameAs(generation));
@@ -141,10 +144,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(explicitAlias, Is.SameAs(generation));
             IAsyncNodeManager unregistered = new Mock<IAsyncNodeManager>().Object;
             Assert.That(view.TryGetGeneration(unregistered, out _), Is.False);
-            Assert.That(NodeManagerGenerationRegistry.TryGet(unregistered, out _), Is.False);
+            Assert.That(registry.TryGet(unregistered, out _), Is.False);
 
             generation.Gate.Retire();
-            Assert.That(NodeManagerGenerationRegistry.GetOrCreate(second).Gate.State,
+            Assert.That(registry.GetOrCreate(second).Gate.State,
                 Is.EqualTo(NodeManagerGenerationState.Retiring));
             Assert.That(alias.Gate.TryEnter(out GenerationGate.Lease? admission), Is.False);
             admission?.Dispose();

@@ -66,6 +66,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NullLogger.Instance,
                 DeterministicServerMock.TestNamespaceUri))
             {
+                // The native item and the routed generations share one server registry.
+                var routing = new NodeManagerRoutingTable();
+                NodeManagerGenerationRegistry.Bind(server.Object, routing.Generations);
                 server.SetupGet(value => value.ResourceManager).Returns(resources);
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var sessions = new Mock<ISessionManager>();
@@ -154,7 +157,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         }
                         return result;
                     });
-                var routing = new NodeManagerRoutingTable();
                 routing.Add(raw, [raw.NamespaceIndex]);
                 NodeManagerGeneration original = routing.Revision.GetGeneration(raw);
                 var reconciler = new GenerationReconciler(server.Object);
@@ -337,6 +339,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NullLogger.Instance,
                 DeterministicServerMock.TestNamespaceUri))
             {
+                // The raw manager's items and the published facade share one server registry.
+                var routing = new NodeManagerRoutingTable();
+                NodeManagerGenerationRegistry.Bind(server.Object, routing.Generations);
                 server.SetupGet(value => value.ResourceManager).Returns(resources);
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var sessions = new Mock<ISessionManager>();
@@ -411,8 +416,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             throw;
                         }
                     });
-                NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(raw);
-                var routing = new NodeManagerRoutingTable();
+                NodeManagerGeneration original = routing.Generations.GetOrCreate(raw);
                 routing.Add(facade.Object, [1]);
                 NodeManagerGeneration generation = routing.Revision.GetGeneration(facade.Object);
                 Assert.That(generation, Is.Not.SameAs(original));

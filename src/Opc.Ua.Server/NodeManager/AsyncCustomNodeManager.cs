@@ -4147,7 +4147,7 @@ namespace Opc.Ua.Server
                 await AddPredefinedNodeAsync(context, children[ii], childRegistration, cancellationToken).ConfigureAwait(false);
             }
 
-            if (NodeManagerGenerationRegistry.GetHost(this, out _) is { } recovery)
+            if (NodeManagerGenerationRegistry.Of(Server).GetHost(this, out _) is { } recovery)
             {
                 await recovery.ResolveUnresolvedSourcesAsync(
                     this,

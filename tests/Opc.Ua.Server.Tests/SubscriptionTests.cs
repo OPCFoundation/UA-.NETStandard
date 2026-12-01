@@ -1118,14 +1118,15 @@ namespace Opc.Ua.Server.Tests
             using Subscription subscription = CreateSubscription();
             using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
             IAsyncNodeManager originalManager = new Mock<IAsyncNodeManager>().Object;
-            NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(originalManager);
+            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(m_serverMock.Object);
+            NodeManagerGeneration original = generations.GetOrCreate(originalManager);
             IAsyncNodeManager? currentManager = hasOwner ? originalManager : null;
             Mock<IDataChangeMonitoredItem> item = CreateDataChangeMonitoredItem(7, 1, []);
             item.SetupGet(value => value.NodeManager).Returns(() => currentManager);
             await RegisterMonitoredItemsAsync(subscription, item.Object).ConfigureAwait(false);
             Assert.That(original.MonitoredItems.ContainsKey(item.Object), Is.EqualTo(hasOwner));
             currentManager = new Mock<IAsyncNodeManager>().Object;
-            NodeManagerGeneration other = NodeManagerGenerationRegistry.GetOrCreate(currentManager);
+            NodeManagerGeneration other = generations.GetOrCreate(currentManager);
 
             if (cleanup == "Item")
             {

@@ -127,7 +127,7 @@ namespace Opc.Ua.Server.Tests
                     removeBeforeDispatch ? Times.Never() : Times.Once());
                 manager.Verify(value => value.SessionActivatedAsync(context, sessionId, It.IsAny<CancellationToken>()),
                     Times.Never);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(manager.Object);
                 if (removeBeforeDispatch)
                 {
                     Assert.That(generation.SessionBindings, Is.Empty);

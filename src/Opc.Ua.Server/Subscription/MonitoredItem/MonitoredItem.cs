@@ -384,7 +384,7 @@ namespace Opc.Ua.Server
             }
             else
             {
-                m_slot = NodeManagerGenerationRegistry.GetOwnerlessSlot(server);
+                m_slot = NodeManagerGenerationRegistry.Of(server).GetOwnerlessSlot();
             }
             ManagerHandle = Generation is null ? null : managerHandle;
             SubscriptionId = storedMonitoredItem.SubscriptionId;

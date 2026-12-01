@@ -96,7 +96,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             resourceContributor.SetupGet(value => value.ServerProfiles).Returns(["urn:profile:resource"]);
             var sync = new SyncNodeManagerAdapter(resource.Object);
             resource.SetupGet(value => value.SyncNodeManager).Returns(sync);
-            _ = NodeManagerGenerationRegistry.GetOrCreate(resource.Object);
+            _ = routing.Generations.GetOrCreate(resource.Object);
 
             var facade = new Mock<IAsyncNodeManager>();
             Mock<IConformanceContributor> facadeContributor = facade.As<IConformanceContributor>();
@@ -232,10 +232,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             master.As<IDynamicNodeManagerBatchHost>()
                 .SetupGet(value => value.RoutingRevision).Returns(() => routing.Revision);
             // The catalog reaches the host through the diagnostics NodeManager's slot, as the master binds it.
-            NodeManagerGenerationRegistry.GetOrCreate(diagnostics).Slot.BindHost(host.Object);
+            routing.Generations.GetOrCreate(diagnostics).Slot.BindHost(host.Object);
             var server = new Mock<IServerInternal>();
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
             server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics);
+            NodeManagerGenerationRegistry.Bind(server.Object, routing.Generations);
             return server;
         }
 

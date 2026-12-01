@@ -49,7 +49,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
                     It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(manager.Object);
                 using OperationContext context = CreateContext();
                 using var group = new SamplingGroup(
                     server.Object, manager.Object, [new SamplingRateGroup(50, 50, 4)], context, 50);

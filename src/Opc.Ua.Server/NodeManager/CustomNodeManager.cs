@@ -409,7 +409,7 @@ namespace Opc.Ua.Server
             NodeState node,
             CancellationToken cancellationToken)
         {
-            if (NodeManagerGenerationRegistry.GetHost(m_asyncNodeManager, out _) is { } recovery)
+            if (NodeManagerGenerationRegistry.Of(Server).GetHost(m_asyncNodeManager, out _) is { } recovery)
             {
                 var nodeIds = new HashSet<NodeId>(NodeIdComparer.Default);
                 var pending = new Stack<NodeState>();

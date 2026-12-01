@@ -97,6 +97,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Two transparent adapters of an unregistered manager share one route-only owner, so routing both
+        /// for a namespace adds one route and unregistering either alias removes it.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RouteOnlyAdapterAliasesShareOneRoute(bool unregisterFirst)
+        {
+            var table = new NodeManagerRoutingTable();
+            INodeManager synchronous = new Mock<INodeManager>().Object;
+            IAsyncNodeManager first = new AsyncNodeManagerAdapter(synchronous);
+            IAsyncNodeManager second = new AsyncNodeManagerAdapter(synchronous);
+
+            table.RegisterNamespace(2, first);
+            table.RegisterNamespace(2, second);
+
+            AssertSingleManagerRoute(table.NamespaceManagers, 2, first);
+
+            Assert.That(table.UnregisterNamespace(2, unregisterFirst ? first : second, null), Is.True);
+            Assert.That(table.NamespaceManagers, Is.Empty);
+        }
+
+        /// <summary>
         /// An async manager and its transparent round-trip adapter identify the same registered owner.
         /// </summary>
         [TestCase(false)]
@@ -137,7 +159,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             table.Add(registered, BatchNamespaceIndexes);
             table.Add(survivor, BatchNamespaceIndexes);
             NodeManagerGeneration oldGeneration = table.GetGeneration(registered);
-            NodeManagerGeneration newGeneration = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration newGeneration = table.Generations.CreateReplacement(
                 oldGeneration, replacement);
             var prepared = new PreparedNodeManager(replacement, [], newGeneration, alias);
 
@@ -223,7 +245,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager registered = CreateEqualRoutingManager();
             IAsyncNodeManager candidate = CreateEqualRoutingManager();
             table.Add(registered, BatchNamespaceIndexes);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(candidate);
+            NodeManagerGeneration generation = table.Generations.CreateAddition(candidate);
             var prepared = new PreparedNodeManager(candidate, [], generation);
             Assert.That(registered, Is.EqualTo(candidate));
 
@@ -258,7 +280,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             table.Add(first, BatchNamespaceIndexes);
             NodeManagerGeneration original = table.GetGeneration(first);
-            NodeManagerGeneration added = NodeManagerGenerationRegistry.CreateAddition(second);
+            NodeManagerGeneration added = table.Generations.CreateAddition(second);
             var prepared = new PreparedNodeManager(second, [], added);
             using (NodeManagerRoutingTable.PreparedRoutes publication = PrepareExactOwnerBatch(table, [prepared], []))
             {
@@ -299,7 +321,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var table = new NodeManagerRoutingTable();
             IAsyncNodeManager manager = CreateEqualRoutingManager();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(manager);
+            NodeManagerGeneration generation = table.Generations.CreateAddition(manager);
             var first = new PreparedNodeManager(manager, [], generation);
             PreparedNodeManager second = separatePreparedHandles
                 ? new PreparedNodeManager(manager, [], generation)
@@ -334,7 +356,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             INodeManager synchronous = new Mock<INodeManager>().Object;
             IAsyncNodeManager firstManager = new AsyncNodeManagerAdapter(synchronous);
             IAsyncNodeManager secondManager = new AsyncNodeManagerAdapter(synchronous);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(firstManager);
+            NodeManagerGeneration generation = table.Generations.CreateAddition(firstManager);
             var first = new PreparedNodeManager(firstManager, [], generation);
             var second = new PreparedNodeManager(secondManager, [], generation);
             NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
@@ -369,9 +391,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration current = table.GetGeneration(predecessor);
             IAsyncNodeManager firstManager = CreateEqualRoutingManager();
             IAsyncNodeManager secondManager = CreateEqualRoutingManager();
-            NodeManagerGeneration firstGeneration = NodeManagerGenerationRegistry.CreateReplacement(current, firstManager);
+            NodeManagerGeneration firstGeneration = table.Generations.CreateReplacement(current, firstManager);
             NodeManagerGeneration secondGeneration =
-                NodeManagerGenerationRegistry.CreateReplacement(current, secondManager);
+                table.Generations.CreateReplacement(current, secondManager);
             var first = new PreparedNodeManager(firstManager, [], firstGeneration, predecessor);
             var second = new PreparedNodeManager(secondManager, [], secondGeneration, predecessor);
             NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
@@ -411,9 +433,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration firstGeneration = table.GetGeneration(first);
             NodeManagerGeneration secondGeneration = table.GetGeneration(second);
             NodeManagerGeneration nextFirst =
-                NodeManagerGenerationRegistry.CreateReplacement(firstGeneration, firstReplacement);
+                table.Generations.CreateReplacement(firstGeneration, firstReplacement);
             NodeManagerGeneration nextSecond =
-                NodeManagerGenerationRegistry.CreateReplacement(secondGeneration, secondReplacement);
+                table.Generations.CreateReplacement(secondGeneration, secondReplacement);
             var firstPrepared = new PreparedNodeManager(firstReplacement, [], nextFirst, first);
             var secondPrepared = new PreparedNodeManager(secondReplacement, [], nextSecond, second);
 
@@ -446,7 +468,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             table.Add(first, BatchNamespaceIndexes);
             table.Add(second, BatchNamespaceIndexes);
             table.Add(third, BatchNamespaceIndexes);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration generation = table.Generations.CreateReplacement(
                 table.GetGeneration(first), replacement);
             var prepared = new PreparedNodeManager(replacement, [], generation, first);
 

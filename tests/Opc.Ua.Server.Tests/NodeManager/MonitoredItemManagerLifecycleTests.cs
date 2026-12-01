@@ -55,7 +55,8 @@ namespace Opc.Ua.Server.Tests
                 var subscription = new Mock<ISubscription>();
                 item.SubscriptionCallback = subscription.Object;
                 ((IMonitoredItemGenerationBinding)item).BindSubscription(subscription.Object);
-                NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                NodeManagerGeneration original =
+                    NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager.Object);
                 Assert.That(original.MonitoredItems.ContainsKey(item), Is.True);
 
                 ((IMonitoredItemGenerationBinding)item).ReleaseSource();
@@ -310,7 +311,7 @@ namespace Opc.Ua.Server.Tests
                 ((IMonitoredItemGenerationBinding)item).BindSubscription(subscription.Object);
                 uint id = item.Id;
                 uint clientHandle = item.ClientHandle;
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(
                     (IAsyncNodeManager)owner.Lifecycle);
                 NodeManagerSlot slot = generation.Slot;
                 using MonitoredItem unrelated = CreateMonitoredItem(
@@ -658,11 +659,12 @@ namespace Opc.Ua.Server.Tests
                 var manager = new Mock<IAsyncNodeManager>();
                 earlierManager.SetupGet(value => value.SyncNodeManager).Returns(resource);
                 manager.SetupGet(value => value.SyncNodeManager).Returns(resource);
+                NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server.Object);
                 NodeManagerGeneration predecessor =
-                    NodeManagerGenerationRegistry.CreateAddition(Mock.Of<IAsyncNodeManager>());
-                NodeManagerGeneration earlier = NodeManagerGenerationRegistry.CreateReplacement(
+                    generations.CreateAddition(Mock.Of<IAsyncNodeManager>());
+                NodeManagerGeneration earlier = generations.CreateReplacement(
                     predecessor, earlierManager.Object);
-                NodeManagerGeneration current = NodeManagerGenerationRegistry.CreateReplacement(
+                NodeManagerGeneration current = generations.CreateReplacement(
                     predecessor, manager.Object);
                 var node = new BaseDataVariableState(null)
                 {
@@ -730,12 +732,13 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
                     It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadUserAccessDenied)));
+                NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server.Object);
                 NodeManagerGeneration predecessor =
-                    NodeManagerGenerationRegistry.CreateAddition(Mock.Of<IAsyncNodeManager>());
+                    generations.CreateAddition(Mock.Of<IAsyncNodeManager>());
                 NodeManagerGeneration earlier =
-                    NodeManagerGenerationRegistry.CreateReplacement(predecessor, earlierManager.Object);
+                    generations.CreateReplacement(predecessor, earlierManager.Object);
                 NodeManagerGeneration current =
-                    NodeManagerGenerationRegistry.CreateReplacement(predecessor, manager.Object);
+                    generations.CreateReplacement(predecessor, manager.Object);
                 var node = new BaseDataVariableState(null)
                 {
                     NodeId = new NodeId("SameNumberSemanticResample", 1),
@@ -892,7 +895,8 @@ namespace Opc.Ua.Server.Tests
                 using MonitoredItem item = eventItem
                     ? CreateEventMonitoredItem(server.Object, manager, new object(), nodeId)
                     : CreateMonitoredItem(server.Object, manager, new object(), nodeId);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+                NodeManagerGeneration generation =
+                    NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager);
                 await using var monitoredNode = new MonitoredNode2(manager, server.Object, original);
                 if (eventItem)
                 {
@@ -980,7 +984,8 @@ namespace Opc.Ua.Server.Tests
                     Value = 2
                 };
                 using MonitoredItem item = CreateMonitoredItem(server.Object, manager, new object(), nodeId);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+                NodeManagerGeneration generation =
+                    NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager);
                 var itemBinding = (IMonitoredItemGenerationBinding)item;
                 await using var monitoredNode = new MonitoredNode2(manager, server.Object, original);
                 monitoredNode.Add((IDataChangeMonitoredItem2)item);
@@ -1059,7 +1064,8 @@ namespace Opc.Ua.Server.Tests
                 };
                 using MonitoredItem item = CreateMonitoredItem(
                     server.Object, manager, new object(), node.NodeId);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+                NodeManagerGeneration generation =
+                    NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 await using var monitoredNode = new MonitoredNode2(manager, server.Object, node);
                 monitoredNode.Add((IDataChangeMonitoredItem2)item);
@@ -1128,7 +1134,8 @@ namespace Opc.Ua.Server.Tests
                 };
                 using MonitoredItem item = CreateMonitoredItem(
                     server.Object, manager, new object(), node.NodeId);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+                NodeManagerGeneration generation =
+                    NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 await using var monitoredNode = new MonitoredNode2(manager, server.Object, node);
                 monitoredNode.Add((IDataChangeMonitoredItem2)item);
@@ -1542,8 +1549,8 @@ namespace Opc.Ua.Server.Tests
                 AggregateException? observed = await Assert.ThrowsAsync<AggregateException>(
                     async () => await owner.Lifecycle.AdoptSourceAsync(item).ConfigureAwait(false))
                     .ConfigureAwait(false);
-                NodeManagerGeneration generation =
-                    NodeManagerGenerationRegistry.GetOrCreate((IAsyncNodeManager)owner.Lifecycle);
+                NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server.Object)
+                    .GetOrCreate((IAsyncNodeManager)owner.Lifecycle);
                 Assert.Multiple(() =>
                 {
                     Assert.That(observed!.InnerExceptions, Has.Count.EqualTo(2));
@@ -2542,7 +2549,7 @@ namespace Opc.Ua.Server.Tests
                 {
                     await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                     NodeManagerGeneration oldGeneration =
-                        NodeManagerGenerationRegistry.GetOrCreate(item.NodeManager!);
+                        NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(item.NodeManager!);
                     Assert.That(ServiceResult.IsGood(
                         await owner.Lifecycle.ReleaseSourceAsync(item, timeout.Token).ConfigureAwait(false)), Is.True);
                     Assert.That(ServiceResult.IsGood(
@@ -2749,7 +2756,8 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(item.ManagerHandle, Is.Null);
                 Assert.That(item.Generation, Is.Null);
                 Assert.That(owner.AsyncManager.DetachedNotificationCount, Is.EqualTo(1));
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(owner.AsyncManager);
+                NodeManagerGeneration generation =
+                    NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(owner.AsyncManager);
                 Assert.That(generation.HasPendingSourceReleases, Is.EqualTo(failCleanup));
 
                 owner.AsyncManager.MonitoredItemDetachedCallback = null;
@@ -2992,7 +3000,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(owner.CaptureMonitoredItems(), Is.Empty);
                 Assert.That(binding.IsDeleted, Is.True);
                 Assert.That(binding.IsSourceUnavailable, Is.True);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(owner.AsyncManager);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(owner.AsyncManager);
                 Assert.That(generation.HasPendingSourceReleases, Is.EqualTo(failCleanup));
                 owner.AsyncManager.MonitoredItemAttachedCallback = null;
                 owner.AsyncManager.MonitoredItemDetachedCallback = null;
@@ -3284,7 +3292,8 @@ namespace Opc.Ua.Server.Tests
             var server = new Mock<IServerInternal>();
             var manager = new Mock<IAsyncNodeManager>();
             IMonitoredItem item = Mock.Of<IMonitoredItem>();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+            NodeManagerGeneration generation =
+                NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager.Object);
             if (ownsItem)
             {
                 generation.MonitoredItems.TryAdd(item, Mock.Of<ISubscription>());
@@ -3324,7 +3333,8 @@ namespace Opc.Ua.Server.Tests
             subscription.As<ISubscriptionMonitoredItemLifecycle>()
                 .Setup(value => value.ContainsMonitoredItem(item.Object)).Returns(true);
             item.SetupGet(value => value.SubscriptionCallback).Returns(subscription.Object);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(current.Object);
+            NodeManagerGeneration generation =
+                NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(current.Object);
             generation.MonitoredItems.TryAdd(item.Object, subscription.Object);
             source.Setup(value => value.ReleaseSourceAsync(
                 item.Object, It.IsAny<long>(), It.IsAny<CancellationToken>()))
@@ -3420,6 +3430,9 @@ namespace Opc.Ua.Server.Tests
             using (queues)
             using (clockQueues)
             {
+                // The failing-clock item belongs to the same server registry, so all three share one generation.
+                NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server.Object);
+                NodeManagerGenerationRegistry.Bind(clockServer.Object, generations);
                 var current = new Mock<IAsyncNodeManager>();
                 Mock<INodeManagerMonitoredItemSource> source = current.As<INodeManagerMonitoredItemSource>();
                 var replacement = new Mock<IAsyncNodeManager>();
@@ -3438,7 +3451,7 @@ namespace Opc.Ua.Server.Tests
                     item.SubscriptionCallback = subscription.Object;
                     ((IMonitoredItemGenerationBinding)item).BindSubscription(subscription.Object);
                 }
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(current.Object);
+                NodeManagerGeneration generation = generations.GetOrCreate(current.Object);
                 Assert.That(generation.MonitoredItems.Keys, Is.EquivalentTo(
                     new[] { retained, invalidation, healthy }));
                 if (!migrate)
@@ -3529,7 +3542,8 @@ namespace Opc.Ua.Server.Tests
                     .Setup(value => value.ContainsMonitoredItem(item)).Returns(true);
                 item.SubscriptionCallback = subscription.Object;
                 binding.BindSubscription(subscription.Object);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(current.Object);
+                NodeManagerGeneration generation =
+                    NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(current.Object);
                 int sourceCalls = 0;
                 int cleanupCalls = 0;
                 var failure = new InvalidOperationException("Injected late source-provider failure.");
@@ -4979,7 +4993,7 @@ namespace Opc.Ua.Server.Tests
             using (queueFactory)
             {
                 IAsyncNodeManager owner = new Mock<IAsyncNodeManager>().Object;
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(owner);
+                NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(owner);
                 using MonitoredItem source = CreateMonitoredItem(
                     server.Object, owner, new object(), new NodeId("FailedSamplingRestore", 1));
                 IStoredMonitoredItem stored = source.ToStorableMonitoredItem();
@@ -5680,7 +5694,7 @@ namespace Opc.Ua.Server.Tests
             facade.SetupGet(value => value.SyncNodeManager).Returns(resource.SyncNodeManager);
             facade.SetupGet(value => value.NamespaceUris).Returns(() => resource.NamespaceUris);
             MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [facade.Object]);
-            generation = NodeManagerGenerationRegistry.GetOrCreate(facade.Object);
+            generation = master.Generations.GetOrCreate(facade.Object);
             return master;
         }
 

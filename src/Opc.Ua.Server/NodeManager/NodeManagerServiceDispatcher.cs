@@ -1581,7 +1581,7 @@ namespace Opc.Ua.Server
                         "A routing view resolved a NodeManager without a generation.");
             }
             // Legacy lookup overrides may return a proxy owner outside the managed routing view.
-            return NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            return m_nodeManagers.Generations.GetOrCreate(nodeManager);
         }
 
         /// <summary>
@@ -3312,7 +3312,7 @@ namespace Opc.Ua.Server
                     bool captured = false;
                     for (int ii = 0; ii < eventManagers.Count; ii++)
                     {
-                        captured |= NodeManagerGenerationRegistry.HasSameGenerationIdentity(manager, eventManagers[ii]);
+                        captured |= ReferenceEquals(manager, eventManagers[ii]);
                     }
                     if (!captured)
                     {
@@ -3404,7 +3404,7 @@ namespace Opc.Ua.Server
             }
             if (!m_owner.TryGetCurrentGeneration(nodeManager, out NodeManagerGeneration? generation))
             {
-                if (!unsubscribe || !NodeManagerGenerationRegistry.TryGet(nodeManager, out generation))
+                if (!unsubscribe || !m_nodeManagers.Generations.TryGet(nodeManager, out generation))
                 {
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 }
@@ -5820,11 +5820,14 @@ namespace Opc.Ua.Server
                 return false;
             }
 
+            /// <summary>
+            /// Matches by reference: a routing view's namespace routes hold its registered owner objects.
+            /// </summary>
             private static bool Contains(IReadOnlyList<IAsyncNodeManager> route, IAsyncNodeManager nodeManager)
             {
                 for (int ii = 0; ii < route.Count; ii++)
                 {
-                    if (NodeManagerGenerationRegistry.HasSameGenerationIdentity(route[ii], nodeManager))
+                    if (ReferenceEquals(route[ii], nodeManager))
                     {
                         return true;
                     }

@@ -44,7 +44,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 };
                 manager.AddRootNotifierSynchronously(root);
                 IEventMonitoredItem item = CreateAllEventsItem(events, manager, context);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+                NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager);
                 var reconciler = new GenerationReconciler(server.Object);
                 try
                 {

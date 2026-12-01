@@ -20,8 +20,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task ApplicationShutdownCleanupKeepsSystemDependenciesLiveAsync()
         {
             var master = (MasterNodeManager)m_server.CurrentInstance.NodeManager;
-            NodeManagerGeneration core = NodeManagerGenerationRegistry.GetOrCreate(master.CoreNodeManager!);
-            NodeManagerGeneration configuration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration core = master.Generations.GetOrCreate(master.CoreNodeManager!);
+            NodeManagerGeneration configuration = master.Generations.GetOrCreate(
                 master.ConfigurationNodeManager!);
             void AssertDependencies()
             {
@@ -72,7 +72,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 if (admission is not null)
                 {
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(manager.Object).Gate.State,
+                    Assert.That(Generations.GetOrCreate(manager.Object).Gate.State,
                         Is.EqualTo(NodeManagerGenerationState.Live));
                     admission.Dispose();
                     admission = null;
@@ -350,8 +350,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var server = (ServerInternalData)m_server.CurrentInstance;
             IMasterNodeManager master = server.NodeManager;
-            NodeManagerGeneration core = NodeManagerGenerationRegistry.GetOrCreate(master.CoreNodeManager!);
-            NodeManagerGeneration configuration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
+            NodeManagerGeneration core = generations.GetOrCreate(master.CoreNodeManager!);
+            NodeManagerGeneration configuration = generations.GetOrCreate(
                 master.ConfigurationNodeManager!);
             var failure = new InvalidOperationException("The shutdown publication notification failed.");
             bool failPublication = false;

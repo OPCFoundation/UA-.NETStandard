@@ -461,7 +461,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new BrowseHarness();
             var resource = new Mock<IDisposable>();
             ContinuationPoint point = harness.AddPoint(resource);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             generation.Gate.Retire();
 
             (ArrayOf<BrowseResult> results, _) = await harness.Master.BrowseNextAsync(
@@ -571,7 +571,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 return new ContinuationPoint
                 {
                     Id = Guid.NewGuid(),
-                    Manager = Manager.Object,
+                    // The routed generation, as the dispatcher records it when the point is issued.
+                    Generation = Master.Generations.GetOrCreate(Manager.Object).Reference,
                     NodeToBrowse = Metadata.Handle,
                     RequestedNodeId = Metadata.NodeId,
                     MaxResultsToReturn = 1,
@@ -642,7 +643,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var resource = new Mock<IDisposable>();
             ContinuationPoint point = harness.AddPoint(resource);
             ByteString token = Token(point);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             generation.Gate.Retire();
             if (disposedGeneration)
             {
@@ -770,7 +771,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(next[0].References[0].NodeId,
                         Is.EqualTo((ExpandedNodeId)new NodeId("ProxyChild", 1)));
 
-                    NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(proxy.Object);
+                    NodeManagerGeneration generation = master.Generations.GetOrCreate(proxy.Object);
                     generation.Gate.Retire();
                     (ArrayOf<BrowseResult> released, _) = await master.BrowseNextAsync(
                         context, true, [next[0].ContinuationPoint]).ConfigureAwait(false);
