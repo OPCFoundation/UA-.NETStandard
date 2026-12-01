@@ -2220,10 +2220,49 @@ namespace Opc.Ua.Server
         private TaskCompletionSource<bool>? m_publicationPriority;
 
         /// <summary>
-        /// Set while a batch completes, and inherited by everything that completion awaits, including owner
-        /// callbacks during reference discovery that run without a callback permit.
+        /// The completion scope of the batch whose completion the current flow runs in, inherited by everything
+        /// that completion awaits, including owner callbacks during reference discovery that run without a
+        /// callback permit.
         /// </summary>
-        private readonly AsyncLocal<bool> m_completingBatch = new();
+        private readonly AsyncLocal<CompletionScope?> m_completionScope = new();
+
+        /// <summary>
+        /// Marks one batch completion. A flow that inherited it keeps the object after the completion returns,
+        /// so the completion deactivates it on the way out.
+        /// </summary>
+        private sealed class CompletionScope
+        {
+            public CompletionScope(CompletionScope? parent)
+            {
+                m_parent = parent;
+            }
+
+            /// <summary>
+            /// Gets whether <paramref name="scope"/> or one of its ancestors is still completing.
+            /// </summary>
+            public static bool IsActive(CompletionScope? scope)
+            {
+                for (; scope is not null; scope = scope.m_parent)
+                {
+                    if (Volatile.Read(ref scope.m_active))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            /// <summary>
+            /// Ends the completion.
+            /// </summary>
+            public void Deactivate()
+            {
+                Volatile.Write(ref m_active, false);
+            }
+
+            private readonly CompletionScope? m_parent;
+            private bool m_active = true;
+        }
 
         /// <summary>
         /// Gets whether a batch currently holds publication priority.
@@ -2425,9 +2464,51 @@ namespace Opc.Ua.Server
             Action? publishCommittedState,
             CancellationToken cancellationToken)
         {
-            // Restored for the caller when this method returns: async methods do not leak AsyncLocal changes.
-            bool outerCompletion = m_completingBatch.Value;
-            m_completingBatch.Value = true;
+            // The scope flows into everything this completion awaits, including owner callbacks, and also into
+            // work those callbacks start in the background. It only counts while this completion runs, so such
+            // work is not treated as nested once the completion has returned.
+            CompletionScope? outer = m_completionScope.Value;
+            var scope = new CompletionScope(outer);
+            m_completionScope.Value = scope;
+            try
+            {
+                return await CompleteChangesCoreAsync(
+                    batch,
+                    decideAsync,
+                    validationOnly,
+                    readiness,
+                    publishCommittedState,
+                    CompletionScope.IsActive(outer),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                scope.Deactivate();
+            }
+        }
+
+        /// <summary>
+        /// Completes a batch for <see cref="CompleteChangesAsync"/>.
+        /// </summary>
+        /// <param name="batch">The prepared batch to complete.</param>
+        /// <param name="decideAsync">An optional external durable decision.</param>
+        /// <param name="validationOnly">Whether to validate without publishing.</param>
+        /// <param name="readiness">The initializer that requested completion, if any.</param>
+        /// <param name="publishCommittedState">The callback invoked after the committed image is installed, or
+        /// null.</param>
+        /// <param name="outerCompletion">Whether this batch completes while another batch's completion is still
+        /// running and may be awaiting it.</param>
+        /// <param name="cancellationToken">The token used to cancel the operation.</param>
+        /// <returns>The committed result, or null for a validation candidate.</returns>
+        private async ValueTask<LifecycleResult?> CompleteChangesCoreAsync(
+            PreparationPayload batch,
+            Func<NodeManagerDecisionContext, CancellationToken, ValueTask>? decideAsync,
+            bool validationOnly,
+            NodeManagerReadinessScope? readiness,
+            Action? publishCommittedState,
+            bool outerCompletion,
+            CancellationToken cancellationToken)
+        {
             LifecycleWriter.Mutation mutation =
                 await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
             var retired = new List<RetiredGeneration>();

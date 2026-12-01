@@ -367,6 +367,123 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Work a discovery callback starts in the background is not nested once the completion that ran the
+        /// callback has returned: its later commit still waits while another batch holds publication priority.
+        /// </summary>
+        [Test]
+        public async Task CallbackWorkerCommitAfterCompletionWaitsForPublicationPriorityAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            NodeManagerSlot slow = await AddRuntimeManagerAsync(
+                lifecycle, kModelNamespaceUri, kFirstRegistrationValue, timeout.Token).ConfigureAwait(false);
+            NodeManagerSlot busy = await AddRuntimeManagerAsync(
+                lifecycle, kSecondModelNamespaceUri, kSecondRegistrationValue, timeout.Token).ConfigureAwait(false);
+            NodeManagerSlot workerSlot = await AddRuntimeManagerAsync(
+                lifecycle, kThirdModelNamespaceUri, 3000, timeout.Token).ConfigureAwait(false);
+            var slowDiscovery = new AsyncLocal<bool>();
+            var slowSourceLock = new object();
+            string? slowSource = null;
+            int spawnWorker = 0;
+            int signalled = 0;
+            int workerCommitted = 0;
+            bool committedDuringPriority = false;
+            Task? worker = null;
+            var go = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await lifecycle.ApplyAsync(
+                [LifecycleChange.Add(CreateTrackingNodeManagementFactory(
+                    kFirstRegistrationValue,
+                    manager => manager.ManagerHandleCallback = OnManagerHandleAsync))],
+                timeout.Token).ConfigureAwait(false);
+
+            // The worker starts inside the discovery of this reload's completion and commits only later.
+            Volatile.Write(ref spawnWorker, 1);
+            await lifecycle.ApplyAsync(
+                [LifecycleChange.Reload(workerSlot, RuntimeFactory(kThirdModelNamespaceUri, 3001))],
+                timeout.Token).ConfigureAwait(false);
+            Assert.That(worker, Is.Not.Null, "the discovery callback did not start the worker");
+
+            using var stop = new CancellationTokenSource();
+            Task busyReloads = Task.Run(async () =>
+            {
+                for (int round = 0; !stop.IsCancellationRequested; round++)
+                {
+                    await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                        [LifecycleChange.Reload(busy, RuntimeFactory(kSecondModelNamespaceUri, 2000 + round))],
+                        timeout.Token).ConfigureAwait(false);
+                    await prepared.CommitAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+                }
+            });
+            try
+            {
+                slowDiscovery.Value = true;
+                await using IPreparedChanges reload = await lifecycle.PrepareAsync(
+                    [LifecycleChange.Reload(slow, RuntimeFactory(kModelNamespaceUri, 1000))],
+                    timeout.Token).ConfigureAwait(false);
+                await reload.CommitAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+                slowDiscovery.Value = false;
+                Assert.That(reload.IsCommitted, Is.True);
+            }
+            finally
+            {
+                stop.Cancel();
+                go.TrySetResult(true);
+                await busyReloads.ConfigureAwait(false);
+            }
+            await worker!.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(Volatile.Read(ref signalled), Is.EqualTo(1), "the slow reload never held priority");
+                Assert.That(committedDuringPriority, Is.False,
+                    "the callback's worker published while another batch held publication priority");
+                Assert.That(Volatile.Read(ref workerCommitted), Is.EqualTo(1));
+                Assert.That(workerSlot.TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
+                Assert.That(current.Generation, Is.EqualTo(3));
+            }
+            await AssertReadinessValueAsync(kThirdModelNamespaceUri, 3002).ConfigureAwait(false);
+
+            async ValueTask OnManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken)
+            {
+                if (Interlocked.Exchange(ref spawnWorker, 0) == 1)
+                {
+                    worker = Task.Run(async () =>
+                    {
+                        await go.Task.ConfigureAwait(false);
+                        await lifecycle.ApplyAsync(
+                            [LifecycleChange.Reload(workerSlot, RuntimeFactory(kThirdModelNamespaceUri, 3002))],
+                            timeout.Token).ConfigureAwait(false);
+                        Interlocked.Exchange(ref workerCommitted, 1);
+                    }, CancellationToken.None);
+                    return;
+                }
+                if (!slowDiscovery.Value)
+                {
+                    return;
+                }
+                lock (slowSourceLock)
+                {
+                    slowSource ??= nodeId.ToString();
+                    if (slowSource != nodeId.ToString())
+                    {
+                        return;
+                    }
+                }
+                // Once the slow reload holds priority, release the worker and give it time to publish if it
+                // wrongly skipped the wait.
+                if (((NodeManagerLifecycle)lifecycle).HasPublicationPriority &&
+                    Interlocked.Exchange(ref signalled, 1) == 0)
+                {
+                    go.TrySetResult(true);
+                    await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+                    committedDuringPriority = Volatile.Read(ref workerCommitted) == 1;
+                    return;
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// A conflict raised by the durable decision callback itself is not reported as the host's retryable
         /// conflict: the callback already ran, so it reaches the caller unchanged.
         /// </summary>
