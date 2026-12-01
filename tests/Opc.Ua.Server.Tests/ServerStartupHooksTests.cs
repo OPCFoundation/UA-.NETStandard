@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -210,6 +211,135 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        /// <summary>
+        /// <c>SetServerStateAsync</c> and <c>SetServerErrorAsync</c> update a running server,
+        /// and a bad server error makes the next state change fail.
+        /// </summary>
+        [Test]
+        public async Task AsyncStateAndErrorSettersUpdateRunningServerAsync()
+        {
+            var fixture = new ServerFixture<StateProbeServer>(telemetry => new StateProbeServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            await fixture.StartAsync().ConfigureAwait(false);
+            StateProbeServer server = fixture.Server;
+            try
+            {
+                await server.CallSetServerStateAsync(ServerState.Running).ConfigureAwait(false);
+                Assert.That(server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
+
+                await server.CallSetServerErrorAsync(new ServiceResult(StatusCodes.BadInternalError))
+                    .ConfigureAwait(false);
+                Assert.That(
+                    async () => await server.CallSetServerStateAsync(ServerState.Running).ConfigureAwait(false),
+                    Throws.InstanceOf<ServiceResultException>());
+
+                await server.CallSetServerErrorAsync(ServiceResult.Good).ConfigureAwait(false);
+                await server.CallSetServerStateAsync(ServerState.Running).ConfigureAwait(false);
+                Assert.That(server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A subclass that overrides the synchronous <c>SetServerState</c> keeps observing
+        /// the state changes the startup makes through <c>SetServerStateAsync</c>.
+        /// </summary>
+        [Test]
+        public async Task StartupCallsLegacySyncSetServerStateOverrideAsync()
+        {
+            var fixture = new ServerFixture<SyncStateServer>(telemetry => new SyncStateServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            await fixture.StartAsync().ConfigureAwait(false);
+            try
+            {
+                Assert.That(fixture.Server.SyncStateCalls, Is.GreaterThanOrEqualTo(1));
+                Assert.That(fixture.Server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The obsolete <c>ShutDownDelay</c> returns at once when no session is connected.
+        /// </summary>
+        [Test]
+        public async Task ObsoleteShutDownDelayReturnsWithoutSessionsAsync()
+        {
+            var fixture = new ServerFixture<StateProbeServer>(telemetry => new StateProbeServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            await fixture.StartAsync().ConfigureAwait(false);
+            try
+            {
+                Task delay = Task.Run(fixture.Server.CallShutDownDelay);
+                Assert.That(await WhenCompletedAsync(delay).ConfigureAwait(false), Is.True);
+                Assert.That(fixture.Server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The default configuration reload loads the changed file and applies it; a file
+        /// that cannot be loaded is logged, and a cancelled reload throws.
+        /// </summary>
+        [Test]
+        public async Task DefaultConfigurationReloadAppliesLogsAndCancelsAsync()
+        {
+            var fixture = new ServerFixture<StateProbeServer>(telemetry => new StateProbeServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            await fixture.StartAsync().ConfigureAwait(false);
+            StateProbeServer server = fixture.Server;
+            string filePath = Path.Combine(Path.GetTempPath(), $"rt6-reload-{Guid.NewGuid():N}.xml");
+            try
+            {
+                fixture.Config.SaveToFile(filePath);
+                await server.CallDefaultReloadAsync(
+                    new ConfigurationWatcherEventArgs(fixture.Config, filePath),
+                    CancellationToken.None).ConfigureAwait(false);
+                Assert.That(server.UpdateCalls, Is.EqualTo(1));
+
+                string missing = Path.Combine(Path.GetTempPath(), $"rt6-missing-{Guid.NewGuid():N}.xml");
+                Assert.That(
+                    async () => await server.CallDefaultReloadAsync(
+                        new ConfigurationWatcherEventArgs(fixture.Config, missing),
+                        CancellationToken.None).ConfigureAwait(false),
+                    Throws.Nothing);
+                Assert.That(server.UpdateCalls, Is.EqualTo(1));
+
+                using var cancelled = new CancellationTokenSource();
+                cancelled.Cancel();
+                Assert.That(
+                    async () => await server.CallDefaultReloadAsync(
+                        new ConfigurationWatcherEventArgs(fixture.Config, filePath),
+                        cancelled.Token).ConfigureAwait(false),
+                    Throws.InstanceOf<OperationCanceledException>());
+            }
+            finally
+            {
+                File.Delete(filePath);
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
         private static async Task<bool> WhenCompletedAsync(Task task)
         {
             return await Task.WhenAny(task, Task.Delay(s_timeout)).ConfigureAwait(false) == task;
@@ -309,6 +439,59 @@ namespace Opc.Ua.Server.Tests
                     throw;
                 }
                 throw new InvalidOperationException("The startup was not cancelled.");
+            }
+        }
+
+        private sealed class StateProbeServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        {
+            private int m_updateCalls;
+
+            public int UpdateCalls => Volatile.Read(ref m_updateCalls);
+
+            public ValueTask CallSetServerStateAsync(ServerState state)
+            {
+                return SetServerStateAsync(state);
+            }
+
+            public ValueTask CallSetServerErrorAsync(ServiceResult error)
+            {
+                return SetServerErrorAsync(error);
+            }
+
+            public void CallShutDownDelay()
+            {
+#pragma warning disable CS0618 // the blocking shutdown delay is obsolete
+                ShutDownDelay();
+#pragma warning restore CS0618
+            }
+
+            public Task CallDefaultReloadAsync(
+                ConfigurationWatcherEventArgs args,
+                CancellationToken cancellationToken)
+            {
+                return OnConfigurationChangedAsync(args, cancellationToken);
+            }
+
+            protected override ValueTask OnUpdateConfigurationAsync(
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                // Records the reload without re-applying the stores of the running test server.
+                Interlocked.Increment(ref m_updateCalls);
+                return default;
+            }
+        }
+
+        private sealed class SyncStateServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        {
+            private int m_syncStateCalls;
+
+            public int SyncStateCalls => Volatile.Read(ref m_syncStateCalls);
+
+            protected override void SetServerState(ServerState state)
+            {
+                Interlocked.Increment(ref m_syncStateCalls);
+                base.SetServerState(state);
             }
         }
 
