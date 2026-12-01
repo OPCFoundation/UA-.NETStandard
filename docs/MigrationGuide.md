@@ -681,8 +681,9 @@ The startup of `StandardServer` no longer blocks a thread on asynchronous work:
   `WaitAsync`. The startup calls `SetServerStateAsync`; it still calls an
   override of the synchronous `SetServerState`, so existing overrides keep
   observing the state changes. `OnServerStartingAsync` takes the server lock
-  for the synchronous `OnServerStarting` hook it calls, which then does not
-  take it again.
+  and hands it to the `StandardServer` part of the synchronous
+  `OnServerStarting` hook, which releases it before returning. An override that
+  calls the base and then `SetServerError` keeps working.
 - **`OnConfigurationChangedAsync(object, ConfigurationWatcherEventArgs)` is
   obsolete.** It was an `async void` event handler that raced the server stop
   and lost its exceptions. Override
@@ -690,8 +691,9 @@ The startup of `StandardServer` no longer blocks a thread on asynchronous work:
   instead: reloads run one at a time, the server stop cancels the running reload
   and waits for it, and an exception is logged. A change raised after the stop is
   dropped.
-- **`ShutDownDelay()` is removed.** It blocked with `Thread.Sleep` and nothing
-  called it; `StopAsync` runs the shutdown countdown without blocking.
+- **`ShutDownDelay()` is obsolete.** It blocks with `Thread.Sleep`, and the
+  server no longer calls it: `StopAsync` runs the shutdown countdown without
+  blocking. Remove calls to it from subclasses.
 
 ## Migrating code that called IServerInternal.Set* mutators
 

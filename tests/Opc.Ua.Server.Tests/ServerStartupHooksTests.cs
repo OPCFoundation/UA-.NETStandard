@@ -114,6 +114,34 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A synchronous <c>OnServerStarting</c> override that calls the base and then
+        /// <c>SetServerError</c> does not deadlock on the server lock the asynchronous
+        /// startup took.
+        /// </summary>
+        [Test]
+        public async Task OnServerStartingOverrideCanSetServerErrorAfterBaseAsync()
+        {
+            var fixture = new ServerFixture<StartingHookServer>(telemetry => new StartingHookServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            Task start = fixture.StartAsync();
+            Assert.That(await WhenCompletedAsync(start).ConfigureAwait(false), Is.True,
+                "The startup deadlocked in the OnServerStarting override.");
+            await start.ConfigureAwait(false);
+            try
+            {
+                Assert.That(fixture.Server.ServerErrorSet, Is.True);
+                Assert.That(fixture.Server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// The server stop cancels a configuration reload in flight and waits for it; a
         /// change raised after the stop does not start another reload.
         /// </summary>
@@ -280,6 +308,18 @@ namespace Opc.Ua.Server.Tests
                     throw;
                 }
                 throw new InvalidOperationException("The startup was not cancelled.");
+            }
+        }
+
+        private sealed class StartingHookServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        {
+            public bool ServerErrorSet { get; private set; }
+
+            protected override void OnServerStarting(ApplicationConfiguration configuration)
+            {
+                base.OnServerStarting(configuration);
+                SetServerError(ServiceResult.Good);
+                ServerErrorSet = true;
             }
         }
 
