@@ -41,7 +41,7 @@ namespace Opc.Ua.Server.Tests
 
             await Assert.DoesNotThrowAsync(
                 async () =>
-                    await ConfigurationNodeManager.ValidatePushCertificateAndIssuerChainAsync(
+                    await ServerCertificatePush.ValidatePushCertificateAndIssuerChainAsync(
                         newCertificate,
                         issuerCertificates,
                         securityConfiguration,
@@ -69,7 +69,7 @@ namespace Opc.Ua.Server.Tests
 
             ServiceResultException exception = await Assert.ThrowsAsync<ServiceResultException>(
                 async () =>
-                    await ConfigurationNodeManager.ValidatePushCertificateAndIssuerChainAsync(
+                    await ServerCertificatePush.ValidatePushCertificateAndIssuerChainAsync(
                         newCertificate,
                         issuerCertificates,
                         securityConfiguration,
