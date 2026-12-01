@@ -3157,5 +3157,12 @@ namespace Opc.Ua.Server
         public static partial void ErrorWhileReportingTrustListUpdateRequestedAuditEvent(
             this ILogger logger,
             Exception ex);
+
+        /// <summary>
+        /// Logs an audit event sink of a composite that threw.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.AuditEvents + 25, Level = LogLevel.Error,
+            Message = "Audit event sink {Sink} failed.")]
+        public static partial void AuditEventSinkFailed(this ILogger logger, Exception ex, string sink);
     }
 }

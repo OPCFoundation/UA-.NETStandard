@@ -168,7 +168,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception ex)
                 {
-                    m_logger?.LogError(ex, "Audit event sink {Sink} failed.", sink.GetType().Name);
+                    m_logger?.AuditEventSinkFailed(ex, sink.GetType().Name);
                 }
             }
         }
@@ -199,7 +199,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception ex)
                 {
-                    m_logger?.LogError(ex, "Audit event sink {Sink} failed.", sink.GetType().Name);
+                    m_logger?.AuditEventSinkFailed(ex, sink.GetType().Name);
                 }
             }
         }

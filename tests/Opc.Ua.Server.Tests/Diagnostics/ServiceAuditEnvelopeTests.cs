@@ -222,7 +222,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
         /// ordinary event does not.
         /// </summary>
         [Test]
-        public void AuditEventsReportedAsEventsReachTheSink()
+        public async Task AuditEventsReportedAsEventsReachTheSinkAsync()
         {
             var server = (ServerInternalData)m_server.CurrentInstance;
             string auditEntryId = Guid.NewGuid().ToString();
@@ -236,7 +236,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             int before = m_server.Sink.Count;
             server.ReportEvent(context, plain);
             server.ReportEvent(context, audit);
-            server.ReportEventAsync(context, audit).AsTask().GetAwaiter().GetResult();
+            await server.ReportEventAsync(context, audit).ConfigureAwait(false);
 
             Assert.That(m_server.Sink.Snapshot().Skip(before).ToList(), Is.EqualTo(new[] { audit, audit }));
         }
@@ -499,6 +499,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
         public sealed class CapturingAuditEventSink : IAsyncAuditEventSink
         {
             private readonly List<AuditEventState> m_events = [];
+            private readonly Lock m_lock = new();
             private TaskCompletionSource<bool>? m_gate;
 
             public void Block()
@@ -531,7 +532,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             {
                 get
                 {
-                    lock (m_events)
+                    lock (m_lock)
                     {
                         return m_events.Count;
                     }
@@ -540,7 +541,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
 
             public void ReportAuditEvent(ISystemContext context, AuditEventState e)
             {
-                lock (m_events)
+                lock (m_lock)
                 {
                     m_events.Add(e);
                 }
@@ -548,7 +549,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
 
             public List<AuditEventState> Snapshot()
             {
-                lock (m_events)
+                lock (m_lock)
                 {
                     return [.. m_events];
                 }
