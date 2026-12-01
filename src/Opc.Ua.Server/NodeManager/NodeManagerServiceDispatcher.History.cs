@@ -206,11 +206,12 @@ namespace Opc.Ua.Server
                     IDisposable currentRequest = historyRequest ??
                         throw new InvalidOperationException("The history request is unavailable.");
                     using IDisposable historyDispatch = holder.BeginHistoryDispatch(currentRequest, generation);
-                    context.HistoryFlow = requestFlow.WithRead(use).WithDispatch(historyDispatch);
-                    try
+                    // Each callback gets its own context so work it leaves running keeps this callback's flow.
+                    using (var callbackContext = new OperationContext(
+                        context, requestFlow.WithRead(use).WithDispatch(historyDispatch)))
                     {
                         await generation.NodeManager.HistoryReadAsync(
-                            context,
+                            callbackContext,
                             details,
                             timestampsToReturn,
                             release,
@@ -218,10 +219,6 @@ namespace Opc.Ua.Server
                             results,
                             errors,
                             cancellationToken).ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        context.HistoryFlow = requestFlow;
                     }
                     if (node.Processed &&
                         results[0] is { ContinuationPoint.IsEmpty: false } page &&

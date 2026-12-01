@@ -606,13 +606,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 if (Interlocked.Increment(ref calls) == 1)
                 {
-                    // The late save keeps the flow of the callback that started it.
-                    SessionContinuationPoints.HistoryFlow earlierFlow = context.HistoryFlow;
+                    // The late save runs through the public extension on the context this callback received,
+                    // while the next callback is running.
                     lateSave = Task.Run(async () =>
                     {
                         entered.TrySetResult(true);
                         await release.Task.ConfigureAwait(false);
-                        harness.Points.SaveHistory(latePoint, earlierFlow);
+                        context.SaveHistoryContinuationPoint(latePoint);
                     });
                     nodes[0].Processed = true;
                     results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good };

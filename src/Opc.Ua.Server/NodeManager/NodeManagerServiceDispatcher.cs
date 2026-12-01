@@ -2171,12 +2171,12 @@ namespace Opc.Ua.Server
                         continuationPoints is not null && currentRequest is not null && generation is not null
                             ? continuationPoints.BeginHistoryDispatch(currentRequest, generation)
                             : null;
-                    SessionContinuationPoints.HistoryFlow requestFlow = context.HistoryFlow;
-                    context.HistoryFlow = requestFlow.WithDispatch(historyDispatch);
-                    try
+                    // Each callback gets its own context so work it leaves running keeps this callback's flow.
+                    using (var callbackContext = new OperationContext(
+                        context, context.HistoryFlow.WithDispatch(historyDispatch)))
                     {
                         await nodeManager.HistoryReadAsync(
-                            context,
+                            callbackContext,
                             details!,
                             timestampsToReturn,
                             releaseContinuationPoints,
@@ -2184,10 +2184,6 @@ namespace Opc.Ua.Server
                             results,
                             errors,
                             cancellationToken).ConfigureAwait(false);
-                    }
-                    finally
-                    {
-                        context.HistoryFlow = requestFlow;
                     }
                     if (continuationPoints is not null &&
                         currentRequest is not null &&
