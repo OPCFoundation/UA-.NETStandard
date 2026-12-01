@@ -191,7 +191,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 if (predecisionConflicts > 0)
                 {
                     predecisionConflicts--;
-                    throw new InvalidOperationException(referenceReservationConflict
+                    throw new NodeManagerLifecycleConflictException(referenceReservationConflict
                         ? "Serving references changed during preparation."
                         : "Serving references changed during batch preparation.");
                 }
