@@ -2202,7 +2202,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private static bool RunsInsideRebasePriorityDiscovery()
         {
-            return s_insideRebasePriorityDiscovery.Value;
+            return NodeManagerAmbientScope<bool>.GetValue(s_insideRebasePriorityDiscovery);
         }
 
         /// <summary>
@@ -2582,11 +2582,9 @@ namespace Opc.Ua.Server
                             readImages = PrepareConformanceReadImages(batch, stagedConformance);
                             // Owner lookups during discovery may await a commit of their own: it must not wait
                             // for the priority this batch holds, nor for one whose holder may await this batch.
-                            bool enclosingDiscovery = s_insideRebasePriorityDiscovery.Value;
-                            if (rebasePriority is not null)
-                            {
-                                s_insideRebasePriorityDiscovery.Value = true;
-                            }
+                            NodeManagerAmbientScope<bool>? discoveryScope = rebasePriority is not null
+                                ? new NodeManagerAmbientScope<bool>(s_insideRebasePriorityDiscovery, true)
+                                : null;
                             try
                             {
                                 preparedReferences = await batch.Host.PrepareReferencesAsync(
@@ -2598,7 +2596,7 @@ namespace Opc.Ua.Server
                             }
                             finally
                             {
-                                s_insideRebasePriorityDiscovery.Value = enclosingDiscovery;
+                                discoveryScope?.Dispose();
                             }
                             acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
                                 batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
@@ -4754,10 +4752,16 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Whether this asynchronous flow runs inside the reference discovery of a batch that holds the rebase
         /// priority of any lifecycle. Owner lookups run without a callback permit, so a commit they await is
-        /// recognized through this flow instead. The flag only marks the flow and is restored when that discovery
-        /// ends, so discovery on another server along the same flow cannot hide it.
+        /// recognized through this flow instead. The scope is revoked when that discovery ends, also in tasks and
+        /// execution contexts captured during it, so resumed work waits for later holders again; an enclosing
+        /// discovery that is still active stays visible.
         /// </summary>
-        private static readonly AsyncLocal<bool> s_insideRebasePriorityDiscovery = new();
+        private static readonly AsyncLocal<NodeManagerAmbientScope<bool>?> s_insideRebasePriorityDiscovery = new();
+
+        /// <summary>
+        /// Gets whether the current flow runs inside the reference discovery of a rebase priority holder.
+        /// </summary>
+        internal static bool IsInsideRebasePriorityDiscovery => RunsInsideRebasePriorityDiscovery();
         private readonly Lock m_registrationLock = new();
         private Dictionary<Guid, RegistrationState> m_registrations = [];
 

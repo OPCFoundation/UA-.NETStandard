@@ -533,6 +533,112 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Work captured in a priority holder's discovery and resumed after that discovery ended no longer runs
+        /// inside it: a commit started from it waits for a later holder of the priority.
+        /// </summary>
+        [Test]
+        public async Task WorkCapturedInHolderDiscoveryWaitsForLaterHolderAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await WithOtherServerAsync(async otherServer =>
+            {
+                var first = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
+                var second = (NodeManagerLifecycle)otherServer.NodeManagerLifecycle;
+                using var probeEntered = new SemaphoreSlim(0);
+                using var probeReleased = new SemaphoreSlim(0);
+                NodeId firstSource = NodeId.Null;
+                NodeId secondSource = NodeId.Null;
+                NodeManagerSlot? firstOther = null;
+                NodeManagerSlot? secondOther = null;
+                bool firstDone = false;
+                bool secondDone = false;
+                bool insideWhileHeld = false;
+                ExecutionContext? captured = null;
+                (IPreparedChanges firstStarved, firstOther, firstSource) = await PrepareStarvedBatchAsync(
+                    FirstProbeAsync, timeout.Token).ConfigureAwait(false);
+                await using IPreparedChanges firstScope = firstStarved;
+                (IPreparedChanges secondStarved, secondOther, secondSource) = await PrepareStarvedBatchAsync(
+                    SecondProbeAsync, timeout.Token, otherServer).ConfigureAwait(false);
+                await using IPreparedChanges secondScope = secondStarved;
+
+                await firstStarved.CommitAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+                ExecutionContext context = RequireLifecycleValue(captured);
+                bool insideAfter = true;
+                ExecutionContext.Run(
+                    context.CreateCopy(), _ => insideAfter = NodeManagerLifecycle.IsInsideRebasePriorityDiscovery, null);
+
+                // The second batch holds its priority and is blocked in its discovery. A commit resumed from the
+                // captured context must wait for it.
+                Task<LifecycleResult> pending = secondStarved.CommitAsync(cancellationToken: timeout.Token).AsTask();
+                await probeEntered.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Task<LifecycleResult>? resumed = null;
+                ExecutionContext.Run(
+                    context.CreateCopy(),
+                    _ => resumed = second.ApplyAsync(
+                        [LifecycleChange.Reload(RequireLifecycleValue(secondOther),
+                            RuntimeFactory(kSecondModelNamespaceUri, 3999))],
+                        timeout.Token).AsTask(),
+                    null);
+                Task<LifecycleResult> resumedCommit = RequireLifecycleValue(resumed);
+                Task finished = await Task.WhenAny(
+                    resumedCommit, Task.Delay(TimeSpan.FromSeconds(1), timeout.Token)).ConfigureAwait(false);
+                bool bypassed = ReferenceEquals(finished, resumedCommit);
+                probeReleased.Release();
+                LifecycleResult committed = await pending.WaitAsync(timeout.Token).ConfigureAwait(false);
+                LifecycleResult later = await resumedCommit.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(insideWhileHeld, Is.True);
+                    Assert.That(insideAfter, Is.False);
+                    Assert.That(bypassed, Is.False, "Captured work must not bypass a later priority holder.");
+                    Assert.That(later.Revision, Is.GreaterThan(committed.Revision));
+                    Assert.That(second.IsRebasePriorityHeld, Is.False);
+                }
+
+                async ValueTask<object?> FirstProbeAsync(NodeId nodeId, CancellationToken token)
+                {
+                    if (firstDone || !nodeId.Equals(firstSource))
+                    {
+                        return null;
+                    }
+                    if (!first.IsRebasePriorityHeld)
+                    {
+                        await first.ApplyAsync(
+                            [LifecycleChange.Reload(RequireLifecycleValue(firstOther),
+                                RuntimeFactory(kSecondModelNamespaceUri, 2001))],
+                            token).ConfigureAwait(false);
+                        return null;
+                    }
+                    firstDone = true;
+                    insideWhileHeld = NodeManagerLifecycle.IsInsideRebasePriorityDiscovery;
+                    captured = ExecutionContext.Capture();
+                    return null;
+                }
+
+                async ValueTask<object?> SecondProbeAsync(NodeId nodeId, CancellationToken token)
+                {
+                    if (secondDone || !nodeId.Equals(secondSource))
+                    {
+                        return null;
+                    }
+                    if (!second.IsRebasePriorityHeld)
+                    {
+                        await second.ApplyAsync(
+                            [LifecycleChange.Reload(RequireLifecycleValue(secondOther),
+                                RuntimeFactory(kSecondModelNamespaceUri, 3001))],
+                            token).ConfigureAwait(false);
+                        return null;
+                    }
+                    secondDone = true;
+                    probeEntered.Release();
+                    await probeReleased.WaitAsync(token).ConfigureAwait(false);
+                    return null;
+                }
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Starts a second lifecycle test server next to the fixture server, runs <paramref name="body"/> against it,
         /// and stops it.
         /// </summary>
