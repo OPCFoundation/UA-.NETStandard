@@ -699,7 +699,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ByteString continuedToken = ToByteString(continued.Id);
             ByteString firstToken = ToByteString(firstPoint.Id);
             ByteString secondToken = ToByteString(secondPoint.Id);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             harness.Points.SaveHistory(continued);
             harness.Points.BindHistoryGeneration(continuedToken, generation);
             var resumeGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1174,7 +1174,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             using var harness = new HistoryHarness(maxHistory: 10);
             var point = new TrackingPoint();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             harness.Manager.Setup(value => value.HistoryReadAsync(
                     It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
                     It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
@@ -1217,7 +1217,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ByteString clientToken = ToByteString(clientPoint.Id);
             harness.Points.SaveHistory(clientPoint);
             harness.Points.BindHistoryGeneration(
-                clientToken, NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object));
+                clientToken, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
             IHistoryContinuationPoint? restored = null;
             harness.Manager.Setup(value => value.HistoryReadAsync(
                     It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),

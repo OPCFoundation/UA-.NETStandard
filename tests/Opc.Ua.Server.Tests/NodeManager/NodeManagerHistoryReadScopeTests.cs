@@ -1832,7 +1832,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var asyncPoint = new TrackingPoint(Guid.NewGuid());
             var token = new ByteString(point.Id.ToByteArray());
             var asyncToken = new ByteString(asyncPoint.Id.ToByteArray());
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration generation = s_generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             try
             {
