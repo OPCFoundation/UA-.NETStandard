@@ -335,7 +335,82 @@
         }
       ],
       "observable": true,
+      "properties": {
+        "City": {
+          "@context": {
+            "description": {
+              "@id": "https://www.w3.org/2019/wot/td#description",
+              "@language": null
+            }
+          },
+          "description": "City where the manufacturer is located.",
+          "type": "string",
+          "uav:mapToType": "i=21",
+          "uav:valueRank": -1
+        },
+        "Country": {
+          "@context": {
+            "description": {
+              "@id": "https://www.w3.org/2019/wot/td#description",
+              "@language": null
+            }
+          },
+          "description": "Country where the manufacturer is located.",
+          "type": "string",
+          "uav:mapToType": "i=21",
+          "uav:valueRank": -1
+        },
+        "Number": {
+          "@context": {
+            "description": {
+              "@id": "https://www.w3.org/2019/wot/td#description",
+              "@language": null
+            }
+          },
+          "description": "Street number where the manufacturer is located.",
+          "type": "string",
+          "uav:mapToType": "i=21",
+          "uav:valueRank": -1
+        },
+        "PostalCode": {
+          "@context": {
+            "description": {
+              "@id": "https://www.w3.org/2019/wot/td#description",
+              "@language": null
+            }
+          },
+          "description": "Postal code where the manufacturer is located.",
+          "type": "string",
+          "uav:mapToType": "i=21",
+          "uav:valueRank": -1
+        },
+        "State": {
+          "@context": {
+            "description": {
+              "@id": "https://www.w3.org/2019/wot/td#description",
+              "@language": null
+            }
+          },
+          "description": "State where the manufacturer is located.",
+          "type": "string",
+          "uav:mapToType": "i=21",
+          "uav:valueRank": -1
+        },
+        "Street": {
+          "@context": {
+            "description": {
+              "@id": "https://www.w3.org/2019/wot/td#description",
+              "@language": null
+            }
+          },
+          "description": "Street name where the manufacturer is located.",
+          "type": "string",
+          "uav:mapToType": "i=21",
+          "uav:valueRank": -1
+        }
+      },
       "readOnly": true,
+      "required": [],
       "title": "PhysicalAddress",
       "type": "object",
       "uav:browseName": "ns1:PhysicalAddress",

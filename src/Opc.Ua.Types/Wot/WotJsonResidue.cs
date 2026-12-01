@@ -12,6 +12,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml;
 using Opc.Ua.Export;
+using Opc.Ua.Types;
 
 namespace Opc.Ua.Wot
 {
@@ -100,8 +101,8 @@ namespace Opc.Ua.Wot
         /// <param name="nodeSet">The node set.</param>
         /// <param name="document">The WoT document.</param>
         /// <param name="options">The WoT node set converter options.</param>
-        /// <param name="resolvedDefinitionBinding">The resolved definition binding.</param>
         /// <param name="diagnostics">Collects diagnostics reported while replacing the retained residue.</param>
+        /// <param name="resolvedDefinitionBinding">The resolved definition binding.</param>
         /// <param name="schemaContext">The complete native context for shared scalar subtype declarations.</param>
         public static void Replace(
             UANodeSet nodeSet,
@@ -111,8 +112,18 @@ namespace Opc.Ua.Wot
             Func<JsonElement, string?>? resolvedDefinitionBinding = null,
             UANodeSet? schemaContext = null)
         {
-            List<Entry> entries = Capture(
-                document, nodeSet, diagnostics, resolvedDefinitionBinding, options, schemaContext);
+            List<Entry> entries;
+            try
+            {
+                entries = Capture(
+                    document, nodeSet, diagnostics, resolvedDefinitionBinding, options, schemaContext);
+            }
+            catch (ServiceResultException exception) when (exception.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+            {
+                diagnostics.Add(new WotDiagnostic(
+                    WotDiagnosticSeverity.Error, WotDiagnosticCode.JsonDocumentTooLarge, exception.Message));
+                return;
+            }
             var extensions = new List<System.Xml.XmlElement>();
             if (nodeSet.Extensions is not null)
             {
@@ -219,7 +230,8 @@ namespace Opc.Ua.Wot
                     string? href = entry.LinkHref ?? GetString(value.RootElement, "href");
                     if (rel is WotNodeSetConverter.ComponentOfRel or
                             WotNodeSetConverter.ComponentOfAliasRel &&
-                        href is not null && documents.TryGetDocument(href, out _) &&
+                        href is not null &&
+                        documents.TryGetDocument(href, out _) &&
                         IsDocumentSetParentLink(value.RootElement))
                     {
                         continue;
@@ -560,11 +572,18 @@ namespace Opc.Ua.Wot
             {
                 return entries;
             }
-            var scalarContext = new WotNodeSetConverter.ReadableScalarContext(schemaContext ?? nodeSet);
+            var scalarContext = new WotNodeSetConverter.ReadableScalarContext(
+                schemaContext ?? nodeSet, maxDepth: options.MaxJsonDepth,
+                maxJsonDocumentSize: options.MaxJsonDocumentSize);
             var schemas = new HashSet<JsonElement>(document.ElementComparer);
             foreach (JsonElement schema in WotNodeSetConverter.ReadDataSchemaOccurrences(document))
             {
                 schemas.Add(schema);
+            }
+            var structureFields = new HashSet<JsonElement>(document.ElementComparer);
+            foreach (JsonElement property in document.Properties.Values)
+            {
+                CollectStructureFields(property);
             }
             var units = new HashSet<JsonElement>(document.ElementComparer);
             foreach (IReadOnlyDictionary<string, JsonElement> map in new[]
@@ -682,13 +701,47 @@ namespace Opc.Ua.Wot
             }
             return entries;
 
+            void CollectStructureFields(JsonElement schema, bool field = false)
+            {
+                if (schema.ValueKind != JsonValueKind.Object)
+                {
+                    return;
+                }
+                if (field)
+                {
+                    structureFields.Add(schema);
+                }
+                if (schema.TryGetProperty("properties", out JsonElement properties) &&
+                    properties.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty property in properties.EnumerateObject())
+                    {
+                        CollectStructureFields(property.Value, field: true);
+                    }
+                }
+                if (schema.TryGetProperty("items", out JsonElement items))
+                {
+                    CollectStructureFields(items, field);
+                }
+                if (schema.TryGetProperty("oneOf", out JsonElement branches) &&
+                    branches.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement branch in branches.EnumerateArray())
+                    {
+                        CollectStructureFields(branch, field);
+                    }
+                }
+            }
+
             string? ResolveLocalizedContext(JsonElement owner)
             {
                 if (units.Contains(owner))
                 {
                     return PreserveLocalizedContext(document, owner, unit: true);
                 }
-                return schemas.Contains(owner) ? PreserveLocalizedContext(document, owner, unit: false) : null;
+                return schemas.Contains(owner)
+                    ? PreserveLocalizedContext(document, owner, unit: false, nativeText: !structureFields.Contains(owner))
+                    : null;
             }
 
             string? ResolveDefinitionBinding(JsonElement definition)
@@ -980,10 +1033,37 @@ namespace Opc.Ua.Wot
                         kind == "properties" ? "uav:variable" : kind == "actions" ? "uav:method" : "uav:eventType");
                     continue;
                 }
+                string? dataType = GetString(affordance.Value, "uav:mapToType");
+                if (dataType is null &&
+                    affordance.Value.TryGetProperty("uav:dataTypeDefinition", out JsonElement definition))
+                {
+                    dataType = resolveDefinitionBinding(definition);
+                }
+                using JsonDocument? generated = isProperty
+                    ? scalarContext.CreateArgumentValueType(
+                        document, affordance.Value, writeElementMetadata: false, dataType: dataType)
+                    : null;
                 foreach (JsonProperty property in affordance.Value.EnumerateObject())
                 {
+                    JsonElement expected = default;
+                    if (generated is not null &&
+                        generated.RootElement.TryGetProperty(property.Name, out expected) &&
+                        JsonElement.DeepEquals(property.Value, expected))
+                    {
+                        continue;
+                    }
                     switch (property.Name)
                     {
+                        case "properties" when expected.ValueKind == JsonValueKind.Object &&
+                            property.Value.ValueKind == JsonValueKind.Object:
+                            foreach (JsonProperty field in property.Value.EnumerateObject())
+                            {
+                                expected.TryGetProperty(field.Name, out JsonElement expectedField);
+                                CaptureSchemaAnnotations(
+                                    field.Value, expectedField, affordancePointer + "/properties/" + Escape(field.Name),
+                                    entries);
+                            }
+                            break;
                         case "@type":
                             CaptureTypeAnnotations(affordance.Value, affordancePointer + "/@type", entries);
                             break;
@@ -1026,7 +1106,8 @@ namespace Opc.Ua.Wot
                                 string location = affordancePointer + "/" + Escape(property.Name);
                                 if (!isProperty ||
                                     property.Name != "items" ||
-                                    !CaptureRankedItems(affordance.Value, property.Value, location, entries, scalarContext))
+                                    !CaptureRankedItems(
+                                        document, affordance.Value, property.Value, location, entries, scalarContext))
                                 {
                                     Add(entries, location, property.Value);
                                 }
@@ -1201,7 +1282,8 @@ namespace Opc.Ua.Wot
                                 else
                                 {
                                     CaptureArgumentAnnotations(
-                                        document, property.Value, affordancePointer + "/" + Escape(property.Name), entries);
+                                        document, property.Value, affordancePointer + "/" + Escape(property.Name),
+                                        entries, scalarContext);
                                 }
                             }
                             break;
@@ -1278,6 +1360,63 @@ namespace Opc.Ua.Wot
             }
         }
 
+        /// <summary>
+        /// Retains per-use structure field annotations that the complete native field schema cannot regenerate.
+        /// </summary>
+        private static void CaptureSchemaAnnotations(
+            JsonElement schema, JsonElement expected, string pointer, List<Entry> entries)
+        {
+            if (schema.ValueKind != JsonValueKind.Object || expected.ValueKind != JsonValueKind.Object)
+            {
+                Add(entries, pointer, schema);
+                return;
+            }
+            foreach (JsonProperty member in schema.EnumerateObject())
+            {
+                expected.TryGetProperty(member.Name, out JsonElement mapped);
+                if (mapped.ValueKind != JsonValueKind.Undefined && JsonElement.DeepEquals(member.Value, mapped))
+                {
+                    continue;
+                }
+                string location = pointer + "/" + Escape(member.Name);
+                if (member.Name == "properties" && member.Value.ValueKind == JsonValueKind.Object &&
+                    mapped.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty field in member.Value.EnumerateObject())
+                    {
+                        mapped.TryGetProperty(field.Name, out JsonElement expectedField);
+                        CaptureSchemaAnnotations(field.Value, expectedField, location + "/" + Escape(field.Name), entries);
+                    }
+                }
+                else if (member.Name == "items" && member.Value.ValueKind == JsonValueKind.Object)
+                {
+                    while (GetString(member.Value, "type") != "array" &&
+                        GetString(mapped, "type") == "array" &&
+                        mapped.TryGetProperty("items", out JsonElement nested))
+                    {
+                        location += "/items";
+                        mapped = nested;
+                    }
+                    CaptureSchemaAnnotations(member.Value, mapped, location, entries);
+                }
+                else if (member.Name == "@context" &&
+                    WotNodeSetConverter.IsGeneratedLocalizedTextOverride(member.Value) &&
+                    WotNodeSetConverter.IsGeneratedLocalizedTextOverride(mapped))
+                {
+                    foreach (JsonProperty term in member.Value.EnumerateObject())
+                    {
+                        mapped.TryGetProperty(term.Name, out JsonElement expectedTerm);
+                        CaptureSchemaAnnotations(
+                            term.Value, expectedTerm, location + "/" + Escape(term.Name), entries);
+                    }
+                }
+                else
+                {
+                    Add(entries, location, member.Value);
+                }
+            }
+        }
+
         private static bool IsRegeneratedLocalizedTextContext(JsonElement owner, JsonElement context)
         {
             if (!WotNodeSetConverter.IsGeneratedLocalizedTextOverride(context) &&
@@ -1302,7 +1441,8 @@ namespace Opc.Ua.Wot
             return true;
         }
 
-        private static string? PreserveLocalizedContext(WotDocument document, JsonElement owner, bool unit)
+        private static string? PreserveLocalizedContext(
+            WotDocument document, JsonElement owner, bool unit, bool nativeText = true)
         {
             if (owner.ValueKind != JsonValueKind.Object)
             {
@@ -1317,7 +1457,9 @@ namespace Opc.Ua.Wot
                 {
                     continue;
                 }
-                string? language = WotNodeSetConverter.PreservedTextLanguage(document, owner, singular, plural);
+                string? language = nativeText
+                    ? WotNodeSetConverter.PreservedTextLanguage(document, owner, singular, plural)
+                    : WotNodeSetConverter.GetDeclaredLocale(document, owner, singular);
                 if (WotDocument.TryGetLocalContextTerm(context, singular, out JsonElement local) &&
                     ((local.ValueKind == JsonValueKind.Null && language is null) ||
                         (local.ValueKind == JsonValueKind.Object &&
@@ -1422,6 +1564,7 @@ namespace Opc.Ua.Wot
         /// Keeps item constraints at their canonical rank depth without replacing regenerated schema facts.
         /// </summary>
         private static bool CaptureRankedItems(
+            WotDocument document,
             JsonElement schema,
             JsonElement items,
             string pointer,
@@ -1433,7 +1576,8 @@ namespace Opc.Ua.Wot
             {
                 return false;
             }
-            using JsonDocument? generated = WotNodeSetConverter.CreateRankedJsonType(schema, scalarContext);
+            using JsonDocument? generated = scalarContext.CreateArgumentValueType(
+                document, schema, writeElementMetadata: false);
             CaptureItemSchema(items, ItemsOf((generated?.RootElement) ?? default), rank - 1, pointer);
             return true;
 
@@ -1516,14 +1660,29 @@ namespace Opc.Ua.Wot
             WotDocument document,
             JsonElement schema,
             string pointer,
-            List<Entry> entries)
+            List<Entry> entries,
+            WotNodeSetConverter.ReadableScalarContext scalarContext,
+            JsonElement expected = default)
         {
             if (schema.ValueKind != JsonValueKind.Object)
             {
                 return;
             }
+            using JsonDocument? generated = expected.ValueKind == JsonValueKind.Undefined
+                ? scalarContext.CreateArgumentValueType(document, schema) : null;
+            if (generated is not null)
+            {
+                expected = generated.RootElement;
+            }
             foreach (JsonProperty member in schema.EnumerateObject())
             {
+                JsonElement expectedMember = default;
+                if (expected.ValueKind == JsonValueKind.Object &&
+                    expected.TryGetProperty(member.Name, out expectedMember) &&
+                    JsonElement.DeepEquals(member.Value, expectedMember))
+                {
+                    continue;
+                }
                 switch (member.Name)
                 {
                     case "@context" when WotNodeSetConverter.IsGeneratedLocalizedTextOverride(member.Value):
@@ -1553,12 +1712,19 @@ namespace Opc.Ua.Wot
                     case "properties" when member.Value.ValueKind == JsonValueKind.Object:
                         foreach (JsonProperty argument in member.Value.EnumerateObject())
                         {
+                            JsonElement expectedArgument = default;
+                            if (expectedMember.ValueKind == JsonValueKind.Object)
+                            {
+                                expectedMember.TryGetProperty(argument.Name, out expectedArgument);
+                            }
                             CaptureArgumentAnnotations(
-                                document, argument.Value, pointer + "/properties/" + Escape(argument.Name), entries);
+                                document, argument.Value, pointer + "/properties/" + Escape(argument.Name),
+                                entries, scalarContext, expectedArgument);
                         }
                         break;
                     case "items" when member.Value.ValueKind == JsonValueKind.Object:
-                        CaptureArgumentAnnotations(document, member.Value, pointer + "/items", entries);
+                        CaptureArgumentAnnotations(
+                            document, member.Value, pointer + "/items", entries, scalarContext, expectedMember);
                         break;
                     default:
                         Add(entries, pointer + "/" + Escape(member.Name), member.Value);
@@ -2193,8 +2359,15 @@ namespace Opc.Ua.Wot
                     {
                         return targetObject[leaf];
                     }
+                    if (IsStructureFieldTextPointer(tokens))
+                    {
+                        // Shared field text is a fallback, not the property's per-use annotation.
+                        targetObject[leaf] = value;
+                        return value;
+                    }
                     if (IsGeneratedDefaultPointer(pointer) ||
-                        (tokens.Length == 3 && tokens[0] == "properties" &&
+                        (tokens.Length == 3 &&
+                            tokens[0] == "properties" &&
                             leaf is "qudt:hasUnit" or WotUnitMigration.QuantityKindTerm))
                     {
                         // The generated value is this library's own default and
@@ -2618,6 +2791,45 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
+        /// Identifies per-use field text and its language without replacing native value-shape facts.
+        /// </summary>
+        private static bool IsStructureFieldTextPointer(string[] tokens)
+        {
+            int schemaLength = tokens.Length - 1;
+            if (tokens.Length >= 7 && tokens[^1] == "@language" && tokens[^3] == "@context" &&
+                tokens[^2] is "title" or "description")
+            {
+                schemaLength -= 2;
+            }
+            else if (tokens[^1] is not ("title" or "description" or "titles" or "descriptions"))
+            {
+                return false;
+            }
+            if (schemaLength < 4 || tokens[0] != "properties")
+            {
+                return false;
+            }
+            bool field = false;
+            for (int index = 2; index < schemaLength;)
+            {
+                if (tokens[index] == "items")
+                {
+                    index++;
+                }
+                else if (tokens[index] == "properties" && index + 1 < schemaLength)
+                {
+                    field = true;
+                    index += 2;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            return field;
+        }
+
+        /// <summary>
         /// Gets whether a pointer names the <c>data</c> member of an event
         /// affordance, that is <c>/events/&lt;name&gt;/data</c> exactly.
         /// </summary>
@@ -2806,6 +3018,7 @@ namespace Opc.Ua.Wot
 
             return current;
         }
+
         private static JsonObject? FindLink(
             JsonArray links,
             Entry entry,

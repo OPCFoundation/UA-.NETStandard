@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -22,6 +23,202 @@ namespace Opc.Ua.Types.Tests.Wot
     [Parallelizable]
     public class WotValueRankTests
     {
+        /// <summary>
+        /// Retains per-use annotations without changing the shared native structure definition.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void StructureFieldAnnotationsSurviveReadableRoundTrips(bool sharedDescription)
+        {
+            UANodeSet source = CreateStructureNodeSet(ValueRanks.Scalar);
+            source.Items!.OfType<UADataType>().Single().Definition!.Field!.Single().Description = sharedDescription
+                ? WotAnalogTestData.Text("Shared field description.") : null;
+            using WotDocument generated = WotNodeSetConverter.FromNodeSet(source);
+            JsonObject readable = JsonNode.Parse(generated.Utf8Json.Span)!.AsObject();
+            readable.Remove("uav:nodes");
+            readable.Remove("uav:nodeSet");
+            JsonNode field = readable["properties"]!["Samples"]!["properties"]!["Email"]!;
+            field["description"] = "Contact address for this property.";
+            field["format"] = "email";
+            using var authored = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+
+            UANodeSet imported = WotNodeSetConverter.ToNodeSet(authored);
+            WotConversionResult<WotDocument> result = WotNodeSetConverter.FromNodeSetResult(imported);
+            using WotDocument? exported = result.Value;
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            JsonElement actual = exported!.Properties["Samples"].GetProperty("properties").GetProperty("Email");
+            Assert.That(actual.GetProperty("description").GetString(),
+                Is.EqualTo("Contact address for this property."));
+            Assert.That(actual.GetProperty("format").GetString(), Is.EqualTo("email"));
+            DataTypeField nativeField = imported.Items!.OfType<UADataType>()
+                .Single(type => type.NodeId == "ns=1;i=2000").Definition!.Field!.Single();
+            Assert.That(nativeField.Description?.FirstOrDefault()?.Value,
+                Is.EqualTo(sharedDescription ? "Shared field description." : null));
+            readable = JsonNode.Parse(exported.Utf8Json.Span)!.AsObject();
+            readable.Remove("uav:nodes");
+            readable.Remove("uav:nodeSet");
+            using var next = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            UANodeSet second = WotNodeSetConverter.ToNodeSet(next);
+            using WotDocument repeated = WotNodeSetConverter.FromNodeSet(second);
+            Assert.That(repeated.Properties["Samples"].GetProperty("properties").GetProperty("Email")
+                .GetProperty("format").GetString(), Is.EqualTo("email"));
+        }
+
+        /// <summary>
+        /// Retains per-use field language overrides and unrelated context without changing shared text.
+        /// </summary>
+        [TestCase("en", false)]
+        [TestCase(null, false)]
+        [TestCase("en", true)]
+        public void StructureFieldLanguageOverridesSurviveReadableRoundTrips(string? language, bool arrayContext)
+        {
+            UANodeSet source = CreateStructureNodeSet(ValueRanks.Scalar);
+            source.Items!.OfType<UADataType>().Single().Definition!.Field!.Single().Description =
+                WotAnalogTestData.Text("Gemeinsame Beschreibung.", "de");
+            using WotDocument generated = WotNodeSetConverter.FromNodeSet(source);
+            JsonObject readable = JsonNode.Parse(generated.Utf8Json.Span)!.AsObject();
+            readable.Remove("uav:nodes");
+            readable.Remove("uav:nodeSet");
+            JsonNode field = readable["properties"]!["Samples"]!["properties"]!["Email"]!;
+            field["description"] = "Contact address for this property.";
+            var textContext = new JsonObject
+            {
+                ["description"] = new JsonObject
+                {
+                    ["@id"] = "https://www.w3.org/2019/wot/td#description",
+                    ["@language"] = language
+                }
+            };
+            field["@context"] = arrayContext
+                ? new JsonArray(new JsonObject { ["sem"] = "urn:test:annotation#" }, textContext)
+                : textContext;
+            using var authored = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            UANodeSet imported = WotNodeSetConverter.ToNodeSet(authored);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                WotConversionResult<WotDocument> result = WotNodeSetConverter.FromNodeSetResult(imported);
+                using WotDocument? exported = result.Value;
+                Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+                JsonElement actual = exported!.Properties["Samples"].GetProperty("properties").GetProperty("Email");
+                Assert.That(actual.GetProperty("description").GetString(),
+                    Is.EqualTo("Contact address for this property."));
+                Assert.That(exported.TryGetContextTerm("description", out JsonElement descriptionTerm, actual), Is.True);
+                Assert.That(descriptionTerm.GetProperty("@language").GetString(), Is.EqualTo(language));
+                if (arrayContext)
+                {
+                    Assert.That(exported.TryGetContextTerm("sem", out JsonElement semanticTerm, actual), Is.True);
+                    Assert.That(semanticTerm.GetString(), Is.EqualTo("urn:test:annotation#"));
+                }
+                DataTypeField nativeField = imported.Items!.OfType<UADataType>()
+                    .Single(type => type.NodeId == "ns=1;i=2000").Definition!.Field!.Single();
+                Assert.That(nativeField.Description!.Single().Value, Is.EqualTo("Gemeinsame Beschreibung."));
+                Assert.That(nativeField.Description!.Single().Locale, Is.EqualTo("de"));
+                readable = JsonNode.Parse(exported.Utf8Json.Span)!.AsObject();
+                readable.Remove("uav:nodes");
+                readable.Remove("uav:nodeSet");
+                using var next = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+                imported = WotNodeSetConverter.ToNodeSet(next);
+            }
+        }
+
+        /// <summary>
+        /// Does not retain regenerated ranked structure branches as stale residue after native field edits.
+        /// </summary>
+        [TestCase(ValueRanks.ScalarOrOneDimension)]
+        [TestCase(ValueRanks.Any)]
+        public void RankedStructureBranchesFollowNativeFieldChanges(int rank)
+        {
+            UANodeSet source = CreateStructureNodeSet(rank);
+            using WotDocument generated = WotNodeSetConverter.FromNodeSet(source);
+            JsonObject readable = JsonNode.Parse(generated.Utf8Json.Span)!.AsObject();
+            readable.Remove("uav:nodes");
+            readable.Remove("uav:nodeSet");
+            using var authored = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            UANodeSet imported = WotNodeSetConverter.ToNodeSet(authored);
+            imported.Items!.OfType<UADataType>().Single(type => type.NodeId == "ns=1;i=2000")
+                .Definition!.Field!.Single().DataType = "i=13";
+
+            WotConversionResult<WotDocument> result = WotNodeSetConverter.FromNodeSetResult(imported);
+            using WotDocument? exported = result.Value;
+
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            JsonElement field = exported!.Properties["Samples"].GetProperty("oneOf")[0]
+                .GetProperty("properties").GetProperty("Email");
+            Assert.That(field.GetProperty("format").GetString(), Is.EqualTo("date-time"));
+        }
+
+        /// <summary>
+        /// Stops repeated acyclic structure expansion before an oversized schema is buffered.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void StructureExpansionHonorsTheByteBudgetWhileWriting(bool captureResidue)
+        {
+            UANodeSet source = CreateStructureNodeSet(ValueRanks.Scalar);
+            source.Items =
+            [
+                .. source.Items!.Where(node => node is not UADataType),
+                .. Enumerable.Range(0, 14).Select(level => new UADataType
+                {
+                    NodeId = $"ns=1;i={2000 + level}",
+                    BrowseName = $"1:Level{level}",
+                    References = [new Reference { ReferenceType = "HasSubtype", IsForward = false, Value = "i=22" }],
+                    Definition = new Export.DataTypeDefinition
+                    {
+                        Name = $"1:Level{level}",
+                        Field =
+                        [
+                            new DataTypeField
+                            {
+                                Name = "Left",
+                                DataType = level == 13 ? "i=12" : $"ns=1;i={2001 + level}"
+                            },
+                            new DataTypeField
+                            {
+                                Name = "Right",
+                                DataType = level == 13 ? "i=12" : $"ns=1;i={2001 + level}"
+                            }
+                        ]
+                    }
+                })
+            ];
+            using var authored = WotDocument.Parse(WotTestData.Utf8(
+                """
+                {
+                  "actions": {
+                    "Run": {
+                      "input": {
+                        "type": "object",
+                        "uav:argumentLayout": "named",
+                        "uav:fieldOrder": ["Value"],
+                        "properties": {"Value": {"uav:mapToType": "nsu=urn:test:rank;i=2000", "type": "object"}}
+                      }
+                    }
+                  }
+                }
+                """));
+            var options = new WotNodeSetConverterOptions { MaxJsonDocumentSize = 32 * 1024 };
+            var diagnostics = new List<WotDiagnostic>();
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            if (captureResidue)
+            {
+                WotJsonResidue.Replace(source, authored, options, diagnostics);
+            }
+            else
+            {
+                WotConversionResult<WotDocument> result = WotNodeSetConverter.FromNodeSetResult(source, options: options);
+                result.Value?.Dispose();
+                diagnostics.AddRange(result.Diagnostics);
+            }
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.That(diagnostics.Any(diagnostic => diagnostic.Code == WotDiagnosticCode.JsonDocumentTooLarge),
+                Is.True, string.Join("; ", diagnostics));
+            Assert.That(allocated, Is.LessThan(32L * 1024 * 1024),
+                "The byte budget must stop expansion during writing, not after buffering the complete tree.");
+        }
+
         /// <summary>
         /// Checks that readable scalar type refinements are retained inside arrays and matrices.
         /// </summary>
@@ -80,15 +277,18 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Uses native datatype ancestry to describe structures, unions, enumerations and integer-backed option sets.
         /// </summary>
-        [TestCase(-1, "i=22", "object")]
-        [TestCase(1, "i=22", "object")]
-        [TestCase(2, "i=22", "object")]
-        [TestCase(-3, "i=22", "object")]
-        [TestCase(-2, "i=22", "object")]
-        [TestCase(-1, "i=12756", "object")]
-        [TestCase(1, "i=29", "integer")]
-        [TestCase(-1, "i=7", "integer")]
-        public void LocalDataTypeDefinitionsKeepReadableShapes(int rank, string parent, string expectedType)
+        [TestCase(-1, "i=22", "object", false)]
+        [TestCase(1, "i=22", "object", false)]
+        [TestCase(2, "i=22", "object", false)]
+        [TestCase(-3, "i=22", "object", false)]
+        [TestCase(-2, "i=22", "object", false)]
+        [TestCase(1, "i=22", "object", true)]
+        [TestCase(2, "i=22", "object", true)]
+        [TestCase(-1, "i=12756", "object", false)]
+        [TestCase(1, "i=29", "integer", false)]
+        [TestCase(-1, "i=7", "integer", false)]
+        public void LocalDataTypeDefinitionsKeepReadableShapes(
+            int rank, string parent, string expectedType, bool optionalNodeId)
         {
             UANodeSet source = CreateNodeSet(rank, null);
             source.Aliases = [.. source.Aliases!, new NodeIdAlias { Alias = "Reading", Value = "ns=1;i=2000" }];
@@ -115,7 +315,7 @@ namespace Opc.Ua.Types.Tests.Wot
                         Field = expectedType == "object"
                             ? [
                                 new DataTypeField { Name = "Name", DataType = "i=21" },
-                                new DataTypeField { Name = "NodeId", DataType = "i=17" }
+                                new DataTypeField { Name = "NodeId", DataType = "i=17", IsOptional = optionalNodeId }
                             ]
                             : [new DataTypeField { Name = "Ready", Value = 0 }]
                     }
@@ -132,11 +332,19 @@ namespace Opc.Ua.Types.Tests.Wot
                 Assert.That(schema.TryGetProperty("type", out _), Is.False);
                 JsonElement alternatives = schema.GetProperty("oneOf");
                 Assert.That(alternatives[0].GetProperty("type").GetString(), Is.EqualTo(expectedType));
+                if (parent == "i=22")
+                {
+                    AssertStructureFields(alternatives[0]);
+                }
                 Assert.That(alternatives[1].GetProperty("type").GetString(), Is.EqualTo("array"));
                 if (rank == ValueRanks.ScalarOrOneDimension)
                 {
                     Assert.That(alternatives[1].GetProperty("items").GetProperty("type").GetString(),
                         Is.EqualTo(expectedType));
+                    if (parent == "i=22")
+                    {
+                        AssertStructureFields(alternatives[1].GetProperty("items"));
+                    }
                 }
             }
             else
@@ -147,8 +355,25 @@ namespace Opc.Ua.Types.Tests.Wot
                     schema = schema.GetProperty("items");
                 }
                 Assert.That(schema.GetProperty("type").GetString(), Is.EqualTo(expectedType));
+                if (parent == "i=22")
+                {
+                    AssertStructureFields(schema);
+                }
             }
             Assert.That(WotTestData.Serialize(source), Is.EqualTo(original));
+
+            void AssertStructureFields(JsonElement element)
+            {
+                Assert.That(element.GetProperty("properties").GetProperty("Name").GetProperty("type").GetString(),
+                    Is.EqualTo("string"));
+                Assert.That(element.GetProperty("properties").GetProperty("NodeId").GetProperty("type").GetString(),
+                    Is.EqualTo("string"));
+                string?[] required = [.. element.GetProperty("required").EnumerateArray()
+                    .Select(value => value.GetString())];
+                Assert.That(required, Has.Length.EqualTo(optionalNodeId ? 1 : 2));
+                Assert.That(required, Does.Contain("Name"));
+                Assert.That(required.Contains("NodeId"), Is.EqualTo(!optionalNodeId));
+            }
         }
 
         /// <summary>
@@ -999,6 +1224,45 @@ namespace Opc.Ua.Types.Tests.Wot
                     }
                 }
             };
+        }
+
+        /// <summary>
+        /// Creates a property whose shared structure has an unannotated string field.
+        /// </summary>
+        private static UANodeSet CreateStructureNodeSet(int valueRank)
+        {
+            UANodeSet source = CreateNodeSet(valueRank, null);
+            source.Items!.OfType<UAVariable>().Single().DataType = "ns=1;i=2000";
+            source.Items =
+            [
+                .. source.Items!,
+                new UADataType
+                {
+                    NodeId = "ns=1;i=2000",
+                    BrowseName = "1:Contact",
+                    References =
+                    [
+                        new Reference { ReferenceType = "HasSubtype", IsForward = false, Value = "i=22" },
+                        new Reference { ReferenceType = "i=38", Value = "ns=1;i=20000" }
+                    ],
+                    Definition = new Export.DataTypeDefinition
+                    {
+                        Name = "1:Contact",
+                        Field = [new DataTypeField { Name = "Email", DataType = "i=12" }]
+                    }
+                },
+                new UAObject
+                {
+                    NodeId = "ns=1;i=20000",
+                    BrowseName = "Default Binary",
+                    References =
+                    [
+                        new Reference { ReferenceType = "i=38", IsForward = false, Value = "ns=1;i=2000" },
+                        new Reference { ReferenceType = "HasTypeDefinition", Value = "i=76" }
+                    ]
+                }
+            ];
+            return source;
         }
 
         private static UANodeSet CreateNodeSet(int valueRank, string? arrayDimensions)
