@@ -73,7 +73,8 @@ namespace Opc.Ua.Server
         {
             if (node.NodeId.NamespaceIndex == 0)
             {
-                NodeState diagNode = Server.DiagnosticsNodeManager.FindPredefinedNode<NodeState>(node.NodeId);
+                // the configuration NodeManager owns part of the OPC UA namespace
+                NodeState? diagNode = Server.FindPredefinedNode<NodeState>(node.NodeId);
 
                 if (diagNode != null)
                 {

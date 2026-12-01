@@ -127,6 +127,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Finds the core NodeManager among <paramref name="nodeManagers"/> by its system role.
+        /// It handles nodes of namespaces without routes and is not at a fixed position: the
+        /// configuration and diagnostics NodeManagers precede it.
+        /// </summary>
+        /// <param name="nodeManagers">The NodeManagers of one routing view.</param>
+        /// <returns>The core NodeManager, or <see langword="null"/> when it is not visible.</returns>
+        internal static IAsyncNodeManager? FindCoreNodeManager(IAsyncNodeManager[] nodeManagers)
+        {
+            return Array.Find(nodeManagers, static manager => manager is ICoreNodeManager);
+        }
+
+        /// <summary>
         /// Closes the prior view, transitions its removed generations, and publishes the next immutable view.
         /// </summary>
         /// <param name="next">The view to publish.</param>

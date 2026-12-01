@@ -820,9 +820,21 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// The configuration NodeManager owns the ServerConfiguration, KeyCredentialConfiguration
+        /// and UserManagement subtrees; the diagnostics NodeManager owns the rest of the built-in
+        /// predefined nodes.
+        /// </remarks>
         public T? FindPredefinedNode<T>(NodeId nodeId) where T : NodeState
         {
-            return DiagnosticsNodeManager?.FindPredefinedNode<T>(nodeId);
+            T? node = DiagnosticsNodeManager?.FindPredefinedNode<T>(nodeId);
+            if (node == null &&
+                ConfigurationNodeManager is AsyncCustomNodeManager configuration &&
+                !ReferenceEquals(configuration, DiagnosticsNodeManager))
+            {
+                node = configuration.FindPredefinedNode<T>(nodeId);
+            }
+            return node;
         }
 
         /// <inheritdoc/>

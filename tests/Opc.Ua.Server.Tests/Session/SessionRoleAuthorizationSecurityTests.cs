@@ -583,6 +583,8 @@ namespace Opc.Ua.Server.Tests
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateConfigurationNodeManager())
                     .Returns(m_server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateDiagnosticsNodeManager())
+                    .Returns(m_server.Object.NodeManager.DiagnosticsNodeManager);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(m_server.Object.CoreNodeManager);
                 m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);

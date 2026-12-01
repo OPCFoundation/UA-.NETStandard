@@ -215,6 +215,60 @@ namespace Opc.Ua.Server.Tests
             Assert.That(sut.DiagnosticsNodeManager, Is.Not.SameAs(sut.ConfigurationNodeManager));
         }
 
+        [Test]
+        public async Task UnroutedNamespaceResolvesThroughCoreWithSeparateConfigurationAndDiagnosticsAsync()
+        {
+            // The core manager follows the configuration and diagnostics managers, so the
+            // fallback for namespaces without routes must find it by role, not by position.
+            ushort unrouted = m_server.CurrentInstance.NamespaceUris.GetIndexOrAppend(
+                "urn:opcfoundation.org:tests:unrouted-core-fallback");
+            var nodeId = new NodeId("CoreFallback", unrouted);
+            object expectedHandle = new();
+            var core = new Mock<ICoreNodeManager>();
+            core.Setup(manager => manager.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(expectedHandle);
+            using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
+                m_server.CurrentInstance,
+                m_fixture.Config,
+                configure: server =>
+                {
+                    var ordinary = new MainNodeManagerFactory(m_fixture.Config, server.Object);
+                    var factory = new Mock<IMainNodeManagerFactory>();
+                    factory.Setup(value => value.CreateConfigurationNodeManager())
+                        .Returns(ordinary.CreateConfigurationNodeManager);
+                    factory.Setup(value => value.CreateDiagnosticsNodeManager())
+                        .Returns(ordinary.CreateDiagnosticsNodeManager);
+                    factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
+                        .Returns(core.Object);
+                    server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
+                });
+
+            Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(3));
+            Assert.That(sut.AsyncNodeManagers[2], Is.SameAs(core.Object));
+            (object? handle, IAsyncNodeManager? owner) = await sut.GetManagerHandleAsync(nodeId)
+                .ConfigureAwait(false);
+            Assert.That(handle, Is.SameAs(expectedHandle));
+            Assert.That(owner, Is.SameAs(core.Object));
+        }
+
+        [Test]
+        public void ServerContextFindsPredefinedNodesOfConfigurationAndDiagnosticsManagers()
+        {
+            IServerInternal server = m_server.CurrentInstance;
+            var configuration = (ConfigurationNodeManager)server.ConfigurationNodeManager;
+
+            Assert.That(server.DiagnosticsNodeManager, Is.Not.SameAs(configuration));
+            Assert.That(
+                server.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration),
+                Is.SameAs(configuration.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration))
+                    .And.Not.Null);
+            Assert.That(
+                server.FindPredefinedNode<NodeState>(ObjectIds.KeyCredentialConfiguration),
+                Is.SameAs(configuration.FindPredefinedNode<NodeState>(ObjectIds.KeyCredentialConfiguration))
+                    .And.Not.Null);
+            Assert.That(server.FindPredefinedNode<ServerObjectState>(ObjectIds.Server), Is.Not.Null);
+        }
+
         /// <summary>
         /// Cleanup callbacks after routing withdrawal must see an unresolved node rather than index a missing core.
         /// </summary>

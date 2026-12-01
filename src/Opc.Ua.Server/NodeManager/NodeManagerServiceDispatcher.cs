@@ -235,15 +235,16 @@ namespace Opc.Ua.Server
             if (!routing.NamespaceManagers.TryGetValue(index, out IReadOnlyList<IAsyncNodeManager>? nodeManagers))
             {
                 // Routing is withdrawn before disposal callbacks release their remaining node references.
-                if (routing.NodeManagers.Length < 2)
+                IAsyncNodeManager? coreManager = NodeManagerRoutingTable.FindCoreNodeManager(routing.NodeManagers);
+                if (coreManager == null)
                 {
                     return null;
                 }
-                if (!CanDispatchTo(snapshot, routing.NodeManagers[1], null))
+                if (!CanDispatchTo(snapshot, coreManager, null))
                 {
                     return null;
                 }
-                INodeManager core = routing.NodeManagers[1].SyncNodeManager;
+                INodeManager core = coreManager.SyncNodeManager;
                 handle = core.GetManagerHandle(nodeId);
 
                 if (handle != null)
@@ -364,11 +365,10 @@ namespace Opc.Ua.Server
             // check if node managers are registered - use the core node manager if unknown.
             if (!routing.NamespaceManagers.TryGetValue(index, out IReadOnlyList<IAsyncNodeManager>? nodeManagers))
             {
-                if (routing.NodeManagers.Length < 2)
+                if (NodeManagerRoutingTable.FindCoreNodeManager(routing.NodeManagers) is not { } core)
                 {
                     return (null, null, null);
                 }
-                IAsyncNodeManager core = routing.NodeManagers[1];
                 if (!CanDispatchTo(snapshot, core, readiness))
                 {
                     return (null, null, null);

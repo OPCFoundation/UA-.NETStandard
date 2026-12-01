@@ -1197,7 +1197,7 @@ namespace Opc.Ua.Server
             {
                 return owners;
             }
-            return view.VisibleNodeManagers.Length < 2 ? [] : [view.VisibleNodeManagers[1]];
+            return NodeManagerRoutingTable.FindCoreNodeManager(view.VisibleNodeManagers) is { } core ? [core] : [];
         }
 
         /// <summary>
