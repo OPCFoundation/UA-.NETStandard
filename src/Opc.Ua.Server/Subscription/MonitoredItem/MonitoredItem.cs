@@ -1212,30 +1212,23 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The session that owns the monitored item.
         /// </summary>
-        public ISession Session
-        {
-            get
-            {
-                lock (m_lock)
-                {
-                    return m_subscription?.Session!;
-                }
-            }
-        }
+        /// <remarks>
+        /// Read without the item lock. The data-change fan-out reads this
+        /// several times per item and value, and each locked round trip
+        /// serialized the item's cache misses (about 9 % of server CPU per
+        /// notification at load). Taking the lock gave callers no snapshot
+        /// either, because it was released before they used the result.
+        /// </remarks>
+        public ISession Session => Volatile.Read(ref m_subscription)?.Session!;
 
         /// <summary>
         /// The monitored items owner identity.
         /// </summary>
+        /// <remarks>
+        /// Read without the item lock, see <see cref="Session"/>.
+        /// </remarks>
         public IUserIdentity EffectiveIdentity
-        {
-            get
-            {
-                lock (m_lock)
-                {
-                    return m_subscription?.EffectiveIdentity!;
-                }
-            }
-        }
+            => Volatile.Read(ref m_subscription)?.EffectiveIdentity!;
 
         /// <summary>
         /// The identifier for the item that is unique within the server.
@@ -3419,7 +3412,8 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    m_subscription = value;
+                    // Published for the lock-free Session/EffectiveIdentity reads.
+                    Volatile.Write(ref m_subscription, value);
                     EnsureNotificationAuthorization();
                 }
             }
