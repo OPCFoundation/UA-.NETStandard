@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -683,8 +684,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(serving.Resolve(candidate.ExactNode), Is.SameAs(candidate.BaselineExactProvider));
             Assert.That(serving.Resolve(candidate.NamespaceNode), Is.SameAs(candidate.BaselineNamespaceProvider));
             Assert.That(serving.Resolve(candidate.DefaultNode), Is.SameAs(candidate.BaselineDefaultProvider));
-            AssertHistorianCaptureReleased(candidate);
-            AssertHistorianCaptureReleased(replacementCandidate);
+            await AssertHistorianCaptureReleasedAsync(candidate).ConfigureAwait(false);
+            await AssertHistorianCaptureReleasedAsync(replacementCandidate).ConfigureAwait(false);
             Assert.That(candidate.NodeProvider.DisposeCount, Is.Zero,
                 "The serving registry retains disposal responsibility for a published provider.");
             Assert.That(candidate.NamespaceProvider.DisposeCount, Is.Zero);
@@ -755,7 +756,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(candidate.NamespaceProvider.DisposeCount, Is.EqualTo(1));
                 Assert.That(candidate.DefaultProvider.DisposeCount, Is.EqualTo(1));
             }
-            AssertHistorianCaptureReleased(candidate);
+            await AssertHistorianCaptureReleasedAsync(candidate).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2047,13 +2048,30 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Verifies callback release while its original event publisher remains retained.
         /// </summary>
+        /// <remarks>
+        /// The historian builder detaches the handler first, but its asynchronous disposal keeps the
+        /// detached handler in a local until the capture sinks finish draining. That drain can still
+        /// be running when the lifecycle operation returns, so this check polls up to a deadline. A
+        /// handler that is never released still fails.
+        /// </remarks>
         /// <param name="candidate">The retired or aborted historian candidate.</param>
-        private static void AssertHistorianCaptureReleased(StagedHistorianState candidate)
+        private static async Task AssertHistorianCaptureReleasedAsync(StagedHistorianState candidate)
         {
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            Assert.That(candidate.CaptureHandlerTarget.TryGetTarget(out _), Is.False,
+            var deadline = Stopwatch.StartNew();
+            bool alive;
+            while (true)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                alive = candidate.CaptureHandlerTarget.TryGetTarget(out _);
+                if (!alive || deadline.Elapsed >= s_readinessTimeout)
+                {
+                    break;
+                }
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+            Assert.That(alive, Is.False,
                 "Cleanup must release the builder-owned capture target while its event publisher remains alive.");
             GC.KeepAlive(candidate.Variable);
         }
