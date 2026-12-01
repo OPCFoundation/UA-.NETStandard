@@ -27,7 +27,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.NodeManager).Returns(host.Object);
                 var reconciler = new GenerationReconciler(server.Object);
                 GenerationReconciler.ReconciliationWork work = reconciler.CreateReconciliation(() =>
-                    throw new AssertionException("Successful callbacks must not be retried."));
+                    throw new AssertionException("Successful callbacks must not be retried."),
+                    viewHost: (IDynamicNodeManagerBatchHost)host.Object);
                 work.Publish(1);
                 int callbacks = 0;
                 await work.RunAsync(NodeManagerReconciliationStage.ApplicationState, [], () =>
@@ -65,8 +66,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.NodeManager).Returns(host.Object);
                 var reconciler = new GenerationReconciler(server.Object);
                 var operation = new Mock<IDisposable>();
-                GenerationReconciler.ReconciliationWork work =
-                    reconciler.CreateReconciliation(() => operation.Object);
+                GenerationReconciler.ReconciliationWork work = reconciler.CreateReconciliation(
+                    () => operation.Object, viewHost: (IDynamicNodeManagerBatchHost)host.Object);
                 work.Publish(1);
                 int applicationCallbacks = 0;
                 var original = new InvalidOperationException("Application publication failed.");
