@@ -2870,55 +2870,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Called before the server starts (async). Takes the server lock without
-        /// blocking a thread and hands it to the <see cref="StandardServer"/>
-        /// part of the synchronous <see cref="OnServerStarting"/> hook, which
-        /// releases it before control returns to a subclass override.
-        /// </summary>
-        /// <param name="configuration">The configuration.</param>
-        /// <param name="cancellationToken">Cancels the startup.</param>
-        protected override async ValueTask OnServerStartingAsync(
-            ApplicationConfiguration configuration,
-            CancellationToken cancellationToken = default)
-        {
-            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
-            // The base calls the synchronous hook, which must not take the lock again.
-            // The async local flows into that call only, not into other callers.
-            var startingLock = new StartingLockHandoff();
-            m_startingLock.Value = startingLock;
-            try
-            {
-                await base.OnServerStartingAsync(configuration, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                m_startingLock.Value = null;
-                // Released here only when OnServerStarting did not take over the lock,
-                // for example because the certificates failed to load or a subclass
-                // override does not call the base.
-                if (startingLock.TryTake())
-                {
-                    m_semaphoreSlim.Release();
-                }
-            }
-        }
-
-        /// <summary>
         /// Called before the server starts.
         /// </summary>
         /// <param name="configuration">The configuration.</param>
         /// <remarks>
-        /// The startup calls this hook from <see cref="OnServerStartingAsync"/>, which
-        /// already holds the server lock and hands it over. A direct call blocks on the
-        /// server lock. Either way the lock is released before this method returns, so
-        /// an override may call <see cref="SetServerError"/> after calling the base.
+        /// Holds the server lock only around the <see cref="StandardServer"/> part of
+        /// the hook, never while subclass code runs, so an override may call
+        /// <see cref="SetServerError"/> before or after calling the base. Nothing else
+        /// takes the lock before the server runs, so the wait does not block.
         /// </remarks>
         protected override void OnServerStarting(ApplicationConfiguration configuration)
         {
-            if (m_startingLock.Value?.TryTake() != true)
-            {
-                m_semaphoreSlim.Wait();
-            }
+            m_semaphoreSlim.Wait();
             try
             {
                 m_discoveryRegistration.ClearShutdownRequest();
@@ -2937,23 +2900,6 @@ namespace Opc.Ua.Server
             {
                 m_semaphoreSlim.Release();
             }
-        }
-
-        /// <summary>
-        /// The server lock that <see cref="OnServerStartingAsync"/> holds until
-        /// <see cref="OnServerStarting"/> or its own cleanup takes ownership.
-        /// </summary>
-        private sealed class StartingLockHandoff
-        {
-            /// <summary>
-            /// Takes ownership of the held lock; true for the first caller only.
-            /// </summary>
-            public bool TryTake()
-            {
-                return Interlocked.Exchange(ref m_held, 0) == 1;
-            }
-
-            private int m_held = 1;
         }
 
         /// <summary>
@@ -4049,12 +3995,6 @@ namespace Opc.Ua.Server
             "CA2213:Disposable fields should be disposed",
             Justification = "Disposed exactly once by DisposeBaseResources.")]
         private readonly SemaphoreSlim m_semaphoreSlim = new(1, 1);
-
-        /// <summary>
-        /// Set while <see cref="OnServerStartingAsync"/> holds <see cref="m_semaphoreSlim"/>
-        /// for the synchronous <see cref="OnServerStarting"/> hook it calls.
-        /// </summary>
-        private readonly AsyncLocal<StartingLockHandoff?> m_startingLock = new();
 
         [SuppressMessage(
             "Usage",

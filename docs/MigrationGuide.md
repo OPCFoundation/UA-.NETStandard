@@ -680,10 +680,9 @@ The startup of `StandardServer` no longer blocks a thread on asynchronous work:
 - **`SetServerStateAsync` and `SetServerErrorAsync`** take the server lock with
   `WaitAsync`. The startup calls `SetServerStateAsync`; it still calls an
   override of the synchronous `SetServerState`, so existing overrides keep
-  observing the state changes. `OnServerStartingAsync` takes the server lock
-  and hands it to the `StandardServer` part of the synchronous
-  `OnServerStarting` hook, which releases it before returning. An override that
-  calls the base and then `SetServerError` keeps working.
+  observing the state changes. `OnServerStarting` still holds the server lock
+  only around its own work, never while subclass code runs, so an override may
+  call `SetServerError` before or after calling the base.
 - **`OnConfigurationChangedAsync(object, ConfigurationWatcherEventArgs)` is
   obsolete.** It was an `async void` event handler that raced the server stop
   and lost its exceptions. Override

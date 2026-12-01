@@ -114,14 +114,15 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A synchronous <c>OnServerStarting</c> override that calls the base and then
-        /// <c>SetServerError</c> does not deadlock on the server lock the asynchronous
-        /// startup took.
+        /// A synchronous <c>OnServerStarting</c> override that calls <c>SetServerError</c>
+        /// before or after calling the base does not deadlock on the server lock.
         /// </summary>
-        [Test]
-        public async Task OnServerStartingOverrideCanSetServerErrorAfterBaseAsync()
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task OnServerStartingOverrideCanSetServerErrorAsync(bool beforeBase)
         {
-            var fixture = new ServerFixture<StartingHookServer>(telemetry => new StartingHookServer(telemetry))
+            var fixture = new ServerFixture<StartingHookServer>(
+                telemetry => new StartingHookServer(telemetry, beforeBase))
             {
                 SecurityNone = true
             };
@@ -311,15 +312,24 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        private sealed class StartingHookServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        private sealed class StartingHookServer(ITelemetryContext telemetry, bool beforeBase)
+            : StandardServer(telemetry)
         {
             public bool ServerErrorSet { get; private set; }
 
             protected override void OnServerStarting(ApplicationConfiguration configuration)
             {
+                if (beforeBase)
+                {
+                    SetServerError(ServiceResult.Good);
+                    ServerErrorSet = true;
+                }
                 base.OnServerStarting(configuration);
-                SetServerError(ServiceResult.Good);
-                ServerErrorSet = true;
+                if (!beforeBase)
+                {
+                    SetServerError(ServiceResult.Good);
+                    ServerErrorSet = true;
+                }
             }
         }
 
