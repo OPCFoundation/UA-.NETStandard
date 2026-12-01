@@ -306,42 +306,46 @@ namespace Opc.Ua.Server.Tests.Diagnostics
 
         /// <summary>
         /// A failed session service names the user that sent the request, even when the session
-        /// was reactivated under another user before the failure was audited.
+        /// was reactivated under another user before the failure was audited; an anonymous
+        /// request (no ClientUserId) is not attributed to the later user.
         /// </summary>
-        [Test]
-        public void SessionFaultNamesTheUserCapturedWithTheRequest()
+        [TestCase("alice")]
+        [TestCase(null)]
+        public void SessionFaultNamesTheUserCapturedWithTheRequest(string? requestUser)
         {
             ISession current = CurrentSession();
-            var identityToken = new UserNameIdentityToken { UserName = "alice" };
-            var identity = new Mock<IUserIdentity>();
-            identity.Setup(i => i.TokenType).Returns(UserTokenType.UserName);
-            identity.Setup(i => i.DisplayName).Returns("alice");
-            identity.Setup(i => i.TokenHandler).Returns(new UserNameIdentityTokenHandler(identityToken));
             var session = new Mock<ISession>();
             session.Setup(s => s.Id).Returns(current.Id);
             session.Setup(s => s.SecureChannelId).Returns(current.SecureChannelId);
-            session.Setup(s => s.IdentityToken).Returns(new UserNameIdentityTokenHandler(identityToken));
-            session.Setup(s => s.Identity).Returns(identity.Object);
-            session.Setup(s => s.EffectiveIdentity).Returns(identity.Object);
+            if (requestUser != null)
+            {
+                SetSessionUser(session, requestUser);
+            }
             RequestHeader header = NewRequestHeader();
             var context = new OperationContext(
                 header, m_channel, RequestType.CloseSession, RequestLifetime.None, session.Object);
-            Assert.That(context.ClientUserId, Is.EqualTo("alice"));
+            Assert.That(context.ClientUserId, Is.EqualTo(requestUser));
 
             // the session is reactivated under another user while the request runs
-            var reactivatedToken = new UserNameIdentityToken { UserName = "mallory" };
-            var reactivated = new Mock<IUserIdentity>();
-            reactivated.Setup(i => i.TokenType).Returns(UserTokenType.UserName);
-            reactivated.Setup(i => i.TokenHandler).Returns(new UserNameIdentityTokenHandler(reactivatedToken));
-            session.Setup(s => s.IdentityToken).Returns(new UserNameIdentityTokenHandler(reactivatedToken));
-            session.Setup(s => s.Identity).Returns(reactivated.Object);
-            session.Setup(s => s.EffectiveIdentity).Returns(reactivated.Object);
+            SetSessionUser(session, "mallory");
 
             m_server.ReportServiceFaultAudit(
                 RequestType.CloseSession, context, new ServiceResultException(StatusCodes.BadInternalError));
 
             AuditEventState e = SingleEvent(header);
-            Assert.That(e.ClientUserId!.Value, Is.EqualTo("alice"));
+            Assert.That(e.ClientUserId?.Value, Is.EqualTo(requestUser));
+        }
+
+        private static void SetSessionUser(Mock<ISession> session, string userName)
+        {
+            var token = new UserNameIdentityToken { UserName = userName };
+            var identity = new Mock<IUserIdentity>();
+            identity.Setup(i => i.TokenType).Returns(UserTokenType.UserName);
+            identity.Setup(i => i.DisplayName).Returns(userName);
+            identity.Setup(i => i.TokenHandler).Returns(new UserNameIdentityTokenHandler(token));
+            session.Setup(s => s.IdentityToken).Returns(new UserNameIdentityTokenHandler(token));
+            session.Setup(s => s.Identity).Returns(identity.Object);
+            session.Setup(s => s.EffectiveIdentity).Returns(identity.Object);
         }
 
         /// <summary>

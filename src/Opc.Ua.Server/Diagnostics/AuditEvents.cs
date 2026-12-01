@@ -1813,12 +1813,9 @@ namespace Opc.Ua.Server
 
                 // The caller is the user captured when the request was created: the session may
                 // have been reactivated under another user while the request was running. A
-                // session-less context (or one whose session is gone) still names the caller.
-                string? clientUserId = context.ClientUserId;
-                if (clientUserId != null || context.Session == null)
-                {
-                    e.SetChildValue(systemContext, BrowseNames.ClientUserId, clientUserId!, false);
-                }
+                // session-less context (or one whose session is gone) still names the caller, and an
+                // anonymous request (no ClientUserId) is not attributed to a later user.
+                e.SetChildValue(systemContext, BrowseNames.ClientUserId, context.ClientUserId!, false);
                 if (context.Session == null)
                 {
                     e.SetChildValue(systemContext, BrowseNames.SessionId, context.SessionId, false);
