@@ -407,7 +407,7 @@ namespace Opc.Ua.Server
                 {
                     throw new InvalidOperationException("The mutation already has a durable decision window.");
                 }
-                return new DecisionWindow(this, owner, scope);
+                return new DecisionWindow(this, scope);
             }
 
             /// <summary>
@@ -485,7 +485,6 @@ namespace Opc.Ua.Server
             /// </summary>
             internal sealed class DecisionWindow(
                 Mutation mutation,
-                LifecycleWriter writer,
                 NodeManagerDecisionContext scope) : IDisposable
             {
                 /// <summary>
@@ -497,25 +496,30 @@ namespace Opc.Ua.Server
                 }
 
                 /// <summary>
-                /// Identifies re-entry from this reservation's current flow.
+                /// Identifies synchronous re-entry from the thread that is preparing this reservation's routes.
                 /// </summary>
-                internal bool IsInCurrentFlow =>
-                    scope.IsOpen && ReferenceEquals(writer.m_namespaceGetter.Value, scope);
+                /// <remarks>
+                /// Route preparation invokes the released context-free namespace getters synchronously, so a
+                /// getter that re-enters namespace registration runs on the preparing thread. The marker is owned
+                /// by this reservation, not by an execution context, and cannot be captured by other flows.
+                /// </remarks>
+                internal bool IsRoutePreparationThread =>
+                    scope.IsOpen &&
+                    Volatile.Read(ref m_routePreparationThread) == Environment.CurrentManagedThreadId;
 
                 /// <summary>
-                /// Adapts a callback that cannot receive a reservation. The bound marker carries no
-                /// reservation owner and remains revocable for any flow captured by the callback.
+                /// Marks the calling thread as preparing routes until the returned scope is disposed.
                 /// </summary>
                 /// <exception cref="InvalidOperationException">The reservation has closed.</exception>
-                internal CallbackFlow EnterCallbackFlow()
+                internal RoutePreparation EnterRoutePreparation()
                 {
                     if (!scope.IsOpen)
                     {
                         throw new InvalidOperationException("The publication reservation has already closed.");
                     }
-                    var flow = new CallbackFlow(writer, writer.m_namespaceGetter.Value);
-                    writer.m_namespaceGetter.Value = scope;
-                    return flow;
+                    int previous = Interlocked.Exchange(
+                        ref m_routePreparationThread, Environment.CurrentManagedThreadId);
+                    return new RoutePreparation(this, previous);
                 }
 
                 /// <summary>
@@ -545,17 +549,19 @@ namespace Opc.Ua.Server
                 }
 
                 /// <summary>
-                /// Restores the caller's context after invoking a callback.
+                /// Ends the synchronous route preparation marked by <see cref="EnterRoutePreparation"/>.
                 /// </summary>
-                internal readonly struct CallbackFlow(
-                    LifecycleWriter writer, NodeManagerDecisionContext? previous) : IDisposable
+                internal readonly struct RoutePreparation(DecisionWindow window, int previous) : IDisposable
                 {
                     /// <inheritdoc/>
                     public void Dispose()
                     {
-                        writer.m_namespaceGetter.Value = previous;
+                        Volatile.Write(ref window.m_routePreparationThread, previous);
                     }
                 }
+
+                /// <summary>The managed thread preparing routes synchronously, or zero.</summary>
+                private int m_routePreparationThread;
             }
         }
 
@@ -910,9 +916,6 @@ namespace Opc.Ua.Server
 
         /// <summary>Protects operation and invocation admission.</summary>
         private readonly Lock m_state = new();
-
-        /// <summary>The adapter for context-free namespace getters.</summary>
-        private readonly AsyncLocal<NodeManagerDecisionContext?> m_namespaceGetter = new();
 
         /// <summary>Identifies this writer without retaining it in a callback context.</summary>
         private readonly Guid m_decisionIdentity = Guid.NewGuid();

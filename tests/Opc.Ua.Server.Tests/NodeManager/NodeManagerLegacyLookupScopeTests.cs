@@ -1,25 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Threading;
@@ -30,7 +10,7 @@ using NUnit.Framework;
 namespace Opc.Ua.Server.Tests.NodeManager
 {
     /// <summary>
-    /// Verifies the routing view borrowed by a derived master's legacy lookup.
+    /// Verifies the routing view and readiness a derived master's lookup override receives.
     /// </summary>
     [TestFixture]
     [Category("NodeManager")]
@@ -40,25 +20,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed class NodeManagerLegacyLookupScopeTests
     {
         /// <summary>
-        /// A captured lookup uses the pinned view until its override returns or throws.
-        /// Later calls from that context use the current view.
+        /// An override of the context overload receives the operation's context, and its base delegation
+        /// resolves through the image the operation pinned, also after the override returned. A lookup
+        /// without a context resolves on live routing.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task LegacyLookupReleasesCapturedViewAfterCompletionAsync(bool fail)
+        public async Task ContextLookupOverrideResolvesThroughPinnedViewAsync(bool fail)
         {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
-                server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-
                 var table = new NodeManagerRoutingTable();
-                await using var master = new PausedLookupMaster(
+                await using var master = new ContextLookupMaster(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     table);
@@ -69,101 +43,68 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var routing = (IRequestRouting)master;
                 routing.PinRequest(context);
                 NodeManagerRoutingTable.RoutingSnapshot pinned = context.RoutingSnapshot!;
-                var nodeId = new NodeId("CapturedLookup", 1);
+                var nodeId = new NodeId("PinnedLookup", 1);
                 object handle = new();
                 var published = new Mock<IAsyncNodeManager>();
                 published.Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(handle);
+                table.Add(published.Object, [1]);
+                master.Fail = fail;
 
-                Task<(object? handle, IAsyncNodeManager? nodeManager)> pending =
-                    routing.GetManagerHandleAsync(context, nodeId, timeout.Token).AsTask();
-                try
+                if (fail)
                 {
-                    ExecutionContext captured = await master.Entered.WaitAsync(timeout.Token).ConfigureAwait(false);
-                    table.Add(published.Object, [1]);
-                    Assert.That(context.RoutingSnapshot, Is.SameAs(pinned));
-
-                    Task<(object? handle, IAsyncNodeManager? nodeManager)>? active = null;
-                    ExecutionContext.Run(
-                        captured.CreateCopy(),
-                        _ => active = master.LookupBaseAsync(nodeId, timeout.Token).AsTask(),
-                        null);
-                    Assert.That(active, Is.Not.Null);
-                    (object? activeHandle, IAsyncNodeManager? activeOwner) =
-                        await active!.WaitAsync(timeout.Token).ConfigureAwait(false);
-                    Assert.That(activeHandle, Is.Null);
-                    Assert.That(activeOwner, Is.Null);
-                    published.Verify(
-                        value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()),
-                        Times.Never);
-
-                    master.Complete(fail);
-                    if (fail)
-                    {
-                        await Assert.ThatAsync(
-                            async () =>
-                            {
-                                await pending.WaitAsync(timeout.Token).ConfigureAwait(false);
-                            },
-                            Throws.TypeOf<InvalidOperationException>()
-                                .With.Message.EqualTo(PausedLookupMaster.Error)).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        (object? completedHandle, IAsyncNodeManager? completedOwner) =
-                            await pending.WaitAsync(timeout.Token).ConfigureAwait(false);
-                        Assert.That(completedHandle, Is.Null);
-                        Assert.That(completedOwner, Is.Null);
-                    }
-
-                    Task<(object? handle, IAsyncNodeManager? nodeManager)>? expired = null;
-                    ExecutionContext.Run(
-                        captured.CreateCopy(),
-                        _ => expired = master.LookupBaseAsync(nodeId, timeout.Token).AsTask(),
-                        null);
-                    Assert.That(expired, Is.Not.Null);
-                    (object? currentHandle, IAsyncNodeManager? currentOwner) =
-                        await expired!.WaitAsync(timeout.Token).ConfigureAwait(false);
-                    Assert.That(currentHandle, Is.SameAs(handle));
-                    Assert.That(currentOwner, Is.SameAs(published.Object));
-                    published.Verify(
-                        value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()),
-                        Times.Once);
+                    await Assert.ThatAsync(
+                        async () => await routing.GetManagerHandleAsync(context, nodeId, timeout.Token)
+                            .ConfigureAwait(false),
+                        Throws.TypeOf<InvalidOperationException>()
+                            .With.Message.EqualTo(ContextLookupMaster.Error)).ConfigureAwait(false);
                 }
-                finally
+                else
                 {
-                    master.Complete(false);
-                    if (!pending.IsCompleted)
-                    {
-                        await pending.WaitAsync(timeout.Token).ConfigureAwait(false);
-                    }
+                    (object? pinnedHandle, IAsyncNodeManager? pinnedOwner) =
+                        await routing.GetManagerHandleAsync(context, nodeId, timeout.Token).ConfigureAwait(false);
+                    Assert.That(pinnedHandle, Is.Null);
+                    Assert.That(pinnedOwner, Is.Null);
                 }
+                Assert.That(master.LastContext, Is.SameAs(context));
+                Assert.That(context.RoutingSnapshot, Is.SameAs(pinned));
+                published.Verify(
+                    value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()),
+                    Times.Never);
+
+                // The explicit context keeps selecting its pinned image after the override returned.
+                (object? laterHandle, IAsyncNodeManager? laterOwner) =
+                    await master.LookupBaseAsync(context, nodeId, timeout.Token).ConfigureAwait(false);
+                Assert.That(laterHandle, Is.Null);
+                Assert.That(laterOwner, Is.Null);
+
+                master.Fail = false;
+                (object? liveHandle, IAsyncNodeManager? liveOwner) =
+                    await ((IMasterNodeManager)master).GetManagerHandleAsync(nodeId, timeout.Token)
+                        .ConfigureAwait(false);
+                Assert.That(liveHandle, Is.SameAs(handle));
+                Assert.That(liveOwner, Is.SameAs(published.Object));
+                Assert.That(master.LastContext, Is.Null);
             }
         }
 
         /// <summary>
-        /// A legacy override can borrow explicit request readiness, but cannot export it.
+        /// An override of the context overload borrows the request's explicit readiness through the context;
+        /// a context without readiness does not see a manager whose readiness is pending.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task LegacyLookupReleasesExplicitReadinessAfterCompletionAsync(bool cancel)
+        public async Task ContextLookupOverrideBorrowsExplicitReadinessAsync(bool withReadiness)
         {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
-                server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var table = new NodeManagerRoutingTable();
-                await using var master = new PausedLookupMaster(
+                await using var master = new ContextLookupMaster(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     table);
                 server.SetupGet(value => value.NodeManager).Returns(master);
-
                 var manager = new Mock<IAsyncNodeManager>();
                 var nodeId = new NodeId("PendingLookup", 1);
                 object handle = new();
@@ -174,7 +115,55 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 table.Add(manager.Object, [1]);
 
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                using var callbackCancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                using var readiness = new NodeManagerReadinessScope(server.Object, generation);
+                using var context = new OperationContext(
+                    new RequestHeader(), null, RequestType.Read, RequestLifetime.None)
+                {
+                    Readiness = withReadiness ? readiness : null
+                };
+                var routing = (IRequestRouting)master;
+                routing.PinRequest(context);
+
+                (object? resolved, IAsyncNodeManager? owner) =
+                    await routing.GetManagerHandleAsync(context, nodeId, timeout.Token).ConfigureAwait(false);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(master.LastContext, Is.SameAs(context));
+                    Assert.That(resolved, withReadiness ? Is.SameAs(handle) : Is.Null);
+                    Assert.That(owner, withReadiness ? Is.SameAs(manager.Object) : Is.Null);
+                    Assert.That(readiness.Includes(generation), Is.True);
+                }
+            }
+        }
+
+        /// <summary>
+        /// An override of the obsolete context-free overload is still called by service dispatch and does not
+        /// fail. It receives no context, so its base delegation resolves on live routing without the request's
+        /// readiness, and dispatch still confines a managed owner to the pinned image.
+        /// </summary>
+        [Test]
+        public async Task ObsoleteLookupOverrideStillDispatchesWithoutContextAsync()
+        {
+            Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var table = new NodeManagerRoutingTable();
+                await using var master = new LegacyLookupMaster(
+                    server.Object,
+                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
+                    table);
+                server.SetupGet(value => value.NodeManager).Returns(master);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+                var pending = new Mock<IAsyncNodeManager>();
+                var pendingId = new NodeId("LegacyPending", 1);
+                pending.Setup(value => value.GetManagerHandleAsync(pendingId, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new object());
+                NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(pending.Object);
+                generation.ReadinessPending = true;
+                table.Add(pending.Object, [1]);
+
                 using var readiness = new NodeManagerReadinessScope(server.Object, generation);
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.Read, RequestLifetime.None)
@@ -183,70 +172,50 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 };
                 var routing = (IRequestRouting)master;
                 routing.PinRequest(context);
-                Task<(object? handle, IAsyncNodeManager? nodeManager)> pending;
-                using (ExecutionContext.SuppressFlow())
-                {
-                    pending = Task.Run(async () =>
-                        await routing.GetManagerHandleAsync(context, nodeId, callbackCancellation.Token)
-                            .ConfigureAwait(false), timeout.Token);
-                }
 
-                try
-                {
-                    ExecutionContext captured = await master.Entered.WaitAsync(timeout.Token).ConfigureAwait(false);
-                    var active = await LookupInCapturedFlowAsync(captured).ConfigureAwait(false);
-                    Assert.That(active.handle, Is.SameAs(handle));
-                    Assert.That(active.nodeManager, Is.SameAs(manager.Object));
-                    if (cancel)
-                    {
-                        callbackCancellation.Cancel();
-                        await Assert.ThatAsync(
-                            () => pending.WaitAsync(timeout.Token),
-                            Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
-                        Assert.That(pending.IsCanceled, Is.True);
-                    }
-                    else
-                    {
-                        master.Complete(false);
-                        await pending.WaitAsync(timeout.Token).ConfigureAwait(false);
-                    }
+                var laterId = new NodeId("LegacyLater", 2);
+                var later = new Mock<IAsyncNodeManager>();
+                later.Setup(value => value.GetManagerHandleAsync(laterId, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new object());
+                table.Add(later.Object, [2]);
 
-                    var expired = await LookupInCapturedFlowAsync(captured).ConfigureAwait(false);
-                    Assert.That(expired.handle, Is.Null);
-                    Assert.That(expired.nodeManager, Is.Null);
-                    Assert.That(readiness.Includes(generation), Is.True);
-                }
-                finally
-                {
-                    master.Complete(false);
-                    if (!pending.IsCompleted)
-                    {
-                        await pending.WaitAsync(timeout.Token).ConfigureAwait(false);
-                    }
-                }
+                (object? pendingHandle, IAsyncNodeManager? pendingOwner) =
+                    await routing.GetManagerHandleAsync(context, pendingId, timeout.Token).ConfigureAwait(false);
+                (object? laterHandle, IAsyncNodeManager? laterOwner) =
+                    await routing.GetManagerHandleAsync(context, laterId, timeout.Token).ConfigureAwait(false);
 
-                Task<(object? handle, IAsyncNodeManager? nodeManager)> LookupInCapturedFlowAsync(
-                    ExecutionContext captured)
+                using (Assert.EnterMultipleScope())
                 {
-                    Task<(object? handle, IAsyncNodeManager? nodeManager)>? lookup = null;
-                    ExecutionContext.Run(
-                        captured.CreateCopy(),
-                        _ => lookup = master.LookupBaseAsync(nodeId, timeout.Token).AsTask(),
-                        null);
-                    return lookup!.WaitAsync(timeout.Token);
+                    Assert.That(master.LookupCount, Is.EqualTo(2));
+                    Assert.That(pendingHandle, Is.Null);
+                    Assert.That(pendingOwner, Is.Null);
+                    Assert.That(laterHandle, Is.Null);
+                    Assert.That(laterOwner, Is.Null);
                 }
             }
         }
 
+        private static Mock<IServerInternal> CreateServer(out MonitoredItemQueueFactory queues)
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out queues);
+            var factory = new Mock<IMainNodeManagerFactory>();
+            factory.Setup(value => value.CreateConfigurationNodeManager())
+                .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
+                .Returns(server.Object.CoreNodeManager);
+            server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
+            return server;
+        }
+
         /// <summary>
-        /// Captures a legacy lookup context and keeps the override active until released.
+        /// Overrides the context lookup and delegates to the base implementation.
         /// </summary>
-        private sealed class PausedLookupMaster : MasterNodeManager
+        private sealed class ContextLookupMaster : MasterNodeManager
         {
             /// <summary>
             /// Creates a master using the supplied routing owner.
             /// </summary>
-            public PausedLookupMaster(
+            public ContextLookupMaster(
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 NodeManagerRoutingTable table)
@@ -255,57 +224,79 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// The execution context captured by the active override.
+            /// The context the latest override invocation received.
             /// </summary>
-            public Task<ExecutionContext> Entered => m_entered.Task;
+            public OperationContext? LastContext { get; private set; }
 
             /// <summary>
-            /// Ends the override with either an empty result or the expected failure.
+            /// Whether the override throws instead of delegating.
             /// </summary>
-            public void Complete(bool fail)
-            {
-                if (fail)
-                {
-                    m_result.TrySetException(new InvalidOperationException(Error));
-                }
-                else
-                {
-                    m_result.TrySetResult((null, null));
-                }
-            }
+            public bool Fail { get; set; }
 
             /// <summary>
-            /// Invokes the base lookup in the caller's execution context.
+            /// Invokes the base lookup with an explicit context.
             /// </summary>
             public ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> LookupBaseAsync(
+                OperationContext? context,
                 NodeId nodeId,
                 CancellationToken cancellationToken)
             {
-                return base.GetManagerHandleAsync(nodeId, cancellationToken);
+                return base.GetManagerHandleAsync(context, nodeId, cancellationToken);
             }
 
             /// <inheritdoc/>
             public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+                OperationContext? context,
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
             {
-                m_entered.TrySetResult(
-                    ExecutionContext.Capture()
-                    ?? throw new InvalidOperationException("Execution context is unavailable."));
-                return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>(
-                    m_result.Task.WaitAsync(cancellationToken));
+                LastContext = context;
+                if (Fail)
+                {
+                    throw new InvalidOperationException(Error);
+                }
+                return base.GetManagerHandleAsync(context, nodeId, cancellationToken);
             }
 
             /// <summary>The exception message used by the failure case.</summary>
-            public const string Error = "Legacy lookup failed.";
+            public const string Error = "Context lookup failed.";
+        }
 
-            /// <summary>The context captured by the override.</summary>
-            private readonly TaskCompletionSource<ExecutionContext> m_entered =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+        /// <summary>
+        /// Overrides only the obsolete context-free lookup and delegates to the base implementation.
+        /// </summary>
+        private sealed class LegacyLookupMaster : MasterNodeManager
+        {
+            /// <summary>
+            /// Creates a master using the supplied routing owner.
+            /// </summary>
+            public LegacyLookupMaster(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                NodeManagerRoutingTable table)
+                : base(server, configuration, table)
+            {
+            }
 
-            /// <summary>The result that releases the override.</summary>
-            private readonly TaskCompletionSource<(object? handle, IAsyncNodeManager? nodeManager)> m_result =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            /// <summary>
+            /// Gets the number of legacy override invocations.
+            /// </summary>
+            public int LookupCount => Volatile.Read(ref m_lookupCount);
+
+            /// <inheritdoc/>
+#pragma warning disable CS0672 // Member overrides obsolete member
+            public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+                NodeId nodeId,
+                CancellationToken cancellationToken = default)
+#pragma warning restore CS0672 // Member overrides obsolete member
+            {
+                Interlocked.Increment(ref m_lookupCount);
+#pragma warning disable CS0618 // Type or member is obsolete
+                return base.GetManagerHandleAsync(nodeId, cancellationToken);
+#pragma warning restore CS0618 // Type or member is obsolete
+            }
+
+            private int m_lookupCount;
         }
     }
 }

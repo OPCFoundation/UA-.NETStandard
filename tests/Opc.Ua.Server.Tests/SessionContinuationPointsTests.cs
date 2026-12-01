@@ -895,7 +895,7 @@ namespace Opc.Ua.Server.Tests
             AggregateException? failure = await Assert.ThrowsAsync<AggregateException>(async () =>
             {
                 using SessionContinuationPoints.HistoryReadScope scope =
-                    await holder.RestoreHistoryReadAsync(ToByteString(id), CancellationToken.None)
+                    await holder.RestoreHistoryReadAsync(ToByteString(id), default, CancellationToken.None)
                         .ConfigureAwait(false);
             }).ConfigureAwait(false);
 
@@ -908,7 +908,8 @@ namespace Opc.Ua.Server.Tests
             Assert.That(holder.HasHistoryForGeneration(generation), Is.True);
             Assert.That(holder.RestoreHistory(ToByteString(id)), Is.Null);
             using SessionContinuationPoints.HistoryReadScope repeated =
-                await holder.RestoreHistoryReadAsync(ToByteString(id), CancellationToken.None).ConfigureAwait(false);
+                await holder.RestoreHistoryReadAsync(ToByteString(id), default, CancellationToken.None)
+                    .ConfigureAwait(false);
             Assert.That(repeated.Point, Is.Null);
             holder.Clear();
             point.Verify(value => value.Dispose(), Times.Once);
@@ -1354,7 +1355,7 @@ namespace Opc.Ua.Server.Tests
             NodeManagerGeneration generation =
                 s_generations.GetOrCreate(NewNodeManager(Mock.Of<INodeManager>()));
             IDisposable request = holder.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
-            Task save = holder.SaveHistoryAsync(point.Object, timeout.Token).AsTask();
+            Task save = holder.SaveHistoryAsync(point.Object, Flow(request), timeout.Token).AsTask();
             try
             {
                 await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -1610,7 +1611,7 @@ namespace Opc.Ua.Server.Tests
             Exception? observedFailure = null;
             try
             {
-                await holder.SaveHistoryAsync(point.Object, timeout.Token).ConfigureAwait(false);
+                await holder.SaveHistoryAsync(point.Object, Flow(request), timeout.Token).ConfigureAwait(false);
                 holder.BindHistoryGeneration(ToByteString(id), generation);
                 ExecutionContext.Run(
                     independentContext,
@@ -1766,7 +1767,7 @@ namespace Opc.Ua.Server.Tests
             NodeManagerGeneration generation = s_generations.GetOrCreate(manager);
             using (IDisposable request = holder.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty))
             {
-                holder.SaveHistory(point.Object);
+                holder.SaveHistory(point.Object, Flow(request));
                 holder.BindHistoryGeneration(ToByteString(id), generation);
 
                 AggregateException failure = Assert.Throws<AggregateException>(
@@ -2138,12 +2139,13 @@ namespace Opc.Ua.Server.Tests
             var second = new TrackingDisposable();
             var third = new TrackingDisposable();
 
-            using (holder.BeginHistoryRequest([new HistoryReadValueId(), new HistoryReadValueId(), new HistoryReadValueId()]))
+            using (IDisposable request = holder.BeginHistoryRequest(
+                [new HistoryReadValueId(), new HistoryReadValueId(), new HistoryReadValueId()]))
             {
-                holder.SaveHistory(first);
-                holder.SaveHistory(second);
+                holder.SaveHistory(first, Flow(request));
+                holder.SaveHistory(second, Flow(request));
                 ServiceResultException ex = Assert.Throws<ServiceResultException>(
-                    () => holder.SaveHistory(third))!;
+                    () => holder.SaveHistory(third, Flow(request)))!;
                 Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadNoContinuationPoints));
             }
 
@@ -2172,18 +2174,18 @@ namespace Opc.Ua.Server.Tests
             holder.SaveHistory(held);
             var newRead = new TrackingDisposable();
 
-            using (holder.BeginHistoryRequest(
+            using (IDisposable request = holder.BeginHistoryRequest(
             [
                 new HistoryReadValueId(),
                 new HistoryReadValueId { ContinuationPoint = ToByteString(held.Id) }
             ]))
             {
                 ServiceResultException ex = Assert.Throws<ServiceResultException>(
-                    () => holder.SaveHistory(newRead))!;
+                    () => holder.SaveHistory(newRead, Flow(request)))!;
                 Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadNoContinuationPoints));
                 Assert.That(newRead.Disposed, Is.True);
 
-                Assert.That(holder.RestoreHistory(ToByteString(held.Id)), Is.SameAs(held));
+                Assert.That(holder.RestoreHistory(ToByteString(held.Id), Flow(request)), Is.SameAs(held));
                 Assert.That(held.Disposed, Is.False);
             }
         }
@@ -2208,18 +2210,18 @@ namespace Opc.Ua.Server.Tests
                 // request B saves a point and returns its response.
                 await Task.Run(() =>
                 {
-                    using (holder.BeginHistoryRequest([new HistoryReadValueId()]))
+                    using (IDisposable request = holder.BeginHistoryRequest([new HistoryReadValueId()]))
                     {
-                        holder.SaveHistory(completedRead);
+                        holder.SaveHistory(completedRead, Flow(request));
                     }
                 }).ConfigureAwait(false);
 
                 // request C needs a slot: B's point is from a prior request and is freed.
                 await Task.Run(() =>
                 {
-                    using (holder.BeginHistoryRequest([new HistoryReadValueId()]))
+                    using (IDisposable request = holder.BeginHistoryRequest([new HistoryReadValueId()]))
                     {
-                        holder.SaveHistory(newRead);
+                        holder.SaveHistory(newRead, Flow(request));
                     }
                 }).ConfigureAwait(false);
 
@@ -2246,13 +2248,14 @@ namespace Opc.Ua.Server.Tests
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task background;
 
-            using (holder.BeginHistoryRequest([new HistoryReadValueId()]))
+            using (IDisposable request = holder.BeginHistoryRequest([new HistoryReadValueId()]))
             {
-                // the background work captures the request's execution context.
+                // the background work captures the request's flow.
+                SessionContinuationPoints.HistoryFlow flow = Flow(request);
                 background = Task.Run(async () =>
                 {
                     await release.Task.ConfigureAwait(false);
-                    holder.SaveHistory(lateSave);
+                    holder.SaveHistory(lateSave, flow);
                 });
             }
 
@@ -2289,12 +2292,12 @@ namespace Opc.Ua.Server.Tests
             {
                 try
                 {
-                    using (holder.BeginHistoryRequest(
+                    using (IDisposable request = holder.BeginHistoryRequest(
                         [new HistoryReadValueId { ContinuationPoint = ToByteString(held.Id) }]))
                     {
-                        restored.SetResult(holder.RestoreHistory(ToByteString(held.Id)));
+                        restored.SetResult(holder.RestoreHistory(ToByteString(held.Id), Flow(request)));
                         _ = await concurrentSaved.Task.ConfigureAwait(false);
-                        holder.SaveHistory(successor);
+                        holder.SaveHistory(successor, Flow(request));
                         return (StatusCode)StatusCodes.Good;
                     }
                 }
@@ -2313,11 +2316,11 @@ namespace Opc.Ua.Server.Tests
             // request B starts a new read while A is in flight and stays in flight itself.
             Task requestB = Task.Run(async () =>
             {
-                using (holder.BeginHistoryRequest([new HistoryReadValueId()]))
+                using (IDisposable request = holder.BeginHistoryRequest([new HistoryReadValueId()]))
                 {
                     try
                     {
-                        holder.SaveHistory(concurrent);
+                        holder.SaveHistory(concurrent, Flow(request));
                         concurrentSaved.SetResult(StatusCodes.Good);
                     }
                     catch (ServiceResultException e)
@@ -2377,16 +2380,18 @@ namespace Opc.Ua.Server.Tests
             {
                 try
                 {
-                    using (holder.BeginHistoryRequest(
+                    using (IDisposable request = holder.BeginHistoryRequest(
                         [new HistoryReadValueId { ContinuationPoint = ToByteString(held.Id) }]))
                     {
-                        Assert.That(holder.RestoreHistory(ToByteString(held.Id)), Is.SameAs(held));
+                        Assert.That(holder.RestoreHistory(ToByteString(held.Id), Flow(request)), Is.SameAs(held));
                         Assert.That(
-                            async () => await holder.SaveHistoryAsync(successor).ConfigureAwait(false),
+                            async () => await holder.SaveHistoryAsync(successor, Flow(request), CancellationToken.None)
+                                .ConfigureAwait(false),
                             Throws.TypeOf<ServiceResultException>());
                         successorFailed.SetResult(true);
                         _ = await concurrentSaved.Task.ConfigureAwait(false);
-                        await holder.SaveHistoryAsync(held).ConfigureAwait(false);
+                        await holder.SaveHistoryAsync(held, Flow(request), CancellationToken.None)
+                            .ConfigureAwait(false);
                         return (StatusCode)StatusCodes.Good;
                     }
                 }
@@ -2406,11 +2411,11 @@ namespace Opc.Ua.Server.Tests
             Task requestB = Task.Run(async () =>
             {
                 _ = await successorFailed.Task.ConfigureAwait(false);
-                using (holder.BeginHistoryRequest([new HistoryReadValueId()]))
+                using (IDisposable request = holder.BeginHistoryRequest([new HistoryReadValueId()]))
                 {
                     try
                     {
-                        holder.SaveHistory(concurrent);
+                        holder.SaveHistory(concurrent, Flow(request));
                         concurrentSaved.SetResult(StatusCodes.Good);
                     }
                     catch (ServiceResultException e)
@@ -2465,8 +2470,8 @@ namespace Opc.Ua.Server.Tests
             {
                 using IDisposable request = holder.BeginHistoryRequest(
                     [new HistoryReadValueId { ContinuationPoint = token }]);
-                Assert.That(holder.RestoreHistory(token), Is.SameAs(held));
-                holder.SaveHistory(held);
+                Assert.That(holder.RestoreHistory(token, Flow(request)), Is.SameAs(held));
+                holder.SaveHistory(held, Flow(request));
                 firstSaved.TrySetResult(true);
                 await finishFirst.Task.ConfigureAwait(false);
             });
@@ -2478,9 +2483,10 @@ namespace Opc.Ua.Server.Tests
                 {
                     using IDisposable request = holder.BeginHistoryRequest(
                         [new HistoryReadValueId { ContinuationPoint = token }]);
-                    Assert.That(holder.RestoreHistory(token), Is.SameAs(held));
+                    Assert.That(holder.RestoreHistory(token, Flow(request)), Is.SameAs(held));
                     ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
-                        async () => await holder.SaveHistoryAsync(held).ConfigureAwait(false))
+                        async () => await holder.SaveHistoryAsync(held, Flow(request), CancellationToken.None)
+                            .ConfigureAwait(false))
                         .ConfigureAwait(false);
                     Assert.That(failure, Is.SameAs(storeFailure));
                     secondFailed.TrySetResult(true);
@@ -2537,8 +2543,8 @@ namespace Opc.Ua.Server.Tests
             {
                 using IDisposable request = holder.BeginHistoryRequest(
                     [new HistoryReadValueId { ContinuationPoint = token }]);
-                Assert.That(holder.RestoreHistory(token), Is.SameAs(held));
-                holder.SaveHistory(held);
+                Assert.That(holder.RestoreHistory(token, Flow(request)), Is.SameAs(held));
+                holder.SaveHistory(held, Flow(request));
                 firstSaved.TrySetResult(true);
                 await finishFirst.Task.ConfigureAwait(false);
             });
@@ -2548,9 +2554,10 @@ namespace Opc.Ua.Server.Tests
                 await Task.Run(async () =>
                 {
                     using IDisposable request = holder.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
-                    Assert.That(holder.RestoreHistory(token), Is.SameAs(held));
+                    Assert.That(holder.RestoreHistory(token, Flow(request)), Is.SameAs(held));
                     ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
-                        async () => await holder.SaveHistoryAsync(held).ConfigureAwait(false))
+                        async () => await holder.SaveHistoryAsync(held, Flow(request), CancellationToken.None)
+                            .ConfigureAwait(false))
                         .ConfigureAwait(false);
                     Assert.That(failure, Is.SameAs(storeFailure));
                 }).WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
@@ -2585,16 +2592,24 @@ namespace Opc.Ua.Server.Tests
             var held = new TrackingDisposable();
             holder.SaveHistory(held);
 
-            using (holder.BeginHistoryRequest(
+            using (IDisposable request = holder.BeginHistoryRequest(
                 [new HistoryReadValueId { ContinuationPoint = ToByteString(held.Id) }]))
             {
-                Assert.That(holder.RestoreHistory(ToByteString(held.Id)), Is.SameAs(held));
+                Assert.That(holder.RestoreHistory(ToByteString(held.Id), Flow(request)), Is.SameAs(held));
             }
 
             var next = new TrackingDisposable();
             holder.SaveHistory(next);
             Assert.That(next.Disposed, Is.False);
             Assert.That(holder.RestoreHistory(ToByteString(next.Id)), Is.SameAs(next));
+        }
+
+        /// <summary>
+        /// Binds a history request to an explicit flow, the way the dispatcher binds it to the operation context.
+        /// </summary>
+        private static SessionContinuationPoints.HistoryFlow Flow(IDisposable request)
+        {
+            return SessionContinuationPoints.HistoryFlow.ForRequest(request);
         }
 
         private static SessionContinuationPoints NewHolder(

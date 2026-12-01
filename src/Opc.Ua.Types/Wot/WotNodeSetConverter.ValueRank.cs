@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
-using Opc.Ua.Export;
 
 namespace Opc.Ua.Wot
 {
@@ -69,7 +69,11 @@ namespace Opc.Ua.Wot
         }
 
         private static void WriteRankedJsonType(
-            Utf8JsonWriter writer, string? dataType, int valueRank, ReadableScalarContext? scalarContext = null)
+            Utf8JsonWriter writer,
+            string? dataType,
+            int valueRank,
+            ReadableScalarContext? scalarContext = null,
+            Action<Utf8JsonWriter>? writeElement = null)
         {
             dataType = scalarContext?.Resolve(dataType) ?? dataType;
             if (valueRank is -3 or -2)
@@ -81,24 +85,28 @@ namespace Opc.Ua.Wot
                 writer.WritePropertyName("oneOf");
                 writer.WriteStartArray();
                 writer.WriteStartObject();
-                WriteArgumentJsonType(writer, dataType);
+                WriteElementJsonType(writer, dataType, writeElement);
                 writer.WriteEndObject();
                 writer.WriteStartObject();
-                WriteArrayJsonType(writer, dataType, valueRank == -3 ? 1 : 0);
+                WriteArrayJsonType(writer, dataType, valueRank == -3 ? 1 : 0, writeElement);
                 writer.WriteEndObject();
                 writer.WriteEndArray();
             }
             else if (valueRank >= 0)
             {
-                WriteArrayJsonType(writer, dataType, valueRank);
+                WriteArrayJsonType(writer, dataType, valueRank, writeElement);
             }
             else
             {
-                WriteArgumentJsonType(writer, dataType);
+                WriteElementJsonType(writer, dataType, writeElement);
             }
         }
 
-        private static void WriteArrayJsonType(Utf8JsonWriter writer, string? dataType, int dimensions)
+        private static void WriteArrayJsonType(
+            Utf8JsonWriter writer,
+            string? dataType,
+            int dimensions,
+            Action<Utf8JsonWriter>? writeElement = null)
         {
             if (dimensions == 0)
             {
@@ -119,11 +127,21 @@ namespace Opc.Ua.Wot
                 writer.WritePropertyName("items");
                 writer.WriteStartObject();
             }
-            WriteArgumentJsonType(writer, dataType);
+            WriteElementJsonType(writer, dataType, writeElement);
             for (int dimension = 0; dimension < dimensions; dimension++)
             {
                 writer.WriteEndObject();
             }
+        }
+
+        /// <summary>
+        /// Writes the scalar value shape and any metadata supplied by its native declaration.
+        /// </summary>
+        private static void WriteElementJsonType(
+            Utf8JsonWriter writer, string? dataType, Action<Utf8JsonWriter>? writeElement)
+        {
+            WriteArgumentJsonType(writer, dataType);
+            writeElement?.Invoke(writer);
         }
 
         /// <summary>

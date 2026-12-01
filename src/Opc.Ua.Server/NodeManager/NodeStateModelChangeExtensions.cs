@@ -22,6 +22,7 @@ namespace Opc.Ua.Server.NodeManager
         /// <see cref="EnableModelChangeTracking"/> does not re-enter and
         /// double-fire a model-change event for framework-driven bumps.
         /// </summary>
+        // Ambient (keep): re-entrancy guard across the public NodeState.OnWriteValue callback.
         private static readonly AsyncLocal<NodeManagerAmbientScope<bool>?> s_isFrameworkBump = new();
 
         /// <summary>

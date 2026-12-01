@@ -302,7 +302,7 @@ namespace Pumps
             // NodeIds captured here are the instance ones.
             AttachOpenUsdRepresentation(pump, pumpNumber);
 
-            await AddPredefinedNodeAsync(SystemContext, pump, cancellationToken)
+            await AddPredefinedNodeAsync(pump, cancellationToken)
                 .ConfigureAwait(false);
             if (onRegistered != null)
             {

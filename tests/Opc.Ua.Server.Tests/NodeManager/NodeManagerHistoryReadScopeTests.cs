@@ -1,29 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Buffers;
@@ -69,9 +45,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IHistoryContinuationPoint? restoredCurrent = null;
             try
             {
-                points.SaveHistory(earlier);
+                points.SaveHistory(earlier, RequestFlow(request));
                 using IDisposable dispatch = points.BeginHistoryDispatch(request, generation);
-                points.SaveHistory(current);
+                points.SaveHistory(current, RequestFlow(request, dispatch));
 
                 Assert.That(points.TryBindHistoryResult(request, dispatch, earlierToken, generation), Is.False);
                 Assert.That(points.TryBindHistoryResult(request, dispatch, currentToken, generation), Is.True);
@@ -111,9 +87,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 using IDisposable dispatch = points.BeginHistoryDispatch(request, generation);
-                points.SaveHistory(original);
+                points.SaveHistory(original, RequestFlow(request, dispatch));
                 Assert.That(points.ReleaseHistory(token), Is.True);
-                points.SaveHistory(replacement);
+                points.SaveHistory(replacement, RequestFlow(request, dispatch));
 
                 Assert.That(points.TryBindHistoryResult(request, dispatch, token, generation), Is.False);
                 Assert.That(points.HasHistoryForGeneration(generation), Is.False);
@@ -146,10 +122,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 using IDisposable dispatch = points.BeginHistoryDispatch(request, generation);
-                points.SaveHistory(point);
-                restored = points.RestoreHistory(token);
+                points.SaveHistory(point, RequestFlow(request, dispatch));
+                restored = points.RestoreHistory(token, RequestFlow(request, dispatch));
                 Assert.That(restored, Is.SameAs(point));
-                points.SaveHistory(point);
+                points.SaveHistory(point, RequestFlow(request, dispatch));
                 restored = null;
 
                 Assert.That(points.TryBindHistoryResult(request, dispatch, token, generation), Is.True);
@@ -183,7 +159,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 using IDisposable dispatch = points.BeginHistoryDispatch(request, original);
-                points.SaveHistory(point);
+                points.SaveHistory(point, RequestFlow(request, dispatch));
                 points.BindHistoryGeneration(token, original);
 
                 Assert.That(points.TryBindHistoryResult(request, dispatch, token, other), Is.False);
@@ -221,7 +197,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IDisposable dispatch = points.BeginHistoryDispatch(request, generation);
             try
             {
-                points.SaveHistory(point);
+                points.SaveHistory(point, RequestFlow(request, dispatch));
                 dispatch.Dispose();
 
                 Assert.That(points.TryBindHistoryResult(request, dispatch, token, generation), Is.False);
@@ -264,13 +240,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task earlierSave;
-            using (points.BeginHistoryDispatch(request, firstGeneration))
+            using (IDisposable first = points.BeginHistoryDispatch(request, firstGeneration))
             {
+                SessionContinuationPoints.HistoryFlow firstFlow = RequestFlow(request, first);
                 earlierSave = Task.Run(async () =>
                 {
                     entered.TrySetResult(true);
                     await release.Task.ConfigureAwait(false);
-                    points.SaveHistory(earlier);
+                    points.SaveHistory(earlier, firstFlow);
                 });
             }
 
@@ -280,7 +257,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using IDisposable later = points.BeginHistoryDispatch(request, secondGeneration);
                 release.TrySetResult(true);
                 await earlierSave.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                points.SaveHistory(current);
+                points.SaveHistory(current, RequestFlow(request, later));
 
                 Assert.That(
                     points.TryBindHistoryResult(request, later, earlierToken, secondGeneration),
@@ -319,6 +296,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var replacement = new TrackingPoint(original.Id);
             var token = new ByteString(original.Id.ToByteArray());
             SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, original);
+            SessionContinuationPoints.HistoryFlow flow = ReadFlow(scope);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<IHistoryContinuationPoint?> child = Task.Run(async () =>
@@ -326,8 +304,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 entered.TrySetResult(true);
                 await release.Task.ConfigureAwait(false);
                 return asyncRestore
-                    ? await points.RestoreHistoryAsync(token).ConfigureAwait(false)
-                    : points.RestoreHistory(token);
+                    ? await points.RestoreHistoryAsync(token, flow, CancellationToken.None).ConfigureAwait(false)
+                    : points.RestoreHistory(token, flow);
             });
             try
             {
@@ -367,13 +345,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var innerPoint = new TrackingPoint(Guid.NewGuid());
             var outerToken = new ByteString(outerPoint.Id.ToByteArray());
             var innerToken = new ByteString(innerPoint.Id.ToByteArray());
-            using (points.BeginHistoryRead(outerToken, outerPoint))
+            using (SessionContinuationPoints.HistoryReadScope outer = points.BeginHistoryRead(outerToken, outerPoint))
             {
-                using (points.BeginHistoryRead(innerToken, innerPoint))
+                using (SessionContinuationPoints.HistoryReadScope inner =
+                    points.BeginHistoryRead(innerToken, innerPoint))
                 {
-                    Assert.That(points.RestoreHistory(innerToken), Is.SameAs(innerPoint));
+                    Assert.That(points.RestoreHistory(outerToken, ReadFlow(inner)), Is.Null);
+                    Assert.That(points.RestoreHistory(innerToken, ReadFlow(inner)), Is.SameAs(innerPoint));
                 }
-                Assert.That(points.RestoreHistory(outerToken), Is.SameAs(outerPoint));
+                Assert.That(points.RestoreHistory(outerToken, ReadFlow(outer)), Is.SameAs(outerPoint));
             }
             Assert.That(innerPoint.DisposeCount, Is.Zero);
             Assert.That(outerPoint.DisposeCount, Is.Zero);
@@ -465,7 +445,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, point);
             try
             {
-                Assert.That(points.RestoreHistory(token), Is.SameAs(point));
+                Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point));
                 points.SaveHistory(point);
                 switch (operation)
                 {
@@ -484,7 +464,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 Assert.That(point.DisposeCount, Is.Zero);
                 Assert.That(points.HasHistoryForGeneration(generation), Is.True);
-                Assert.That(points.RestoreHistory(token), Is.Null);
+                Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.Null);
 
                 scope.Dispose();
 
@@ -519,7 +499,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, point);
             try
             {
-                Assert.That(points.RestoreHistory(token), Is.SameAs(point));
+                Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point));
                 points.SaveHistory(point);
                 switch (operation)
                 {
@@ -569,7 +549,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, point);
             try
             {
-                Assert.That(points.RestoreHistory(token), Is.SameAs(point));
+                Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point));
                 points.Clear();
                 ServiceResultException? failure = null;
                 try
@@ -622,7 +602,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, point);
             try
             {
-                Assert.That(points.RestoreHistory(token), Is.SameAs(point));
+                Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point));
                 points.RemoveHistoryForGeneration(generation);
                 ServiceResultException? failure = null;
                 try
@@ -714,11 +694,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, point);
             try
             {
-                Assert.That(points.RestoreHistory(token), Is.SameAs(point));
+                Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point));
                 points.SaveHistory(point);
                 IHistoryContinuationPoint? second = asynchronous
-                    ? await points.RestoreHistoryAsync(token).ConfigureAwait(false)
-                    : points.RestoreHistory(token);
+                    ? await points.RestoreHistoryAsync(token, ReadFlow(scope), CancellationToken.None)
+                        .ConfigureAwait(false)
+                    : points.RestoreHistory(token, ReadFlow(scope));
                 Assert.That(second, Is.Null);
                 Assert.That(point.DisposeCount, Is.Zero);
 
@@ -769,7 +750,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             points.SaveHistory(point);
             points.BindHistoryGeneration(token, generation);
             Task<Task<SessionContinuationPoints.HistoryReadScope>> restorationWorker = Task.Factory.StartNew(
-                async () => await points.RestoreHistoryReadAsync(token, CancellationToken.None).ConfigureAwait(false),
+                async () => await points.RestoreHistoryReadAsync(token, default, CancellationToken.None)
+                    .ConfigureAwait(false),
                 CancellationToken.None,
                 TaskCreationOptions.LongRunning,
                 TaskScheduler.Default);
@@ -850,10 +832,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             points.SaveHistory(point);
             points.BindHistoryGeneration(token, generation);
             SessionContinuationPoints.HistoryReadScope scope =
-                await points.RestoreHistoryReadAsync(token, CancellationToken.None).ConfigureAwait(false);
-            points.ActivateHistoryRead(scope);
+                await points.RestoreHistoryReadAsync(token, default, CancellationToken.None).ConfigureAwait(false);
             Assert.That(scope.Point, Is.SameAs(point));
-            Assert.That(points.RestoreHistory(token), Is.SameAs(point));
+            Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point));
             points.SaveHistory(point);
             Volatile.Write(ref blockRemoval, 1);
             Task<bool> releasing = Task.Run(() => points.ReleaseHistory(token));
@@ -916,9 +897,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             points.SaveHistory(point.Object);
             points.BindHistoryGeneration(token, generation);
             SessionContinuationPoints.HistoryReadScope scope =
-                await points.RestoreHistoryReadAsync(token, CancellationToken.None).ConfigureAwait(false);
-            points.ActivateHistoryRead(scope);
-            Assert.That(points.RestoreHistory(token), Is.SameAs(point.Object));
+                await points.RestoreHistoryReadAsync(token, default, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point.Object));
             points.SaveHistory(point.Object);
             Volatile.Write(ref blockRemoval, 1);
             Task<bool> releasing = Task.Run(() => points.ReleaseHistory(token));
@@ -973,7 +953,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             points.BindHistoryGeneration(token, generation);
             generation.Gate.Retire();
             using (SessionContinuationPoints.HistoryReadScope scope =
-                await points.RestoreHistoryReadAsync(token, CancellationToken.None).ConfigureAwait(false))
+                await points.RestoreHistoryReadAsync(token, default, CancellationToken.None).ConfigureAwait(false))
             {
                 Assert.That(scope.Point, Is.Null);
                 Assert.That(points.HasHistoryForGeneration(generation), Is.False);
@@ -1023,7 +1003,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await points.SaveHistoryAsync(point).ConfigureAwait(false);
             points.BindHistoryGeneration(token, generation);
             Task<SessionContinuationPoints.HistoryReadScope> restoring =
-                points.RestoreHistoryReadAsync(token, CancellationToken.None).AsTask();
+                points.RestoreHistoryReadAsync(token, default, CancellationToken.None).AsTask();
             SessionContinuationPoints.HistoryReadScope? scope = null;
             try
             {
@@ -1117,7 +1097,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var original = new ByteString((byte[])mutableBytes.Clone());
             var mutable = new ByteString(mutableBytes);
             Task<SessionContinuationPoints.HistoryReadScope> restoring =
-                points.RestoreHistoryReadAsync(mutable, CancellationToken.None).AsTask();
+                points.RestoreHistoryReadAsync(mutable, default, CancellationToken.None).AsTask();
             SessionContinuationPoints.HistoryReadScope? scope = null;
             try
             {
@@ -1169,7 +1149,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IHistoryContinuationPoint? restoredReplacement = null;
             try
             {
-                scope = await points.RestoreHistoryReadAsync(mutableToken, CancellationToken.None)
+                scope = await points.RestoreHistoryReadAsync(mutableToken, default, CancellationToken.None)
                     .ConfigureAwait(false);
                 Assert.That(scope.Point, Is.SameAs(original));
 
@@ -1267,7 +1247,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, state);
             try
             {
-                Assert.That(points.RestoreHistory(token), Is.SameAs(state));
+                Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(state));
                 var claim = new HistorianContinuationClaim(points, state, logger: null);
                 claim.Retire();
 
@@ -1397,18 +1377,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             var token = new ByteString(point.Id.ToByteArray());
             SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, point);
+            SessionContinuationPoints.HistoryFlow flow = ReadFlow(scope);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<IHistorianProvider?> child = Task.Run(async () =>
             {
                 entered.TrySetResult(true);
                 await release.Task.ConfigureAwait(false);
-                return points.GetRestoredHistoryProvider(nodeId);
+                return points.GetRestoredHistoryProvider(nodeId, flow);
             });
             try
             {
-                Assert.That(points.GetRestoredHistoryProvider(nodeId), Is.SameAs(provider));
-                Assert.That(points.GetRestoredHistoryProvider(new NodeId("other", 1)), Is.Null);
+                Assert.That(points.GetRestoredHistoryProvider(nodeId, flow), Is.SameAs(provider));
+                Assert.That(points.GetRestoredHistoryProvider(new NodeId("other", 1), flow), Is.Null);
+                Assert.That(points.GetRestoredHistoryProvider(nodeId, default), Is.Null);
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                 scope.Dispose();
                 release.TrySetResult(true);
@@ -1439,8 +1421,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 await start.Task.ConfigureAwait(false);
                 return asyncRestore
-                    ? await points.RestoreHistoryAsync(token).ConfigureAwait(false)
-                    : points.RestoreHistory(token);
+                    ? await points.RestoreHistoryAsync(token, ReadFlow(scope), CancellationToken.None)
+                        .ConfigureAwait(false)
+                    : points.RestoreHistory(token, ReadFlow(scope));
             });
             var close = Task.Run(async () =>
             {
@@ -1480,12 +1463,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// An expired captured context does not keep a successfully closed session or point alive.
+        /// An expired captured flow does not keep a successfully closed session or point alive.
         /// </summary>
         [Test]
-        public void CapturedContextDoesNotRetainSuccessfullyClosedScopeOwners()
+        public void CapturedFlowDoesNotRetainSuccessfullyClosedScopeOwners()
         {
-            (ExecutionContext captured,
+            (SessionContinuationPoints.HistoryFlow captured,
                 WeakReference<SessionContinuationPoints> session,
                 WeakReference<TrackingPoint> point,
                 WeakReference<byte[]> tokenBuffer) = CaptureClosedScope();
@@ -1499,31 +1482,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// An expired captured request scope does not retain its session continuation holder.
+        /// An expired captured request flow does not retain its session continuation holder.
         /// </summary>
         [Test]
-        public void CapturedContextDoesNotRetainClosedHistoryRequestOwner()
+        public void CapturedFlowDoesNotRetainClosedHistoryRequestOwner()
         {
-            (ExecutionContext captured, WeakReference<SessionContinuationPoints> session) =
+            (SessionContinuationPoints.HistoryFlow captured, WeakReference<SessionContinuationPoints> session) =
                 CaptureClosedRequestScope();
 
             CollectScopeOwners();
 
             Assert.That(IsScopeOwnerAlive(session), Is.False);
-            GC.KeepAlive(captured);
-        }
-
-        /// <summary>
-        /// A captured closed nested request does not keep its enclosing request scope alive.
-        /// </summary>
-        [Test]
-        public void CapturedNestedContextDoesNotRetainClosedEnclosingHistoryRequest()
-        {
-            (ExecutionContext captured, WeakReference<IDisposable> outer) = CaptureClosedNestedRequestScope();
-
-            CollectScopeOwners();
-
-            Assert.That(IsScopeOwnerAlive(outer), Is.False);
             GC.KeepAlive(captured);
         }
 
@@ -1555,12 +1524,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Closed dispatch contexts do not retain their requests, holders, or issuing generations.
+        /// Closed dispatch flows do not retain their requests, holders, or issuing generations.
         /// </summary>
         [Test]
         public void CapturedNestedDispatchDoesNotRetainClosedOwners()
         {
-            (ExecutionContext captured,
+            (SessionContinuationPoints.HistoryFlow captured,
                 WeakReference<SessionContinuationPoints> session,
                 WeakReference<IDisposable> outer,
                 WeakReference<NodeManagerGeneration> generation) = CaptureClosedNestedDispatch();
@@ -1852,6 +1821,70 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The obsolete context-free members keep working outside and inside a request without crashing;
+        /// they only lose the request's pins and the callback attribution.
+        /// </summary>
+        [Test]
+        public async Task ObsoleteContextFreeHistoryCallsDoNotFailAsync()
+        {
+            var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 1, null);
+            var point = new TrackingPoint(Guid.NewGuid());
+            var asyncPoint = new TrackingPoint(Guid.NewGuid());
+            var token = new ByteString(point.Id.ToByteArray());
+            var asyncToken = new ByteString(asyncPoint.Id.ToByteArray());
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(
+                Mock.Of<IAsyncNodeManager>());
+            try
+            {
+                points.SaveHistory(point);
+                Assert.That(points.RestoreHistory(token), Is.SameAs(point));
+                await points.SaveHistoryAsync(point).ConfigureAwait(false);
+                Assert.That(await points.RestoreHistoryAsync(token).ConfigureAwait(false), Is.SameAs(point));
+
+                using IDisposable request = points.BeginHistoryRequest(
+                    [new HistoryReadValueId { ContinuationPoint = token }]);
+                using IDisposable dispatch = points.BeginHistoryDispatch(request, generation);
+                points.SaveHistory(point);
+                // The unattributed save still binds once, so a legacy manager can page.
+                Assert.That(points.TryBindHistoryResult(request, dispatch, token, generation), Is.True);
+                Assert.That(points.TryBindHistoryResult(request, dispatch, token, generation), Is.False);
+                await points.SaveHistoryAsync(asyncPoint).ConfigureAwait(false);
+                Assert.That(point.DisposeCount, Is.EqualTo(1));
+                Assert.That(points.RestoreHistory(token), Is.Null);
+                Assert.That(
+                    await points.RestoreHistoryAsync(asyncToken).ConfigureAwait(false),
+                    Is.SameAs(asyncPoint));
+                Assert.That(points.ReleaseHistory(asyncToken), Is.False);
+            }
+            finally
+            {
+                points.Clear();
+                if (asyncPoint.DisposeCount == 0)
+                {
+                    asyncPoint.Dispose();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Binds a history read scope to an explicit flow.
+        /// </summary>
+        private static SessionContinuationPoints.HistoryFlow ReadFlow(SessionContinuationPoints.HistoryReadScope scope)
+        {
+            return default(SessionContinuationPoints.HistoryFlow).WithRead(scope);
+        }
+
+        /// <summary>
+        /// Binds a history request and, optionally, one of its manager callbacks to an explicit flow.
+        /// </summary>
+        private static SessionContinuationPoints.HistoryFlow RequestFlow(
+            IDisposable request,
+            IDisposable? dispatch = null)
+        {
+            return SessionContinuationPoints.HistoryFlow.ForRequest(request).WithDispatch(dispatch);
+        }
+
+        /// <summary>
         /// Creates an active scope backed by a separately collectible request buffer.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1868,12 +1901,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Captures an execution context before closing its history scope.
+        /// Captures a history flow before closing its history scope.
         /// </summary>
-        /// <exception cref="InvalidOperationException"></exception>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static (
-            ExecutionContext Context,
+            SessionContinuationPoints.HistoryFlow Context,
             WeakReference<SessionContinuationPoints> Session,
             WeakReference<TrackingPoint> Point,
             WeakReference<byte[]> TokenBuffer) CaptureClosedScope()
@@ -1884,8 +1916,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             point.Id.ToByteArray().CopyTo(tokenBuffer, 128);
             var token = new ByteString(new ReadOnlyMemory<byte>(tokenBuffer, 128, 16));
             SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, point);
-            ExecutionContext context = ExecutionContext.Capture()
-                ?? throw new InvalidOperationException("The execution context is not available.");
+            SessionContinuationPoints.HistoryFlow context = ReadFlow(scope);
             scope.Dispose();
             Assert.That(point.DisposeCount, Is.EqualTo(1));
             return (
@@ -1896,36 +1927,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Captures an execution context before closing its history request.
+        /// Captures a history flow before closing its history request.
         /// </summary>
-        /// <exception cref="InvalidOperationException"></exception>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static (ExecutionContext Context, WeakReference<SessionContinuationPoints> Session)
+        private static (SessionContinuationPoints.HistoryFlow Context, WeakReference<SessionContinuationPoints> Session)
             CaptureClosedRequestScope()
         {
             var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
             IDisposable scope = points.BeginHistoryRequest([new HistoryReadValueId()]);
-            ExecutionContext context = ExecutionContext.Capture()
-                ?? throw new InvalidOperationException("The execution context is not available.");
+            SessionContinuationPoints.HistoryFlow context = RequestFlow(scope);
             scope.Dispose();
             return (context, new WeakReference<SessionContinuationPoints>(points));
-        }
-
-        /// <summary>
-        /// Captures a nested request context and closes both request scopes.
-        /// </summary>
-        /// <exception cref="InvalidOperationException"></exception>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static (ExecutionContext Context, WeakReference<IDisposable> Outer) CaptureClosedNestedRequestScope()
-        {
-            var points = new SessionContinuationPoints(() => new NodeId(1, 1), 1, 2, null);
-            IDisposable outer = points.BeginHistoryRequest([new HistoryReadValueId()]);
-            IDisposable inner = points.BeginHistoryRequest([new HistoryReadValueId()]);
-            ExecutionContext context = ExecutionContext.Capture()
-                ?? throw new InvalidOperationException("The execution context is not available.");
-            inner.Dispose();
-            outer.Dispose();
-            return (context, new WeakReference<IDisposable>(outer));
         }
 
         /// <summary>
@@ -1941,8 +1953,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             points.SaveHistory(point);
             IDisposable request = points.BeginHistoryRequest(
                 [new HistoryReadValueId { ContinuationPoint = token }]);
-            Assert.That(points.RestoreHistory(token), Is.SameAs(point));
-            points.SaveHistory(point);
+            Assert.That(points.RestoreHistory(token, RequestFlow(request)), Is.SameAs(point));
+            points.SaveHistory(point, RequestFlow(request));
             if (failedRequest)
             {
                 points.ReleaseSavedHistory(request);
@@ -1953,12 +1965,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Captures nested dispatch contexts before closing their requests.
+        /// Captures a nested dispatch flow before closing its requests.
         /// </summary>
-        /// <exception cref="InvalidOperationException"></exception>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static (
-            ExecutionContext Context,
+            SessionContinuationPoints.HistoryFlow Context,
             WeakReference<SessionContinuationPoints> Session,
             WeakReference<IDisposable> Outer,
             WeakReference<NodeManagerGeneration> Generation) CaptureClosedNestedDispatch()
@@ -1970,8 +1981,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IDisposable outerDispatch = points.BeginHistoryDispatch(outer, generation);
             IDisposable inner = points.BeginHistoryRequest(ArrayOf<HistoryReadValueId>.Empty);
             IDisposable innerDispatch = points.BeginHistoryDispatch(inner, generation);
-            ExecutionContext context = ExecutionContext.Capture()
-                ?? throw new InvalidOperationException("The execution context is not available.");
+            SessionContinuationPoints.HistoryFlow context = RequestFlow(inner, innerDispatch);
             innerDispatch.Dispose();
             inner.Dispose();
             outerDispatch.Dispose();
@@ -2001,9 +2011,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(restored, Is.SameAs(point));
             if (throughReadScope)
             {
-                using (points.BeginHistoryRead(token, point))
+                using (SessionContinuationPoints.HistoryReadScope scope = points.BeginHistoryRead(token, point))
                 {
-                    Assert.That(points.RestoreHistory(token), Is.SameAs(point));
+                    Assert.That(points.RestoreHistory(token, ReadFlow(scope)), Is.SameAs(point));
                 }
                 Assert.That(points.GetHistoryGeneration(point), Is.SameAs(generation.Reference));
             }

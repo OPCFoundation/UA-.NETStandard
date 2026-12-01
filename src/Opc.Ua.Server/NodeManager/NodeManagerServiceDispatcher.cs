@@ -80,12 +80,21 @@ namespace Opc.Ua.Server
             Server = server ?? throw new ArgumentNullException(nameof(server));
             m_configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            Func<NodeId, CancellationToken, ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>> lookup =
+            // Delegates bind to the most derived override, so the declaring type identifies an override point
+            // that a derived master actually replaced. The context overload is preferred; the obsolete
+            // context-free overload is honored only when it is the one replaced.
+            Func<OperationContext?, NodeId, CancellationToken,
+                ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>> contextLookup =
                 owner.GetManagerHandleAsync;
-            if (owner.GetType() != typeof(MasterNodeManager))
+            Func<NodeId, CancellationToken, ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>> legacyLookup =
+                owner.GetManagerHandleAsync;
+            if (contextLookup.Method.DeclaringType != typeof(MasterNodeManager))
             {
-                m_handleLookupOverride = lookup;
-                m_legacyLookupContext = new AsyncLocal<LegacyLookupScope?>();
+                m_handleLookupOverride = contextLookup;
+            }
+            else if (legacyLookup.Method.DeclaringType != typeof(MasterNodeManager))
+            {
+                m_handleLookupOverride = (_, nodeId, cancellationToken) => legacyLookup(nodeId, cancellationToken);
             }
         }
 
@@ -145,37 +154,32 @@ namespace Opc.Ua.Server
             NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
             return m_handleLookupOverride is null || snapshot.NodeOverrides.ContainsKey(nodeId)
                 ? ResolveManagerHandleAsync(nodeId, snapshot, context.Readiness, cancellationToken)
-                : GetOverriddenManagerHandleAsync(nodeId, snapshot, context.Readiness, cancellationToken);
+                : GetOverriddenManagerHandleAsync(context, nodeId, snapshot, context.Readiness, cancellationToken);
         }
 
         /// <summary>
-        /// Honors external legacy lookup owners without crossing managed routing revisions.
+        /// Honors a derived master's lookup override without crossing managed routing revisions.
         /// </summary>
+        /// <remarks>
+        /// The context overload receives the operation context, so an override that delegates to the base
+        /// lookup resolves through the operation's routing image and readiness. An override of the obsolete
+        /// context-free overload receives no context; its base delegation resolves on live routing.
+        /// </remarks>
+        /// <param name="context">The operation selecting routes.</param>
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="snapshot">The view selecting eligible owners.</param>
         /// <param name="readiness">The operation's initializer, if any.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
         private async ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetOverriddenManagerHandleAsync(
+            OperationContext context,
             NodeId nodeId,
             NodeManagerRoutingTable.RoutingSnapshot snapshot,
             NodeManagerReadinessScope? readiness,
             CancellationToken cancellationToken)
         {
-            AsyncLocal<LegacyLookupScope?> lookupContext = m_legacyLookupContext!;
-            LegacyLookupScope? previousContext = lookupContext.Value;
-            var scope = new LegacyLookupScope(snapshot, readiness);
-            lookupContext.Value = scope;
-            (object? handle, IAsyncNodeManager? nodeManager) result;
-            try
-            {
-                result = await m_handleLookupOverride!(nodeId, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                scope.Expire();
-                lookupContext.Value = previousContext;
-            }
+            (object? handle, IAsyncNodeManager? nodeManager) result =
+                await m_handleLookupOverride!(context, nodeId, cancellationToken).ConfigureAwait(false);
             if (result.nodeManager is null)
             {
                 return result;
@@ -270,17 +274,23 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Resolves a node's handle and owning asynchronous node manager through the namespace routing table.
+        /// Resolves a node's handle and owning asynchronous node manager through the namespace routing table,
+        /// without consulting a derived master's lookup override.
         /// </summary>
-        internal ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+        /// <param name="context">
+        /// The operation whose routing image and readiness select the owners, or null for live routing.
+        /// </param>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        internal ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> ResolveManagerHandleCoreAsync(
+            OperationContext? context,
             NodeId nodeId,
             CancellationToken cancellationToken = default)
         {
-            LegacyLookupScope? legacy = m_legacyLookupContext?.Value;
-            NodeManagerRoutingTable.RoutingSnapshot? snapshot = legacy?.Snapshot;
-            return ResolveManagerHandleAsync(nodeId, snapshot,
-                snapshot is null ? null : legacy?.Readiness,
-                cancellationToken);
+            return context is null
+                ? ResolveManagerHandleAsync(nodeId, null, null, cancellationToken)
+                : ResolveManagerHandleAsync(nodeId, GetRouting(context), context.Readiness, cancellationToken);
         }
 
         /// <summary>
@@ -2161,15 +2171,20 @@ namespace Opc.Ua.Server
                         continuationPoints is not null && currentRequest is not null && generation is not null
                             ? continuationPoints.BeginHistoryDispatch(currentRequest, generation)
                             : null;
-                    await nodeManager.HistoryReadAsync(
-                        context,
-                        details!,
-                        timestampsToReturn,
-                        releaseContinuationPoints,
-                        nodesToRead,
-                        results,
-                        errors,
-                        cancellationToken).ConfigureAwait(false);
+                    // Each callback gets its own context so work it leaves running keeps this callback's flow.
+                    using (var callbackContext = new OperationContext(
+                        context, context.HistoryFlow.WithDispatch(historyDispatch)))
+                    {
+                        await nodeManager.HistoryReadAsync(
+                            callbackContext,
+                            details!,
+                            timestampsToReturn,
+                            releaseContinuationPoints,
+                            nodesToRead,
+                            results,
+                            errors,
+                            cancellationToken).ConfigureAwait(false);
+                    }
                     if (continuationPoints is not null &&
                         currentRequest is not null &&
                         generation is not null &&
@@ -2276,7 +2291,8 @@ namespace Opc.Ua.Server
                 if (result == null ||
                     result.ContinuationPoint.IsEmpty ||
                     IsClientSupplied(clientTokens, result) ||
-                    sessionContinuationPoints?.IsSavedByCurrentHistoryRequest(result.ContinuationPoint) == true)
+                    sessionContinuationPoints?.IsSavedByHistoryRequest(
+                        historyRequest, result.ContinuationPoint) == true)
                 {
                     continue;
                 }
@@ -3405,8 +3421,8 @@ namespace Opc.Ua.Server
                 return m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation!,
                     monitoredItem,
-                    (remove, ct) => nodeManager.SubscribeToAllEventsAsync(
-                        context, subscriptionId, monitoredItem, remove, ct),
+                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                        nodeManager, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: true,
                     cancellationToken);
             }
@@ -3441,8 +3457,8 @@ namespace Opc.Ua.Server
                 return await m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (remove, ct) => generation.NodeManager.SubscribeToAllEventsAsync(
-                        context, subscriptionId, monitoredItem, remove, ct),
+                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                        generation.NodeManager, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: false,
                     cancellationToken,
                     refreshExisting: refreshExisting).ConfigureAwait(false);
@@ -3876,8 +3892,14 @@ namespace Opc.Ua.Server
                             ServiceResult ownerResult = await DispatchEventSubscriptionAsync(
                                 dispatch.NodeManager,
                                 monitoredItem,
-                                (unsubscribe, ct) => dispatch.NodeManager.SubscribeToAllEventsAsync(
-                                    context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, ct),
+                                (unsubscribe, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                                    dispatch.NodeManager,
+                                    context,
+                                    monitoredItem.SubscriptionId,
+                                    monitoredItem,
+                                    unsubscribe,
+                                    binding,
+                                    ct),
                                 allEvents: true,
                                 unsubscribe: false,
                                 cancellationToken).ConfigureAwait(false);
@@ -3900,7 +3922,7 @@ namespace Opc.Ua.Server
                         subscriptionResult = await DispatchEventSubscriptionAsync(
                             owner,
                             monitoredItem,
-                            (unsubscribe, ct) => owner.SubscribeToEventsAsync(
+                            (unsubscribe, _, ct) => owner.SubscribeToEventsAsync(
                                 context, handle, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, ct),
                             allEvents: false,
                             unsubscribe: false,
@@ -4266,11 +4288,13 @@ namespace Opc.Ua.Server
                             ServiceResult unsubscribe = await DispatchEventSubscriptionAsync(
                                 dispatch.NodeManager,
                                 monitoredItem,
-                                (remove, ct) => dispatch.NodeManager.SubscribeToAllEventsAsync(
+                                (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                                    dispatch.NodeManager,
                                     context,
                                     subscriptionId,
                                     monitoredItem,
                                     remove,
+                                    binding,
                                     ct),
                                 allEvents: true,
                                 unsubscribe: true,
@@ -4303,7 +4327,7 @@ namespace Opc.Ua.Server
                         result = await DispatchEventSubscriptionAsync(
                             owningNodeManager,
                             monitoredItem,
-                            (unsubscribe, ct) => owningNodeManager.SubscribeToEventsAsync(
+                            (unsubscribe, _, ct) => owningNodeManager.SubscribeToEventsAsync(
                                 context, sourceHandle, subscriptionId, monitoredItem, unsubscribe, ct),
                             allEvents: false,
                             unsubscribe: true,
@@ -5152,7 +5176,7 @@ namespace Opc.Ua.Server
             }
 
             (object? handle, IAsyncNodeManager? nodeManager) =
-                await GetOverriddenManagerHandleAsync(nodeId, snapshot, context.Readiness, cancellationToken)
+                await GetOverriddenManagerHandleAsync(context, nodeId, snapshot, context.Readiness, cancellationToken)
                     .ConfigureAwait(false);
             return (handle, nodeManager, null);
         }
@@ -5405,7 +5429,7 @@ namespace Opc.Ua.Server
         private async ValueTask<ServiceResult> DispatchEventSubscriptionAsync(
             IAsyncNodeManager owner,
             IEventMonitoredItem monitoredItem,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> operation,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> operation,
             bool allEvents,
             bool unsubscribe,
             CancellationToken cancellationToken)
@@ -5426,7 +5450,7 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    result = await operation(unsubscribe, cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
+                    result = await operation(unsubscribe, null, cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
                 }
                 if (allEvents && result.StatusCode == StatusCodes.BadNotSupported)
                 {
@@ -5466,7 +5490,8 @@ namespace Opc.Ua.Server
                 ServiceResult result = await m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (remove, ct) => owner.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, remove, ct),
+                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                        owner, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: true,
                     cancellationToken).ConfigureAwait(false) ??
                     ServiceResult.Good;
@@ -5521,49 +5546,10 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The optional legacy virtual lookup, bound once rather than inspected on a hot path.
+        /// The derived master's lookup override, bound once rather than inspected on a hot path.
         /// </summary>
-        private readonly Func<NodeId, CancellationToken,
+        private readonly Func<OperationContext?, NodeId, CancellationToken,
             ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>>? m_handleLookupOverride;
-
-        /// <summary>
-        /// Carries the captured view through a legacy virtual lookup that delegates to the base implementation.
-        /// </summary>
-        private readonly AsyncLocal<LegacyLookupScope?>? m_legacyLookupContext;
-
-        /// <summary>
-        /// Carries the caller-pinned view and readiness admission through the released virtual override.
-        /// </summary>
-        /// <param name="snapshot">The image pinned by the calling operation.</param>
-        /// <param name="readiness">The calling operation's initializer, if any.</param>
-        private sealed class LegacyLookupScope(
-            NodeManagerRoutingTable.RoutingSnapshot snapshot,
-            NodeManagerReadinessScope? readiness)
-        {
-            /// <summary>
-            /// Gets the caller's routing image while its legacy override is active.
-            /// </summary>
-            internal NodeManagerRoutingTable.RoutingSnapshot? Snapshot => Volatile.Read(ref m_snapshot);
-
-            /// <summary>
-            /// Gets the caller's readiness admission while its legacy override is active.
-            /// </summary>
-            internal NodeManagerReadinessScope? Readiness => Volatile.Read(ref m_readiness);
-
-            /// <summary>
-            /// Releases routing selection in every execution context that captured this invocation.
-            /// </summary>
-            internal void Expire()
-            {
-                Volatile.Write(ref m_snapshot, null);
-                Volatile.Write(ref m_readiness, null);
-            }
-
-            /// <summary>The caller-pinned image, or null after the override returns.</summary>
-            private NodeManagerRoutingTable.RoutingSnapshot? m_snapshot = snapshot;
-
-            private NodeManagerReadinessScope? m_readiness = readiness;
-        }
 
         /// <summary>
         /// Reads through the override owners first and then the other node managers without the overrides.

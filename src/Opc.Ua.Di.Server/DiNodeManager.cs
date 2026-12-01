@@ -638,9 +638,10 @@ namespace Opc.Ua.Di.Server
         protected override async ValueTask AddPredefinedNodeAsync(
             ISystemContext context,
             NodeState node,
+            PredefinedNodeRegistration registration,
             CancellationToken cancellationToken = default)
         {
-            await base.AddPredefinedNodeAsync(context, node, cancellationToken).ConfigureAwait(false);
+            await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken).ConfigureAwait(false);
             if (m_modelsLoaded && !node.IsPartOfTypeHierarchy &&
                 node is BaseInstanceState component && IsDiComponent(component))
             {
@@ -694,7 +695,7 @@ namespace Opc.Ua.Di.Server
             }
             for (int ii = 0; ii < nodes.Count; ii++)
             {
-                await AddPredefinedNodeAsync(context, nodes[ii], cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(context, nodes[ii], PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
             }
             await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
         }
@@ -935,7 +936,7 @@ namespace Opc.Ua.Di.Server
 
             try
             {
-                await AddPredefinedNodeAsync(SystemContext, device, cancellationToken)
+                await AddPredefinedNodeAsync(device, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch

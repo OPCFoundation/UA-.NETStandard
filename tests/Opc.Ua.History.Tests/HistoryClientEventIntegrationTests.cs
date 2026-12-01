@@ -559,9 +559,7 @@ namespace Opc.Ua.History.Tests
                         DeleteEvent = true,
                         EventTypes = [ObjectTypeIds.BaseEventType]
                     });
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    notifier,
+                await AddPredefinedNodeAsync(notifier,
                     cancellationToken).ConfigureAwait(false);
 
                 var variable = new BaseDataVariableState(null);
@@ -579,9 +577,7 @@ namespace Opc.Ua.History.Tests
                 variable.AccessLevel = AccessLevels.CurrentRead | AccessLevels.HistoryRead | AccessLevels.HistoryWrite;
                 variable.UserAccessLevel = variable.AccessLevel;
                 m_provider.Register(variable.NodeId, HistorianNodeCapabilities.ReadWrite);
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    variable,
+                await AddPredefinedNodeAsync(variable,
                     cancellationToken).ConfigureAwait(false);
             }
 
@@ -599,7 +595,7 @@ namespace Opc.Ua.History.Tests
                         systemContext: SystemContext,
                         capabilities: HistorianNodeCapabilities.ReadWrite,
                         autoCapture: false);
-                await AddPredefinedNodeAsync(SystemContext, variable, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
 
             protected override IHistorianProvider? GetHistorianProvider(NodeState node)

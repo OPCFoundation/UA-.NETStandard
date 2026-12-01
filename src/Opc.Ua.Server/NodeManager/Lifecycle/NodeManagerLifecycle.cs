@@ -565,7 +565,7 @@ namespace Opc.Ua.Server
                 IPreparedChanges batch = await PrepareChangesAsync(
                     changes,
                     null,
-                    CaptureLifecycleCallbackPermit(),
+                    null,
                     ct,
                     shutdown: shutdown).ConfigureAwait(false);
                 await using var lifetime = batch.ConfigureAwait(false);
@@ -825,13 +825,6 @@ namespace Opc.Ua.Server
         private OperationLifetime EnterLifecycleOperation()
         {
             return m_writer.EnterOperation();
-        }
-
-        private NodeManagerCallbackPermit? CaptureLifecycleCallbackPermit()
-        {
-            return GetBoundHost(m_server.CurrentInstance) is { } host
-                ? host.CaptureLifecycleCallbackPermit()
-                : null;
         }
 
         private void EnsureSameRunningServer(
@@ -1855,7 +1848,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentException("A publication unit must contain at least one change.", nameof(changes));
             }
-            return PrepareChangesAsync(changes, null, CaptureLifecycleCallbackPermit(), cancellationToken);
+            return PrepareChangesAsync(changes, null, null, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -1902,7 +1895,7 @@ namespace Opc.Ua.Server
                 throw new InvalidOperationException("The initializer is not active for this server.");
             }
             var prepared = (PreparedChanges)await PrepareChangesAsync(
-                changes, null, CaptureLifecycleCallbackPermit(), cancellationToken, readiness: readiness)
+                changes, null, null, cancellationToken, readiness: readiness)
                 .ConfigureAwait(false);
             await using (prepared.ConfigureAwait(false))
             {
@@ -4567,9 +4560,8 @@ namespace Opc.Ua.Server
                 return Session.PrepareAsync(() =>
                 {
                     NodeManagerLifecycle owner = GetOwner();
-                    NodeManagerCallbackPermit? callbackPermit = owner.CaptureLifecycleCallbackPermit();
                     return owner.PrepareChangesAsync(
-                        capturedChanges, Session, callbackPermit, cancellationToken, capturedImages,
+                        capturedChanges, Session, null, cancellationToken, capturedImages,
                         validationOnly, readiness: readiness, bindReadiness: m_readiness is not null);
                 });
             }

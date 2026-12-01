@@ -53,7 +53,7 @@ namespace Opc.Ua.Server
         {
             foreach (NodeState node in predefinedNodes)
             {
-                await AddPredefinedNodeAsync(context, node, cancellationToken)
+                await AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel, cancellationToken)
                     .ConfigureAwait(false);
 
                 if (!isInternal)

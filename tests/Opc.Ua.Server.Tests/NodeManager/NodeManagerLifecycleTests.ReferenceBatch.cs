@@ -762,7 +762,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManagerFactory targetFactory = CreateLifecycleCallbackNodeManagerFactory(
                 kModelNamespaceUri + ":SessionClosingReentry",
                 addNode: null,
-                async cancellationToken =>
+                async (context, cancellationToken) =>
                 {
                     if (Interlocked.Increment(ref sessionClosingCallbackCount) == 1)
                     {
@@ -773,8 +773,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         try
                         {
                             RequireRegistration(
-                                (await CommitChangeAsync(
-                                lifecycle, LifecycleChange.Add(
+                                (await CommitCallbackChangeAsync(
+                                lifecycle, context, LifecycleChange.Add(
                                 nestedFactory), callbackCancellation.Token).ConfigureAwait(false)).Registrations[0]);
                         }
                         catch (OperationCanceledException) when (rescueToken.IsCancellationRequested)
@@ -1040,7 +1040,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Volatile.Write(ref addNodeBodyActive, 0);
                     }
                 },
-                async cancellationToken =>
+                async (context, cancellationToken) =>
                 {
                     if (Volatile.Read(ref callbacksEnabled) == 0)
                     {
@@ -1048,7 +1048,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                     callbacksOverlapped |= Volatile.Read(ref addNodeBodyActive) != 0;
                     NodeManagerCallbackPermit? permit =
-                        ((MasterNodeManager)m_server.CurrentInstance.NodeManager).CaptureLifecycleCallbackPermit();
+                        ((MasterNodeManager)m_server.CurrentInstance.NodeManager).GetExplicitCallbackPermit(context);
                     sessionCallbackOwnsBothCapabilities = permit is { IsActive: true } &&
                         permit.Capabilities == (NodeManagerAdmissionCapability.ServerLifecycle |
                             NodeManagerAdmissionCapability.AddressSpaceMutation);
@@ -1060,8 +1060,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                         if (callbackCount == 1)
                         {
-                            Task<LifecycleResult> publication = CommitChangeAsync(
-                                lifecycle, LifecycleChange.Add(
+                            Task<LifecycleResult> publication = CommitCallbackChangeAsync(
+                                lifecycle, context, LifecycleChange.Add(
                                     sessionClosingNestedFactory), callbackCancellation.Token);
                             sessionClosingNestedStarted.TrySetResult(true);
                             NodeManagerRegistration registration = RequireRegistration(
@@ -1238,7 +1238,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManagerFactory targetFactory = CreateLifecycleCallbackNodeManagerFactory(
                 kModelNamespaceUri + ":SessionClosingConcurrentPublication",
                 addNode: null,
-                async cancellationToken =>
+                async (context, cancellationToken) =>
                 {
                     if (Volatile.Read(ref callbacksEnabled) == 0)
                     {
@@ -1251,8 +1251,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     try
                     {
                         await allowNested.Task.WaitAsync(callbackCancellation.Token).ConfigureAwait(false);
-                        LifecycleResult publicationResult11 = await CommitChangeAsync(
-                            lifecycle, LifecycleChange.Add(
+                        LifecycleResult publicationResult11 = await CommitCallbackChangeAsync(
+                            lifecycle, context, LifecycleChange.Add(
                             nestedFactory), callbackCancellation.Token).ConfigureAwait(false);
                         NodeManagerRegistration registration = RequireRegistration(
                             publicationResult11.Registrations[0]);
@@ -1270,8 +1270,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             Assert.That(nestedCandidates[0].DisposeCount, Is.EqualTo(1));
                         }
-                        LifecycleResult fresh = await CommitChangeAsync(
-                            lifecycle, LifecycleChange.Add(nestedFactory), callbackCancellation.Token)
+                        LifecycleResult fresh = await CommitCallbackChangeAsync(
+                            lifecycle, context, LifecycleChange.Add(nestedFactory), callbackCancellation.Token)
                             .ConfigureAwait(false);
                         nestedAdded.TrySetResult(RequireRegistration(fresh.Registrations[0]));
                     }
@@ -1393,7 +1393,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     lifecycle, LifecycleChange.Add(CreateLifecycleCallbackNodeManagerFactory(
                         namespaceUri,
                         addNode: null,
-                        async callbackToken =>
+                        async (callbackContext, callbackToken) =>
                         {
                             using var callbackCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                                 callbackToken,
@@ -1404,6 +1404,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                                 null,
                                 RequestType.AddNodes,
                                 RequestLifetime.None);
+                            context.InheritNodeManagerAdmission(callbackContext);
                             ushort namespaceIndex = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(
                                 namespaceUri);
                             var item = new AddNodesItem
@@ -1504,7 +1505,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManagerFactory targetFactory = CreateLifecycleCallbackNodeManagerFactory(
                 targetNamespaceUri,
                 addNode: null,
-                async cancellationToken =>
+                async (context, cancellationToken) =>
                 {
                     if (Interlocked.Increment(ref sessionClosingCount) != 1)
                     {
@@ -1516,8 +1517,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         rescue.Token);
                     try
                     {
-                        Task<LifecycleResult> publication = CommitChangeAsync(
-                            lifecycle, LifecycleChange.Add(nestedFactory), callbackCancellation.Token);
+                        Task<LifecycleResult> publication = CommitCallbackChangeAsync(
+                            lifecycle, context, LifecycleChange.Add(nestedFactory), callbackCancellation.Token);
                         nestedPublicationStarted.TrySetResult(true);
                         LifecycleResult result;
                         try
@@ -1531,8 +1532,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                                 Is.EqualTo(
                                     "The publication invocation conflicts with a newer address-space revision."));
                             Assert.That(nestedFactory.CreateCount, Is.Zero);
-                            result = await CommitChangeAsync(
-                                lifecycle, LifecycleChange.Add(nestedFactory), callbackCancellation.Token)
+                            result = await CommitCallbackChangeAsync(
+                                lifecycle, context, LifecycleChange.Add(nestedFactory), callbackCancellation.Token)
                                 .ConfigureAwait(false);
                         }
                         NodeManagerRegistration registration = RequireRegistration(result.Registrations[0]);
@@ -2449,7 +2450,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private IAsyncNodeManagerFactory CreateLifecycleCallbackNodeManagerFactory(
             string namespaceUri,
             Func<OperationContext, CancellationToken, ValueTask>? addNode,
-            Func<CancellationToken, ValueTask>? sessionClosing)
+            Func<OperationContext, CancellationToken, ValueTask>? sessionClosing)
         {
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
@@ -2662,7 +2663,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ILogger logger,
                 string namespaceUri,
                 Func<OperationContext, CancellationToken, ValueTask>? addNode,
-                Func<CancellationToken, ValueTask>? sessionClosing)
+                Func<OperationContext, CancellationToken, ValueTask>? sessionClosing)
                 : base(server, configuration, logger, namespaceUri)
             {
                 m_addNode = addNode;
@@ -2691,7 +2692,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 if (m_sessionClosing is { } sessionClosing)
                 {
-                    await sessionClosing(cancellationToken).ConfigureAwait(false);
+                    await sessionClosing(context, cancellationToken).ConfigureAwait(false);
                 }
                 await base.SessionClosingAsync(
                     context, sessionId, deleteSubscriptions, cancellationToken).ConfigureAwait(false);
@@ -2705,7 +2706,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Nested lifecycle operation invoked from SessionClosingAsync.
             /// </summary>
-            private readonly Func<CancellationToken, ValueTask>? m_sessionClosing;
+            private readonly Func<OperationContext, CancellationToken, ValueTask>? m_sessionClosing;
         }
 
         /// <summary>

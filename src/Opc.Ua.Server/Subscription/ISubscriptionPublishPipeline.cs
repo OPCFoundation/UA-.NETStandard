@@ -106,6 +106,28 @@ namespace Opc.Ua.Server
         bool TryBeginTransfer(ISession? sourceSession);
 
         /// <summary>
+        /// Claims the expiry of the subscription while it is owned by
+        /// <paramref name="ownerSession"/> and no transfer is reserved. A claimed
+        /// subscription can no longer be reserved for transfer, and a reserved one
+        /// cannot be claimed, so a subscription is never both expired and transferred.
+        /// </summary>
+        /// <param name="ownerSession">The session that must currently own the
+        /// subscription, or <c>null</c> for an abandoned subscription.</param>
+        /// <returns><c>true</c> when this caller now owns the expiry.</returns>
+        bool TryClaimExpiration(ISession? ownerSession);
+
+        /// <summary>
+        /// Releases an expiry claim whose subscription could not be taken out of its
+        /// queue or the abandoned set.
+        /// </summary>
+        void ReleaseExpirationClaim();
+
+        /// <summary>
+        /// Whether the expiry of the subscription is claimed.
+        /// </summary>
+        bool IsExpirationClaimed { get; }
+
+        /// <summary>
         /// Prepares monitored item state for a session transfer without making the new owner visible yet.
         /// </summary>
         /// <param name="context">The operation context for the destination session.</param>

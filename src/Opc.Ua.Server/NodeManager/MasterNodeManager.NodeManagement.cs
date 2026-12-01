@@ -37,7 +37,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // find source node.
-            (object? sourceHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(sourceId, cancellationToken)
+            (object? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
                 .ConfigureAwait(false);
             if (sourceHandle == null)
             {
@@ -68,7 +68,7 @@ namespace Opc.Ua.Server
                 var sourceId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
 
                 // find source node.
-                (object? sourceHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(sourceId, cancellationToken)
+                (object? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
                 .ConfigureAwait(false);
 
                 if (sourceHandle == null)
@@ -169,7 +169,7 @@ namespace Opc.Ua.Server
                 return decisionResponse;
             }
             ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
-            NodeManagerCallbackPermit? permit = GetExplicitCallbackPermit(context) ?? CaptureLifecycleCallbackPermit();
+            NodeManagerCallbackPermit? permit = GetExplicitCallbackPermit(context);
             if (HasActiveCallbackPermit(
                     permit,
                     NodeManagerAdmissionCapability.AddressSpaceMutation) ||
@@ -318,7 +318,7 @@ namespace Opc.Ua.Server
             }
             ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
             using INodeManagerBatchAdmission mutationAdmission = await AcquireDynamicMutationAdmissionAsync(
-                    GetExplicitCallbackPermit(context) ?? CaptureLifecycleCallbackPermit(),
+                    GetExplicitCallbackPermit(context),
                     cancellationToken)
                 .ConfigureAwait(false);
             bool invalidatePermissionCache = false;
@@ -736,7 +736,7 @@ namespace Opc.Ua.Server
             try
             {
                 var permit = new NodeManagerCallbackPermit(GetAdmissionCapabilities(admission),
-                    GetExplicitCallbackPermit(context) ?? CaptureLifecycleCallbackPermit(), m_nodeManagementHostId);
+                    GetExplicitCallbackPermit(context), m_nodeManagementHostId);
                 using var callbackContext = new OperationContext(context, permit);
                 try
                 {
@@ -819,7 +819,7 @@ namespace Opc.Ua.Server
             try
             {
                 var permit = new NodeManagerCallbackPermit(GetAdmissionCapabilities(admission),
-                    GetExplicitCallbackPermit(context) ?? CaptureLifecycleCallbackPermit(), m_nodeManagementHostId);
+                    GetExplicitCallbackPermit(context), m_nodeManagementHostId);
                 using var callbackContext = new OperationContext(context, permit);
                 try
                 {

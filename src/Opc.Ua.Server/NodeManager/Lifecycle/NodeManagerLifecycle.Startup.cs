@@ -122,7 +122,7 @@ namespace Opc.Ua.Server
                 IPreparedChanges batch = await m_owner.PrepareChangesAsync(
                     changes,
                     null,
-                    m_owner.CaptureLifecycleCallbackPermit(),
+                    null,
                     cancellationToken,
                     initial: this).ConfigureAwait(false);
                 m_completion = CommitAsync(batch, cancellationToken);

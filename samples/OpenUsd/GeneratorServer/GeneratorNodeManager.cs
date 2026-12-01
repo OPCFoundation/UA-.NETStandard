@@ -281,7 +281,7 @@ namespace Generators
             MaterialiseProtectionAlarms(set);
             AttachOpenUsdRepresentation(set, setNumber);
 
-            await AddPredefinedNodeAsync(SystemContext, set, cancellationToken)
+            await AddPredefinedNodeAsync(set, cancellationToken)
                 .ConfigureAwait(false);
             await AddRootNotifierAsync(set, cancellationToken).ConfigureAwait(false);
 

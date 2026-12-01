@@ -500,11 +500,12 @@ namespace Opc.Ua.Server.Tests
             var descendantEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<(ArrayOf<AddNodesResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>? nested = null;
 
-            async Task OnSessionClosingAsync(CancellationToken cancellationToken)
+            async Task OnSessionClosingAsync(OperationContext context, CancellationToken cancellationToken)
             {
-                NodeManagerCallbackPermit outer = harness.Sut.CaptureLifecycleCallbackPermit() ??
+                NodeManagerCallbackPermit outer = context.NodeManagerCallbackPermit ??
                     throw new InvalidOperationException("The session callback has no admission permit.");
                 outerReady.TrySetResult(outer);
+                addContext.InheritNodeManagerAdmission(context);
                 nested = harness.Sut.AddNodesAsync(addContext, [item], cancellationToken).AsTask();
                 await childReady.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -528,8 +529,8 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<NodeId>(),
                     It.IsAny<bool>(),
                     It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, NodeId _, bool _, CancellationToken cancellationToken) =>
-                    new ValueTask(OnSessionClosingAsync(cancellationToken)));
+                .Returns((OperationContext context, NodeId _, bool _, CancellationToken cancellationToken) =>
+                    new ValueTask(OnSessionClosingAsync(context, cancellationToken)));
             harness.SourceManager
                 .Setup(manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(),
@@ -584,6 +585,77 @@ namespace Opc.Ua.Server.Tests
                 catch (OperationCanceledException) when (rescue.IsCancellationRequested)
                 {
                 }
+            }
+        }
+
+        /// <summary>
+        /// A session-closing callback's context carries an explicit host permit that expires with the callback,
+        /// and a context-free AddNodes started from the callback still completes, after the close releases
+        /// its admission, under the admission it acquires itself.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">A callback did not receive its admission permit.</exception>
+        [Test]
+        [Category("Server")]
+        [Category("NodeManagerLifecycle")]
+        public async Task SessionClosingPermitExpiresAndContextFreeReentryRunsAfterCloseAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var harness = new AuthorizationHarness();
+            harness.SetAddNodePermissions(PermissionType.AddNode);
+            using OperationContext closeContext = harness.CreateContext(
+                RequestType.CloseSession, MessageSecurityMode.SignAndEncrypt);
+            using OperationContext addContext = harness.CreateContext(
+                RequestType.AddNodes, MessageSecurityMode.SignAndEncrypt);
+            AddNodesItem item = harness.CreateAddNodesItem();
+            NodeManagerCallbackPermit? closingPermit = null;
+            OperationContext? closingContext = null;
+            NodeManagerCallbackPermit? addPermit = null;
+            Task<(ArrayOf<AddNodesResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>? nested = null;
+
+            harness.SourceManager
+                .Setup(manager => manager.SessionClosingAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<NodeId>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((OperationContext context, NodeId _, bool _, CancellationToken cancellationToken) =>
+                {
+                    closingContext = context;
+                    closingPermit = harness.Sut.GetExplicitCallbackPermit(context);
+                    // The context-free call cannot borrow the closing admission, so it waits for it.
+                    nested = harness.Sut.AddNodesAsync(addContext, [item], cancellationToken).AsTask();
+                    return default;
+                });
+            harness.SourceManager
+                .Setup(manager => manager.AddNodeAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<AddNodesItem>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((OperationContext context, AddNodesItem _, CancellationToken _) =>
+                {
+                    addPermit = context.NodeManagerCallbackPermit;
+                    return new ValueTask<(ServiceResult result, NodeId addedNodeId)>(
+                        (ServiceResult.Good, new NodeId("Added", harness.SourceNamespaceIndex)));
+                });
+
+            await harness.Sut.SessionClosingAsync(
+                closeContext, new NodeId("ClosingPermit", 0), true, timeout.Token).ConfigureAwait(false);
+            Assert.That(nested, Is.Not.Null);
+            (ArrayOf<AddNodesResult> results, _) = await nested!.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(closingPermit, Is.Not.Null);
+                Assert.That(closingPermit!.Capabilities, Is.EqualTo(
+                    NodeManagerAdmissionCapability.AddressSpaceMutation |
+                    NodeManagerAdmissionCapability.ServerLifecycle));
+                Assert.That(closingPermit.IsActive, Is.False);
+                Assert.That(closingContext, Is.Not.SameAs(closeContext));
+                Assert.That(closingContext!.NodeManagerCallbackPermit, Is.Null);
+                Assert.That(closeContext.NodeManagerCallbackPermit, Is.Null);
+                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(addPermit, Is.Not.Null);
+                Assert.That(addPermit!.Previous, Is.Null);
             }
         }
 
