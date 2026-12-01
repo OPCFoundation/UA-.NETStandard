@@ -2676,6 +2676,54 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public async Task FailedTransferCommitKeepsTheDestinationStatusMessagesAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+
+            // A successful transfer leaves GoodSubscriptionTransferred for the source.
+            TransferSubscriptionsResponse away = await manager.TransferSubscriptionsAsync(
+                fixture.DestinationContext,
+                [subscription.Id],
+                sendInitialValues: false).ConfigureAwait(false);
+            Assert.That(away.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(
+                CountStatusMessages(manager, fixture.SourceContext.SessionId, subscription.Id),
+                Is.EqualTo(1));
+
+            // Transferring back fails in the monitored item commit.
+            var transaction = new Mock<IMonitoredItemTransferTransaction>();
+            transaction.Setup(value => value.Commit())
+                .Throws(new ServiceResultException(StatusCodes.BadUnexpectedError));
+            var coordinator = new Mock<IMasterNodeManager>();
+            coordinator.As<IMonitoredItemTransferCoordinator>()
+                .Setup(value => value.PrepareMonitoredItemsTransferAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<IList<IMonitoredItem>>(),
+                    It.IsAny<IList<ServiceResult>>(),
+                    It.IsAny<MonitoredItemTransferOptions>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IMonitoredItemTransferTransaction>(transaction.Object));
+            m_serverMock.Setup(s => s.NodeManager).Returns(coordinator.Object);
+
+            TransferSubscriptionsResponse back = await manager.TransferSubscriptionsAsync(
+                fixture.SourceContext,
+                [subscription.Id],
+                sendInitialValues: false).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(StatusCode.IsBad(back.Results[0].StatusCode), Is.True);
+                Assert.That(subscription.Session, Is.SameAs(fixture.DestinationContext.Session));
+                Assert.That(
+                    CountStatusMessages(manager, fixture.SourceContext.SessionId, subscription.Id),
+                    Is.EqualTo(1));
+            });
+        }
+
+        [Test]
         public async Task FailedTransferRestoresTheSourceBeforeTheSourceSessionClosesAsync()
         {
             TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);

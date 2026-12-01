@@ -2151,12 +2151,15 @@ namespace Opc.Ua.Server
                                 }
                                 destinationPublishQueue.Add(subscription);
                                 destinationAdded = true;
+                                preparedTransfer.CommitMonitoredItemEffects();
 
                                 // Create the destination status queue under the semaphore,
-                                // ordered with SessionClosingAsync removing it, and before
-                                // CompleteTransfer releases the reservation: from then on the
-                                // sweep may expire the subscription and queue its BadTimeout
-                                // here, which this filter must not drop.
+                                // ordered with SessionClosingAsync removing it. After the
+                                // last fallible commit step, so a rolled-back transfer never
+                                // loses filtered messages, and before CompleteTransfer
+                                // releases the reservation: from then on the sweep may
+                                // expire the subscription and queue its BadTimeout here,
+                                // which this filter must not drop.
                                 lock (m_statusMessagesLock)
                                 {
                                     var processedQueue = new Queue<StatusMessage>();
@@ -2179,7 +2182,6 @@ namespace Opc.Ua.Server
                                     m_statusMessages[context.SessionId] = processedQueue;
                                 }
 
-                                preparedTransfer.CommitMonitoredItemEffects();
                                 subscription.CompleteTransfer(context.Session);
                                 if (sourceQueueClaim != null)
                                 {
