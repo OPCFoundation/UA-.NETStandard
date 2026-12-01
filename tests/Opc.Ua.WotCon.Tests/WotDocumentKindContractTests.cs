@@ -139,7 +139,7 @@ namespace Opc.Ua.WotCon.Tests
         {
             var resolver = new Mock<IWotThingResolver>(MockBehavior.Strict);
             byte[] document = Encoding.UTF8.GetBytes(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """
                 {
                   "events":{"alarm":{"tm:ref":"urn:source:event",

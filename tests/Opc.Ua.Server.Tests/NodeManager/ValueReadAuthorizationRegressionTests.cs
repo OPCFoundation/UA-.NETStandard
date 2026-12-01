@@ -657,7 +657,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         MonitoringMode = MonitoringMode.Reporting,
                         RequestedParameters = new MonitoringParameters
                         {
-                            ClientHandle = 1, SamplingInterval = 0, QueueSize = 1, DiscardOldest = true
+                            ClientHandle = 1,
+                            SamplingInterval = 0,
+                            QueueSize = 1,
+                            DiscardOldest = true
                         }
                     };
                 }

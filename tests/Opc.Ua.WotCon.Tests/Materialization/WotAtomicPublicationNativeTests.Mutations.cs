@@ -271,7 +271,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 WotRegistryMutationResult dependency = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
                 {
-                    GroupId = outside.GroupId, ResourceId = outside.ResourceId, VersionId = "v1", Kind = outside.Kind,
+                    GroupId = outside.GroupId,
+                    ResourceId = outside.ResourceId,
+                    VersionId = "v1",
+                    Kind = outside.Kind,
                     Content = ByteString.From(TestMaterialization.Tm(
                         "urn:" + outside.ResourceId, extendsHrefs: "urn:" + first.ResourceId))
                 }).ConfigureAwait(false);

@@ -17,8 +17,8 @@ using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Programs;
 using Opc.Ua.Server.Programs;
 using Opc.Ua.Server.TestFramework;
-using Opc.Ua.Tests;
 using Opc.Ua.TestModels.DomainDownload;
+using Opc.Ua.Tests;
 using Model = Opc.Ua.TestModels.DomainDownload;
 using ServerResult = Opc.Ua.Server.Programs.ProgramResultValue;
 

@@ -30,6 +30,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         /// registration on <see cref="VariantBuilder"/> produces for the same
         /// value.
         /// </summary>
+        /// <typeparam name="T">The value type under test.</typeparam>
         private static void AssertMatchesBuilder<T>(T value)
         {
             var builder = (IVariantBuilder<T>)(object)default(VariantBuilder);

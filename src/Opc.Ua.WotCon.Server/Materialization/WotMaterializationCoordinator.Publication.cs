@@ -272,12 +272,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         () => decisionStarted = true)
                         .ConfigureAwait(false);
                 }
-                catch (InvalidOperationException failure) when (
-                    !decisionStarted && attempt < kMaxPreparedPublicationAttempts &&
-                    failure.Message is
-                        "Serving references changed during batch preparation." or
-                        "Serving references changed during preparation.")
+                catch (NodeManagerLifecycleConflictException) when (
+                    !decisionStarted && attempt < kMaxPreparedPublicationAttempts)
                 {
+                    // A newer publication changed an input of the prepared unit and nothing was published.
                     // Let the concurrent writer finish before the unit is prepared again.
                     await Task.Delay(TimeSpan.FromMilliseconds(10 * attempt), cancellationToken)
                         .ConfigureAwait(false);
