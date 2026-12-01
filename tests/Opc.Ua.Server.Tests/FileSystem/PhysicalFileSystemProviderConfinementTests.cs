@@ -341,10 +341,13 @@ namespace Opc.Ua.Server.Tests.FileSystem
 
         /// <summary>The isolated test directory.</summary>
         private string m_workspace = null!;
+
         /// <summary>The mounted physical directory.</summary>
         private string m_root = null!;
+
         /// <summary>A sibling directory that must remain inaccessible through the provider.</summary>
         private string m_outside = null!;
+
         /// <summary>Links to unlink before recursive fixture cleanup.</summary>
         private readonly List<(string Path, bool Directory)> m_links = [];
     }

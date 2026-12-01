@@ -241,8 +241,10 @@ namespace Opc.Ua.WotCon.Server.Registry
         {
             WotDeleteOutcome result = await coordinator.DeleteAsync(new WotDeleteRequest
             {
-                GroupId = groupId, ResourceId = resourceId,
-                ExpectedEpoch = expectedEpoch, Policy = coordinator.DeletePolicy,
+                GroupId = groupId,
+                ResourceId = resourceId,
+                ExpectedEpoch = expectedEpoch,
+                Policy = coordinator.DeletePolicy,
                 CallerContext = callerContext
             }, cancellationToken).ConfigureAwait(false);
             return new WotRegistryMutationResult(
