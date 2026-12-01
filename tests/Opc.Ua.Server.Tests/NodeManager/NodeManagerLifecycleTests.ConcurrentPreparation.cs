@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.RuntimeNodeSet;
 
@@ -190,6 +192,104 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await Task.Yield();
                     await prepared.CommitAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
                 }
+            }
+        }
+
+        /// <summary>
+        /// A batch whose reference discovery keeps losing to commits of other managers is not starved: once it
+        /// was rebased it holds the rebase priority, later commits wait until it published, and it commits.
+        /// </summary>
+        [Test]
+        public async Task RebasedBatchIsNotStarvedByDisjointCommitsAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            var host = (NodeManagerLifecycle)lifecycle;
+            using var probeEntered = new SemaphoreSlim(0);
+            using var probeReleased = new SemaphoreSlim(0);
+            bool blocking = false;
+            NodeId blockedSource = NodeId.Null;
+            Mock<IAsyncNodeManager> owner = CreateLifecycleNodeManager(kModelNamespaceUri);
+            owner.Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns((NodeId nodeId, CancellationToken token) => ProbeAsync(nodeId, token));
+            var ownerFactory = new Mock<IAsyncNodeManagerFactory>();
+            ownerFactory.Setup(value => value.CreateAsync(
+                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(owner.Object);
+            await lifecycle.ApplyAsync([LifecycleChange.Add(ownerFactory.Object)], timeout.Token)
+                .ConfigureAwait(false);
+            NodeManagerSlot other = await AddRuntimeManagerAsync(
+                lifecycle, kSecondModelNamespaceUri, kSecondRegistrationValue, timeout.Token).ConfigureAwait(false);
+            var source = new NodeId(9911, (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri));
+            blockedSource = source;
+            Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kModelNamespaceUri + ":Starved");
+            candidate.Setup(value => value.CreateAddressSpaceAsync(
+                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
+                .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
+                    references.Add(source,
+                        [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]))
+                .Returns(default(ValueTask));
+            var factory = new Mock<IAsyncNodeManagerFactory>();
+            factory.Setup(value => value.CreateAsync(
+                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(candidate.Object);
+            await using IPreparedChanges starved = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(factory.Object)], timeout.Token).ConfigureAwait(false);
+
+            // Every discovery of the batch that runs without the priority is overtaken by a disjoint reload, which
+            // without the priority exhausts the rebase attempts. The reload started while the batch holds the
+            // priority must wait for it.
+            blocking = true;
+            Task<LifecycleResult> pending = starved.CommitAsync(cancellationToken: timeout.Token).AsTask();
+            int interventions = 0;
+            Task<LifecycleResult>? gated = null;
+            while (true)
+            {
+                Task entered = probeEntered.WaitAsync(timeout.Token);
+                if (await Task.WhenAny(entered, pending).ConfigureAwait(false) == pending)
+                {
+                    break;
+                }
+                if (host.IsRebasePriorityHeld)
+                {
+                    blocking = false;
+                    gated = lifecycle.ApplyAsync(
+                        [LifecycleChange.Reload(other, RuntimeFactory(kSecondModelNamespaceUri, 2999))],
+                        timeout.Token).AsTask();
+                    Assert.That(gated.IsCompleted, Is.False);
+                }
+                else
+                {
+                    interventions++;
+                    await lifecycle.ApplyAsync(
+                        [LifecycleChange.Reload(other, RuntimeFactory(kSecondModelNamespaceUri, 2000 + interventions))],
+                        timeout.Token).ConfigureAwait(false);
+                }
+                probeReleased.Release();
+            }
+            LifecycleResult committed = await pending.ConfigureAwait(false);
+            LifecycleResult later = await RequireLifecycleValue(gated).WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(starved.IsCommitted, Is.True);
+                Assert.That(interventions, Is.InRange(1, 7));
+                Assert.That(later.Revision, Is.GreaterThan(committed.Revision));
+                Assert.That(host.IsRebasePriorityHeld, Is.False);
+                Assert.That(other.TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
+                Assert.That(current.Generation, Is.EqualTo(interventions + 2));
+            }
+            await AssertReadinessValueAsync(kSecondModelNamespaceUri, 2999).ConfigureAwait(false);
+
+            // Only the starved batch contributes a reference to the blocked source, so only its discovery waits.
+            async ValueTask<object?> ProbeAsync(NodeId nodeId, CancellationToken token)
+            {
+                if (blocking && nodeId.Equals(blockedSource))
+                {
+                    probeEntered.Release();
+                    await probeReleased.WaitAsync(token).ConfigureAwait(false);
+                }
+                return null;
             }
         }
 
