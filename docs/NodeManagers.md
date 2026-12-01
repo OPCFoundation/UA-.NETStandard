@@ -1307,6 +1307,12 @@ Use an `IAsyncNodeManagerFactory` for candidates. An existing synchronous
 factory can use `factory.AsAsync()`; creation in that adapter stays synchronous
 and does not block on asynchronous work.
 
+A factory that captures state from the generation it succeeds can implement
+`IRegistrationBoundNodeManagerFactory`. Its `ExpectedRegistration` names that
+exact predecessor, or is `null` for a factory that only creates an addition.
+Preparation rejects a change whose target is a different registration with an
+`ArgumentException`, before the factory runs.
+
 #### Preparation, decision and abort
 
 Use `ILifecycleWriter` and `IPreparedChanges` when the application must persist

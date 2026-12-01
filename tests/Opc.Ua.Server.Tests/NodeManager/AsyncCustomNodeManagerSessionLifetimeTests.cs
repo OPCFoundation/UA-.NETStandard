@@ -440,6 +440,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Runs one companion operation through the protected lifetime boundary.
             /// </summary>
+            /// <typeparam name="T">The operation result type.</typeparam>
             public ValueTask<T> RunOperationAsync<T>(
                 Func<CancellationToken, ValueTask<T>> operation,
                 CancellationToken cancellationToken = default)

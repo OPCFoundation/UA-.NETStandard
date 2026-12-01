@@ -14,7 +14,7 @@ to enable it on a server built with this stack.
   - [Anonymous requests and the channel](#anonymous-requests-and-the-channel)
 - [Answers without the feature](#answers-without-the-feature)
 - [Limiting concurrent requests](#limiting-concurrent-requests)
-- [Taking over completely](#taking-over-completely)
+- [The legacy handler](#the-legacy-handler)
 - [Calling the server](#calling-the-server)
 
 ## Which Services
@@ -178,14 +178,34 @@ services.AddOpcUa()
 - The limits are read for every request, so changing the options applies to the
   next request. Requests that run keep their place.
 
-## Taking over completely
+## The legacy handler
 
-A handler on `ISessionManager.ValidateSessionLessRequest` decides before the
-built-in handling. It receives the token and the request type and sets the
-identity or an error. The Service Set limit above applies before the
-handler is called. When `AddSessionlessInvocation` is used as well, the
-request limits above apply before the handler too. A handler without
-`AddSessionlessInvocation` runs without a request limit.
+`ISessionManager.ValidateSessionLessRequest` is obsolete. Register an
+`IUserTokenAuthenticator` for the issued JWT token type instead
+(`services.AddIdentityAuthenticator<T>()` or
+`IdentityRegistry.Register(...)`); see [IdentityProviders.md](IdentityProviders.md).
+
+A handler still works, as a fallback in the same order ActivateSession uses
+for the obsolete `ImpersonateUser` event:
+
+1. An Access Token the built-in rules would accept (`AcceptAccessTokens`, or
+   no options set, over an encrypted channel or HTTPS) goes to the identity
+   registry first. An authenticator that accepts it decides the identity; one
+   that rejects it rejects the request, and the handler is not called.
+2. Only when no authenticator handles the token, or the request carries no
+   Access Token the registry may see, does the handler decide. It receives
+   the token and the request type and sets the identity or an error.
+3. The `SessionlessInvocationOptions` rules above apply only without a
+   handler.
+
+Previously a handler replaced the registry for session-less requests
+entirely; a host that relied on the handler overriding an authenticator now
+gets the authenticator's decision, as its Sessions do.
+
+The Service Set limit above applies before the handler is called. When
+`AddSessionlessInvocation` is used as well, the request limits above apply
+before the handler too. A handler without `AddSessionlessInvocation` runs
+without a request limit.
 
 ## Calling the server
 

@@ -174,6 +174,10 @@ namespace Opc.Ua.Server
         ApplicationConfiguration INodeManagerLifecycleHost.CurrentConfiguration => CurrentConfiguration;
 
         /// <inheritdoc/>
+        IDynamicNodeManagerHost? INodeManagerLifecycleHost.CurrentNodeManagerHost =>
+            Volatile.Read(ref m_nodeManagerHost);
+
+        /// <inheritdoc/>
         ValueTask<IDataTypeDefinitionResolver?> INodeManagerLifecycleHost.PrepareComplexTypesAsync(
             IServerInternal server,
             IAsyncNodeManager manager,
@@ -4001,6 +4005,12 @@ namespace Opc.Ua.Server
             "CA2213:Disposable fields should be disposed",
             Justification = "Disposed by OnServerStoppingAsync while the server is stopped.")]
         private ServerInternalData? m_serverInternal;
+
+        /// <summary>
+        /// The dynamic host bound with the master NodeManager of <see cref="m_serverInternal"/>,
+        /// or null when the configured master does not support live lifecycle operations.
+        /// </summary>
+        private IDynamicNodeManagerHost? m_nodeManagerHost;
 
         /// <summary>The canonical lifecycle owned by this server and exposed through its public provider.</summary>
         private readonly NodeManagerLifecycle m_nodeManagerLifecycle;

@@ -302,8 +302,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ushort ns = (ushort)server.NamespaceUris.GetIndex(kSecondModelNamespaceUri);
                 NodeId valueId = new(kValueNodeId, ns);
                 var services = new ServerTestServices(m_server, m_secureChannelContext);
+                // The next publish comes only after a native client connect, a batch preparation and the
+                // readiness wait. On a loaded runner that exceeds the default 10 s subscription lifetime, so the
+                // subscription must outlive the test's 60 s budget.
                 (uint subscriptionId, uint itemId) = await CreateSubscriptionAndMonitoredItemAsync(
-                    services, valueId, 1).ConfigureAwait(false);
+                    services, valueId, 1, requestedLifetimeCount: 1000).ConfigureAwait(false);
                 (_, ArrayOf<SubscriptionAcknowledgement> initialAcknowledgements) = await PublishForDataChangeAsync(
                     services, subscriptionId, default, 1).ConfigureAwait(false);
                 await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };

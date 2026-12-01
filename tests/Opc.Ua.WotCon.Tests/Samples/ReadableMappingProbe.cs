@@ -3,16 +3,16 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
-using static System.FormattableString;
 using NUnit.Framework;
 using Opc.Ua.Export;
 using Opc.Ua.Wot;
+using static System.FormattableString;
 
 namespace Opc.Ua.WotCon.Tests.Samples
 {

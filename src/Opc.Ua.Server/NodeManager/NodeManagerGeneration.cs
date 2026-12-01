@@ -88,6 +88,40 @@ namespace Opc.Ua.Server
         internal long LateMigrationRevision { get; set; }
 
         /// <summary>
+        /// Gets the dynamic host that prepared or registered this slot's generations, or null when no
+        /// host bound the slot. The host binds itself explicitly, so hosted NodeManagers never need to
+        /// discover it by type-testing the server's master NodeManager.
+        /// </summary>
+        internal IDynamicNodeManagerHost? Host
+        {
+            get
+            {
+                return Volatile.Read(ref m_host) is { } host &&
+                    host.TryGetTarget(out IDynamicNodeManagerHost? target)
+                    ? target
+                    : null;
+            }
+        }
+
+        /// <summary>
+        /// Binds the host that owns this slot's generations. The binding is weak, so a slot that
+        /// outlives its server does not keep the host alive; a later host replaces an earlier one.
+        /// </summary>
+        /// <param name="host">The host that prepares or registers this slot's generations.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="host"/> is <c>null</c>.</exception>
+        internal void BindHost(IDynamicNodeManagerHost host)
+        {
+            if (host is null)
+            {
+                throw new ArgumentNullException(nameof(host));
+            }
+            if (!ReferenceEquals(Host, host))
+            {
+                Volatile.Write(ref m_host, new WeakReference<IDynamicNodeManagerHost>(host));
+            }
+        }
+
+        /// <summary>
         /// Associates the public registration identifier with the slot once.
         /// </summary>
         /// <param name="id">The identifier assigned to the registration.</param>
@@ -123,6 +157,9 @@ namespace Opc.Ua.Server
 
         /// <summary>The current generation published for this slot.</summary>
         private NodeManagerGeneration? m_current;
+
+        /// <summary>The host bound by <see cref="BindHost"/>.</summary>
+        private WeakReference<IDynamicNodeManagerHost>? m_host;
 
         /// <summary>Protects the one-time public registration identifier assignment.</summary>
         private readonly Lock m_idLock = new();
@@ -2166,6 +2203,19 @@ namespace Opc.Ua.Server
                 generation = null;
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Resolves the host bound to an existing manager's slot without creating an identity.
+        /// </summary>
+        /// <param name="nodeManager">The manager or an explicit wrapper of the same synchronous resource.</param>
+        /// <param name="generation">The existing generation, when the manager has one.</param>
+        /// <returns>The host that prepared or registered the manager, or null.</returns>
+        internal static IDynamicNodeManagerHost? GetHost(
+            IAsyncNodeManager nodeManager,
+            out NodeManagerGeneration? generation)
+        {
+            return TryGet(nodeManager, out generation) ? generation!.Slot.Host : null;
         }
 
         /// <summary>

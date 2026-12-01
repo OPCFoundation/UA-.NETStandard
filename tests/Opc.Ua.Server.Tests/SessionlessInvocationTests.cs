@@ -128,7 +128,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task AValidateSessionLessRequestHandlerTakesPrecedenceAsync()
+        public async Task AValidateSessionLessRequestHandlerDecidesARequestWithoutAccessTokenBeforeTheOptionsAsync()
         {
             using var manager = new SessionManager(m_serverMock.Object, m_config)
             {
