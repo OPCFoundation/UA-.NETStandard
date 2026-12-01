@@ -316,6 +316,8 @@ namespace Opc.Ua.Server.Tests
                     new ConfigurationWatcherEventArgs(fixture.Config, filePath),
                     CancellationToken.None).ConfigureAwait(false);
                 Assert.That(server.UpdateCalls, Is.EqualTo(1));
+                Assert.That(server.LoadedOwnCertificateManager, Is.True,
+                    "The reloaded configuration must get its own certificate manager.");
 
                 string missing = Path.Combine(Path.GetTempPath(), $"rt6-missing-{Guid.NewGuid():N}.xml");
                 Assert.That(
@@ -472,13 +474,22 @@ namespace Opc.Ua.Server.Tests
                 return OnConfigurationChangedAsync(args, cancellationToken);
             }
 
-            protected override ValueTask OnUpdateConfigurationAsync(
+            public bool LoadedOwnCertificateManager { get; private set; }
+
+            protected override async ValueTask OnUpdateConfigurationAsync(
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                // Records the reload without re-applying the stores of the running test server.
+                // Records the reload without re-applying the stores of the running test server,
+                // and releases the certificate manager the load created for the new configuration.
                 Interlocked.Increment(ref m_updateCalls);
-                return default;
+                if (configuration.CertificateManager is CertificateManager loaded &&
+                    !ReferenceEquals(loaded, CertificateManager) &&
+                    !ReferenceEquals(loaded, Configuration?.CertificateManager))
+                {
+                    LoadedOwnCertificateManager = true;
+                    await loaded.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
 
