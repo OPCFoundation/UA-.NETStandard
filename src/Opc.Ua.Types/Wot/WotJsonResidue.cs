@@ -580,6 +580,11 @@ namespace Opc.Ua.Wot
             {
                 schemas.Add(schema);
             }
+            var structureFields = new HashSet<JsonElement>(document.ElementComparer);
+            foreach (JsonElement property in document.Properties.Values)
+            {
+                CollectStructureFields(property);
+            }
             var units = new HashSet<JsonElement>(document.ElementComparer);
             foreach (IReadOnlyDictionary<string, JsonElement> map in new[]
                 {
@@ -696,13 +701,47 @@ namespace Opc.Ua.Wot
             }
             return entries;
 
+            void CollectStructureFields(JsonElement schema, bool field = false)
+            {
+                if (schema.ValueKind != JsonValueKind.Object)
+                {
+                    return;
+                }
+                if (field)
+                {
+                    structureFields.Add(schema);
+                }
+                if (schema.TryGetProperty("properties", out JsonElement properties) &&
+                    properties.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (JsonProperty property in properties.EnumerateObject())
+                    {
+                        CollectStructureFields(property.Value, field: true);
+                    }
+                }
+                if (schema.TryGetProperty("items", out JsonElement items))
+                {
+                    CollectStructureFields(items, field);
+                }
+                if (schema.TryGetProperty("oneOf", out JsonElement branches) &&
+                    branches.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement branch in branches.EnumerateArray())
+                    {
+                        CollectStructureFields(branch, field);
+                    }
+                }
+            }
+
             string? ResolveLocalizedContext(JsonElement owner)
             {
                 if (units.Contains(owner))
                 {
                     return PreserveLocalizedContext(document, owner, unit: true);
                 }
-                return schemas.Contains(owner) ? PreserveLocalizedContext(document, owner, unit: false) : null;
+                return schemas.Contains(owner)
+                    ? PreserveLocalizedContext(document, owner, unit: false, nativeText: !structureFields.Contains(owner))
+                    : null;
             }
 
             string? ResolveDefinitionBinding(JsonElement definition)
@@ -1360,6 +1399,17 @@ namespace Opc.Ua.Wot
                     }
                     CaptureSchemaAnnotations(member.Value, mapped, location, entries);
                 }
+                else if (member.Name == "@context" &&
+                    WotNodeSetConverter.IsGeneratedLocalizedTextOverride(member.Value) &&
+                    WotNodeSetConverter.IsGeneratedLocalizedTextOverride(mapped))
+                {
+                    foreach (JsonProperty term in member.Value.EnumerateObject())
+                    {
+                        mapped.TryGetProperty(term.Name, out JsonElement expectedTerm);
+                        CaptureSchemaAnnotations(
+                            term.Value, expectedTerm, location + "/" + Escape(term.Name), entries);
+                    }
+                }
                 else
                 {
                     Add(entries, location, member.Value);
@@ -1391,7 +1441,8 @@ namespace Opc.Ua.Wot
             return true;
         }
 
-        private static string? PreserveLocalizedContext(WotDocument document, JsonElement owner, bool unit)
+        private static string? PreserveLocalizedContext(
+            WotDocument document, JsonElement owner, bool unit, bool nativeText = true)
         {
             if (owner.ValueKind != JsonValueKind.Object)
             {
@@ -1406,7 +1457,9 @@ namespace Opc.Ua.Wot
                 {
                     continue;
                 }
-                string? language = WotNodeSetConverter.PreservedTextLanguage(document, owner, singular, plural);
+                string? language = nativeText
+                    ? WotNodeSetConverter.PreservedTextLanguage(document, owner, singular, plural)
+                    : WotNodeSetConverter.GetDeclaredLocale(document, owner, singular);
                 if (WotDocument.TryGetLocalContextTerm(context, singular, out JsonElement local) &&
                     ((local.ValueKind == JsonValueKind.Null && language is null) ||
                         (local.ValueKind == JsonValueKind.Object &&
@@ -2738,23 +2791,32 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Identifies per-use field text without allowing residue to replace native value-shape facts.
+        /// Identifies per-use field text and its language without replacing native value-shape facts.
         /// </summary>
         private static bool IsStructureFieldTextPointer(string[] tokens)
         {
-            if (tokens.Length < 5 || tokens[0] != "properties" ||
-                tokens[^1] is not ("title" or "description" or "titles" or "descriptions"))
+            int schemaLength = tokens.Length - 1;
+            if (tokens.Length >= 7 && tokens[^1] == "@language" && tokens[^3] == "@context" &&
+                tokens[^2] is "title" or "description")
+            {
+                schemaLength -= 2;
+            }
+            else if (tokens[^1] is not ("title" or "description" or "titles" or "descriptions"))
+            {
+                return false;
+            }
+            if (schemaLength < 4 || tokens[0] != "properties")
             {
                 return false;
             }
             bool field = false;
-            for (int index = 2; index < tokens.Length - 1;)
+            for (int index = 2; index < schemaLength;)
             {
                 if (tokens[index] == "items")
                 {
                     index++;
                 }
-                else if (tokens[index] == "properties" && index + 1 < tokens.Length - 1)
+                else if (tokens[index] == "properties" && index + 1 < schemaLength)
                 {
                     field = true;
                     index += 2;

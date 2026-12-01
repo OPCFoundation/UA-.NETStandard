@@ -65,6 +65,63 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
+        /// Retains per-use field language overrides and unrelated context without changing shared text.
+        /// </summary>
+        [TestCase("en", false)]
+        [TestCase(null, false)]
+        [TestCase("en", true)]
+        public void StructureFieldLanguageOverridesSurviveReadableRoundTrips(string? language, bool arrayContext)
+        {
+            UANodeSet source = CreateStructureNodeSet(ValueRanks.Scalar);
+            source.Items!.OfType<UADataType>().Single().Definition!.Field!.Single().Description =
+                WotAnalogTestData.Text("Gemeinsame Beschreibung.", "de");
+            using WotDocument generated = WotNodeSetConverter.FromNodeSet(source);
+            JsonObject readable = JsonNode.Parse(generated.Utf8Json.Span)!.AsObject();
+            readable.Remove("uav:nodes");
+            readable.Remove("uav:nodeSet");
+            JsonNode field = readable["properties"]!["Samples"]!["properties"]!["Email"]!;
+            field["description"] = "Contact address for this property.";
+            var textContext = new JsonObject
+            {
+                ["description"] = new JsonObject
+                {
+                    ["@id"] = "https://www.w3.org/2019/wot/td#description",
+                    ["@language"] = language
+                }
+            };
+            field["@context"] = arrayContext
+                ? new JsonArray(new JsonObject { ["sem"] = "urn:test:annotation#" }, textContext)
+                : textContext;
+            using var authored = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            UANodeSet imported = WotNodeSetConverter.ToNodeSet(authored);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                WotConversionResult<WotDocument> result = WotNodeSetConverter.FromNodeSetResult(imported);
+                using WotDocument? exported = result.Value;
+                Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+                JsonElement actual = exported!.Properties["Samples"].GetProperty("properties").GetProperty("Email");
+                Assert.That(actual.GetProperty("description").GetString(),
+                    Is.EqualTo("Contact address for this property."));
+                Assert.That(exported.TryGetContextTerm("description", out JsonElement descriptionTerm, actual), Is.True);
+                Assert.That(descriptionTerm.GetProperty("@language").GetString(), Is.EqualTo(language));
+                if (arrayContext)
+                {
+                    Assert.That(exported.TryGetContextTerm("sem", out JsonElement semanticTerm, actual), Is.True);
+                    Assert.That(semanticTerm.GetString(), Is.EqualTo("urn:test:annotation#"));
+                }
+                DataTypeField nativeField = imported.Items!.OfType<UADataType>()
+                    .Single(type => type.NodeId == "ns=1;i=2000").Definition!.Field!.Single();
+                Assert.That(nativeField.Description!.Single().Value, Is.EqualTo("Gemeinsame Beschreibung."));
+                Assert.That(nativeField.Description!.Single().Locale, Is.EqualTo("de"));
+                readable = JsonNode.Parse(exported.Utf8Json.Span)!.AsObject();
+                readable.Remove("uav:nodes");
+                readable.Remove("uav:nodeSet");
+                using var next = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+                imported = WotNodeSetConverter.ToNodeSet(next);
+            }
+        }
+
+        /// <summary>
         /// Does not retain regenerated ranked structure branches as stale residue after native field edits.
         /// </summary>
         [TestCase(ValueRanks.ScalarOrOneDimension)]
