@@ -2842,25 +2842,16 @@ namespace Opc.Ua.Server.Tests
                 BindingFlags.NonPublic | BindingFlags.Instance)
                 ?? throw new InvalidOperationException("Field m_certificateGroups not found.");
             var groups = (System.Collections.IList)groupsField.GetValue(manager)!;
-            object certificateGroup = groups[0]!;
+            var certificateGroup = (ServerCertificateGroup)groups[0]!;
 
-            MethodInfo method = managerType.GetMethod(
-                "ApplyCertificateSlotChangeAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method ApplyCertificateSlotChangeAsync not found.");
-
-            var task = (Task)method.Invoke(
-                manager,
-                [
-                    certificateGroup,
-                    existingCertIdentifier,
-                    removeThumbprint,
-                    addCertificateWithKey,
-                    null,
-                    CancellationToken.None,
-                    removedCertificateBackup
-                ])!;
-            await task.ConfigureAwait(false);
+            await manager.CertificatePush.ApplyCertificateSlotChangeAsync(
+                certificateGroup,
+                existingCertIdentifier,
+                removeThumbprint,
+                addCertificateWithKey,
+                null,
+                CancellationToken.None,
+                removedCertificateBackup).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2878,22 +2869,14 @@ namespace Opc.Ua.Server.Tests
             CertificateIdentifier existingCertIdentifier,
             CertificateCollection addIssuerChain)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "ApplyCertificateSlotChangeAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method ApplyCertificateSlotChangeAsync not found.");
-
-            return (Task<ArrayOf<string>>)method.Invoke(
-                manager,
-                [
-                    certificateGroup,
-                    existingCertIdentifier,
-                    null,
-                    null,
-                    addIssuerChain,
-                    CancellationToken.None,
-                    null
-                ])!;
+            return manager.CertificatePush.ApplyCertificateSlotChangeAsync(
+                (ServerCertificateGroup)certificateGroup,
+                existingCertIdentifier,
+                null,
+                null,
+                addIssuerChain,
+                CancellationToken.None,
+                null);
         }
 
         /// <summary>
@@ -2908,13 +2891,10 @@ namespace Opc.Ua.Server.Tests
             object certificateGroup,
             ArrayOf<string> thumbprints)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "RemoveIssuerCertificatesAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method RemoveIssuerCertificatesAsync not found.");
-
-            var task = (Task)method.Invoke(manager, [certificateGroup, thumbprints, CancellationToken.None])!;
-            await task.ConfigureAwait(false);
+            await manager.CertificatePush.RemoveIssuerCertificatesAsync(
+                (ServerCertificateGroup)certificateGroup,
+                thumbprints,
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         [Test]
@@ -3043,22 +3023,14 @@ namespace Opc.Ua.Server.Tests
             CertificateCollection addIssuerChain,
             Certificate removedCertificateBackup)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "ApplyCertificateSlotChangeAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method ApplyCertificateSlotChangeAsync not found.");
-
-            return (Task<ArrayOf<string>>)method.Invoke(
-                manager,
-                [
-                    certificateGroup,
-                    existingCertIdentifier,
-                    removeThumbprint,
-                    addCertificateWithKey,
-                    addIssuerChain,
-                    CancellationToken.None,
-                    removedCertificateBackup
-                ])!;
+            return manager.CertificatePush.ApplyCertificateSlotChangeAsync(
+                (ServerCertificateGroup)certificateGroup,
+                existingCertIdentifier,
+                removeThumbprint,
+                addCertificateWithKey,
+                addIssuerChain,
+                CancellationToken.None,
+                removedCertificateBackup);
         }
 
         [TestCase(false, false)]
@@ -3678,11 +3650,7 @@ namespace Opc.Ua.Server.Tests
             NodeId certificateType,
             Certificate oldCertificateWithKey)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "RegisterPendingRotation",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method RegisterPendingRotation not found.");
-            method.Invoke(manager, [certificateType, oldCertificateWithKey]);
+            manager.CertificatePush.RegisterPendingRotation(certificateType, oldCertificateWithKey);
         }
 
         [Test]
