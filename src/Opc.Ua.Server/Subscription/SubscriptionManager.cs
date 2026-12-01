@@ -3761,8 +3761,11 @@ namespace Opc.Ua.Server
         // lock-free and claims an expiry per subscription.
         //
         // Lock order: m_semaphoreSlim -> SessionPublishQueue.m_lock ->
-        // Subscription.m_lock -> m_statusMessagesLock. A lower lock is never held
-        // while a higher one is taken. The sweep starts at the queue lock.
+        // Subscription.m_lock, and m_semaphoreSlim -> m_statusMessagesLock ->
+        // Subscription.m_lock (SubscriptionExpired and the transferred status call
+        // PublishTimeout / SubscriptionTransferred under the status lock). The queue
+        // lock and the status lock are never held together, and neither is taken
+        // under Subscription.m_lock. The sweep starts at the queue lock.
         //
         // Invariants:
         // - A subscription is never both expired and transferred: the expiry claim
