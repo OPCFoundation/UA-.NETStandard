@@ -86,7 +86,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 };
                 node.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
                 references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, node.NodeId));
-                await AddPredefinedNodeAsync(SystemContext, node, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
             }
         }
 

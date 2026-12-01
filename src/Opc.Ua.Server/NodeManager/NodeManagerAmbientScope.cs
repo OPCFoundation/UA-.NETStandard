@@ -73,6 +73,7 @@ namespace Opc.Ua.Server
             }
         }
 
+        // Ambient (reference): the owning field's slot, not a slot of its own.
         private readonly AsyncLocal<NodeManagerAmbientScope<T>?> m_current;
         private readonly NodeManagerAmbientScope<T>? m_previous;
         private readonly T m_value;

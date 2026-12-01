@@ -15,12 +15,13 @@ namespace Opc.Ua.Server
             PrepareAllEventsChangeAsync(
                 IEventMonitoredItem item,
                 bool unsubscribe,
+                AllEventsBinding? binding,
                 CancellationToken cancellationToken)
         {
             AllEventsSubscription subscription = m_allEventsSubscriptions.GetValue(
                 item, static _ => new AllEventsSubscription());
             AllEventsOwner owner = subscription.Owners.GetValue(
-                (object?)GenerationReconciler.GetDispatchBinding(item, unsubscribe) ?? s_directAllEventsOwner,
+                (object?)binding ?? s_directAllEventsOwner,
                 static _ => new AllEventsOwner());
             using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
             {
@@ -59,7 +60,7 @@ namespace Opc.Ua.Server
             }
         }
 
-        private async ValueTask<ServiceResult> ChangeAllEventsRootAsync(
+        private ValueTask<ServiceResult> ChangeAllEventsRootAsync(
             ServerSystemContext context,
             NodeState source,
             IEventMonitoredItem item,
@@ -68,33 +69,61 @@ namespace Opc.Ua.Server
             bool unsubscribe,
             CancellationToken cancellationToken)
         {
-            var change = new AllEventsRootChange(source, item, subscription, owner);
-            using var scope = new NodeManagerAmbientScope<(
-                WeakReference<AllEventsRootChange>? Change, bool Unsubscribe)>(
-                    m_allEventsRootChange, (new WeakReference<AllEventsRootChange>(change), unsubscribe));
-            try
-            {
-                return await SubscribeToEventsAsync(context, source, item, unsubscribe, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            finally
-            {
-                GC.KeepAlive(change);
-            }
+            var change = new AllEventsRootChange(source, item, unsubscribe, subscription, owner);
+            return SubscribeToEventsAsync(context, source, item, unsubscribe, change, cancellationToken);
         }
 
-        private AllEventsRootChange? GetAllEventsRootChange(
-            NodeState source,
-            IEventMonitoredItem item,
-            bool unsubscribe)
+        /// <summary>
+        /// Determines once which event subscription overloads the runtime type overrides. A delegate to a
+        /// virtual method binds the most derived override. The base implementation of the new overload forwards
+        /// to an override of only the obsolete overload, and the base implementation of the obsolete overload
+        /// forwards to an override of the new overload, so each override is reached from either entry point
+        /// and no forwarding returns to where it started. When the methods cannot be inspected, the obsolete
+        /// overloads are treated as the only overrides so that no override is skipped.
+        /// </summary>
+        private int GetLegacyEventOverrides()
         {
-            var scope = NodeManagerAmbientScope<(
-                WeakReference<AllEventsRootChange>? Change, bool Unsubscribe)>.GetValue(m_allEventsRootChange);
-            return scope.Unsubscribe == unsubscribe &&
-                scope.Change?.TryGetTarget(out AllEventsRootChange? change) == true &&
-                change is not null && ReferenceEquals(change.Source, source) && ReferenceEquals(change.Item, item)
-                    ? change
-                    : null;
+            int overrides = Volatile.Read(ref m_legacyEventOverrides);
+            if (overrides != 0)
+            {
+                return overrides;
+            }
+            overrides = kLegacyEventOverridesKnown;
+            try
+            {
+#pragma warning disable CS0618 // Inspects whether the obsolete overloads are overridden.
+                Func<OperationContext, uint, IEventMonitoredItem, bool, CancellationToken,
+                    ValueTask<ServiceResult>> legacyAllEvents = SubscribeToAllEventsAsync;
+                Func<ServerSystemContext, NodeState, IEventMonitoredItem, bool, CancellationToken,
+                    ValueTask<ServiceResult>> legacyRootHook = SubscribeToEventsAsync;
+#pragma warning restore CS0618
+                Func<OperationContext, uint, IEventMonitoredItem, bool, AllEventsBinding?, CancellationToken,
+                    ValueTask<ServiceResult>> allEvents = SubscribeToAllEventsAsync;
+                Func<ServerSystemContext, NodeState, IEventMonitoredItem, bool, AllEventsRootChange?,
+                    CancellationToken, ValueTask<ServiceResult>> rootHook = SubscribeToEventsAsync;
+                if (allEvents.Method.DeclaringType != typeof(AsyncCustomNodeManager))
+                {
+                    overrides |= kAllEventsOverride;
+                }
+                else if (legacyAllEvents.Method.DeclaringType != typeof(AsyncCustomNodeManager))
+                {
+                    overrides |= kLegacyAllEventsOverride;
+                }
+                if (rootHook.Method.DeclaringType != typeof(AsyncCustomNodeManager))
+                {
+                    overrides |= kRootHookOverride;
+                }
+                else if (legacyRootHook.Method.DeclaringType != typeof(AsyncCustomNodeManager))
+                {
+                    overrides |= kLegacyRootHookOverride;
+                }
+            }
+            catch (Exception)
+            {
+                overrides |= kLegacyAllEventsOverride | kLegacyRootHookOverride;
+            }
+            Volatile.Write(ref m_legacyEventOverrides, overrides);
+            return overrides;
         }
 
         private async ValueTask<ServiceResult> ReleaseAllEventsRootAsync(
@@ -188,19 +217,64 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Captures the forwarded call to the existing virtual per-root subscription hook.
+        /// Identifies one all-events change of one root notifier, which the framework passes to the per-root
+        /// <see cref="SubscribeToEventsAsync(ServerSystemContext, NodeState, IEventMonitoredItem, bool,
+        /// AllEventsRootChange?, CancellationToken)"/> hook.
         /// </summary>
-        private sealed record AllEventsRootChange(
-            NodeState Source,
-            IEventMonitoredItem Item,
-            AllEventsSubscription? Subscription,
-            AllEventsOwner? Owner);
+        /// <remarks>
+        /// The instance is opaque. An override passes it unchanged to the base implementation; the base
+        /// implementation ignores it when the call does not match the source, item and direction it describes.
+        /// </remarks>
+        protected sealed class AllEventsRootChange
+        {
+            /// <summary>
+            /// Captures one forwarded root change.
+            /// </summary>
+            internal AllEventsRootChange(
+                NodeState source,
+                IEventMonitoredItem item,
+                bool unsubscribe,
+                AllEventsSubscription? subscription,
+                AllEventsOwner? owner)
+            {
+                Source = source;
+                Item = item;
+                Unsubscribe = unsubscribe;
+                Subscription = subscription;
+                Owner = owner;
+            }
+
+            /// <summary>The exact root notifier being changed.</summary>
+            internal NodeState Source { get; }
+
+            /// <summary>The exact monitored item being changed.</summary>
+            internal IEventMonitoredItem Item { get; }
+
+            /// <summary>Whether the change releases the root.</summary>
+            internal bool Unsubscribe { get; }
+
+            /// <summary>The item's logical owners, or <c>null</c> when a new root attaches existing items.</summary>
+            internal AllEventsSubscription? Subscription { get; }
+
+            /// <summary>The logical owner of the change, or <c>null</c> when a new root attaches existing items.</summary>
+            internal AllEventsOwner? Owner { get; }
+
+            /// <summary>
+            /// Whether the change describes this exact call.
+            /// </summary>
+            internal bool Matches(NodeState source, IEventMonitoredItem item, bool unsubscribe)
+            {
+                return Unsubscribe == unsubscribe &&
+                    ReferenceEquals(Source, source) &&
+                    ReferenceEquals(Item, item);
+            }
+        }
 
         /// <summary>
         /// Tracks the logical owners of one exact item without retaining removed binding records.
         /// Mutable state is protected by the monitored-item semaphore.
         /// </summary>
-        private sealed class AllEventsSubscription
+        internal sealed class AllEventsSubscription
         {
             /// <summary>
             /// Logical owner state keyed by the exact generation binding, or the direct-call token.
@@ -216,7 +290,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Tracks one logical owner and the provider releases it still owes.
         /// </summary>
-        private sealed class AllEventsOwner
+        internal sealed class AllEventsOwner
         {
             /// <summary>
             /// Whether this owner still needs the physical links.
@@ -237,7 +311,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Captures a detached physical link whose provider callback has not yet succeeded.
         /// </summary>
-        private sealed class PendingEventProviderRelease(NodeState source, MonitoredNode2 monitoredNode)
+        internal sealed class PendingEventProviderRelease(NodeState source, MonitoredNode2 monitoredNode)
         {
             /// <summary>
             /// The original source, not a later registration with the same NodeId.
@@ -258,7 +332,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Determines whether an owner release may detach a physical link.
         /// </summary>
-        private enum AllEventsReleaseMode
+        internal enum AllEventsReleaseMode
         {
             None,
             Shared,
@@ -272,8 +346,22 @@ namespace Opc.Ua.Server
         private readonly ConditionalWeakTable<IEventMonitoredItem, AllEventsSubscription> m_allEventsSubscriptions =
             new();
 
-        /// <summary>Carries per-root state through the virtual event subscription hook.</summary>
-        private readonly AsyncLocal<NodeManagerAmbientScope<(
-            WeakReference<AllEventsRootChange>? Change, bool Unsubscribe)>?> m_allEventsRootChange = new();
+        /// <summary>Set once the obsolete overload overrides were inspected.</summary>
+        private const int kLegacyEventOverridesKnown = 1;
+
+        /// <summary>Only the obsolete all-events overload without a binding is overridden.</summary>
+        private const int kLegacyAllEventsOverride = 2;
+
+        /// <summary>Only the obsolete per-root hook without a root change is overridden.</summary>
+        private const int kLegacyRootHookOverride = 4;
+
+        /// <summary>The all-events overload with a binding is overridden.</summary>
+        private const int kAllEventsOverride = 8;
+
+        /// <summary>The per-root hook with a root change is overridden.</summary>
+        private const int kRootHookOverride = 16;
+
+        /// <summary>The inspected obsolete overload overrides; zero until inspected.</summary>
+        private int m_legacyEventOverrides;
     }
 }

@@ -34,7 +34,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var id = System.Guid.NewGuid();
             // A fresh manager's published identity is generation 1; the handle must match it.
             const long generation = 1;
-            var registration = new NodeManagerRegistration(id, generation, nodeManager);
+            var registration = new NodeManagerRegistration(
+                id, generation, new NodeManagerGenerationRegistry().GetOrCreate(nodeManager));
 
             // Mutate the source list after construction: the registration must be unaffected.
             sourceNamespaces.Add("urn:test:three");
@@ -62,7 +63,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var registration = new NodeManagerRegistration(
                 System.Guid.NewGuid(),
                 1,
-                nodeManager.Object);
+                new NodeManagerGenerationRegistry().GetOrCreate(nodeManager.Object));
 
             Assert.That(registration.NamespaceUris.IsNull, Is.True);
         }

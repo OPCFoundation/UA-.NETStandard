@@ -5395,12 +5395,13 @@ namespace Opc.Ua.PackML.Tests
                     It.IsAny<CancellationToken>()))
                     .Returns((OperationContext context, object handle, BrowseResultMask mask, CancellationToken ct) =>
                         manager.GetNodeMetadataAsync(context, handle, mask, ct));
-                facade.Setup(value => value.SubscribeToAllEventsAsync(
+                facade.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(), It.IsAny<bool>(),
-                    It.IsAny<CancellationToken>()))
+                    It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns((OperationContext context, uint subscriptionId, IEventMonitoredItem monitoredItem,
-                        bool unsubscribe, CancellationToken ct) => manager.SubscribeToAllEventsAsync(
-                            context, subscriptionId, monitoredItem, unsubscribe, ct));
+                        bool unsubscribe, AllEventsBinding? binding, CancellationToken ct) =>
+                        manager.SubscribeToAllEventsAsync(
+                            context, subscriptionId, monitoredItem, unsubscribe, binding, ct));
                 facade.Setup(value => value.AddReferencesAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
                     .Returns((IDictionary<NodeId, IList<IReference>> references, CancellationToken ct) =>

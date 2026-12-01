@@ -206,7 +206,8 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     .ConfigureAwait(false);
                 await ((INodeManagerReadinessNotification)previous).OnServerReadyAsync().ConfigureAwait(false);
             }
-            NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(previous);
+            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(m_mockServer.Object);
+            NodeManagerGeneration original = generations.GetOrCreate(previous);
             Assert.That(original.Gate.TryEnter(out int stripe), Is.True);
             var preparation = new ChangePreparer(m_mockServer.Object);
             using ChangePreparer.StagingServer facade = preparation.CreateServer();
@@ -220,7 +221,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             IAsyncNodeManager hostedCandidate = adapted
                 ? new AsyncNodeManagerAdapter(candidate.SyncNodeManager)
                 : candidate;
-            NodeManagerGeneration next = NodeManagerGenerationRegistry.CreateReplacement(original, hostedCandidate);
+            NodeManagerGeneration next = generations.CreateReplacement(original, hostedCandidate);
             facade.Attach(candidate);
             try
             {

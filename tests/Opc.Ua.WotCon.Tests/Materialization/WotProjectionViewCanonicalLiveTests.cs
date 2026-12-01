@@ -2382,7 +2382,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         AccessLevel = AccessLevels.CurrentRead,
                         UserAccessLevel = AccessLevels.CurrentRead
                     };
-                    await AddPredefinedNodeAsync(SystemContext, node, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 }
             }
 

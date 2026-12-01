@@ -223,7 +223,7 @@ namespace Opc.Ua.WotCon.Server
                 m_managementObject.AddReference(Ua.ReferenceTypeIds.Organizes, isInverse: false, asset.NodeId);
                 asset.AddReference(Ua.ReferenceTypeIds.Organizes, isInverse: true, m_managementObject.NodeId);
 
-                await AddPredefinedNodeAsync(SystemContext, asset, ct).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(asset, ct).ConfigureAwait(false);
                 return new AssetEntry(assetName, asset);
             }
             finally

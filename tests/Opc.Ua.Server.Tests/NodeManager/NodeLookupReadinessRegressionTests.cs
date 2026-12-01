@@ -32,10 +32,24 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 manager.SetupGet(value => value.NamespaceUris).Returns([DeterministicServerMock.TestNamespaceUri]);
                 manager.Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(handle);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(manager.Object);
+                // The pending addition must exist in the routing table's registry before the manager is routed.
+                var table = new NodeManagerRoutingTable();
+                NodeManagerGeneration generation = table.Generations.CreateAddition(manager.Object);
                 generation.ReadinessPending = true;
-                using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
-                    server, [manager.Object]);
+                var factory = new Mock<IMainNodeManagerFactory>();
+                factory.Setup(value => value.CreateConfigurationNodeManager())
+                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
+                    .Returns(server.Object.CoreNodeManager);
+                server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
+                using var master = new MasterNodeManager(
+                    server.Object,
+                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
+                    table);
+                table.Add(
+                    manager.Object,
+                    [server.Object.NamespaceUris.GetIndexOrAppend(DeterministicServerMock.TestNamespaceUri)]);
+                server.SetupGet(value => value.NodeManager).Returns(master);
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
                 var routing = (IRequestRouting)master;

@@ -389,7 +389,7 @@ namespace Opc.Ua.Server
         private IDynamicNodeManagerBatchHost? GetBoundHost()
         {
             IDynamicNodeManagerHost? host = m_server.DiagnosticsNodeManager is { } diagnostics
-                ? NodeManagerGenerationRegistry.GetHost(diagnostics, out _)
+                ? NodeManagerGenerationRegistry.Of(m_server).GetHost(diagnostics, out _)
                 : null;
             return host is not null && ReferenceEquals(host, m_server.NodeManager) ? host : null;
         }
@@ -425,7 +425,7 @@ namespace Opc.Ua.Server
             {
                 foreach (IAsyncNodeManager manager in nodeManager.AsyncNodeManagers)
                 {
-                    owners.Add((manager, NodeManagerGenerationRegistry.GetOrCreate(manager)));
+                    owners.Add((manager, NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(manager)));
                 }
             }
 

@@ -1296,7 +1296,7 @@ namespace Opc.Ua.Server
             else
             {
                 NodeManagerGeneration? generation = monitoredItem.NodeManager is { } nodeManager
-                    ? NodeManagerGenerationRegistry.GetOrCreate(nodeManager)
+                    ? NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(nodeManager)
                     : null;
                 m_foreignItemGenerations ??= new Dictionary<IMonitoredItem, NodeManagerGeneration?>(
                     MonitoredItemReferenceComparer.Instance);
@@ -1533,6 +1533,7 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 if (m_transferInProgress ||
+                    m_expirationClaimed ||
                     m_expired ||
                     !ReferenceEquals(Session, sourceSession))
                 {
@@ -1541,6 +1542,48 @@ namespace Opc.Ua.Server
 
                 m_transferInProgress = true;
                 return true;
+            }
+        }
+
+        /// <inheritdoc/>
+        bool ISubscriptionPublishPipeline.TryClaimExpiration(ISession? ownerSession)
+        {
+            lock (m_lock)
+            {
+                // A transfer reservation and an expiry claim exclude each other: the
+                // first one taken under this lock decides whether the subscription is
+                // transferred or expires.
+                if (m_transferInProgress ||
+                    m_expirationClaimed ||
+                    m_expired ||
+                    !ReferenceEquals(Session, ownerSession))
+                {
+                    return false;
+                }
+
+                m_expirationClaimed = true;
+                return true;
+            }
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.ReleaseExpirationClaim()
+        {
+            lock (m_lock)
+            {
+                m_expirationClaimed = false;
+            }
+        }
+
+        /// <inheritdoc/>
+        bool ISubscriptionPublishPipeline.IsExpirationClaimed
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return m_expirationClaimed;
+                }
             }
         }
 
@@ -4559,6 +4602,7 @@ namespace Opc.Ua.Server
         private bool m_refreshInProgress;
         private bool m_expired;
         private bool m_transferInProgress;
+        private bool m_expirationClaimed;
         private int m_deleted;
         private readonly Dictionary<uint, List<ITriggeredMonitoredItem>> m_itemsToTrigger;
         private readonly bool m_supportsDurable;

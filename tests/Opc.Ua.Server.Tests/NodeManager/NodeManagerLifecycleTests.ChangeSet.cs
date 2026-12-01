@@ -1193,7 +1193,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(CreateFactory(candidate))]).ConfigureAwait(false);
             NodeManagerRegistrationSnapshot snapshot = prepared.Registrations[0];
-            NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(candidate.Object);
+            NodeManagerGeneration original = harness.Master.Generations.GetOrCreate(candidate.Object);
             Assert.That(ChangePreparer.GetServer(candidate.Object), Is.Not.Null);
             await prepared.DisposeAsync().ConfigureAwait(false);
 
@@ -1228,7 +1228,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(prepared.IsCommitted, Is.False);
                     Assert.That(prepared.Registrations[0], Is.EqualTo(snapshot));
                     Assert.That(original.Gate.State, Is.EqualTo(NodeManagerGenerationState.Aborted));
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(candidate.Object), Is.SameAs(original));
+                    Assert.That(harness.Master.Generations.GetOrCreate(candidate.Object), Is.SameAs(original));
                     Assert.That(ChangePreparer.GetServer(candidate.Object), Is.Null);
                     Assert.That(ChangePreparer.GetServer(reused), Is.Null);
                     Assert.That(recovered!.Slot, Is.SameAs(snapshot.Slot));

@@ -224,14 +224,17 @@ namespace Opc.Ua.Server
         /// <param name="nodeManager">The wrapped node manager.</param>
         /// <param name="state">The initial lifecycle state.</param>
         /// <param name="resourceOwnership">The reserved physical arbiter, or null for an isolated generation.</param>
+        /// <param name="registry">The server registry that associates the generation, or null for an isolated one.</param>
         internal NodeManagerGeneration(
             NodeManagerSlot slot,
             long number,
             IAsyncNodeManager nodeManager,
             NodeManagerGenerationState state,
-            NodeManagerGenerationRegistry.ResourceLifetime? resourceOwnership = null)
-            : this(slot, number, nodeManager, state, resourceOwnership, null)
+            NodeManagerGenerationRegistry.ResourceLifetime? resourceOwnership = null,
+            NodeManagerGenerationRegistry? registry = null)
+            : this(slot, number, nodeManager, state, resourceOwnership, facade: null)
         {
+            Registry = registry;
         }
 
         private NodeManagerGeneration(
@@ -245,10 +248,12 @@ namespace Opc.Ua.Server
             Slot = slot ?? throw new ArgumentNullException(nameof(slot));
             Number = number;
             NodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
+            LookupKey = NodeManagerGenerationRegistry.GetGenerationIdentity(nodeManager);
             ResourceOwnership = resourceOwnership ?? new NodeManagerGenerationRegistry.ResourceLifetime();
             Gate = facade?.Gate ?? new GenerationGate(state, stateChanged: ResourceOwnership.NotifyStateChanged);
             CleanupRecoveryGate = facade?.CleanupRecoveryGate ?? new GenerationGate(NodeManagerGenerationState.Live);
             ForwardingFacade = facade?.Reference;
+            Registry = facade?.Registry;
             Reference = new NodeManagerGenerationReference(this);
             SessionBindings = new ConcurrentDictionary<NodeId, GenerationSessionBindingRecord>();
             MonitoredItems = new ConcurrentDictionary<IMonitoredItem, ISubscription>(
@@ -277,6 +282,23 @@ namespace Opc.Ua.Server
         internal IAsyncNodeManager NodeManager { get; }
 
         /// <summary>
+        /// Gets the owner with the transparent stack adapter unwrapped, computed once when the generation is created.
+        /// </summary>
+        internal IAsyncNodeManager LookupKey { get; }
+
+        /// <summary>
+        /// Gets whether a manager stands for this generation's owner: the owner itself, or a transparent stack
+        /// adapter that wraps it. Custom facades over the same resource are distinct owners.
+        /// </summary>
+        /// <param name="nodeManager">The manager to test.</param>
+        /// <returns><c>true</c> when the manager is the owner or one of its transparent adapters.</returns>
+        internal bool Represents(IAsyncNodeManager nodeManager)
+        {
+            return ReferenceEquals(NodeManager, nodeManager) ||
+                ReferenceEquals(LookupKey, NodeManagerGenerationRegistry.GetGenerationIdentity(nodeManager));
+        }
+
+        /// <summary>
         /// Gets the gate for background work that reaches the manager outside a pinned request.
         /// </summary>
         internal GenerationGate Gate { get; }
@@ -290,6 +312,12 @@ namespace Opc.Ua.Server
         /// Gets the exact routing owner for a non-owning forwarded source view.
         /// </summary>
         internal NodeManagerGenerationReference? ForwardingFacade { get; }
+
+        /// <summary>
+        /// Gets the server registry that associates this generation with its lookup key, or null when the
+        /// generation is isolated: a route-only placeholder, or one created outside any server.
+        /// </summary>
+        internal NodeManagerGenerationRegistry? Registry { get; }
 
         /// <summary>
         /// Creates a raw source view without registering another routing or cleanup owner.
@@ -718,22 +746,6 @@ namespace Opc.Ua.Server
             catch (Exception ex)
             {
                 owner.TrySetException(ex);
-            }
-        }
-
-        /// <summary>
-        /// Restores an unpublished retirement only before any producer-shutdown attempt has started.
-        /// </summary>
-        /// <returns>Whether the generation can still be restored without reviving stopped producers.</returns>
-        internal bool TryRestoreBeforeShutdown()
-        {
-            lock (m_retirementResourcesLock)
-            {
-                if (m_shutdownPreparation is not null || !IsQuiescent)
-                {
-                    return false;
-                }
-                return ResourceOwnership.TryRestore(this);
             }
         }
 
@@ -1988,6 +2000,11 @@ namespace Opc.Ua.Server
         internal IEventMonitoredItem Item { get; }
 
         /// <summary>
+        /// Gets the binding passed to the manager with every change of this record.
+        /// </summary>
+        internal AllEventsBinding Binding { get; } = new();
+
+        /// <summary>
         /// Protects short state transitions; no manager callback runs while it is held.
         /// </summary>
         internal Lock Sync { get; } = new();
@@ -2120,31 +2137,153 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// Tracks generation lookup keys and physical-resource associations.
+    /// Tracks one server's generation lookup keys and physical-resource associations.
     /// </summary>
-    internal static class NodeManagerGenerationRegistry
+    /// <remarks>
+    /// Each server's <see cref="NodeManagerRoutingTable"/> owns one registry, reached through
+    /// <see cref="MasterNodeManager.Generations"/> or <see cref="Of(IServerInternal)"/>. The static members only
+    /// normalize the stack's transparent adapters and keep no state.
+    /// </remarks>
+    internal sealed class NodeManagerGenerationRegistry
     {
         /// <summary>
-        /// Gets the server-scoped unresolved slot for restored items without a source manager.
+        /// Gets the registry of the server that hosts the supplied server context.
         /// </summary>
-        /// <param name="server">The server that owns the restored subscription.</param>
-        /// <returns>The unresolved slot shared only by this server's ownerless items.</returns>
-        internal static NodeManagerSlot GetOwnerlessSlot(IServerInternal server)
+        /// <remarks>
+        /// A staging context resolves to the server it prepares for. A <see cref="MasterNodeManager"/> binds its
+        /// registry to its server when it is created, so the binding outlives the server's reference to it during
+        /// shutdown. A server without one gets its own registry for the lifetime of the server object.
+        /// </remarks>
+        /// <param name="server">The server, or a staging context of it.</param>
+        /// <returns>The registry shared by everything that server hosts.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="server"/> is <c>null</c>.</exception>
+        internal static NodeManagerGenerationRegistry Of(IServerInternal server)
         {
-            return s_ownerlessSlots.GetValue(server, static _ => new NodeManagerSlot());
+            if (server is null)
+            {
+                throw new ArgumentNullException(nameof(server));
+            }
+            while (server is ChangePreparer.StagingServer staging)
+            {
+                server = staging.ServingServer;
+            }
+            if (s_servers.TryGetValue(server, out NodeManagerGenerationRegistry? bound))
+            {
+                return bound;
+            }
+            if (server.NodeManager is MasterNodeManager master)
+            {
+                return master.Generations;
+            }
+            lock (s_servers)
+            {
+                if (!s_servers.TryGetValue(server, out bound))
+                {
+                    bound = new NodeManagerGenerationRegistry();
+                    s_servers.Add(server, bound);
+                }
+                return bound;
+            }
+        }
+
+        /// <summary>
+        /// Finds the server of a manager built on one of the stack's node manager base classes, directly or
+        /// through the transparent stack adapters.
+        /// </summary>
+        /// <param name="nodeManager">The manager.</param>
+        /// <param name="server">The manager's server, when it can be determined.</param>
+        /// <returns><c>true</c> when the manager exposes its server.</returns>
+        internal static bool TryGetHostServer(
+            IAsyncNodeManager nodeManager,
+            [NotNullWhen(true)] out IServerInternal? server)
+        {
+            IAsyncNodeManager owner = GetGenerationIdentity(nodeManager);
+            if (owner is AsyncCustomNodeManager custom)
+            {
+                server = custom.Server;
+                return server is not null;
+            }
+#pragma warning disable CS0618, UA0031 // The synchronous base class still exposes its server.
+            if (owner.SyncNodeManager is CustomNodeManager2 synchronous)
+            {
+                server = synchronous.Server;
+                return server is not null;
+            }
+#pragma warning restore CS0618, UA0031
+            server = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Gets whether this registry has handed out any generation, resource arbiter or ownerless slot.
+        /// </summary>
+        internal bool IsUsed => Volatile.Read(ref m_used);
+
+        /// <summary>
+        /// Binds a server to the registry of the routing table its master node manager owns.
+        /// </summary>
+        /// <remarks>
+        /// When the server already handed out a registry (for items restored before the master existed) and the
+        /// routing table has not used its own yet, the table adopts the server's registry so both keep one identity.
+        /// Otherwise the table's registry replaces the earlier binding.
+        /// </remarks>
+        /// <param name="server">The server.</param>
+        /// <param name="routing">The routing table owned by the server's master node manager.</param>
+        internal static void BindHost(IServerInternal server, NodeManagerRoutingTable routing)
+        {
+            lock (s_servers)
+            {
+                if (s_servers.TryGetValue(server, out NodeManagerGenerationRegistry? existing))
+                {
+                    if (ReferenceEquals(existing, routing.Generations) || routing.TryAdoptGenerations(existing))
+                    {
+                        return;
+                    }
+                    s_servers.Remove(server);
+                }
+                s_servers.Add(server, routing.Generations);
+            }
+        }
+
+        /// <summary>
+        /// Binds a server to a registry, replacing an earlier binding. Used where a test hosts several routing
+        /// tables for one server object.
+        /// </summary>
+        /// <param name="server">The server.</param>
+        /// <param name="registry">The registry to bind.</param>
+        internal static void Bind(IServerInternal server, NodeManagerGenerationRegistry registry)
+        {
+            lock (s_servers)
+            {
+                s_servers.Remove(server);
+                s_servers.Add(server, registry);
+            }
+        }
+
+        /// <summary>
+        /// Gets the unresolved slot shared only by this server's restored items without a source manager.
+        /// </summary>
+        /// <returns>The server's ownerless slot.</returns>
+        internal NodeManagerSlot GetOwnerlessSlot()
+        {
+            if (Volatile.Read(ref m_ownerlessSlot) is { } slot)
+            {
+                return slot;
+            }
+            Volatile.Write(ref m_used, true);
+            Interlocked.CompareExchange(ref m_ownerlessSlot, new NodeManagerSlot(), null);
+            return m_ownerlessSlot!;
         }
 
         /// <summary>
         /// Finds the server's ownerless slot without allocating one for ordinary recovery requests.
         /// </summary>
-        /// <param name="server">The server whose ownerless items are being recovered.</param>
         /// <param name="slot">The existing unresolved slot, when present.</param>
         /// <returns>True when the server has restored an item without a source manager.</returns>
-        internal static bool TryGetOwnerlessSlot(
-            IServerInternal server,
-            [NotNullWhen(true)] out NodeManagerSlot? slot)
+        internal bool TryGetOwnerlessSlot([NotNullWhen(true)] out NodeManagerSlot? slot)
         {
-            return s_ownerlessSlots.TryGetValue(server, out slot);
+            slot = Volatile.Read(ref m_ownerlessSlot);
+            return slot is not null;
         }
 
         /// <summary>
@@ -2155,7 +2294,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         /// <param name="nodeManager">The manager to resolve.</param>
         /// <returns>The entry for the normalized lookup key.</returns>
-        internal static NodeManagerGeneration GetOrCreate(IAsyncNodeManager nodeManager)
+        internal NodeManagerGeneration GetOrCreate(IAsyncNodeManager nodeManager)
         {
             if (nodeManager is null)
             {
@@ -2163,7 +2302,7 @@ namespace Opc.Ua.Server
             }
             IAsyncNodeManager identity = GetGenerationIdentity(nodeManager);
             ResourceLifetime resource = GetResourceOwnership(nodeManager);
-            lock (s_lock)
+            lock (m_lock)
             {
                 return GetOrCreateCore(nodeManager, identity, resource);
             }
@@ -2175,13 +2314,13 @@ namespace Opc.Ua.Server
         /// <exception cref="InvalidOperationException">
         /// The source has no logical generation association, but its physical resource already has an owner.
         /// </exception>
-        internal static NodeManagerGeneration GetOrCreateSource(IAsyncNodeManager nodeManager)
+        internal NodeManagerGeneration GetOrCreateSource(IAsyncNodeManager nodeManager)
         {
             IAsyncNodeManager identity = GetGenerationIdentity(nodeManager);
             ResourceLifetime resource = GetResourceOwnership(nodeManager);
-            lock (s_lock)
+            lock (m_lock)
             {
-                if (s_generations.TryGetValue(identity, out GenerationAssociation? association))
+                if (m_generations.TryGetValue(identity, out GenerationAssociation? association))
                 {
                     return association.Get();
                 }
@@ -2200,12 +2339,12 @@ namespace Opc.Ua.Server
         /// <param name="nodeManager">The manager or an explicit wrapper of the same synchronous resource.</param>
         /// <param name="generation">The existing generation, when present.</param>
         /// <returns>Whether the manager already has a generation.</returns>
-        internal static bool TryGet(IAsyncNodeManager nodeManager, out NodeManagerGeneration? generation)
+        internal bool TryGet(IAsyncNodeManager nodeManager, out NodeManagerGeneration? generation)
         {
             IAsyncNodeManager identity = GetGenerationIdentity(nodeManager);
-            lock (s_lock)
+            lock (m_lock)
             {
-                if (s_generations.TryGetValue(identity, out GenerationAssociation? association))
+                if (m_generations.TryGetValue(identity, out GenerationAssociation? association))
                 {
                     return association.TryGet(out generation);
                 }
@@ -2220,7 +2359,7 @@ namespace Opc.Ua.Server
         /// <param name="nodeManager">The manager or an explicit wrapper of the same synchronous resource.</param>
         /// <param name="generation">The existing generation, when the manager has one.</param>
         /// <returns>The host that prepared or registered the manager, or null.</returns>
-        internal static IDynamicNodeManagerHost? GetHost(
+        internal IDynamicNodeManagerHost? GetHost(
             IAsyncNodeManager nodeManager,
             out NodeManagerGeneration? generation)
         {
@@ -2237,7 +2376,7 @@ namespace Opc.Ua.Server
         /// The replacement identity already belongs to a live, retired or incompatible prepared generation,
         /// or its cleaned identity can no longer be reused.
         /// </exception>
-        internal static NodeManagerGeneration CreateReplacement(
+        internal NodeManagerGeneration CreateReplacement(
             NodeManagerGeneration current,
             IAsyncNodeManager replacement)
         {
@@ -2251,9 +2390,9 @@ namespace Opc.Ua.Server
             }
             IAsyncNodeManager identity = GetGenerationIdentity(replacement);
             ResourceLifetime resource = GetResourceOwnership(replacement);
-            lock (s_lock)
+            lock (m_lock)
             {
-                if (s_generations.TryGetValue(identity, out GenerationAssociation? association))
+                if (m_generations.TryGetValue(identity, out GenerationAssociation? association))
                 {
                     NodeManagerGeneration existing = association.Get();
                     if (ReferenceEquals(existing.Slot, current.Slot) &&
@@ -2281,7 +2420,8 @@ namespace Opc.Ua.Server
                     current.Number + 1,
                     replacement,
                     NodeManagerGenerationState.Prepared,
-                    resource);
+                    resource,
+                    this);
                 AssociateGeneration(identity, generation);
                 return generation;
             }
@@ -2292,7 +2432,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="nodeManager">The new manager.</param>
         /// <returns>The prepared generation.</returns>
-        internal static NodeManagerGeneration CreateAddition(IAsyncNodeManager nodeManager)
+        internal NodeManagerGeneration CreateAddition(IAsyncNodeManager nodeManager)
         {
             if (nodeManager is null)
             {
@@ -2300,9 +2440,9 @@ namespace Opc.Ua.Server
             }
             IAsyncNodeManager identity = GetGenerationIdentity(nodeManager);
             ResourceLifetime resource = GetResourceOwnership(nodeManager);
-            lock (s_lock)
+            lock (m_lock)
             {
-                if (s_generations.TryGetValue(identity, out GenerationAssociation? association))
+                if (m_generations.TryGetValue(identity, out GenerationAssociation? association))
                 {
                     NodeManagerGeneration existing = association.Get();
                     if (existing.Gate.State is NodeManagerGenerationState.Retiring or
@@ -2315,7 +2455,7 @@ namespace Opc.Ua.Server
                 }
                 var slot = new NodeManagerSlot();
                 var generation = new NodeManagerGeneration(
-                    slot, 1, nodeManager, NodeManagerGenerationState.Prepared, resource);
+                    slot, 1, nodeManager, NodeManagerGenerationState.Prepared, resource, this);
                 AssociateGeneration(identity, generation);
                 return generation;
             }
@@ -2359,19 +2499,25 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="identity">The normalized generation-lookup key.</param>
         /// <param name="generation">The accepted generation.</param>
-        private static void AssociateGeneration(
+        private void AssociateGeneration(
             IAsyncNodeManager identity,
             NodeManagerGeneration generation)
         {
-            s_generations.Add(identity, new GenerationAssociation(generation));
+            Volatile.Write(ref m_used, true);
+            m_generations.Add(identity, new GenerationAssociation(generation));
         }
 
         /// <summary>
-        /// Compares normalized generation-lookup keys rather than physical-resource identities.
+        /// Gets whether a manager is the owner of its physical resource itself, or a transparent stack adapter of
+        /// that owner, rather than a custom facade over a resource another object owns.
         /// </summary>
-        internal static bool HasSameGenerationIdentity(IAsyncNodeManager left, IAsyncNodeManager right)
+        /// <param name="nodeManager">The manager to test.</param>
+        /// <returns><c>true</c> when the manager normalizes to its canonical resource.</returns>
+        internal static bool IsResourceOwner(IAsyncNodeManager nodeManager)
         {
-            return ReferenceEquals(GetGenerationIdentity(left), GetGenerationIdentity(right));
+            return ReferenceEquals(
+                GetGenerationIdentity(nodeManager),
+                GetGenerationIdentity(GetIdentity(nodeManager)));
         }
 
         /// <summary>
@@ -2401,18 +2547,18 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Returns the lookup-key entry or creates and publishes a live legacy generation under that key.
         /// </summary>
-        private static NodeManagerGeneration GetOrCreateCore(
+        private NodeManagerGeneration GetOrCreateCore(
             IAsyncNodeManager nodeManager,
             IAsyncNodeManager identity,
             ResourceLifetime resource)
         {
-            if (s_generations.TryGetValue(identity, out GenerationAssociation? association))
+            if (m_generations.TryGetValue(identity, out GenerationAssociation? association))
             {
                 return association.Get();
             }
             var slot = new NodeManagerSlot();
             var generation = new NodeManagerGeneration(
-                slot, 1, nodeManager, NodeManagerGenerationState.Live, resource);
+                slot, 1, nodeManager, NodeManagerGenerationState.Live, resource, this);
             AssociateGeneration(identity, generation);
             slot.Publish(generation);
             return generation;
@@ -2421,9 +2567,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets the lifetime arbiter for a physical resource, without conflating its logical owners.
         /// </summary>
-        internal static ResourceLifetime GetResourceOwnership(IAsyncNodeManager manager)
+        internal ResourceLifetime GetResourceOwnership(IAsyncNodeManager manager)
         {
-            return s_resources.GetValue(GetIdentity(manager), static _ => new ResourceLifetime());
+            Volatile.Write(ref m_used, true);
+            return m_resources.GetValue(GetIdentity(manager), static _ => new ResourceLifetime());
         }
 
         /// <summary>
@@ -2434,13 +2581,13 @@ namespace Opc.Ua.Server
         /// The identity is already live or terminal, its exact physical candidate is already reserved,
         /// or the physical resource has begun cleanup or has only terminal owners and no candidate reservation.
         /// </exception>
-        internal static void ReserveCandidate(IAsyncNodeManager manager)
+        internal void ReserveCandidate(IAsyncNodeManager manager)
         {
             IAsyncNodeManager identity = GetGenerationIdentity(manager);
             ResourceLifetime resource = GetResourceOwnership(manager);
-            lock (s_lock)
+            lock (m_lock)
             {
-                if (s_generations.TryGetValue(identity, out GenerationAssociation? association))
+                if (m_generations.TryGetValue(identity, out GenerationAssociation? association))
                 {
                     if (!association.TryGet(out NodeManagerGeneration? existing) ||
                         existing!.Gate.State != NodeManagerGenerationState.Prepared)
@@ -2458,9 +2605,13 @@ namespace Opc.Ua.Server
         /// </summary>
         internal static void ValidateCleanupAssociation(NodeManagerGeneration generation)
         {
-            lock (s_lock)
+            if (generation.Registry is not { } registry)
             {
-                GetCleanupAssociation(generation);
+                return;
+            }
+            lock (registry.m_lock)
+            {
+                registry.GetCleanupAssociation(generation);
             }
         }
 
@@ -2473,9 +2624,10 @@ namespace Opc.Ua.Server
         /// </exception>
         internal static void CompleteCleanup(NodeManagerGeneration generation)
         {
-            lock (s_lock)
+            NodeManagerGenerationRegistry? registry = generation.Registry;
+            lock (registry?.m_lock ?? s_isolatedCleanupLock)
             {
-                GenerationAssociation? association = GetCleanupAssociation(generation);
+                GenerationAssociation? association = registry?.GetCleanupAssociation(generation);
                 if (!generation.IsQuiescent ||
                     generation.Gate.State is not (NodeManagerGenerationState.Retiring or
                         NodeManagerGenerationState.Aborted))
@@ -2497,10 +2649,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Checks the current association before mutating a terminal gate or releasing resource ownership.
         /// </summary>
-        private static GenerationAssociation? GetCleanupAssociation(NodeManagerGeneration generation)
+        private GenerationAssociation? GetCleanupAssociation(NodeManagerGeneration generation)
         {
-            IAsyncNodeManager identity = GetGenerationIdentity(generation.NodeManager);
-            if (s_generations.TryGetValue(identity, out GenerationAssociation? association))
+            if (m_generations.TryGetValue(generation.LookupKey, out GenerationAssociation? association))
             {
                 association.ValidateOwner(generation);
             }
@@ -2681,22 +2832,6 @@ namespace Opc.Ua.Server
                     }
                     return !m_owners.Any(owner => !ReferenceEquals(owner, facade) && owner.WasRouted &&
                         owner.Gate.State is NodeManagerGenerationState.Prepared or NodeManagerGenerationState.Live);
-                }
-            }
-
-            /// <summary>
-            /// Restores an exact tentative retirement atomically with the physical cleanup decision.
-            /// </summary>
-            internal bool TryRestore(NodeManagerGeneration owner)
-            {
-                lock (m_sync)
-                {
-                    if (m_cleanupStarted || !m_owners.Contains(owner))
-                    {
-                        return false;
-                    }
-                    owner.Gate.Restore();
-                    return true;
                 }
             }
 
@@ -3047,35 +3182,40 @@ namespace Opc.Ua.Server
 #pragma warning restore CS0618, UA0031
 
         /// <summary>Serializes generation identity changes on writer paths.</summary>
-        private static readonly Lock s_lock = new();
+        private readonly Lock m_lock = new();
 
-        /// <summary>Fixes each facade's resource identity without extending its lifetime.</summary>
+        /// <summary>Maps a normalized lookup key to the associated generation.</summary>
+        private readonly ConditionalWeakTable<IAsyncNodeManager, GenerationAssociation> m_generations = new();
+
+        /// <summary>Arbitrates physical lifetime without assigning one facade's identity to another.</summary>
+        private readonly ConditionalWeakTable<IAsyncNodeManager, ResourceLifetime> m_resources = new();
+
+        /// <summary>Scopes restored ownerless items to this server.</summary>
+        private NodeManagerSlot? m_ownerlessSlot;
+
+        /// <summary>Records whether any generation, resource or ownerless slot was handed out.</summary>
+        private bool m_used;
+
+        /// <summary>
+        /// Fixes each facade's resource identity at its first lookup without extending its lifetime. This only
+        /// memoizes the stack adapters' normalization; it holds no generation or server state.
+        /// </summary>
 #if NET8_0_OR_GREATER
         private static readonly ConditionalWeakTable<IAsyncNodeManager, IAsyncNodeManager> s_resourceIdentities = [];
 #else
-        private static readonly ConditionalWeakTable<IAsyncNodeManager, IAsyncNodeManager> s_resourceIdentities = new();
-#endif
-
-        /// <summary>Maps a normalized lookup key to the associated generation.</summary>
-#if NET8_0_OR_GREATER
-        private static readonly ConditionalWeakTable<IAsyncNodeManager, GenerationAssociation> s_generations = [];
-#else
-        private static readonly ConditionalWeakTable<IAsyncNodeManager, GenerationAssociation> s_generations = new();
-#endif
-
-        /// <summary>Arbitrates physical lifetime without assigning one facade's identity to another.</summary>
-#if NET8_0_OR_GREATER
-        private static readonly ConditionalWeakTable<IAsyncNodeManager, ResourceLifetime> s_resources = [];
-#else
-        private static readonly ConditionalWeakTable<IAsyncNodeManager, ResourceLifetime> s_resources =
+        private static readonly ConditionalWeakTable<IAsyncNodeManager, IAsyncNodeManager> s_resourceIdentities =
             new();
 #endif
 
-        /// <summary>Scopes restored ownerless items to the lifetime and identity of their server.</summary>
+        /// <summary>Serializes the cleanup of generations that no server registry associates.</summary>
+        private static readonly Lock s_isolatedCleanupLock = new();
+
+        /// <summary>The registry each server is bound to: its master node manager's, or a private one.</summary>
 #if NET8_0_OR_GREATER
-        private static readonly ConditionalWeakTable<IServerInternal, NodeManagerSlot> s_ownerlessSlots = [];
+        private static readonly ConditionalWeakTable<IServerInternal, NodeManagerGenerationRegistry> s_servers = [];
 #else
-        private static readonly ConditionalWeakTable<IServerInternal, NodeManagerSlot> s_ownerlessSlots = new();
+        private static readonly ConditionalWeakTable<IServerInternal, NodeManagerGenerationRegistry> s_servers =
+            new();
 #endif
     }
 
@@ -3176,8 +3316,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reopens a retired generation when an unpublished replacement is rolled back.
+        /// Reopens a retired gate, such as a cleanup-recovery gate whose verification attempt was abandoned.
         /// </summary>
+        /// <exception cref="InvalidOperationException">The gate is not retiring.</exception>
         internal void Restore()
         {
             lock (m_waitLock)
@@ -3189,7 +3330,7 @@ namespace Opc.Ua.Server
                 if (previous != (int)NodeManagerGenerationState.Retiring)
                 {
                     throw new InvalidOperationException(
-                        "Only a retired generation can be restored after replacement rollback.");
+                        "Only a retiring gate can be restored.");
                 }
                 m_drained = null;
                 m_drainCompleted = false;

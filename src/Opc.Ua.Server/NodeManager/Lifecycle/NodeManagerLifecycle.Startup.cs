@@ -19,7 +19,7 @@ namespace Opc.Ua.Server
             {
                 NodeManagerGeneration generation = slot.Current ??
                     throw new InvalidOperationException("A system role has no initial generation.");
-                var registration = new NodeManagerRegistration(slot.Id, generation.Number, generation.NodeManager);
+                var registration = new NodeManagerRegistration(slot.Id, generation.Number, generation);
                 var prepared = new PreparedNodeManager(generation.NodeManager, [], generation);
                 prepared.Publish();
                 lock (m_registrationLock)
@@ -122,7 +122,7 @@ namespace Opc.Ua.Server
                 IPreparedChanges batch = await m_owner.PrepareChangesAsync(
                     changes,
                     null,
-                    m_owner.CaptureLifecycleCallbackPermit(),
+                    null,
                     cancellationToken,
                     initial: this).ConfigureAwait(false);
                 m_completion = CommitAsync(batch, cancellationToken);

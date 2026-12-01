@@ -20,19 +20,8 @@ namespace Opc.Ua.Server
             LocalReference reference,
             CancellationToken cancellationToken)
         {
-            NodeManagerCallbackPermit? currentPermit = CaptureLifecycleCallbackPermit();
-            if (currentPermit is { IsActive: true, Capabilities: NodeManagerAdmissionCapability.None })
-            {
-                if (await HasOpaqueReferenceSourceAsync(reference, cancellationToken).ConfigureAwait(false))
-                {
-                    return false;
-                }
-                throw new InvalidOperationException(
-                    "A reference cannot be added from this deletion callback while another " +
-                    "address-space change is in progress.");
-            }
             using INodeManagerBatchAdmission admission = await AcquireDynamicMutationAdmissionAsync(
-                currentPermit, cancellationToken).ConfigureAwait(false);
+                null, cancellationToken).ConfigureAwait(false);
             var sources = new List<LiveReferenceSource>();
             bool targetAdded = false;
             bool targetAttempted = false;
@@ -41,9 +30,6 @@ namespace Opc.Ua.Server
             IAsyncNodeManager? facade = null;
             NodeManagerGeneration? targetGeneration = null;
             int targetSlot = -1;
-            await using var callbackPermit = new LegacyNodeManagerCallbackScope(
-                m_lifecycleCallbackPermit,
-                GetAdmissionCapabilities(admission)).ConfigureAwait(false);
             try
             {
                 ApplyDeferredReferencePrunes();
@@ -269,45 +255,6 @@ namespace Opc.Ua.Server
             return Array.Exists(view.VisibleNodeManagers, manager => ReferenceEquals(manager, source.Owner)) &&
                 NodeManagerServiceDispatcher.CanDispatchTo(view, source.Owner, null) &&
                 ReferenceEquals(view.GetGeneration(source.Owner), source.Generation);
-        }
-
-        /// <summary>
-        /// Checks whether a serving source requires the legacy opaque-owner path.
-        /// </summary>
-        private async ValueTask<bool> HasOpaqueReferenceSourceAsync(
-            LocalReference reference,
-            CancellationToken cancellationToken)
-        {
-            using var context = new OperationContext(
-                new RequestHeader(), null, RequestType.AddReferences, RequestLifetime.None);
-            context.PinRouting(m_nodeManagers);
-            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
-            foreach (IAsyncNodeManager source in GetReferenceSourceOwners(view, reference.SourceId))
-            {
-                if (!NodeManagerServiceDispatcher.CanDispatchTo(view, source, null))
-                {
-                    continue;
-                }
-                NodeManagerGeneration generation = view.GetGeneration(source);
-                if (!generation.Gate.TryEnter(out int slot))
-                {
-                    throw new InvalidOperationException("A reference source retired during discovery.");
-                }
-                try
-                {
-                    object? handle = await source.GetManagerHandleAsync(reference.SourceId, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (handle is not null && handle is not NodeHandle { Validated: true, Node: not null })
-                    {
-                        return true;
-                    }
-                }
-                finally
-                {
-                    generation.Gate.Exit(slot);
-                }
-            }
-            return false;
         }
 
         /// <summary>

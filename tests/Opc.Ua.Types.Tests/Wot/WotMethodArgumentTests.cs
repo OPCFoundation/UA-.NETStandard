@@ -601,6 +601,130 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
+        /// Array elements retain the DataType description independently of the argument description.
+        /// </summary>
+        [TestCase("InputArguments", "input", 1, null, true, false)]
+        [TestCase("OutputArguments", "output", 2, "de", true, false)]
+        [TestCase("InputArguments", "input", 1, null, false, false)]
+        [TestCase("OutputArguments", "output", 1, "de", true, true)]
+        public void StructureArrayArgumentsRetainElementMetadataAndFields(
+            string browseName, string member, int rank, string? locale, bool hasDescription, bool multipleLocales)
+        {
+            UANodeSet source = CreateMethodNodeSet();
+            source.Aliases =
+            [
+                new NodeIdAlias { Alias = "HasSubtype", Value = "i=45" },
+                new NodeIdAlias { Alias = "HasComponent", Value = "i=47" },
+                new NodeIdAlias { Alias = "HasProperty", Value = "i=46" },
+                new NodeIdAlias { Alias = "HasTypeDefinition", Value = "i=40" }
+            ];
+            var stateType = new UADataType
+            {
+                NodeId = "ns=1;i=3006",
+                BrowseName = "1:ISA95StateDataType",
+                DisplayName = [new Export.LocalizedText { Locale = locale, Value = "ISA95StateDataType" }],
+                Description =
+                [
+                    new Export.LocalizedText
+                    {
+                        Locale = locale,
+                        Value = "Defines the information needed to schedule and execute a job."
+                    }
+                ],
+                References = [new Reference { ReferenceType = "HasSubtype", IsForward = false, Value = "i=22" }],
+                Definition = new Export.DataTypeDefinition
+                {
+                    Name = "1:ISA95StateDataType",
+                    Field =
+                    [
+                        new DataTypeField
+                        {
+                            Name = "StateNumber",
+                            DataType = "i=7",
+                            Description = [new Export.LocalizedText { Value = "The state represented as number." }]
+                        },
+                        new DataTypeField { Name = "StateText", DataType = "i=21", IsOptional = true }
+                    ]
+                }
+            };
+            if (!hasDescription)
+            {
+                stateType.Description = null;
+            }
+            if (multipleLocales)
+            {
+                stateType.DisplayName =
+                [
+                    .. stateType.DisplayName!,
+                    new Export.LocalizedText { Locale = "en", Value = stateType.DisplayName![0].Value }
+                ];
+                stateType.Description =
+                [
+                    .. stateType.Description!,
+                    new Export.LocalizedText { Locale = "en", Value = stateType.Description![0].Value }
+                ];
+            }
+            source.Items = [.. source.Items!, stateType];
+            UAVariable variable = source.Items.OfType<UAVariable>().Single(node => node.BrowseName == browseName);
+            System.Xml.XmlElement argument = variable.Value.Required().GetElementsByTagName("Argument", UaXsd)
+                .OfType<System.Xml.XmlElement>().First();
+            Child(Child(argument, "DataType"), "Identifier").InnerText = stateType.NodeId;
+            Child(argument, "ValueRank").InnerText = rank.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            System.Xml.XmlElement dimensions = Child(argument, "ArrayDimensions");
+            dimensions.RemoveAll();
+            for (int dimension = 0; dimension < rank; dimension++)
+            {
+                System.Xml.XmlElement bound = dimensions.OwnerDocument.CreateElement("uax", "UInt32", UaXsd);
+                bound.InnerText = "0";
+                dimensions.AppendChild(bound);
+            }
+
+            using WotDocument document = WotNodeSetConverter.FromNodeSet(source);
+
+            JsonElement schema = document.Actions["Reset"].GetProperty(member).GetProperty("properties")
+                .GetProperty(Child(argument, "Name").InnerText);
+            Assert.That(schema.GetProperty("uav:mapToType").GetString(),
+                Is.EqualTo("nsu=urn:test:model;i=3006"));
+            if (member == "input")
+            {
+                Assert.That(schema.GetProperty("description").GetString(), Is.EqualTo("Why the machine was reset."));
+            }
+            JsonElement element = schema;
+            for (int dimension = 0; dimension < rank; dimension++)
+            {
+                Assert.That(element.GetProperty("type").GetString(), Is.EqualTo("array"));
+                element = element.GetProperty("items");
+            }
+            Assert.That(element.TryGetProperty("description", out JsonElement description), Is.EqualTo(hasDescription));
+            if (hasDescription)
+            {
+                Assert.That(description.GetString(), Is.EqualTo(stateType.Description![0].Value));
+                Assert.That(
+                    element.GetProperty("@context").GetProperty("description").GetProperty("@language").GetString(),
+                    Is.EqualTo(multipleLocales ? "en" : locale));
+            }
+            if (multipleLocales)
+            {
+                Assert.That(element.GetProperty("descriptions").GetProperty("de").GetString(),
+                    Is.EqualTo(stateType.Description![0].Value));
+                Assert.That(element.GetProperty("titles").GetProperty("de").GetString(),
+                    Is.EqualTo(stateType.DisplayName![0].Value));
+            }
+            Assert.That(element.GetProperty("type").GetString(), Is.EqualTo("object"));
+            Assert.That(element.GetProperty("required").EnumerateArray().Single().GetString(),
+                Is.EqualTo("StateNumber"));
+            JsonElement number = element.GetProperty("properties").GetProperty("StateNumber");
+            Assert.That(number.GetProperty("type").GetString(), Is.EqualTo("integer"));
+            Assert.That(number.GetProperty("uav:mapToType").GetString(), Is.EqualTo("i=7"));
+            Assert.That(number.GetProperty("description").GetString(), Is.EqualTo("The state represented as number."));
+
+            WotConversionResult<UANodeSet> restored = WotNodeSetConverter.ToNodeSetResult(document);
+            Assert.That(restored.Success, Is.True, string.Join("; ", restored.Diagnostics));
+            NodeSetComparisonResult comparison = NodeSetComparer.Compare(source, restored.Value!);
+            Assert.That(comparison.AreEquivalent, Is.True, string.Join("; ", comparison.Differences));
+        }
+
+        /// <summary>
         /// Verifies that definition-less Structure subtypes inherit fields without breaking unrelated actions.
         /// </summary>
         [Test]
@@ -690,6 +814,13 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(definition.GetProperty("uav:fields").EnumerateArray()
                 .Select(field => field.GetProperty("uav:fieldName").GetString()),
                 Is.EqualTo(addsFields ? s_extendedCollectionFields : s_collectionFields));
+            if (argumentUsesSubtype)
+            {
+                JsonElement argument = parsed.Actions["Reset"].GetProperty("input")
+                    .GetProperty("properties").GetProperty("Reason");
+                Assert.That(argument.GetProperty("properties").EnumerateObject().Select(field => field.Name),
+                    Is.EqualTo(addsFields ? s_extendedCollectionFields : s_collectionFields));
+            }
             WotConversionResult<UANodeSet> restored = WotNodeSetConverter.ToNodeSetResult(parsed);
             Assert.That(restored.Success, Is.True, string.Join("; ", restored.Diagnostics));
             NodeSetComparisonResult comparison = NodeSetComparer.Compare(source, restored.Value!);

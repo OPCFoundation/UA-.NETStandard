@@ -123,7 +123,7 @@ namespace Opc.Ua.XRegistry.Server
                 Value = new Variant(m_seedDocument)
             };
 
-            await AddPredefinedNodeAsync(SystemContext, resource, cancellationToken)
+            await AddPredefinedNodeAsync(resource, cancellationToken)
                 .ConfigureAwait(false);
         }
 

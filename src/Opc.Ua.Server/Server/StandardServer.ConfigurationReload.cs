@@ -18,8 +18,11 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// Nested in <see cref="StandardServer"/> because a file change is dispatched
-        /// through the protected virtual <see cref="OnConfigurationChangedAsync"/> and
+        /// through the protected virtual
+        /// <see cref="OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken)"/> and
         /// <see cref="OnUpdateConfigurationAsync"/> hooks, which derived servers override.
+        /// Reloads run one at a time; the server stop cancels the running reload and
+        /// waits for it, so a configuration change cannot race the server stop.
         /// </remarks>
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Design",
@@ -46,12 +49,19 @@ namespace Opc.Ua.Server
             {
                 StandardServer server = m_server;
 
+                lock (m_reloadLock)
+                {
+                    m_reloadCancellation?.Dispose();
+                    m_reloadCancellation = new CancellationTokenSource();
+                    m_reloadTask = Task.CompletedTask;
+                }
+
                 // monitor the configuration file.
                 if (!string.IsNullOrEmpty(configuration.SourceFilePath))
                 {
                     server.m_logger.ServerConfigurationWatcherStarted();
                     m_configurationWatcher = new ConfigurationWatcher(configuration, server.MessageContext.Telemetry);
-                    m_configurationWatcher!.Changed += server.OnConfigurationChangedAsync;
+                    m_configurationWatcher!.Changed += OnConfigurationFileChanged;
                 }
 
                 // Log availability of the new CertificateManager
@@ -73,8 +83,103 @@ namespace Opc.Ua.Server
             /// </summary>
             public void DisposeConfigurationWatcher()
             {
-                m_configurationWatcher?.Dispose();
+                if (m_configurationWatcher is { } watcher)
+                {
+                    watcher.Changed -= OnConfigurationFileChanged;
+                    watcher.Dispose();
+                }
                 m_configurationWatcher = null;
+            }
+
+            /// <summary>
+            /// Stops watching the configuration file, cancels the reload in flight and
+            /// waits until it has finished. Reloads queued afterwards are dropped until
+            /// the next <see cref="Start"/>.
+            /// </summary>
+            /// <returns>A task that completes when no reload runs any more.</returns>
+            public async ValueTask StopAsync()
+            {
+                DisposeConfigurationWatcher();
+                Task reload;
+                CancellationTokenSource? cancellation;
+                lock (m_reloadLock)
+                {
+                    cancellation = m_reloadCancellation;
+                    m_reloadCancellation = null;
+                    reload = m_reloadTask;
+                }
+                if (cancellation is null)
+                {
+                    return;
+                }
+                try
+                {
+                    cancellation.Cancel();
+                }
+                finally
+                {
+                    // The queued reloads do not throw; they log their failures.
+                    await reload.ConfigureAwait(false);
+                    cancellation.Dispose();
+                }
+            }
+
+            /// <summary>
+            /// Queues a reload behind the reload in flight. Dropped while the server is
+            /// stopped.
+            /// </summary>
+            /// <param name="args">The change of the configuration file.</param>
+            public void QueueReload(ConfigurationWatcherEventArgs args)
+            {
+                lock (m_reloadLock)
+                {
+                    if (m_reloadCancellation is not { } cancellation)
+                    {
+                        return;
+                    }
+                    Task previous = m_reloadTask;
+                    CancellationToken token = cancellation.Token;
+                    // Task.Run keeps the overridable hook out of this lock.
+                    m_reloadTask = Task.Run(() => RunQueuedReloadAsync(previous, args, token), CancellationToken.None);
+                }
+            }
+
+            /// <summary>
+            /// Dispatches a change of the configuration file through the overridable
+            /// event handler hook of the server.
+            /// </summary>
+            private void OnConfigurationFileChanged(object? sender, ConfigurationWatcherEventArgs args)
+            {
+#pragma warning disable CS0618 // Type or member is obsolete
+                m_server.OnConfigurationChangedAsync(sender, args);
+#pragma warning restore CS0618 // Type or member is obsolete
+            }
+
+            /// <summary>
+            /// Runs a reload after the previous one finished and logs its failure.
+            /// </summary>
+            private async Task RunQueuedReloadAsync(
+                Task previous,
+                ConfigurationWatcherEventArgs args,
+                CancellationToken cancellationToken)
+            {
+                await previous.ConfigureAwait(false);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                try
+                {
+                    await m_server.OnConfigurationChangedAsync(args, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    // the server stopped.
+                }
+                catch (Exception e)
+                {
+                    m_server.m_logger.FailedToUpdateConfiguration(e);
+                }
             }
 
             /// <summary>
@@ -91,9 +196,10 @@ namespace Opc.Ua.Server
             /// <see cref="OnUpdateConfigurationAsync"/> hook of the server.
             /// </summary>
             /// <param name="args">The change of the configuration file.</param>
+            /// <param name="cancellationToken">Cancelled when the server stops.</param>
             [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("ReflectionAnalysis", "IL2072",
                 Justification = "Configuration.GetType() returns a concrete type whose constructor is preserved at the call site.")]
-            public async Task ReloadAsync(ConfigurationWatcherEventArgs args)
+            public async Task ReloadAsync(ConfigurationWatcherEventArgs args, CancellationToken cancellationToken)
             {
                 StandardServer server = m_server;
                 try
@@ -103,11 +209,16 @@ namespace Opc.Ua.Server
                             new FileInfo(args.FilePath),
                             server.Configuration!.ApplicationType,
                             server.Configuration!.GetType(),
-                            server.MessageContext.Telemetry)
+                            server.MessageContext.Telemetry,
+                            cancellationToken)
                         .ConfigureAwait(false);
 
-                    await server.OnUpdateConfigurationAsync(configuration)
+                    await server.OnUpdateConfigurationAsync(configuration, cancellationToken)
                         .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception e)
                 {
@@ -166,7 +277,10 @@ namespace Opc.Ua.Server
             }
 
             private readonly StandardServer m_server;
+            private readonly Lock m_reloadLock = new();
             private ConfigurationWatcher? m_configurationWatcher;
+            private CancellationTokenSource? m_reloadCancellation;
+            private Task m_reloadTask = Task.CompletedTask;
             private IDisposable? m_certManagerSubscription;
         }
     }

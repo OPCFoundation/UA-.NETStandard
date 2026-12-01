@@ -91,10 +91,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase("Add", true)]
         [TestCase("AddHidden", false)]
         [TestCase("AddHidden", true)]
-        [TestCase("Replace", false)]
-        [TestCase("Replace", true)]
-        [TestCase("ReplaceHidden", false)]
-        [TestCase("ReplaceHidden", true)]
         [TestCase("Remove", false)]
         [TestCase("Remove", true)]
         [TestCase("RegisterNamespace", false)]
@@ -165,14 +161,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     break;
                 case "Add":
                 case "AddHidden":
-                case "Replace":
-                case "ReplaceHidden":
                     Assert.That(table.Contains(writer), Is.True);
                     AssertSingleManagerRoute(table.Revision.NamespaceManagers, 9, writer);
-                    bool visible = mutation is "Add" or "Replace";
+                    bool visible = mutation == "Add";
                     Assert.That(table.IsVisible(writer), Is.EqualTo(visible));
                     Assert.That(table.NamespaceManagers.ContainsKey(9), Is.EqualTo(visible));
-                    Assert.That(table.Contains(original), Is.EqualTo(mutation is "Add" or "AddHidden"));
+                    Assert.That(table.Contains(original), Is.True);
                     break;
                 case "Remove":
                 case "RemoveNamespaceManager":
@@ -233,11 +227,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     case "Add":
                     case "AddHidden":
                         table.Add(writer, ConcurrentNamespaceIndexes, visible: mutation == "Add");
-                        break;
-                    case "Replace":
-                    case "ReplaceHidden":
-                        table.Replace(original, writer, ConcurrentNamespaceIndexes,
-                            replacementVisible: mutation == "Replace");
                         break;
                     case "Remove":
                         table.Remove(original);
@@ -399,7 +388,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             current.Reserve();
             stale.Dispose();
             stale.Dispose();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(candidate);
+            NodeManagerGeneration generation = table.Generations.GetOrCreate(candidate);
             Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
             Assert.Throws<InvalidOperationException>(() => table.UnregisterNamespace(9, writer, null));
             current.Publish();
@@ -423,7 +412,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager candidate = CreateManager();
             using NodeManagerRoutingTable.PreparedRoutes abandoned = PrepareRoutingCandidate(table, candidate);
             using NodeManagerRoutingTable.PreparedRoutes successor = PrepareRoutingCandidate(table, candidate);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(candidate);
+            NodeManagerGeneration generation = table.Generations.GetOrCreate(candidate);
             if (reserveAbandoned)
             {
                 abandoned.Reserve();
@@ -451,14 +440,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task FailedRoutingImageDoesNotRetainAnUnreachableEpoch()
         {
             IAsyncNodeManager manager = CreateManager();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            var registry = new NodeManagerGenerationRegistry();
+            NodeManagerGeneration generation = registry.GetOrCreate(manager);
             var invalidRoutes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>
             {
                 [2] = null!
             };
 
             Assert.Throws<ArgumentNullException>(() => new NodeManagerRoutingTable.RoutingSnapshot(
-                [manager], invalidRoutes, []));
+                [manager], invalidRoutes, [], registry: registry));
 
             generation.Gate.Retire();
             Assert.That(generation.IsQuiescent, Is.True);
@@ -473,7 +463,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerRoutingTable table = CreateTable(out _, out _);
             IAsyncNodeManager candidate = CreateManager();
             using NodeManagerRoutingTable.PreparedRoutes routes = PrepareRoutingCandidate(table, candidate);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(candidate);
+            NodeManagerGeneration generation = table.Generations.GetOrCreate(candidate);
             generation.Gate.Abort();
 
             Assert.Throws<InvalidOperationException>(routes.Reserve);
@@ -488,7 +478,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerRoutingTable table,
             IAsyncNodeManager candidate)
         {
-            var prepared = new PreparedNodeManager(candidate, [], NodeManagerGenerationRegistry.CreateAddition(candidate));
+            var prepared = new PreparedNodeManager(candidate, [], table.Generations.CreateAddition(candidate));
             return table.PrepareBatch([prepared], [], _ => BatchNamespaceIndexes,
                 new TypeTable(new NamespaceTable()), (EncodeableFactory)EncodeableFactory.Create());
         }

@@ -191,7 +191,7 @@ namespace Opc.Ua.Server
                     }
                     else
                     {
-                        generation = NodeManagerGenerationRegistry.GetOrCreate(m_nodeManager);
+                        generation = NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(m_nodeManager);
                     }
                     reference = generation!.Reference;
                     Volatile.Write(ref m_generation, reference);
@@ -2038,7 +2038,7 @@ namespace Opc.Ua.Server
         private IDynamicNodeManagerBatchHost? GetRoutingHost()
         {
             return Volatile.Read(ref m_generation)?.Host ??
-                NodeManagerGenerationRegistry.GetHost(m_nodeManager, out _);
+                NodeManagerGenerationRegistry.Of(m_server).GetHost(m_nodeManager, out _);
         }
 
         /// <summary>

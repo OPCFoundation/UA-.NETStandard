@@ -469,7 +469,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                         binding = new ApplicationConfigurationPushBinding(
                             predecessor, SystemContext, node, this, m_calls.IsServing, m_calls.Enter, m_calls.Exit);
                     }
-                    await AddPredefinedNodeAsync(SystemContext, node, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
                     node.AddReference(ReferenceTypeIds.HasComponent, true, device.NodeId);
                     if (!externalReferences.TryGetValue(device.NodeId, out IList<IReference>? references))
                     {

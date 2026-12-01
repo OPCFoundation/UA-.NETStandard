@@ -55,7 +55,7 @@ namespace Opc.Ua.Server
                 folder = new KeyCredentialConfigurationFolderState(passiveNode.Parent);
                 folder.Create(SystemContext, passiveNode);
                 passiveNode.Parent?.ReplaceChild(SystemContext, folder);
-                await AddPredefinedNodeAsync(SystemContext, folder, cancellationToken)
+                await AddPredefinedNodeAsync(folder, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -64,7 +64,7 @@ namespace Opc.Ua.Server
             await subject.BindAsync(
                     folder,
                     SystemContext,
-                    (state, ct) => AddPredefinedNodeAsync(SystemContext, state, ct),
+                    (state, ct) => AddPredefinedNodeAsync(state, ct),
                     async (state, ct) => await DeleteNodeAsync(SystemContext, state.NodeId, ct).ConfigureAwait(false),
                     cancellationToken)
                 .ConfigureAwait(false);

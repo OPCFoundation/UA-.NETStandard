@@ -605,7 +605,7 @@ namespace Opc.Ua.History.Tests
                         capabilities: capabilities,
                         autoCapture: false,
                         cancellationToken: cancellationToken).ConfigureAwait(false);
-                    await AddPredefinedNodeAsync(SystemContext, variable, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -660,8 +660,7 @@ namespace Opc.Ua.History.Tests
                 variable.UserAccessLevel = variable.AccessLevel;
                 provider.Register(variable.NodeId, capabilities);
                 m_historyVariables.Add((variable, provider, capabilities));
-                await AddPredefinedNodeAsync(
-                    SystemContext, variable, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -682,8 +681,7 @@ namespace Opc.Ua.History.Tests
                     {
                         EventTypes = [ObjectTypeIds.BaseEventType]
                     });
-                await AddPredefinedNodeAsync(
-                    SystemContext, notifier, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(notifier, cancellationToken).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -907,7 +905,7 @@ namespace Opc.Ua.History.Tests
             }
 
             Assert.That(borrowerSlot.TryGetCurrent(out NodeManagerSlotSnapshot survivor), Is.True);
-            (object? handle, IAsyncNodeManager? routedManager) = await harness.Master
+            (object? handle, IAsyncNodeManager? routedManager) = await ((IMasterNodeManager)harness.Master)
                 .GetManagerHandleAsync(borrowerNodeId).ConfigureAwait(false);
             Assert.That(handle, Is.Not.Null);
             Assert.That(routedManager, Is.SameAs(survivor.NodeManager),

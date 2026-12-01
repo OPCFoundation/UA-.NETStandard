@@ -34,8 +34,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 IAsyncNodeManager source = Mock.Of<IAsyncNodeManager>();
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(source);
-                NodeManagerGeneration core = NodeManagerGenerationRegistry.GetOrCreate(master.CoreNodeManager!);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
+                NodeManagerGeneration core = master.Generations.GetOrCreate(master.CoreNodeManager!);
                 Assert.That(MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, source, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
                 using MasterNodeManager.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
@@ -93,8 +93,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var candidate = new Mock<IAsyncNodeManager>();
                 candidate.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [owner.Object]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(owner.Object);
-                _ = NodeManagerGenerationRegistry.CreateAddition(candidate.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(owner.Object);
+                _ = master.Generations.CreateAddition(candidate.Object);
                 Assert.That(MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, owner.Object, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
                 using MasterNodeManager.SourceEmissionOrigin origin = parent!.Value.TransferToOrigin();
@@ -190,7 +190,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 IAsyncNodeManager source = Mock.Of<IAsyncNodeManager>();
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(source);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
                 generation.ReadinessPending = true;
                 Assert.That(MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, source, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
@@ -308,7 +308,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 IAsyncNodeManager source = Mock.Of<IAsyncNodeManager>();
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(source);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
                 generation.ReadinessPending = true;
                 Assert.That(MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, source, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
@@ -894,10 +894,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             IAsyncNodeManager firstManager = new Mock<IAsyncNodeManager>().Object;
             IAsyncNodeManager secondManager = new Mock<IAsyncNodeManager>().Object;
-            NodeManagerGeneration first = NodeManagerGenerationRegistry.GetOrCreate(firstManager);
-            NodeManagerGeneration second = NodeManagerGenerationRegistry.GetOrCreate(secondManager);
-            var firstView = CreateView(firstManager);
-            var secondView = CreateView(secondManager);
+            var registry = new NodeManagerGenerationRegistry();
+            NodeManagerGeneration first = registry.GetOrCreate(firstManager);
+            NodeManagerGeneration second = registry.GetOrCreate(secondManager);
+            var firstView = CreateView(firstManager, registry);
+            var secondView = CreateView(secondManager, registry);
 
             Assert.That(firstView.TryPin(out int pin), Is.True);
             Assert.That(secondView.TryPin(out int currentPin), Is.True);
@@ -920,12 +921,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await secondDrained.ConfigureAwait(false);
         }
 
-        private static NodeManagerRoutingTable.RoutingSnapshot CreateView(IAsyncNodeManager manager)
+        private static NodeManagerRoutingTable.RoutingSnapshot CreateView(
+            IAsyncNodeManager manager,
+            NodeManagerGenerationRegistry registry)
         {
             return new NodeManagerRoutingTable.RoutingSnapshot(
                 [manager],
                 new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(),
-                []);
+                [],
+                registry: registry);
         }
 
         /// <summary>

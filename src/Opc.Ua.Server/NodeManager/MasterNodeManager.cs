@@ -161,6 +161,7 @@ namespace Opc.Ua.Server
             GenerationReconciler = new GenerationReconciler(server);
 
             m_nodeManagers = routingTable ?? [];
+            NodeManagerGenerationRegistry.BindHost(server, m_nodeManagers);
             m_maxContinuationPointsPerBrowse = (uint)configuration.ServerConfiguration!
                 .MaxBrowseContinuationPoints;
 
@@ -220,14 +221,14 @@ namespace Opc.Ua.Server
                 registeredManagers,
                 namespaceManagers);
             m_configurationSlot =
-                NodeManagerGenerationRegistry.GetOrCreate(configurationAndDiagnosticsManager).Slot;
+                Generations.GetOrCreate(configurationAndDiagnosticsManager).Slot;
 
             // add the core node manager second because the diagnostics node manager takes priority.
             // always add the core node manager to the second of the list.
             ICoreNodeManager coreNodeManager = server.MainNodeManagerFactory.CreateCoreNodeManager((ushort)dynamicNamespaceIndex);
 
             m_nodeManagers.AddInitial(coreNodeManager);
-            m_coreSlot = NodeManagerGenerationRegistry.GetOrCreate(coreNodeManager).Slot;
+            m_coreSlot = Generations.GetOrCreate(coreNodeManager).Slot;
 
             // register core node manager for default UA namespace.
             namespaceManagers[0].Add(coreNodeManager);
@@ -565,10 +566,12 @@ namespace Opc.Ua.Server
             bool deleteSubscriptions,
             CancellationToken cancellationToken = default)
         {
+            NodeManagerCallbackPermit? callerPermit = GetExplicitCallbackPermit(context);
             using INodeManagerBatchAdmission admission =
                 await ((IDynamicNodeManagerBatchHost)this).AcquireCommitAdmissionAsync(
-                    GetExplicitCallbackPermit(context) ?? CaptureLifecycleCallbackPermit(), cancellationToken)
+                    callerPermit, cancellationToken)
                     .ConfigureAwait(false);
+            NodeManagerAdmissionCapability callbackCapabilities = GetAdmissionCapabilities(admission);
             IAsyncNodeManager[] activeNodeManagers = [.. m_nodeManagers];
             NotificationDispatchLease[] dispatches =
                 GetSessionNotificationDispatches(activeNodeManagers);
@@ -583,35 +586,24 @@ namespace Opc.Ua.Server
                             sessionId,
                             cancellationToken,
                             deleteSubscriptions,
-                            async (sessionContext, callbackToken) =>
-                            {
-                                LegacyNodeManagerCallbackScope callbackScope = new(
-                                    m_lifecycleCallbackPermit,
-                                    NodeManagerAdmissionCapability.ServerLifecycle |
-                                    NodeManagerAdmissionCapability.AddressSpaceMutation);
-                                await using (callbackScope.ConfigureAwait(false))
-                                {
-                                    await dispatch.NodeManager.SessionClosingAsync(
-                                        sessionContext,
-                                        sessionId,
-                                        deleteSubscriptions,
-                                        callbackToken).ConfigureAwait(false);
-                                }
-                            }).ConfigureAwait(false);
+                            (sessionContext, callbackToken) => InvokeSessionClosingAsync(
+                                dispatch.NodeManager,
+                                sessionContext,
+                                callbackCapabilities,
+                                callerPermit,
+                                sessionId,
+                                deleteSubscriptions,
+                                callbackToken)).ConfigureAwait(false);
                         if (!closed)
                         {
-                            LegacyNodeManagerCallbackScope callbackScope = new(
-                                m_lifecycleCallbackPermit,
-                                NodeManagerAdmissionCapability.ServerLifecycle |
-                                NodeManagerAdmissionCapability.AddressSpaceMutation);
-                            await using (callbackScope.ConfigureAwait(false))
-                            {
-                                await dispatch.NodeManager.SessionClosingAsync(
-                                    context,
-                                    sessionId,
-                                    deleteSubscriptions,
-                                    cancellationToken).ConfigureAwait(false);
-                            }
+                            await InvokeSessionClosingAsync(
+                                dispatch.NodeManager,
+                                context,
+                                callbackCapabilities,
+                                callerPermit,
+                                sessionId,
+                                deleteSubscriptions,
+                                cancellationToken).ConfigureAwait(false);
                         }
                     }
                     catch (Exception e)
@@ -625,6 +617,45 @@ namespace Opc.Ua.Server
             finally
             {
                 DisposeNotificationDispatches(dispatches);
+            }
+        }
+
+        /// <summary>
+        /// Invokes one manager's session-closing callback with an explicit, revocable callback permit.
+        /// </summary>
+        /// <remarks>
+        /// The permit travels in the <see cref="OperationContext"/> passed to the callback. A callback re-enters
+        /// lifecycle or node management under the closing admission by passing that context, or a context that
+        /// called <see cref="OperationContext.InheritNodeManagerAdmission"/> with it, to the context-taking APIs
+        /// (for example <see cref="INodeManagerCallbackLifecycle.PrepareFromCallbackAsync"/> or
+        /// <see cref="AddNodesAsync"/>). The permit expires when the callback returns.
+        /// </remarks>
+        private async ValueTask InvokeSessionClosingAsync(
+            IAsyncNodeManager nodeManager,
+            OperationContext context,
+            NodeManagerAdmissionCapability capabilities,
+            NodeManagerCallbackPermit? callerPermit,
+            NodeId sessionId,
+            bool deleteSubscriptions,
+            CancellationToken cancellationToken)
+        {
+            var permit = new NodeManagerCallbackPermit(capabilities, callerPermit, m_nodeManagementHostId);
+            // Internal callers close sessions without a request; the callback still needs a carrier.
+            using OperationContext? closingRequest = context is null
+                ? new OperationContext(new RequestHeader(), null, RequestType.CloseSession, RequestLifetime.None)
+                : null;
+            try
+            {
+                using var callbackContext = new OperationContext(context ?? closingRequest!, permit);
+                await nodeManager.SessionClosingAsync(
+                    callbackContext,
+                    sessionId,
+                    deleteSubscriptions,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await permit.DisposeAsync().ConfigureAwait(false);
             }
         }
 
@@ -791,7 +822,7 @@ namespace Opc.Ua.Server
             {
                 if (nodeManager is INodeManagerShutdown)
                 {
-                    await NodeManagerGenerationRegistry.GetOrCreate(nodeManager).PrepareForShutdownAsync()
+                    await Generations.GetOrCreate(nodeManager).PrepareForShutdownAsync()
                         .ConfigureAwait(false);
                 }
             }
@@ -877,7 +908,7 @@ namespace Opc.Ua.Server
                 .ConfigureAwait(false);
             if (nodeManager is INodeManagerShutdown)
             {
-                await NodeManagerGenerationRegistry.GetOrCreate(nodeManager).PrepareForShutdownAsync()
+                await Generations.GetOrCreate(nodeManager).PrepareForShutdownAsync()
                     .ConfigureAwait(false);
             }
             // The lifecycle owns this detached generation. Its deletion may remove
@@ -969,12 +1000,19 @@ namespace Opc.Ua.Server
         /// not removed are queued for the drain before the failure is returned.
         /// </para>
         /// </remarks>
+        /// <param name="owner">The manager that owned the deleted nodes.</param>
+        /// <param name="referencesToRemove">The references to remove.</param>
+        /// <param name="callbackPermit">
+        /// The admission of the internal flow that calls this method while it holds mutation admission, if any.
+        /// </param>
+        /// <param name="cancellationToken">The cancellation token for the deleting operation.</param>
         internal async ValueTask RemoveManagedNodeReferencesAsync(
             AsyncCustomNodeManager owner,
             List<LocalReference> referencesToRemove,
+            NodeManagerCallbackPermit? callbackPermit,
             CancellationToken cancellationToken)
         {
-            using BatchAdmission? admission = TryAcquireDynamicMutationAdmission();
+            using BatchAdmission? admission = AcquireAdmissionForServingRemoval(callbackPermit);
             if (admission is null)
             {
                 ChangePreparer.StagingServer? staging = ChangePreparer.GetServer(owner);
@@ -985,9 +1023,6 @@ namespace Opc.Ua.Server
                 m_deferredReferencePrunes.Enqueue(prune);
                 try
                 {
-                    await using var callbackPermit = new LegacyNodeManagerCallbackScope(
-                        m_lifecycleCallbackPermit,
-                        NodeManagerAdmissionCapability.None).ConfigureAwait(false);
                     if (GetPublishedRootNotifierOwner(owner) is null)
                     {
                         owner.RetainRemovedExternalReferences(referencesToRemove);
@@ -1008,6 +1043,14 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
+                    // Applies the queued pruning at once when no other flow holds admission now.
+                    using (BatchAdmission? settled = TryAcquireDynamicMutationAdmission(null))
+                    {
+                        if (settled is not null)
+                        {
+                            ApplyDeferredReferencePrunes();
+                        }
+                    }
                     ScheduleDeferredReferenceDrain();
                 }
                 return;
@@ -1020,9 +1063,6 @@ namespace Opc.Ua.Server
                 owner.RetainRemovedExternalReferences(referencesToRemove);
                 return;
             }
-            await using var admittedCallback = new LegacyNodeManagerCallbackScope(
-                m_lifecycleCallbackPermit,
-                GetAdmissionCapabilities(admission)).ConfigureAwait(false);
             var admittedRemovals = new List<DeferredServingReference>();
             await RemoveServingReferencesAsync(owner, referencesToRemove, admittedRemovals, cancellationToken)
                 .ConfigureAwait(false);
@@ -1176,16 +1216,44 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Selects whether a deletion removes serving references while holding mutation admission.
+        /// </summary>
+        /// <remarks>
+        /// Serving removal invokes the source owners' released <see cref="IAsyncNodeManager.DeleteReferenceAsync"/>
+        /// callbacks. A callback can re-enter context-free, for example to add a replacement reference, and such
+        /// a call cannot borrow admission from the deleting flow, so it would wait for that flow forever. Only a
+        /// flow that supplies its own explicit admission keeps holding it across the callbacks; a context-free
+        /// deletion applies the already queued pruning, releases admission and takes the unadmitted path, whose
+        /// pruning is applied right after the removal when admission is free and otherwise by the drain.
+        /// </remarks>
+        /// <param name="callbackPermit">The calling flow's explicit admission, if any.</param>
+        /// <returns>The admission to hold across serving removal, or null for the unadmitted path.</returns>
+        private BatchAdmission? AcquireAdmissionForServingRemoval(NodeManagerCallbackPermit? callbackPermit)
+        {
+            BatchAdmission? admission = TryAcquireDynamicMutationAdmission(callbackPermit);
+            if (admission is null || callbackPermit is not null)
+            {
+                return admission;
+            }
+            using (admission)
+            {
+                ApplyDeferredReferencePrunes();
+            }
+            return null;
+        }
+
+        /// <summary>
         /// Enters mutation admission without waiting for another holder or a pending lifecycle decision.
         /// </summary>
+        /// <param name="callbackPermit">The calling flow's explicit admission, if any.</param>
         /// <returns>The admission, or null if obtaining it would require a wait.</returns>
-        private BatchAdmission? TryAcquireDynamicMutationAdmission()
+        private BatchAdmission? TryAcquireDynamicMutationAdmission(NodeManagerCallbackPermit? callbackPermit)
         {
             if (Volatile.Read(ref m_lifecycleDecisionWindow) is not null)
             {
                 return null;
             }
-            NodeManagerCallbackPermit? permit = FindActiveCallbackPermit(CaptureLifecycleCallbackPermit());
+            NodeManagerCallbackPermit? permit = FindActiveCallbackPermit(callbackPermit);
             if (permit is not null &&
                 (permit.Capabilities & NodeManagerAdmissionCapability.AddressSpaceMutation) != 0)
             {
@@ -1371,25 +1439,27 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Applies queued contribution pruning and retries the queued serving removals.
         /// </summary>
+        /// <remarks>
+        /// Pruning and type removals run under mutation admission. The serving removals invoke the source owners'
+        /// released <see cref="IAsyncNodeManager.DeleteReferenceAsync"/> callbacks, which can re-enter context-free
+        /// and wait for admission, so they are retried after admission is released, like the unadmitted deletion
+        /// path. A source reserved by a pending publication rejects the removal and it stays queued.
+        /// </remarks>
         /// <param name="cancellationToken">Cancelled when the node managers are disposed.</param>
         /// <returns>Whether every queued removal completed, or why some remain queued.</returns>
         private async Task<DeferredReferenceDrainOutcome> ApplyDeferredReferenceChangesAsync(
             CancellationToken cancellationToken)
         {
-            using (INodeManagerBatchAdmission admission = await AcquireDynamicMutationAdmissionAsync(
-                CaptureLifecycleCallbackPermit(), cancellationToken).ConfigureAwait(false))
+            var outcome = DeferredReferenceDrainOutcome.Completed;
+            var removals = new List<DeferredServingRemoval>();
+            using (await AcquireDynamicMutationAdmissionAsync(null, cancellationToken).ConfigureAwait(false))
             {
                 ApplyDeferredReferencePrunes();
                 if (m_deferredServingRemovals.IsEmpty && m_deferredTypeRemovals.IsEmpty)
                 {
                     return DeferredReferenceDrainOutcome.Completed;
                 }
-                await using var callbackPermit = new LegacyNodeManagerCallbackScope(
-                    m_lifecycleCallbackPermit,
-                    GetAdmissionCapabilities(admission)).ConfigureAwait(false);
-                var outcome = DeferredReferenceDrainOutcome.Completed;
                 var retainedTypes = new List<DeferredTypeRemoval>();
-                var retained = new List<DeferredServingRemoval>();
                 try
                 {
                     while (m_deferredTypeRemovals.TryDequeue(out DeferredTypeRemoval? typeRemoval))
@@ -1413,35 +1483,6 @@ namespace Opc.Ua.Server
                             }
                         }
                     }
-                    while (m_deferredServingRemovals.TryDequeue(out DeferredServingRemoval? removal))
-                    {
-                        bool completed = false;
-                        try
-                        {
-                            (DeferredServingRemoval? remaining, bool faulted) =
-                                await RetryDeferredServingRemovalAsync(removal, cancellationToken).ConfigureAwait(false);
-                            if (remaining is not null)
-                            {
-                                retained.Add(remaining);
-                                if (faulted)
-                                {
-                                    outcome = DeferredReferenceDrainOutcome.Faulted;
-                                }
-                                else if (outcome == DeferredReferenceDrainOutcome.Completed)
-                                {
-                                    outcome = DeferredReferenceDrainOutcome.Reserved;
-                                }
-                            }
-                            completed = true;
-                        }
-                        finally
-                        {
-                            if (!completed)
-                            {
-                                m_deferredServingRemovals.Enqueue(removal);
-                            }
-                        }
-                    }
                 }
                 finally
                 {
@@ -1449,13 +1490,47 @@ namespace Opc.Ua.Server
                     {
                         m_deferredTypeRemovals.Enqueue(typeRemoval);
                     }
-                    foreach (DeferredServingRemoval removal in retained)
+                }
+                while (m_deferredServingRemovals.TryDequeue(out DeferredServingRemoval? removal))
+                {
+                    removals.Add(removal);
+                }
+            }
+
+            var retained = new List<DeferredServingRemoval>();
+            int next = 0;
+            try
+            {
+                for (; next < removals.Count; next++)
+                {
+                    (DeferredServingRemoval? remaining, bool faulted) =
+                        await RetryDeferredServingRemovalAsync(removals[next], cancellationToken).ConfigureAwait(false);
+                    if (remaining is not null)
                     {
-                        m_deferredServingRemovals.Enqueue(removal);
+                        retained.Add(remaining);
+                        if (faulted)
+                        {
+                            outcome = DeferredReferenceDrainOutcome.Faulted;
+                        }
+                        else if (outcome == DeferredReferenceDrainOutcome.Completed)
+                        {
+                            outcome = DeferredReferenceDrainOutcome.Reserved;
+                        }
                     }
                 }
-                return outcome;
             }
+            finally
+            {
+                foreach (DeferredServingRemoval removal in retained)
+                {
+                    m_deferredServingRemovals.Enqueue(removal);
+                }
+                for (; next < removals.Count; next++)
+                {
+                    m_deferredServingRemovals.Enqueue(removals[next]);
+                }
+            }
+            return outcome;
         }
 
         /// <summary>
@@ -2073,8 +2148,7 @@ namespace Opc.Ua.Server
             NodeState notifier,
             CancellationToken cancellationToken)
         {
-            using (INodeManagerBatchAdmission admission = await AcquireDynamicMutationAdmissionAsync(
-                CaptureLifecycleCallbackPermit(), cancellationToken).ConfigureAwait(false))
+            using (await AcquireDynamicMutationAdmissionAsync(null, cancellationToken).ConfigureAwait(false))
             {
                 if (!IsPublishedNodeManager(registeredFacade) || !owner.IsCurrentRootNotifier(notifier))
                 {
@@ -2086,9 +2160,6 @@ namespace Opc.Ua.Server
                     return true;
                 }
 
-                await using var callbackPermit = new LegacyNodeManagerCallbackScope(
-                    m_lifecycleCallbackPermit,
-                    GetAdmissionCapabilities(admission)).ConfigureAwait(false);
                 await AddReferencesAsync(
                     ObjectIds.Server,
                     [
@@ -2114,7 +2185,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             using (INodeManagerBatchAdmission admission = await AcquireDynamicMutationAdmissionAsync(
-                CaptureLifecycleCallbackPermit(), cancellationToken).ConfigureAwait(false))
+                null, cancellationToken).ConfigureAwait(false))
             {
                 ApplyDeferredReferencePrunes();
                 if (!IsPublishedNodeManager(registeredFacade) || owner.IsRootNotifier(notifierId) ||
@@ -2123,11 +2194,8 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                await using var callbackPermit = new LegacyNodeManagerCallbackScope(
-                    m_lifecycleCallbackPermit,
-                    GetAdmissionCapabilities(admission)).ConfigureAwait(false);
                 (object? handle, IAsyncNodeManager? currentOwner) =
-                    await GetManagerHandleAsync(notifierId, cancellationToken).ConfigureAwait(false);
+                    await LookupManagerHandleAsync(notifierId, cancellationToken).ConfigureAwait(false);
                 if ((handle is not null && !ReferenceEquals(currentOwner, registeredFacade)) ||
                     owner.IsRootNotifier(notifierId) ||
                     Server.ServerObject?.ReferenceExists(
@@ -2135,10 +2203,20 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                await RemoveManagedNodeReferencesAsync(
-                    owner,
-                    [new LocalReference(ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, notifierId)],
-                    cancellationToken).ConfigureAwait(false);
+                // The removal borrows this flow's admission explicitly instead of deferring behind it.
+                var permit = new NodeManagerCallbackPermit(GetAdmissionCapabilities(admission));
+                try
+                {
+                    await RemoveManagedNodeReferencesAsync(
+                        owner,
+                        [new LocalReference(ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, notifierId)],
+                        permit,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await permit.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
 
@@ -2343,7 +2421,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(nodeManager));
             }
 
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            NodeManagerGeneration generation = Generations.GetOrCreate(nodeManager);
             if (generation.Gate.State == NodeManagerGenerationState.Prepared)
             {
                 generation.Gate.Abort();
@@ -2476,7 +2554,7 @@ namespace Opc.Ua.Server
                 unresolvedOnly: false,
                 generation,
                 cancellationToken).ConfigureAwait(false);
-            if (NodeManagerGenerationRegistry.TryGetOwnerlessSlot(Server, out NodeManagerSlot? ownerless))
+            if (Generations.TryGetOwnerlessSlot(out NodeManagerSlot? ownerless))
             {
                 await ResolveMonitoredItemSourcesAsync(
                     generation.NodeManager,
@@ -3194,7 +3272,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private void ThrowIfNamespaceRegistrationFromGetter()
         {
-            if (Volatile.Read(ref m_namespacePublicationOwner)?.IsInCurrentFlow == true)
+            if (Volatile.Read(ref m_namespacePublicationOwner)?.IsRoutePreparationThread == true)
             {
                 throw new InvalidOperationException(
                     "Namespace registration cannot change serving routes from a lifecycle publication callback.");
@@ -3260,15 +3338,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Captures the active callback permit for a lifecycle preparation started from a manager callback.
-        /// </summary>
-        /// <returns>The current callback permit, if present.</returns>
-        internal NodeManagerCallbackPermit? CaptureLifecycleCallbackPermit()
-        {
-            return m_lifecycleCallbackPermit.Value;
-        }
-
-        /// <summary>
         /// Accepts only a permit issued by this host; foreign contexts carry no admission here.
         /// </summary>
         internal NodeManagerCallbackPermit? GetExplicitCallbackPermit(OperationContext? context)
@@ -3323,11 +3392,16 @@ namespace Opc.Ua.Server
         /// Serializes the AddReferences data-model checks with the reference mutations they guard.
         /// </summary>
         private readonly SemaphoreSlim m_addReferenceSemaphore = new(1, 1);
+
+        /// <summary>
+        /// Gets the generation registry of this server, owned by its routing table.
+        /// </summary>
+        internal NodeManagerGenerationRegistry Generations => m_nodeManagers.Generations;
+
         private readonly NodeManagerRoutingTable m_nodeManagers;
 
         /// <summary>The boundary supplied before the host is bound to the server.</summary>
         private readonly INodeManagerHostBoundary? m_hostBoundary;
-        private readonly AsyncLocal<NodeManagerCallbackPermit?> m_lifecycleCallbackPermit = new();
         private readonly Guid m_nodeManagementHostId = Guid.NewGuid();
         private LifecycleDecisionWindow? m_lifecycleDecisionWindow;
 

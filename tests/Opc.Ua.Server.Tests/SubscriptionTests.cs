@@ -1118,14 +1118,15 @@ namespace Opc.Ua.Server.Tests
             using Subscription subscription = CreateSubscription();
             using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
             IAsyncNodeManager originalManager = new Mock<IAsyncNodeManager>().Object;
-            NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(originalManager);
+            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(m_serverMock.Object);
+            NodeManagerGeneration original = generations.GetOrCreate(originalManager);
             IAsyncNodeManager? currentManager = hasOwner ? originalManager : null;
             Mock<IDataChangeMonitoredItem> item = CreateDataChangeMonitoredItem(7, 1, []);
             item.SetupGet(value => value.NodeManager).Returns(() => currentManager);
             await RegisterMonitoredItemsAsync(subscription, item.Object).ConfigureAwait(false);
             Assert.That(original.MonitoredItems.ContainsKey(item.Object), Is.EqualTo(hasOwner));
             currentManager = new Mock<IAsyncNodeManager>().Object;
-            NodeManagerGeneration other = NodeManagerGenerationRegistry.GetOrCreate(currentManager);
+            NodeManagerGeneration other = generations.GetOrCreate(currentManager);
 
             if (cleanup == "Item")
             {
@@ -2269,6 +2270,543 @@ namespace Opc.Ua.Server.Tests
             }
             Assert.That(clientHandles, Does.Contain(13u), "Triggering item values");
             Assert.That(clientHandles, Does.Contain(15u), "Linked Sampling item value");
+        }
+
+        /// <summary>
+        /// Blocks the monitored item transfer of every TransferSubscriptions call inside
+        /// <c>PrepareSessionTransferAsync</c> until <paramref name="release"/> completes.
+        /// </summary>
+        private void BlockMonitoredItemTransfer(
+            TaskCompletionSource<bool> entered,
+            TaskCompletionSource<bool> release)
+        {
+            m_nodeManagerMock
+                .Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<IList<IMonitoredItem>>(),
+                    It.IsAny<IList<ServiceResult>>(),
+                    It.IsAny<MonitoredItemTransferOptions>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    entered.TrySetResult(true);
+                    return new ValueTask(release.Task);
+                });
+        }
+
+        private static async Task<T> WithinAsync<T>(Task<T> task, string what)
+        {
+            // A failure guard only: every waited-for step is unblocked by the test itself.
+            Task completed = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(30)))
+                .ConfigureAwait(false);
+            if (!ReferenceEquals(completed, task))
+            {
+                Assert.Fail(what);
+            }
+            return await task.ConfigureAwait(false);
+        }
+
+        private static async Task WithinAsync(Task task, string what)
+        {
+            Task completed = await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(30)))
+                .ConfigureAwait(false);
+            if (!ReferenceEquals(completed, task))
+            {
+                Assert.Fail(what);
+            }
+            await task.ConfigureAwait(false);
+        }
+
+        [Test]
+        public async Task TransferBlockedInPrepareDoesNotStallExpiryOfOtherSubscriptionsAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            CreateSubscriptionResponse created = await manager.CreateSubscriptionAsync(
+                fixture.SourceContext,
+                requestedPublishingInterval: 1000,
+                requestedLifetimeCount: 30,
+                requestedMaxKeepAliveCount: 10,
+                maxNotificationsPerPublish: 0,
+                publishingEnabled: true,
+                priority: 0).ConfigureAwait(false);
+            Assert.That(manager.TryGetSubscription(created.SubscriptionId, out ISubscription? other), Is.True);
+            var expiring = (Subscription)other!;
+            SessionPublishQueue sourceQueue = GetPublishQueue(manager, fixture.SourceContext.SessionId);
+
+            var deletionCompleted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            m_serverMock
+                .Setup(server => server.DeleteSubscriptionAsync(expiring.Id, It.IsAny<CancellationToken>()))
+                .Returns((uint subscriptionId, CancellationToken cancellationToken) =>
+                    DeleteSubscriptionAndSignalAsync(manager, subscriptionId, deletionCompleted, cancellationToken));
+
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            BlockMonitoredItemTransfer(entered, release);
+
+            Task<TransferSubscriptionsResponse> transfer = manager.TransferSubscriptionsAsync(
+                fixture.DestinationContext,
+                [fixture.Subscription.Id],
+                sendInitialValues: false).AsTask();
+            try
+            {
+                await WithinAsync(entered.Task, "Transfer did not reach the monitored item transfer.")
+                    .ConfigureAwait(false);
+
+                // The publish sweep expires the other subscription while the transfer
+                // is parked inside PrepareSessionTransferAsync.
+                ExpireOnNextPublishTimer(expiring);
+                await WithinAsync(
+                    Task.Run(() =>
+                    {
+                        sourceQueue.PublishTimerExpired(sourceQueue.CapturePublishTimerSnapshot());
+                        return true;
+                    }),
+                    "The publish sweep was stalled by the blocked transfer.").ConfigureAwait(false);
+
+                ServiceResultException expired = Assert.Throws<ServiceResultException>(
+                    () => expiring.ResendData(fixture.SourceContext));
+                Assert.That(expired.StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
+
+                // The expiry cleanup deletes through the manager, also while the
+                // unrelated transfer is still in flight.
+                await WithinAsync(deletionCompleted.Task, "Expired subscription cleanup was stalled.")
+                    .ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(manager.TryGetSubscription(expiring.Id, out _), Is.False);
+                    Assert.That(transfer.IsCompleted, Is.False);
+                });
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+
+            TransferSubscriptionsResponse transferred = await WithinAsync(transfer, "Transfer did not complete.")
+                .ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(fixture.Subscription.Session, Is.SameAs(fixture.DestinationSession.Object));
+            });
+        }
+
+        [Test]
+        public async Task ExpiryClaimedBeforeTransferRejectsTheTransferAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+            SessionPublishQueue sourceQueue = GetPublishQueue(manager, fixture.SourceContext.SessionId);
+
+            // Keep the claimed expiry from being cleaned up, so the transfer races
+            // the claim and not the deletion.
+            var cleanupRequested = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            m_serverMock
+                .Setup(server => server.DeleteSubscriptionAsync(subscription.Id, It.IsAny<CancellationToken>()))
+                .Returns(ValueTask () =>
+                {
+                    cleanupRequested.TrySetResult(true);
+                    return default;
+                });
+
+            ExpireOnNextPublishTimer(subscription);
+            sourceQueue.PublishTimerExpired(sourceQueue.CapturePublishTimerSnapshot());
+            Assert.That(((ISubscriptionPublishPipeline)subscription).IsExpirationClaimed, Is.True);
+
+            TransferSubscriptionsResponse transferred = await manager.TransferSubscriptionsAsync(
+                fixture.DestinationContext,
+                [subscription.Id],
+                sendInitialValues: false).ConfigureAwait(false);
+            TransferSubscriptionsResponse sameSession = await manager.TransferSubscriptionsAsync(
+                fixture.SourceContext,
+                [subscription.Id],
+                sendInitialValues: false).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
+                Assert.That(sameSession.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
+                Assert.That(subscription.Session, Is.SameAs(m_sessionMock.Object));
+                Assert.That(sourceQueue.ContainsSubscription(subscription), Is.False);
+                Assert.That(
+                    GetPublishQueue(manager, fixture.SourceContext.SessionId),
+                    Is.SameAs(sourceQueue));
+            });
+            await WithinAsync(cleanupRequested.Task, "Claimed expiry was not cleaned up.").ConfigureAwait(false);
+        }
+
+        [Test]
+        public async Task ExpiryDuringTransferCommitKeepsItsStatusMessageAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+            NodeId destinationSessionId = fixture.DestinationContext.SessionId;
+            m_serverMock
+                .Setup(server => server.DeleteSubscriptionAsync(subscription.Id, It.IsAny<CancellationToken>()))
+                .Returns(() => default(ValueTask));
+
+            // Hold the status-messages lock on a dedicated thread, so the commit stops
+            // at the destination status queue with the destination entry added.
+            Lock statusMessagesLock = GetPrivateField<Lock>(manager, "m_statusMessagesLock");
+            using var lockHeld = new ManualResetEventSlim();
+            using var releaseLock = new ManualResetEventSlim();
+            var lockThread = new Thread(() =>
+            {
+                statusMessagesLock.Enter();
+                try
+                {
+                    lockHeld.Set();
+                    releaseLock.Wait();
+                }
+                finally
+                {
+                    statusMessagesLock.Exit();
+                }
+            })
+            {
+                IsBackground = true
+            };
+            lockThread.Start();
+            Task<TransferSubscriptionsResponse> transfer;
+            SessionPublishQueue? destinationQueue = null;
+            try
+            {
+                Assert.That(lockHeld.Wait(TimeSpan.FromSeconds(30)), Is.True);
+                // Off the test thread: the transfer can run synchronously into the lock.
+                transfer = Task.Run(() => manager.TransferSubscriptionsAsync(
+                    fixture.DestinationContext,
+                    [subscription.Id],
+                    sendInitialValues: false).AsTask());
+
+                NodeIdDictionary<SessionPublishQueue> publishQueues =
+                    GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_publishQueues");
+                Assert.That(
+                    SpinWait.SpinUntil(
+                        () => publishQueues.TryGetValue(destinationSessionId, out destinationQueue) &&
+                            destinationQueue.ContainsSubscription(subscription),
+                        TimeSpan.FromSeconds(30)),
+                    Is.True,
+                    "Transfer did not add the destination entry.");
+
+                // The subscription is still reserved: the sweep must not expire it
+                // before the destination status queue exists.
+                ExpireOnNextPublishTimer(subscription);
+                await WithinAsync(
+                    Task.Run(() => destinationQueue!.PublishTimerExpired(
+                        destinationQueue.CapturePublishTimerSnapshot())),
+                    "The sweep blocked on the commit.").ConfigureAwait(false);
+                Assert.That(((ISubscriptionPublishPipeline)subscription).IsExpirationClaimed, Is.False);
+            }
+            finally
+            {
+                releaseLock.Set();
+            }
+
+            TransferSubscriptionsResponse transferred = await WithinAsync(transfer, "Transfer did not complete.")
+                .ConfigureAwait(false);
+            Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+
+            ExpireOnNextPublishTimer(subscription);
+            destinationQueue!.PublishTimerExpired(destinationQueue.CapturePublishTimerSnapshot());
+            Assert.Multiple(() =>
+            {
+                Assert.That(((ISubscriptionPublishPipeline)subscription).IsExpirationClaimed, Is.True);
+                Assert.That(
+                    CountStatusMessages(manager, destinationSessionId, subscription.Id),
+                    Is.EqualTo(1));
+            });
+        }
+
+        private static int CountStatusMessages(SubscriptionManager manager, NodeId sessionId, uint subscriptionId)
+        {
+            object statusMessages = GetPrivateField<object>(manager, "m_statusMessages");
+            object?[] arguments = [sessionId, null];
+            bool found = (bool)statusMessages.GetType().GetMethod("TryGetValue")!.Invoke(statusMessages, arguments)!;
+            if (!found || arguments[1] is not System.Collections.IEnumerable queue)
+            {
+                return 0;
+            }
+            int count = 0;
+            foreach (object message in queue)
+            {
+                FieldInfo idField = message.GetType().GetField("SubscriptionId")!;
+                if ((uint)idField.GetValue(message)! == subscriptionId)
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        [Test]
+        public async Task TransferReservedBeforeExpiryWinsOverTheSweepAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+            SessionPublishQueue sourceQueue = GetPublishQueue(manager, fixture.SourceContext.SessionId);
+            IReadOnlyList<SessionPublishQueue.QueuedSubscription> staleSnapshot =
+                sourceQueue.CapturePublishTimerSnapshot();
+
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            BlockMonitoredItemTransfer(entered, release);
+
+            Task<TransferSubscriptionsResponse> transfer = manager.TransferSubscriptionsAsync(
+                fixture.DestinationContext,
+                [subscription.Id],
+                sendInitialValues: false).AsTask();
+            try
+            {
+                await WithinAsync(entered.Task, "Transfer did not reach the monitored item transfer.")
+                    .ConfigureAwait(false);
+
+                // The sweep's snapshot still holds the entry the transfer claimed; the
+                // subscription is due to expire but must not be claimed.
+                ExpireOnNextPublishTimer(subscription);
+                sourceQueue.PublishTimerExpired(staleSnapshot);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(((ISubscriptionPublishPipeline)subscription).IsExpirationClaimed, Is.False);
+                    Assert.That(
+                        ((ISubscriptionPublishPipeline)subscription).TryClaimExpiration(m_sessionMock.Object),
+                        Is.False);
+                    Assert.That(
+                        sourceQueue.TryClaimForExpiration(staleSnapshot[0], m_sessionMock.Object),
+                        Is.False);
+                });
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+
+            TransferSubscriptionsResponse transferred = await WithinAsync(transfer, "Transfer did not complete.")
+                .ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(subscription.Session, Is.SameAs(fixture.DestinationSession.Object));
+                Assert.That(manager.TryGetSubscription(subscription.Id, out _), Is.True);
+                Assert.That(((ISubscriptionPublishPipeline)subscription).IsExpirationClaimed, Is.False);
+            });
+        }
+
+        [Test]
+        public async Task AbandonedExpiryClaimedBeforeTransferRejectsTheTransferAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+            m_sessionMock.SetupGet(session => session.IsClosing).Returns(true);
+            await manager.SessionClosingAsync(
+                    fixture.SourceContext,
+                    fixture.SourceContext.SessionId,
+                    deleteSubscriptions: false,
+                    CancellationToken.None)
+                .ConfigureAwait(false);
+            m_serverMock
+                .Setup(server => server.DeleteSubscriptionAsync(subscription.Id, It.IsAny<CancellationToken>()))
+                .Returns(() => default(ValueTask));
+
+            ExpireOnNextPublishTimer(subscription);
+            manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+
+            TransferSubscriptionsResponse transferred = await manager.TransferSubscriptionsAsync(
+                fixture.DestinationContext,
+                [subscription.Id],
+                sendInitialValues: false).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
+                Assert.That(subscription.Session, Is.Null);
+                Assert.That(((ISubscriptionPublishPipeline)subscription).IsExpirationClaimed, Is.True);
+            });
+        }
+
+        [Test]
+        public async Task SecondTransferOfTheSameSubscriptionWaitsForTheFirstAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            BlockMonitoredItemTransfer(entered, release);
+
+            Task<TransferSubscriptionsResponse> first = manager.TransferSubscriptionsAsync(
+                fixture.DestinationContext,
+                [subscription.Id],
+                sendInitialValues: false).AsTask();
+            Task<TransferSubscriptionsResponse> second;
+            try
+            {
+                await WithinAsync(entered.Task, "Transfer did not reach the monitored item transfer.")
+                    .ConfigureAwait(false);
+
+                // The second call returns at its first wait: the first transfer is in flight.
+                second = manager.TransferSubscriptionsAsync(
+                    fixture.DestinationContext,
+                    [subscription.Id],
+                    sendInitialValues: false).AsTask();
+                Assert.That(second.IsCompleted, Is.False);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+
+            TransferSubscriptionsResponse firstResult = await WithinAsync(first, "First transfer did not complete.")
+                .ConfigureAwait(false);
+            TransferSubscriptionsResponse secondResult = await WithinAsync(second, "Second transfer did not complete.")
+                .ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(firstResult.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(secondResult.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNothingToDo));
+                Assert.That(subscription.Session, Is.SameAs(fixture.DestinationSession.Object));
+            });
+        }
+
+        [Test]
+        public async Task FailedTransferCommitKeepsTheDestinationStatusMessagesAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+
+            // A successful transfer leaves GoodSubscriptionTransferred for the source.
+            TransferSubscriptionsResponse away = await manager.TransferSubscriptionsAsync(
+                fixture.DestinationContext,
+                [subscription.Id],
+                sendInitialValues: false).ConfigureAwait(false);
+            Assert.That(away.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(
+                CountStatusMessages(manager, fixture.SourceContext.SessionId, subscription.Id),
+                Is.EqualTo(1));
+
+            // Transferring back fails in the monitored item commit.
+            var transaction = new Mock<IMonitoredItemTransferTransaction>();
+            transaction.Setup(value => value.Commit())
+                .Throws(new ServiceResultException(StatusCodes.BadUnexpectedError));
+            var coordinator = new Mock<IMasterNodeManager>();
+            coordinator.As<IMonitoredItemTransferCoordinator>()
+                .Setup(value => value.PrepareMonitoredItemsTransferAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<IList<IMonitoredItem>>(),
+                    It.IsAny<IList<ServiceResult>>(),
+                    It.IsAny<MonitoredItemTransferOptions>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IMonitoredItemTransferTransaction>(transaction.Object));
+            m_serverMock.Setup(s => s.NodeManager).Returns(coordinator.Object);
+
+            TransferSubscriptionsResponse back = await manager.TransferSubscriptionsAsync(
+                fixture.SourceContext,
+                [subscription.Id],
+                sendInitialValues: false).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(StatusCode.IsBad(back.Results[0].StatusCode), Is.True);
+                Assert.That(subscription.Session, Is.SameAs(fixture.DestinationContext.Session));
+                Assert.That(
+                    CountStatusMessages(manager, fixture.SourceContext.SessionId, subscription.Id),
+                    Is.EqualTo(1));
+            });
+        }
+
+        [Test]
+        public async Task FailedTransferRestoresTheSourceBeforeTheSourceSessionClosesAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            BlockMonitoredItemTransfer(entered, release);
+
+            Task<TransferSubscriptionsResponse> transfer = manager.TransferSubscriptionsAsync(
+                fixture.DestinationContext,
+                [subscription.Id],
+                sendInitialValues: false).AsTask();
+            Task closing;
+            try
+            {
+                await WithinAsync(entered.Task, "Transfer did not reach the monitored item transfer.")
+                    .ConfigureAwait(false);
+
+                // The source session closes while its subscription is claimed by the
+                // transfer: the close waits for the transfer to commit or roll back.
+                m_sessionMock.SetupGet(session => session.IsClosing).Returns(true);
+                closing = manager.SessionClosingAsync(
+                        fixture.SourceContext,
+                        fixture.SourceContext.SessionId,
+                        deleteSubscriptions: false,
+                        CancellationToken.None)
+                    .AsTask();
+                Assert.That(closing.IsCompleted, Is.False);
+            }
+            finally
+            {
+                release.TrySetException(new ServiceResultException(StatusCodes.BadOutOfMemory));
+            }
+
+            TransferSubscriptionsResponse transferred = await WithinAsync(transfer, "Transfer did not complete.")
+                .ConfigureAwait(false);
+            await WithinAsync(closing, "Session close did not complete.").ConfigureAwait(false);
+
+            ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
+                GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
+                    manager,
+                    "m_abandonedSubscriptions");
+            Assert.Multiple(() =>
+            {
+                Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfMemory));
+
+                // The rollback put the subscription back into the source queue, so the
+                // close abandoned it like any other subscription of the session.
+                Assert.That(abandonedSubscriptions.ContainsKey(subscription.Id), Is.True);
+                Assert.That(subscription.Session, Is.Null);
+                Assert.That(manager.TryGetSubscription(subscription.Id, out _), Is.True);
+            });
+        }
+
+        [Test]
+        public void ExpiryClaimAndTransferReservationExcludeEachOther()
+        {
+            using Subscription subscription = CreateSubscription();
+            var pipeline = (ISubscriptionPublishPipeline)subscription;
+
+            Assert.That(pipeline.TryClaimExpiration(m_sessionMock.Object), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(pipeline.TryBeginTransfer(m_sessionMock.Object), Is.False);
+                Assert.That(pipeline.TryClaimExpiration(m_sessionMock.Object), Is.False);
+            });
+
+            pipeline.ReleaseExpirationClaim();
+            Assert.That(pipeline.TryBeginTransfer(m_sessionMock.Object), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(pipeline.TryClaimExpiration(m_sessionMock.Object), Is.False);
+                Assert.That(pipeline.IsExpirationClaimed, Is.False);
+            });
+            pipeline.AbortTransfer(m_sessionMock.Object);
+
+            Assert.That(
+                pipeline.TryClaimExpiration(new Mock<ISession>().Object),
+                Is.False,
+                "Only the current owner's sweep may claim the expiry.");
         }
 
         [Test]
