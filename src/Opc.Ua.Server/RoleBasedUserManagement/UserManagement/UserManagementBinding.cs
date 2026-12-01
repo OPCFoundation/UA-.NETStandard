@@ -146,21 +146,25 @@ namespace Opc.Ua.Server.UserManagement
             {
                 state.AddUser.OnCall = null;
                 state.AddUser.OnCallAsync = OnAuditedAddUserAsync;
+                state.AddUser.OnCallValidationFailedAsync = OnUserManagementCallRejectedAsync;
             }
             if (state.ModifyUser != null)
             {
                 state.ModifyUser.OnCall = null;
                 state.ModifyUser.OnCallAsync = OnAuditedModifyUserAsync;
+                state.ModifyUser.OnCallValidationFailedAsync = OnUserManagementCallRejectedAsync;
             }
             if (state.RemoveUser != null)
             {
                 state.RemoveUser.OnCall = null;
                 state.RemoveUser.OnCallAsync = OnAuditedRemoveUserAsync;
+                state.RemoveUser.OnCallValidationFailedAsync = OnUserManagementCallRejectedAsync;
             }
             if (state.ChangePassword != null)
             {
                 state.ChangePassword.OnCall = null;
                 state.ChangePassword.OnCallAsync = OnAuditedChangePasswordAsync;
+                state.ChangePassword.OnCallValidationFailedAsync = OnUserManagementCallRejectedAsync;
             }
 
             SyncProperties();
@@ -183,9 +187,11 @@ namespace Opc.Ua.Server.UserManagement
 
         // OPC 10000-18 defines no audit event type for user management, so every call is
         // audited with the AuditUpdateMethodEventType that OPC 10000-4 §6.5.9 requires for a
-        // method that changes the state of the system, on success and on failure (including
-        // a denied call). Passwords are never copied into the event: they are replaced by a
-        // null Variant, which keeps the position of every other input argument.
+        // method that changes the state of the system, on success and on failure: a denied
+        // call, a handler that throws, and a call that MethodState rejects before the handler
+        // runs (missing or mistyped arguments; those arguments are not copied). Passwords are
+        // never copied into the event: they are replaced by a null Variant, which keeps the
+        // position of every other input argument. The ActionTimeStamp is when the call started.
 
         private async ValueTask<AddUserMethodStateResult> OnAuditedAddUserAsync(
             ISystemContext context,
@@ -197,15 +203,30 @@ namespace Opc.Ua.Server.UserManagement
             string description,
             CancellationToken cancellationToken)
         {
-            AddUserMethodStateResult result = await OnAddUserAsync(
-                context, method, objectId, userName, password, userConfiguration, description, cancellationToken)
-                .ConfigureAwait(false);
-            if (m_server.Auditing)
+            DateTime started = DateTime.UtcNow;
+            AddUserMethodStateResult result;
+            try
             {
-                ReportAudit(context, method, objectId, result.ServiceResult,
-                    Variant.From(userName), s_redacted, Variant.From(userConfiguration), Variant.From(description));
+                result = await OnAddUserAsync(
+                    context, method, objectId, userName, password, userConfiguration, description, cancellationToken)
+                    .ConfigureAwait(false);
             }
+            catch (Exception ex) when (IsAuditedFailure(ex, cancellationToken))
+            {
+                ReportAddUserAudit(new ServiceResult(ex));
+                throw;
+            }
+            ReportAddUserAudit(result.ServiceResult);
             return result;
+
+            void ReportAddUserAudit(ServiceResult? serviceResult)
+            {
+                if (m_server.Auditing)
+                {
+                    ReportAudit(context, method, objectId, serviceResult, started,
+                        Variant.From(userName), s_redacted, Variant.From(userConfiguration), Variant.From(description));
+                }
+            }
         }
 
         private async ValueTask<ModifyUserMethodStateResult> OnAuditedModifyUserAsync(
@@ -221,17 +242,32 @@ namespace Opc.Ua.Server.UserManagement
             string description,
             CancellationToken cancellationToken)
         {
-            ModifyUserMethodStateResult result = await OnModifyUserAsync(
-                context, method, objectId, userName, modifyPassword, password, modifyUserConfiguration,
-                userConfiguration, modifyDescription, description, cancellationToken).ConfigureAwait(false);
-            if (m_server.Auditing)
+            DateTime started = DateTime.UtcNow;
+            ModifyUserMethodStateResult result;
+            try
             {
-                ReportAudit(context, method, objectId, result.ServiceResult,
-                    Variant.From(userName), Variant.From(modifyPassword), s_redacted,
-                    Variant.From(modifyUserConfiguration), Variant.From(userConfiguration),
-                    Variant.From(modifyDescription), Variant.From(description));
+                result = await OnModifyUserAsync(
+                    context, method, objectId, userName, modifyPassword, password, modifyUserConfiguration,
+                    userConfiguration, modifyDescription, description, cancellationToken).ConfigureAwait(false);
             }
+            catch (Exception ex) when (IsAuditedFailure(ex, cancellationToken))
+            {
+                ReportModifyUserAudit(new ServiceResult(ex));
+                throw;
+            }
+            ReportModifyUserAudit(result.ServiceResult);
             return result;
+
+            void ReportModifyUserAudit(ServiceResult? serviceResult)
+            {
+                if (m_server.Auditing)
+                {
+                    ReportAudit(context, method, objectId, serviceResult, started,
+                        Variant.From(userName), Variant.From(modifyPassword), s_redacted,
+                        Variant.From(modifyUserConfiguration), Variant.From(userConfiguration),
+                        Variant.From(modifyDescription), Variant.From(description));
+                }
+            }
         }
 
         private async ValueTask<RemoveUserMethodStateResult> OnAuditedRemoveUserAsync(
@@ -241,13 +277,28 @@ namespace Opc.Ua.Server.UserManagement
             string userName,
             CancellationToken cancellationToken)
         {
-            RemoveUserMethodStateResult result = await OnRemoveUserAsync(
-                context, method, objectId, userName, cancellationToken).ConfigureAwait(false);
-            if (m_server.Auditing)
+            DateTime started = DateTime.UtcNow;
+            RemoveUserMethodStateResult result;
+            try
             {
-                ReportAudit(context, method, objectId, result.ServiceResult, Variant.From(userName));
+                result = await OnRemoveUserAsync(
+                    context, method, objectId, userName, cancellationToken).ConfigureAwait(false);
             }
+            catch (Exception ex) when (IsAuditedFailure(ex, cancellationToken))
+            {
+                ReportRemoveUserAudit(new ServiceResult(ex));
+                throw;
+            }
+            ReportRemoveUserAudit(result.ServiceResult);
             return result;
+
+            void ReportRemoveUserAudit(ServiceResult? serviceResult)
+            {
+                if (m_server.Auditing)
+                {
+                    ReportAudit(context, method, objectId, serviceResult, started, Variant.From(userName));
+                }
+            }
         }
 
         private async ValueTask<ChangePasswordMethodStateResult> OnAuditedChangePasswordAsync(
@@ -258,13 +309,55 @@ namespace Opc.Ua.Server.UserManagement
             string newPassword,
             CancellationToken cancellationToken)
         {
-            ChangePasswordMethodStateResult result = await OnChangePasswordAsync(
-                context, method, objectId, oldPassword, newPassword, cancellationToken).ConfigureAwait(false);
+            DateTime started = DateTime.UtcNow;
+            ChangePasswordMethodStateResult result;
+            try
+            {
+                result = await OnChangePasswordAsync(
+                    context, method, objectId, oldPassword, newPassword, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsAuditedFailure(ex, cancellationToken))
+            {
+                ReportChangePasswordAudit(new ServiceResult(ex));
+                throw;
+            }
+            ReportChangePasswordAudit(result.ServiceResult);
+            return result;
+
+            void ReportChangePasswordAudit(ServiceResult? serviceResult)
+            {
+                if (m_server.Auditing)
+                {
+                    ReportAudit(context, method, objectId, serviceResult, started, s_redacted, s_redacted);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Audits a user management call that MethodState rejected before its handler ran. The
+        /// arguments were not validated and may hold a password, so none is copied.
+        /// </summary>
+        private ValueTask OnUserManagementCallRejectedAsync(
+            ISystemContext context,
+            MethodState method,
+            NodeId objectId,
+            ArrayOf<Variant> inputArguments,
+            ServiceResult error,
+            CancellationToken cancellationToken)
+        {
             if (m_server.Auditing)
             {
-                ReportAudit(context, method, objectId, result.ServiceResult, s_redacted, s_redacted);
+                ReportAudit(context, method, objectId, error, DateTime.UtcNow);
             }
-            return result;
+            return default;
+        }
+
+        /// <summary>
+        /// A handler that throws fails the call item, so it is audited; a cancelled call is not.
+        /// </summary>
+        private static bool IsAuditedFailure(Exception ex, CancellationToken cancellationToken)
+        {
+            return ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested;
         }
 
         private void ReportAudit(
@@ -272,6 +365,7 @@ namespace Opc.Ua.Server.UserManagement
             MethodState method,
             NodeId objectId,
             ServiceResult? result,
+            DateTime started,
             params Variant[] inputArguments)
         {
             m_server.ReportAuditMethodCallEvent(
@@ -281,7 +375,8 @@ namespace Opc.Ua.Server.UserManagement
                 ArrayOf.Wrapped(inputArguments),
                 result,
                 static () => new AuditUpdateMethodEventState(null),
-                m_logger);
+                m_logger,
+                actionTimeStamp: started);
         }
 
         /// <summary>

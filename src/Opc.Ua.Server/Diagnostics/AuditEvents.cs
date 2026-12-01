@@ -1811,10 +1811,16 @@ namespace Opc.Ua.Server
                     context.Session!,
                     context.AuditEntryId!);
 
-                // a session-less context (or one whose session is gone) still names the caller
+                // The caller is the user captured when the request was created: the session may
+                // have been reactivated under another user while the request was running. A
+                // session-less context (or one whose session is gone) still names the caller.
+                string? clientUserId = context.ClientUserId;
+                if (clientUserId != null || context.Session == null)
+                {
+                    e.SetChildValue(systemContext, BrowseNames.ClientUserId, clientUserId!, false);
+                }
                 if (context.Session == null)
                 {
-                    e.SetChildValue(systemContext, BrowseNames.ClientUserId, context.ClientUserId!, false);
                     e.SetChildValue(systemContext, BrowseNames.SessionId, context.SessionId, false);
                 }
 
@@ -1861,6 +1867,10 @@ namespace Opc.Ua.Server
         /// <param name="factory">Creates the event.</param>
         /// <param name="logger">A contextual logger to log to</param>
         /// <param name="configure">Sets the fields of the subtype, if any.</param>
+        /// <param name="actionTimeStamp">
+        /// When the call started (the ActionTimeStamp); capture it before invoking the method.
+        /// Defaults to now, for a call that was rejected before it ran.
+        /// </param>
         public static void ReportAuditMethodCallEvent<TEvent>(
             this IAuditEventServer? server,
             ISystemContext systemContext,
@@ -1870,7 +1880,8 @@ namespace Opc.Ua.Server
             ServiceResult? result,
             Func<TEvent> factory,
             ILogger logger,
-            Action<ISystemContext, TEvent>? configure = null)
+            Action<ISystemContext, TEvent>? configure = null,
+            DateTime? actionTimeStamp = null)
             where TEvent : AuditUpdateMethodEventState
         {
             if (server?.Auditing != true || factory == null)
@@ -1895,7 +1906,7 @@ namespace Opc.Ua.Server
                     EventSeverity.Min,
                     new LocalizedText(message),
                     StatusCode.IsGood(statusCode),
-                    DateTime.UtcNow
+                    actionTimeStamp ?? DateTime.UtcNow
                 ); // initializes Status, ActionTimeStamp, ServerId, ClientAuditEntryId, ClientUserId
 
                 e.SetChildValue(systemContext, BrowseNames.SourceNode, objectId, false);

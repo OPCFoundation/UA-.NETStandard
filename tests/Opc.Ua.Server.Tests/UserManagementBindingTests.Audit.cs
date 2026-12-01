@@ -119,6 +119,87 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        [Test]
+        public async Task UserManagementCallWhoseProviderThrowsIsAuditedAsFailureAsync()
+        {
+            List<AuditEventState> events = CaptureAuditEvents(auditing: true);
+            m_userManagement.Setup(m => m.ChangePassword("admin", "secret-1", "secret-2"))
+                .Throws(new InvalidOperationException("The user store is unavailable."));
+            (TestableAsyncCustomNodeManager manager, UserManagementState state) =
+                CreateNodeManagerWithCreatedUserManagementNode();
+
+            using (manager)
+            using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
+            {
+                SessionSystemContext context = BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin);
+                DateTime before = DateTime.UtcNow;
+
+                Assert.That(
+                    async () => await state.ChangePassword!.OnCallAsync!(context, state.ChangePassword,
+                        state.NodeId, "secret-1", "secret-2", CancellationToken.None).ConfigureAwait(false),
+                    Throws.InvalidOperationException);
+
+                Assert.That(events, Has.Count.EqualTo(1));
+                AssertMethodAudit(events[0], state.ChangePassword!, state.NodeId, status: false, before);
+                Assert.That(InputArguments(events[0]), Is.EqualTo(new[] { Variant.Null, Variant.Null }));
+            }
+        }
+
+        [Test]
+        public async Task UserManagementCallRejectedByArgumentValidationIsAuditedAsync()
+        {
+            List<AuditEventState> events = CaptureAuditEvents(auditing: true);
+            (TestableAsyncCustomNodeManager manager, UserManagementState state) =
+                CreateNodeManagerWithCreatedUserManagementNode();
+
+            using (manager)
+            using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
+            {
+                SessionSystemContext context = BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin);
+
+                // a password where the user name belongs and the rest missing: the handler never runs
+                ServiceResult result = await state.AddUser!.CallAsync(
+                    context, state.NodeId, ArrayOf.Wrapped(new[] { Variant.From(42), Variant.From("secret") }),
+                    new List<ServiceResult>(), new List<Variant>(), CancellationToken.None).ConfigureAwait(false);
+
+                Assert.That(ServiceResult.IsBad(result), Is.True);
+                m_userManagement.Verify(
+                    m => m.AddUser(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<UserConfigurationMask>(),
+                        It.IsAny<string>()),
+                    Times.Never);
+                Assert.That(events, Has.Count.EqualTo(1));
+                AssertMethodAudit(events[0], state.AddUser, state.NodeId, status: false, DateTime.MinValue);
+                Assert.That(InputArguments(events[0]), Is.Empty, "Unvalidated arguments are not copied.");
+            }
+        }
+
+        [Test]
+        public async Task ActionTimeStampIsWhenTheCallStartedAsync()
+        {
+            List<AuditEventState> events = CaptureAuditEvents(auditing: true);
+            DateTime handlerEntered = DateTime.MinValue;
+            m_userManagement.Setup(m => m.RemoveUser("alice", "admin"))
+                .Returns(() =>
+                {
+                    handlerEntered = DateTime.UtcNow;
+                    Thread.Sleep(200);
+                    return ServiceResult.Good;
+                });
+            (TestableAsyncCustomNodeManager manager, UserManagementState state) =
+                CreateNodeManagerWithCreatedUserManagementNode();
+
+            using (manager)
+            using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
+            {
+                await state.RemoveUser!.OnCallAsync!(
+                    BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin),
+                    state.RemoveUser, state.NodeId, "alice", CancellationToken.None).ConfigureAwait(false);
+
+                Assert.That(events, Has.Count.EqualTo(1));
+                Assert.That(events[0].ActionTimeStamp!.Value.ToDateTime(), Is.LessThanOrEqualTo(handlerEntered));
+            }
+        }
+
         private List<AuditEventState> CaptureAuditEvents(bool auditing)
         {
             var events = new List<AuditEventState>();

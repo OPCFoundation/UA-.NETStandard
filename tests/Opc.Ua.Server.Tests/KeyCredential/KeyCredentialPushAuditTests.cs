@@ -119,6 +119,127 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             Assert.That(events, Is.Empty);
         }
 
+        [Test]
+        public async Task UpdateCredentialWhoseStoreThrowsIsAuditedAsFailureAsync()
+        {
+            (Mock<IServerInternal> server, List<AuditEventState> events) = CreateServer(auditing: true);
+            using var inner = new InMemoryKeyCredentialStore();
+            var store = new ThrowingKeyCredentialStore(inner);
+            var subject = new KeyCredentialPushSubject(store);
+            KeyCredentialConfigurationFolderState folder = CreateFolder();
+            ServerSystemContext context = CreateContext(server.Object, UserTokenType.UserName,
+                ObjectIds.WellKnownRole_SecurityAdmin);
+            await subject.BindAsync(folder, context).ConfigureAwait(false);
+            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCallAsync!(
+                context, folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
+                KeyCredentialBridgeOptions.DefaultProfileUri, [], CancellationToken.None).ConfigureAwait(false);
+            KeyCredentialConfigurationState node = FindCredential(folder, context, create.CredentialNodeId);
+            events.Clear();
+            store.Throw = true;
+            DateTime before = DateTime.UtcNow;
+
+            Assert.That(
+                async () => await node.UpdateCredential!.OnCallAsync!(
+                    context, node.UpdateCredential, node.NodeId, "credential-1", ByteString.From([5, 6, 7, 8]),
+                    string.Empty, string.Empty, CancellationToken.None).ConfigureAwait(false),
+                Throws.InvalidOperationException);
+
+            Assert.That(events, Has.Count.EqualTo(1));
+            Assert.That(events[0], Is.InstanceOf<KeyCredentialUpdatedAuditEventState>());
+            AssertMethodAudit(events[0], node.UpdateCredential!, node.NodeId, status: false, before);
+            Assert.That(((KeyCredentialAuditEventState)events[0]).ResourceUri!.Value, Is.EqualTo(kResourceUri));
+            Assert.That(((AuditUpdateMethodEventState)events[0]).InputArguments!.Value[1],
+                Is.EqualTo(Variant.From(AuditEvents.RedactedPrivateKey)));
+        }
+
+        [Test]
+        public async Task CallsRejectedByArgumentValidationAreAuditedWithTheirTypeAsync()
+        {
+            (Mock<IServerInternal> server, List<AuditEventState> events) = CreateServer(auditing: true);
+            using var store = new InMemoryKeyCredentialStore();
+            var subject = new KeyCredentialPushSubject(store);
+            KeyCredentialConfigurationFolderState folder = CreateFolder();
+            ServerSystemContext context = CreateContext(server.Object, UserTokenType.UserName,
+                ObjectIds.WellKnownRole_SecurityAdmin);
+            await subject.BindAsync(folder, context).ConfigureAwait(false);
+            CreateCredentialMethodStateResult create = await folder.CreateCredential!.OnCallAsync!(
+                context, folder.CreateCredential, folder.NodeId, "ServiceA", kResourceUri,
+                KeyCredentialBridgeOptions.DefaultProfileUri, [], CancellationToken.None).ConfigureAwait(false);
+            KeyCredentialConfigurationState node = FindCredential(folder, context, create.CredentialNodeId);
+            events.Clear();
+
+            // missing arguments, and a secret in the wrong position: neither reaches a handler
+            ServiceResult createResult = await CallAsync(folder.CreateCredential, context, folder.NodeId,
+                Variant.From("ServiceB")).ConfigureAwait(false);
+            ServiceResult updateResult = await CallAsync(node.UpdateCredential!, context, node.NodeId,
+                Variant.From(ByteString.From([1, 2, 3])), Variant.From("secret")).ConfigureAwait(false);
+            ServiceResult deleteResult = await CallAsync(node.DeleteCredential!, context, node.NodeId,
+                Variant.From("unexpected")).ConfigureAwait(false);
+
+            Assert.That(ServiceResult.IsBad(createResult), Is.True);
+            Assert.That(ServiceResult.IsBad(updateResult), Is.True);
+            Assert.That(ServiceResult.IsBad(deleteResult), Is.True);
+            Assert.That(events, Has.Count.EqualTo(3));
+            Assert.That(events[0].GetType(), Is.EqualTo(typeof(AuditUpdateMethodEventState)));
+            AssertMethodAudit(events[0], folder.CreateCredential, folder.NodeId, status: false, DateTime.MinValue);
+            Assert.That(events[1], Is.InstanceOf<KeyCredentialUpdatedAuditEventState>());
+            AssertMethodAudit(events[1], node.UpdateCredential!, node.NodeId, status: false, DateTime.MinValue);
+            Assert.That(((KeyCredentialAuditEventState)events[1]).ResourceUri!.Value, Is.EqualTo(kResourceUri));
+            Assert.That(events[2], Is.InstanceOf<KeyCredentialDeletedAuditEventState>());
+            AssertMethodAudit(events[2], node.DeleteCredential!, node.NodeId, status: false, DateTime.MinValue);
+            Assert.That(((KeyCredentialAuditEventState)events[2]).ResourceUri!.Value, Is.EqualTo(kResourceUri));
+            foreach (AuditEventState e in events)
+            {
+                Assert.That(((AuditUpdateMethodEventState)e).InputArguments?.Value.Count ?? 0, Is.Zero,
+                    "Unvalidated arguments are not copied into the audit event.");
+            }
+        }
+
+        private static async Task<ServiceResult> CallAsync(
+            MethodState method,
+            ISystemContext context,
+            NodeId objectId,
+            params Variant[] inputArguments)
+        {
+            return await method.CallAsync(
+                context, objectId, ArrayOf.Wrapped(inputArguments), new List<ServiceResult>(), new List<Variant>(),
+                CancellationToken.None).ConfigureAwait(false);
+        }
+
+        private sealed class ThrowingKeyCredentialStore : IKeyCredentialStore
+        {
+            private readonly IKeyCredentialStore m_inner;
+
+            public ThrowingKeyCredentialStore(IKeyCredentialStore inner)
+            {
+                m_inner = inner;
+            }
+
+            public bool Throw { get; set; }
+
+            public Task<Opc.Ua.Server.KeyCredential?> GetAsync(string credentialId, CancellationToken ct)
+            {
+                return m_inner.GetAsync(credentialId, ct);
+            }
+
+            public Task UpdateAsync(string credentialId, Opc.Ua.Server.KeyCredential credential, CancellationToken ct)
+            {
+                return Throw
+                    ? throw new InvalidOperationException("The store is unavailable.")
+                    : m_inner.UpdateAsync(credentialId, credential, ct);
+            }
+
+            public Task DeleteAsync(string credentialId, CancellationToken ct)
+            {
+                return m_inner.DeleteAsync(credentialId, ct);
+            }
+
+            public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct)
+            {
+                return m_inner.ListAsync(ct);
+            }
+        }
+
         private static void AssertMethodAudit(
             AuditEventState e,
             MethodState method,

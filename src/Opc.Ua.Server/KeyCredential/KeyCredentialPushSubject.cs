@@ -104,6 +104,7 @@ namespace Opc.Ua.Server
             {
                 c.OnCall = null;
                 c.OnCallAsync = OnAuditedCreateCredentialAsync;
+                c.OnCallValidationFailedAsync = OnCreateCredentialRejectedAsync;
             });
 
             IList<BaseInstanceState> children = [];
@@ -569,11 +570,13 @@ namespace Opc.Ua.Server
                 {
                     c.OnCall = null;
                     c.OnCallAsync = OnAuditedUpdateCredentialAsync;
+                    c.OnCallValidationFailedAsync = OnUpdateCredentialRejectedAsync;
                 })
                 .AddDeleteCredential(context, c =>
                 {
                     c.OnCallMethod2 = null;
                     c.OnCallMethod2Async = OnAuditedDeleteCredentialAsync;
+                    c.OnCallValidationFailedAsync = OnDeleteCredentialRejectedAsync;
                 });
         }
 

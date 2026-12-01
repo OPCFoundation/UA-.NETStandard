@@ -687,6 +687,21 @@ namespace Opc.Ua.Server
             PublishEvent(context, e);
         }
 
+        /// <summary>
+        /// Publishes an audit event in the address space of the server asynchronously, through
+        /// the Server object and its notifiers, without blocking on a full event channel.
+        /// </summary>
+        /// <param name="context">The context.</param>
+        /// <param name="e">The audit event.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        public ValueTask PublishAuditEventAsync(
+            ISystemContext context,
+            AuditEventState e,
+            CancellationToken cancellationToken = default)
+        {
+            return PublishEventAsync(context, e, cancellationToken);
+        }
+
         /// <inheritdoc/>
         public IRebasableNodeIdFactory? NodeIdFactory { get; private set; }
 
@@ -1253,13 +1268,28 @@ namespace Opc.Ua.Server
         /// dropped while <see cref="Auditing"/> is off and otherwise handed to
         /// <see cref="AuditEventSink"/>, like the events of the <c>AuditEvents.Report*</c>
         /// helpers, so a host sink also sees the audit events that node managers raise
-        /// (condition, program and configuration audit events).
+        /// (condition, program and configuration audit events). An occurrence that reaches the
+        /// server through several root notifiers within one publication is delivered to the sink
+        /// once, as the Server object publishes it once.
         /// </remarks>
         public void ReportEvent(ISystemContext context, IFilterTarget e)
         {
             if (e is AuditEventState auditEvent)
             {
-                ReportAuditEvent(context, auditEvent);
+                if (!Auditing)
+                {
+                    // do not report auditing events if server Auditing flag is false
+                    return;
+                }
+
+                bool firstVisit = m_auditSinkVisit.TryBeginEventDelivery(auditEvent, out IDisposable scope);
+                using (scope)
+                {
+                    if (firstVisit)
+                    {
+                        AuditEventSink.ReportAuditEvent(context, auditEvent);
+                    }
+                }
                 return;
             }
 
@@ -1273,6 +1303,21 @@ namespace Opc.Ua.Server
         {
             EventManager?.AdmitEvent(context, e);
             ServerObject?.ReportEvent(context, e);
+        }
+
+        /// <summary>
+        /// Publishes an event through the event manager and the Server object asynchronously.
+        /// </summary>
+        private ValueTask PublishEventAsync(ISystemContext context, IFilterTarget e, CancellationToken cancellationToken)
+        {
+            NodeState? serverObject = ServerObject;
+            if (serverObject == null)
+            {
+                return default;
+            }
+
+            EventManager.AdmitEvent(context, e);
+            return serverObject.ReportEventAsync(context, e, cancellationToken);
         }
 
         /// <summary>
@@ -1305,24 +1350,41 @@ namespace Opc.Ua.Server
                     return default;
                 }
 
-                IAuditEventSink sink = AuditEventSink;
-                if (sink is not AddressSpaceAuditEventSink)
+                return ReportAuditEventFromNotifierAsync(context, auditEvent, cancellationToken);
+            }
+
+            return PublishEventAsync(context, e, cancellationToken);
+        }
+
+        /// <summary>
+        /// Delivers an audit event reported through <see cref="ReportEventAsync(ISystemContext, IFilterTarget, CancellationToken)"/>
+        /// to the sink once per publication, awaiting an <see cref="IAsyncAuditEventSink"/> (the
+        /// default sink, and a composite that contains it) so a full event channel never blocks
+        /// the caller and the caller's cancellation is observed.
+        /// </summary>
+        private async ValueTask ReportAuditEventFromNotifierAsync(
+            ISystemContext context,
+            AuditEventState auditEvent,
+            CancellationToken cancellationToken)
+        {
+            bool firstVisit = m_auditSinkVisit.TryBeginEventDelivery(auditEvent, out IDisposable scope);
+            using (scope)
+            {
+                if (!firstVisit)
                 {
-                    // A host sink sees every audit event (a sink that wraps the default
-                    // publishes through PublishAuditEvent); the default keeps the async path.
+                    return;
+                }
+
+                IAuditEventSink sink = AuditEventSink;
+                if (sink is IAsyncAuditEventSink asyncSink)
+                {
+                    await asyncSink.ReportAuditEventAsync(context, auditEvent, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
                     sink.ReportAuditEvent(context, auditEvent);
-                    return default;
                 }
             }
-
-            NodeState? serverObject = ServerObject;
-            if (serverObject == null)
-            {
-                return default;
-            }
-
-            EventManager.AdmitEvent(context, e);
-            return serverObject.ReportEventAsync(context, e, cancellationToken);
         }
 
         /// <summary>
@@ -1992,6 +2054,13 @@ namespace Opc.Ua.Server
         private byte m_initialServiceLevel = ServiceLevels.Maximum;
         private ServiceLevelWriter? m_serviceLevelOwner;
         private IAuditEventSink? m_auditEventSink;
+
+        /// <summary>
+        /// Marks the audit event sink as visited within one event publication, so an audit event
+        /// that reaches the server through several root notifiers is delivered to the sink once.
+        /// It is not part of the address space.
+        /// </summary>
+        private readonly BaseObjectState m_auditSinkVisit = new(null);
 
         /// <summary>
         /// Provides a revocable service-level writer tied to the current explicit owner.
