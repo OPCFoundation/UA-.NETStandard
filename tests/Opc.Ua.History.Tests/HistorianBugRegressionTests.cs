@@ -1005,6 +1005,9 @@ namespace Opc.Ua.History.Tests
                 Data.SetMainNodeManagerFactory(factory.Object);
                 Master = new MasterNodeManager(Data, configuration, new NodeManagerRoutingTable());
                 Data.SetNodeManager(Master);
+                typeof(StandardServer).GetField("m_nodeManagerHost",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(Server, Master);
                 Assert.That(Data.IsRunning, Is.True);
                 Assert.That(configuration.ServerConfiguration.BaseAddresses, Is.Empty);
             }

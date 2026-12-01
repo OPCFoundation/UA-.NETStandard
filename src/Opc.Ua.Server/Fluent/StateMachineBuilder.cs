@@ -182,12 +182,14 @@ namespace Opc.Ua.Server.Fluent
                 // (true) and a client can only discover the answer by
                 // calling and being refused.
                 method.OnReadExecutable =
-                    (ISystemContext context, NodeState node, ref bool value) => {
+                    (ISystemContext context, NodeState node, ref bool value) =>
+                    {
                         value = machine.IsCausePermitted(context, capturedCauseId, false);
                         return ServiceResult.Good;
                     };
                 method.OnReadUserExecutable =
-                    (ISystemContext context, NodeState node, ref bool value) => {
+                    (ISystemContext context, NodeState node, ref bool value) =>
+                    {
                         value = machine.IsCausePermitted(context, capturedCauseId, true);
                         return ServiceResult.Good;
                     };

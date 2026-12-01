@@ -590,6 +590,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(published[0].ClientHandle, Is.EqualTo(9u));
             Assert.That(item.ItemsInQueue, Is.Zero);
         }
+
         /// <summary>
         /// A rejected select clause returns a null field. It is rejected once for the
         /// filter, not validated again (and failing again) for every event.

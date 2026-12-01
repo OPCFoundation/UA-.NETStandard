@@ -257,11 +257,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
             CancellationToken token = lifetime.Token;
             var queue = Channel.CreateBounded<(WotProjectedEventBinding Binding, WotNotification Notification)>(
                 new BoundedChannelOptions(m_options.MaxQueuedEvents)
-            {
-                SingleReader = true,
-                SingleWriter = false,
-                FullMode = BoundedChannelFullMode.Wait
-            });
+                {
+                    SingleReader = true,
+                    SingleWriter = false,
+                    FullMode = BoundedChannelFullMode.Wait
+                });
             Exception? queueFailure = null;
             var leases = new List<IAsyncDisposable>();
             var sourceLeases = new Dictionary<WotProjectedEventSource, IAsyncDisposable>();

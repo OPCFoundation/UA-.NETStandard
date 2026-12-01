@@ -1335,7 +1335,9 @@ namespace Opc.Ua.WotCon.Server
             {
                 WotDeleteOutcome result = await m_projection.m_manager.Coordinator.DeleteAsync(new WotDeleteRequest
                 {
-                    GroupId = groupId, ResourceId = resourceId, ExpectedEpoch = epoch,
+                    GroupId = groupId,
+                    ResourceId = resourceId,
+                    ExpectedEpoch = epoch,
                     Policy = m_projection.m_manager.Coordinator.DeletePolicy,
                     CallerContext = context?.GetOperationContext()
                 }, ct).ConfigureAwait(false);

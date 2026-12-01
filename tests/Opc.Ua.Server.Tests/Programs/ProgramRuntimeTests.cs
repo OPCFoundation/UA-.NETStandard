@@ -2,20 +2,20 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
-using NUnit.Framework;
-using Moq;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using NUnit.Framework;
 using Opc.Ua.Identity;
 using Opc.Ua.Programs;
 using Opc.Ua.Server.Programs;
-using Opc.Ua.Tests;
 using Opc.Ua.Server.Tests.NodeManager;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.Programs
 {
@@ -40,6 +40,8 @@ namespace Opc.Ua.Server.Tests.Programs
             await using Fixture fixture = await Fixture.CreateAsync(diagnostics: true).ConfigureAwait(false);
             await fixture.CallAsync(ProgramControlMethod.Start, ProgramState.Running).ConfigureAwait(false);
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            // the registry decides an Access Token before the handler; without authenticators it declines.
+            server.Setup(s => s.IdentityRegistry).Returns(new Opc.Ua.Identity.ServerIdentityRegistry());
             using (queues)
             using (var sessions = new SessionManager(server.Object, new ApplicationConfiguration
             {

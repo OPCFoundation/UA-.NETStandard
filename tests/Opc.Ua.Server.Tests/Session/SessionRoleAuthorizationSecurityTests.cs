@@ -538,11 +538,17 @@ namespace Opc.Ua.Server.Tests
                 {
                     ServerConfiguration = new ServerConfiguration
                     {
-                        MinSessionTimeout = 1000, MaxSessionTimeout = 60_000, MaxSessionCount = 10,
-                        MinPublishingInterval = 100, MaxPublishingInterval = 10_000,
-                        MinSubscriptionLifetime = 1000, MaxSubscriptionLifetime = 60_000,
-                        MaxMessageQueueSize = 10, MaxNotificationsPerPublish = 10,
-                        MaxSubscriptionCount = 10, MaxMonitoredItemsPerSubscription = 100
+                        MinSessionTimeout = 1000,
+                        MaxSessionTimeout = 60_000,
+                        MaxSessionCount = 10,
+                        MinPublishingInterval = 100,
+                        MaxPublishingInterval = 10_000,
+                        MinSubscriptionLifetime = 1000,
+                        MaxSubscriptionLifetime = 60_000,
+                        MaxMessageQueueSize = 10,
+                        MaxNotificationsPerPublish = 10,
+                        MaxSubscriptionCount = 10,
+                        MaxMonitoredItemsPerSubscription = 100
                     }
                 };
                 m_resources = new ResourceManager(configuration);
@@ -555,8 +561,11 @@ namespace Opc.Ua.Server.Tests
                 {
                     NodeId = new NodeId("RoleProtectedValue", m_owner.NamespaceIndex),
                     BrowseName = new QualifiedName("RoleProtectedValue", m_owner.NamespaceIndex),
-                    DataType = DataTypeIds.Int32, ValueRank = ValueRanks.Scalar, Value = 42,
-                    AccessLevel = AccessLevels.CurrentRead, UserAccessLevel = AccessLevels.CurrentRead,
+                    DataType = DataTypeIds.Int32,
+                    ValueRank = ValueRanks.Scalar,
+                    Value = 42,
+                    AccessLevel = AccessLevels.CurrentRead,
+                    UserAccessLevel = AccessLevels.CurrentRead,
                     RolePermissions =
                     [
                         new RolePermissionType
@@ -587,7 +596,8 @@ namespace Opc.Ua.Server.Tests
                 {
                     EndpointUrl = "https://localhost/role-regression",
                     TransportProfileUri = Profiles.HttpsBinaryTransport,
-                    SecurityMode = MessageSecurityMode.None, SecurityPolicyUri = SecurityPolicies.None,
+                    SecurityMode = MessageSecurityMode.None,
+                    SecurityPolicyUri = SecurityPolicies.None,
                     UserIdentityTokens =
                     [
                         new UserTokenPolicy
@@ -646,7 +656,8 @@ namespace Opc.Ua.Server.Tests
             {
                 var rule = new IdentityMappingRuleType
                 {
-                    CriteriaType = IdentityCriteriaType.UserName, Criteria = userName
+                    CriteriaType = IdentityCriteriaType.UserName,
+                    Criteria = userName
                 };
                 ServiceResult result = granted
                     ? m_roles.AddIdentity(ObjectIds.WellKnownRole_Observer, rule)
@@ -664,7 +675,9 @@ namespace Opc.Ua.Server.Tests
                 await Sessions.ActivateSessionAsync(context, Created.AuthenticationToken, new SignatureData(),
                     new ExtensionObject(new UserNameIdentityToken
                     {
-                        PolicyId = "username", UserName = userName, Password = ByteString.From([1])
+                        PolicyId = "username",
+                        UserName = userName,
+                        Password = ByteString.From([1])
                     }), new SignatureData(), []).ConfigureAwait(false);
             }
 
@@ -807,21 +820,21 @@ namespace Opc.Ua.Server.Tests
                 var endpoint = sameChannel
                     ? m_channel.EndpointDescription!
                     : new EndpointDescription
-                {
-                    EndpointUrl = encrypted
+                    {
+                        EndpointUrl = encrypted
                         ? "https://localhost/event-destination" : "opc.tcp://localhost/event-destination",
-                    TransportProfileUri = encrypted ? Profiles.HttpsBinaryTransport : Profiles.UaTcpTransport,
-                    SecurityMode = encrypted ? MessageSecurityMode.None : MessageSecurityMode.Sign,
-                    SecurityPolicyUri = policyUri,
-                    ServerCertificate = m_certificate.RawData.ToByteString(),
-                    UserIdentityTokens =
+                        TransportProfileUri = encrypted ? Profiles.HttpsBinaryTransport : Profiles.UaTcpTransport,
+                        SecurityMode = encrypted ? MessageSecurityMode.None : MessageSecurityMode.Sign,
+                        SecurityPolicyUri = policyUri,
+                        ServerCertificate = m_certificate.RawData.ToByteString(),
+                        UserIdentityTokens =
                     [
                         new UserTokenPolicy
                         {
                             PolicyId = "username", TokenType = UserTokenType.UserName, SecurityPolicyUri = policyUri
                         }
                     ]
-                };
+                    };
                 SecureChannelContext channel = sameChannel
                     ? m_channel
                     : new SecureChannelContext("independent-destination", endpoint, RequestEncoding.Binary,
@@ -943,31 +956,55 @@ namespace Opc.Ua.Server.Tests
 
             /// <summary>The event field localization service.</summary>
             private readonly ResourceManager m_resources;
+
+
             /// <summary>The real role configuration owner.</summary>
             private readonly RoleManager m_roles = new();
+
+
             /// <summary>The real value owner.</summary>
             // The dispatcher owns this registration and awaits its disposal. TODO: model transitive ownership in CA2213.
             [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
                 Justification = "MasterNodeManager.DisposeAsync disposes its registered node managers.")]
             private readonly TestableAsyncCustomNodeManager m_owner;
+
+
             /// <summary>The real protected value.</summary>
             private readonly BaseDataVariableState m_value;
+
+
             /// <summary>The service dispatcher.</summary>
             private readonly MasterNodeManager m_dispatcher;
+
+
             /// <summary>The subscription and retransmission owner.</summary>
             private readonly SubscriptionManager m_subscriptions;
+
+
             /// <summary>The application certificate owned by this fixture.</summary>
             private readonly Certificate m_certificate;
+
+
             /// <summary>The confidential same-channel transport evidence.</summary>
             private readonly SecureChannelContext m_channel;
+
+
             /// <summary>The queue factory.</summary>
             private readonly MonitoredItemQueueFactory m_queues;
+
+
             /// <summary>The production event monitored-item factory and owner.</summary>
             private readonly EventManager m_events;
+
+
             /// <summary>The ordinary notifier protected independently of event source/type role ACLs.</summary>
             private BaseObjectState? m_notifier;
+
+
             /// <summary>The registered ordinary event type used for ReceiveEvents permission evaluation.</summary>
             private BaseObjectTypeState? m_eventType;
+
+
             /// <summary>The original application key presented on the independent Sign channel.</summary>
             private readonly Certificate m_destinationCertificate =
                 CertificateBuilder.Create("CN=Event Transfer Destination").SetRSAKeySize(2048).CreateForRSA();

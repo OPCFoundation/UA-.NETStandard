@@ -872,7 +872,7 @@ namespace Opc.Ua.Server.Fluent
 
             if (source != null &&
                 FindVirtualNodeRegistration(source.NodeId)?.MonitoredItemModified is
-                    { } virtualHandler)
+                { } virtualHandler)
             {
                 return virtualHandler(
                     context,
@@ -901,7 +901,7 @@ namespace Opc.Ua.Server.Fluent
 
             if (source != null &&
                 FindVirtualNodeRegistration(source.NodeId)?.MonitoredItemDeleted is
-                    { } virtualHandler)
+                { } virtualHandler)
             {
                 return virtualHandler(
                     context,
@@ -938,7 +938,7 @@ namespace Opc.Ua.Server.Fluent
 
             if (source != null &&
                 FindVirtualNodeRegistration(source.NodeId)?.MonitoringModeChanged is
-                    { } virtualHandler)
+                { } virtualHandler)
             {
                 return virtualHandler(
                     context,
