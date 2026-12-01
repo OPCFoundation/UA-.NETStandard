@@ -1637,8 +1637,11 @@ interface or the context overload.
 while a lifecycle publication prepares its routes. A getter that registers or
 unregisters a serving namespace alias on the preparing thread is still rejected
 with `InvalidOperationException`; a getter that blocks on such a change made on
-another thread deadlocks the publication. Register aliases from the node
-manager's creation or from a durable-decision callback instead.
+another thread deadlocks the publication. Register aliases while the node
+manager is created, or after the publication has released its reservation. Do
+not await a conflicting alias registration from a durable-decision callback
+either: `ChangeNamespaceRegistrationAsync` waits until that publication is
+released, so the callback deadlocks.
 
 ## Migrating from 1.05.377 to 1.05.378
 

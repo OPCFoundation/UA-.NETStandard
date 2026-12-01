@@ -41,18 +41,19 @@ namespace Opc.Ua.Server
                 : null;
             // Protect both captured-generation resumes and new pages for the full request.
             using IDisposable? historyRequest = sessionContinuationPoints?.BeginHistoryRequest(nodesToRead);
-            SessionContinuationPoints.HistoryFlow previousFlow = context.HistoryFlow;
-            context.HistoryFlow = SessionContinuationPoints.HistoryFlow.ForRequest(historyRequest);
+            // A request-local context keeps overlapping reads on the same context apart.
+            using var requestContext = new OperationContext(
+                context, SessionContinuationPoints.HistoryFlow.ForRequest(historyRequest));
             try
             {
                 return await HistoryReadCoreAsync(
-                    context, historyReadDetails, timestampsToReturn, releaseContinuationPoints, nodesToRead,
+                    requestContext, historyReadDetails, timestampsToReturn, releaseContinuationPoints, nodesToRead,
                     clientTokens, historyRequest, results, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
                 List<Exception>? cleanupFailures = ReleaseUnreturnedHistoryContinuationPoints(
-                    context, sessionContinuationPoints, historyRequest, clientTokens, results);
+                    requestContext, sessionContinuationPoints, historyRequest, clientTokens, results);
                 if (cleanupFailures is not null)
                 {
                     cleanupFailures.Insert(0, failure);
@@ -62,7 +63,6 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                context.HistoryFlow = previousFlow;
                 clientTokens = null;
             }
         }

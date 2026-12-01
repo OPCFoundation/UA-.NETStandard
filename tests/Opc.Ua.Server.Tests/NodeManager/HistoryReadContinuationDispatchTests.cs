@@ -685,6 +685,117 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Two overlapping reads on the same context each bind the point their own callback saves, even when the
+        /// second read starts while the first one is between its manager callbacks.
+        /// </summary>
+        /// <exception cref="InvalidOperationException"></exception>
+        [Test]
+        public async Task OverlappingHistoryReadsOnSameContextKeepTheirOwnRequestAsync()
+        {
+            using var harness = new HistoryHarness(maxHistory: 10);
+            var continued = new TrackingPoint();
+            var firstPoint = new TrackingPoint();
+            var secondPoint = new TrackingPoint();
+            ByteString continuedToken = ToByteString(continued.Id);
+            ByteString firstToken = ToByteString(firstPoint.Id);
+            ByteString secondToken = ToByteString(secondPoint.Id);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            harness.Points.SaveHistory(continued);
+            harness.Points.BindHistoryGeneration(continuedToken, generation);
+            var resumeGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            async Task DispatchAsync(
+                OperationContext context,
+                ArrayOf<HistoryReadValueId> nodes,
+                IList<HistoryReadResult> results,
+                IList<ServiceResult> errors)
+            {
+                if (nodes.Count == 1 && !nodes[0].ContinuationPoint.IsEmpty)
+                {
+                    // The first read's resumed node: hold it until the second read is inside its callback.
+                    await resumeGate.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    nodes[0].Processed = true;
+                    results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good };
+                    errors[0] = ServiceResult.Good;
+                    return;
+                }
+                if (nodes.Count == 2)
+                {
+                    // The first read's new node, dispatched after the second read started.
+                    context.SaveHistoryContinuationPoint(firstPoint);
+                    nodes[1].Processed = true;
+                    results[1] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = firstToken };
+                    errors[1] = ServiceResult.Good;
+                    return;
+                }
+                secondEntered.TrySetResult(true);
+                await secondGate.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                context.SaveHistoryContinuationPoint(secondPoint);
+                nodes[0].Processed = true;
+                results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = secondToken };
+                errors[0] = ServiceResult.Good;
+            }
+
+            harness.Manager.Setup(value => value.HistoryReadAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
+                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
+                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
+                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                    ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
+                    IList<ServiceResult> errors, CancellationToken _) =>
+                    new ValueTask(DispatchAsync(context, nodes, results, errors)));
+            HistoryReadValueId[] firstRequest =
+            [
+                new() { NodeId = new NodeId(1, 1), ContinuationPoint = continuedToken },
+                new() { NodeId = new NodeId(1, 1) }
+            ];
+            HistoryReadValueId[] secondRequest = [new() { NodeId = new NodeId(1, 1) }];
+            Task<(ArrayOf<HistoryReadResult> values, ArrayOf<DiagnosticInfo> diagnostics)> first =
+                harness.Master.HistoryReadAsync(
+                    harness.Context,
+                    new ExtensionObject(new ReadRawModifiedDetails()),
+                    TimestampsToReturn.Neither,
+                    false,
+                    firstRequest.ToArrayOf()).AsTask();
+            Task<(ArrayOf<HistoryReadResult> values, ArrayOf<DiagnosticInfo> diagnostics)>? second = null;
+            try
+            {
+                second = harness.Master.HistoryReadAsync(
+                    harness.Context,
+                    new ExtensionObject(new ReadRawModifiedDetails()),
+                    TimestampsToReturn.Neither,
+                    false,
+                    secondRequest.ToArrayOf()).AsTask();
+                await secondEntered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                resumeGate.TrySetResult(true);
+                (ArrayOf<HistoryReadResult> firstResults, _) =
+                    await first.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                secondGate.TrySetResult(true);
+                (ArrayOf<HistoryReadResult> secondResults, _) =
+                    await second.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+                Assert.That(firstResults[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(firstResults[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(firstResults[1].ContinuationPoint, Is.EqualTo(firstToken));
+                Assert.That(secondResults[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(secondResults[0].ContinuationPoint, Is.EqualTo(secondToken));
+            }
+            finally
+            {
+                resumeGate.TrySetResult(true);
+                secondGate.TrySetResult(true);
+                await first.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                if (second is not null)
+                {
+                    await second.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
         /// A failed operation cannot release another supplied token, even when the request is mutated afterward.
         /// </summary>
         [TestCase(false)]
