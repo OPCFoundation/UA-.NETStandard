@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -276,6 +277,54 @@ namespace Opc.Ua.Server.Tests
             holder.RemoveBrowseForManager(lookupManager);
 
             Assert.That(holder.RestoreBrowse(ToByteString(cp.Id)), Is.SameAs(cp));
+        }
+
+        /// <summary>
+        /// A point keeps the isolated generation of a manager outside any known server alive only while it
+        /// records that generation: disposing the point or replacing its generation releases it.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void IsolatedGenerationIsReleasedWhenTheRecordedGenerationChanges(bool dispose)
+        {
+            ContinuationPoint cp = NewBrowsePoint();
+            NodeManagerGenerationReference isolated = AssignIsolatedManager(cp);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Assert.That(IsAlive(isolated), Is.True, "The point keeps its isolated generation.");
+
+            if (dispose)
+            {
+                cp.Dispose();
+            }
+            else
+            {
+                IAsyncNodeManager routed = NewNodeManager(new Mock<INodeManager>().Object);
+                cp.Generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, routed, NodeManagerGenerationState.Live).Reference;
+            }
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            Assert.That(IsAlive(isolated), Is.False, "The isolated generation must be released.");
+            GC.KeepAlive(cp);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static NodeManagerGenerationReference AssignIsolatedManager(ContinuationPoint cp)
+        {
+            cp.Manager = NewNodeManager(new Mock<INodeManager>().Object);
+            return cp.Generation!;
+        }
+
+        /// <summary>
+        /// Resolves the weak reference in its own frame so no caller local keeps the generation alive.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool IsAlive(NodeManagerGenerationReference reference)
+        {
+            return reference.TryGetGeneration(out _);
         }
 
         /// <summary>

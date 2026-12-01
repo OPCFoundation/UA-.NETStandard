@@ -1093,9 +1093,13 @@ namespace Opc.Ua.Server
                         ? owner
                         : new RoutingOwner(nodeManager, owner.Generation);
                 }
-                if (TryResolveRouteOnlyOwner(nodeManager, out owner) && ReferenceEquals(owner!.Manager, nodeManager))
+                if (TryResolveRouteOnlyOwner(nodeManager, out owner))
                 {
-                    return owner;
+                    // A transparent adapter of a routed manager shares its generation, so its route
+                    // deduplicates against the existing one and unregistering either alias removes both.
+                    return ReferenceEquals(owner!.Manager, nodeManager)
+                        ? owner
+                        : new RoutingOwner(nodeManager, owner.Generation, owner.IsRouteOnly);
                 }
                 // TODO: Route-only managers are a legacy registration path; require registration instead.
                 // An unregistered manager gets a private placeholder generation, never a registry generation,

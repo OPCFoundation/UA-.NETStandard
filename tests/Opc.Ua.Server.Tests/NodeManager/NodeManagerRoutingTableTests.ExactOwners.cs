@@ -97,6 +97,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Two transparent adapters of an unregistered manager share one route-only owner, so routing both
+        /// for a namespace adds one route and unregistering either alias removes it.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RouteOnlyAdapterAliasesShareOneRoute(bool unregisterFirst)
+        {
+            var table = new NodeManagerRoutingTable();
+            INodeManager synchronous = new Mock<INodeManager>().Object;
+            IAsyncNodeManager first = new AsyncNodeManagerAdapter(synchronous);
+            IAsyncNodeManager second = new AsyncNodeManagerAdapter(synchronous);
+
+            table.RegisterNamespace(2, first);
+            table.RegisterNamespace(2, second);
+
+            AssertSingleManagerRoute(table.NamespaceManagers, 2, first);
+
+            Assert.That(table.UnregisterNamespace(2, unregisterFirst ? first : second, null), Is.True);
+            Assert.That(table.NamespaceManagers, Is.Empty);
+        }
+
+        /// <summary>
         /// An async manager and its transparent round-trip adapter identify the same registered owner.
         /// </summary>
         [TestCase(false)]
