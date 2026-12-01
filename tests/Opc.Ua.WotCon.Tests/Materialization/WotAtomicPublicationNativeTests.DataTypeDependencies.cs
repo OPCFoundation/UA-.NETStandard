@@ -140,7 +140,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 ""","links":[{"rel":"ua:Organizes","href":"urn:r30:native-predecessor"}]""";
             WotRegistryMutationResult definition = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = WotRegistryGroups.ThingModels, ResourceId = "native-types", VersionId = "v1",
+                GroupId = WotRegistryGroups.ThingModels,
+                ResourceId = "native-types",
+                VersionId = "v1",
                 Kind = WoTDocumentKindEnum.ThingModel,
                 Content = ByteString.From(Encoding.UTF8.GetBytes("""
                     {
@@ -182,7 +184,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 : string.Empty;
             WotRegistryMutationResult source = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = WotRegistryGroups.ThingDescriptions, ResourceId = "native-sensor", VersionId = "v1",
+                GroupId = WotRegistryGroups.ThingDescriptions,
+                ResourceId = "native-sensor",
+                VersionId = "v1",
                 Kind = WoTDocumentKindEnum.ThingDescription,
                 Content = ByteString.From(Encoding.UTF8.GetBytes($$$"""
                     {
@@ -230,7 +234,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 ByteString original = await m_registry.ReadContentAsync(consumer.DefaultVersion!).ConfigureAwait(false);
                 WotRegistryMutationResult added = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
                 {
-                    GroupId = consumer.GroupId, ResourceId = "native-peer", VersionId = "v1", Kind = consumer.Kind,
+                    GroupId = consumer.GroupId,
+                    ResourceId = "native-peer",
+                    VersionId = "v1",
+                    Kind = consumer.Kind,
                     Content = ByteString.From(Encoding.UTF8.GetBytes(
                         Encoding.UTF8.GetString(original.Span.ToArray())
                             .Replace("native-sensor", "native-peer", StringComparison.Ordinal)))
@@ -239,7 +246,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 peer = added.Resource!;
                 request.Selection = request.Selection.Add(new WoTResourceSelectorDataType
                 {
-                    Kind = peer.Kind, Xid = peer.Xid
+                    Kind = peer.Kind,
+                    Xid = peer.Xid
                 });
             }
 
@@ -367,8 +375,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             json["id"] = "urn:r30:native-predecessor";
             WotRegistryMutationResult added = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = WotRegistryGroups.ThingModels, ResourceId = "a-native-predecessor",
-                Kind = WoTDocumentKindEnum.ThingModel, VersionId = "v1",
+                GroupId = WotRegistryGroups.ThingModels,
+                ResourceId = "a-native-predecessor",
+                Kind = WoTDocumentKindEnum.ThingModel,
+                VersionId = "v1",
                 Content = ByteString.From(Encoding.UTF8.GetBytes(json.ToJsonString()))
             }).ConfigureAwait(false);
             Assert.That(added.Changed, Is.True, added.Message);
@@ -381,7 +391,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             ByteString original = await m_registry.ReadContentAsync(model.DefaultVersion!).ConfigureAwait(false);
             WotRegistryMutationResult updated = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = model.GroupId, ResourceId = model.ResourceId, Kind = model.Kind, VersionId = "v2",
+                GroupId = model.GroupId,
+                ResourceId = model.ResourceId,
+                Kind = model.Kind,
+                VersionId = "v2",
                 Content = ByteString.From(Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(original.Span.ToArray())
                     .Replace("i=3000", "i=3001", StringComparison.Ordinal)))
             }).ConfigureAwait(false);

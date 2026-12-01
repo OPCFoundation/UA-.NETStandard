@@ -350,7 +350,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             m_server.CurrentInstance.NamespaceUris.GetIndexOrAppend("urn:unit:prepared-view");
             WotRegistryMutationResult created = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = source.GroupId, ResourceId = "view", VersionId = "v1",
+                GroupId = source.GroupId,
+                ResourceId = "view",
+                VersionId = "v1",
                 Format = "WoT-TD/1.1",
                 ContentType = "application/td+json",
                 Content = ByteString.From(Encoding.UTF8.GetBytes("""

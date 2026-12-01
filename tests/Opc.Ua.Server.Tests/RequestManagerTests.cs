@@ -1031,6 +1031,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(outerLifetime.TryCancel(StatusCodes.BadTimeout), Is.False);
         }
+
         /// <summary>
         /// Requests registered and completed without the manager lock remain tracked exactly until completion.
         /// </summary>

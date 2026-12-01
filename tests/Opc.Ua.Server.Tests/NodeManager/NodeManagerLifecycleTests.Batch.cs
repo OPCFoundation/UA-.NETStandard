@@ -1916,6 +1916,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Data.SetNodeManager(Master);
                 var host = new Mock<INodeManagerLifecycleHost>(MockBehavior.Strict);
                 host.SetupGet(value => value.CurrentInstance).Returns(Data);
+                host.SetupGet(value => value.CurrentNodeManagerHost).Returns(Master);
                 host.SetupGet(value => value.CurrentConfiguration).Returns(configuration);
                 host.Setup(value => value.PrepareComplexTypesAsync(
                         It.IsAny<IServerInternal>(), It.IsAny<IAsyncNodeManager>(), It.IsAny<CancellationToken>()))

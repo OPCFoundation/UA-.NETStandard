@@ -682,17 +682,17 @@ namespace Opc.Ua.WotCon.Server.Assets
         /// </summary>
         public Dictionary<BaseDataVariableState, WotProjectedAffordance> Properties { get; }
 
-                /// <summary>
+        /// <summary>
         /// Gets the actions for <c>WotLegacyPreparedGraph</c>.
         /// </summary>
         public Dictionary<MethodState, WotProjectedAffordance> Actions { get; }
 
-                /// <summary>
+        /// <summary>
         /// Gets the root references for <c>WotLegacyPreparedGraph</c>.
         /// </summary>
         public List<IReference> RootReferences { get; } = [];
 
-                /// <summary>
+        /// <summary>
         /// Gets the reciprocal references for <c>WotLegacyPreparedGraph</c>.
         /// </summary>
         public List<LocalReference> ReciprocalReferences { get; } = [];

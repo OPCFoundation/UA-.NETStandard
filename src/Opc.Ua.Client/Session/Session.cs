@@ -7070,16 +7070,20 @@ namespace Opc.Ua.Client
                 }
             }
 
+            // Endpoints can share a URL and differ in their transport profile only, for
+            // example https-uabinary and https-uajson: prefer those with the profile of
+            // the current SecureChannel (OPC 10000-4 §5.7.2.2).
+            ArrayOf<EndpointDescription> channelEndpoints = ConfiguredEndpoint.FilterByTransportProfile(
+                serverEndpoints,
+                m_endpoint.Description.TransportProfileUri);
+
             // find the matching description (TBD - check domains against certificate).
             // could be a security risk.
-            EndpointDescription authenticatedEndpoint = (FindMatchingDescription(
-                serverEndpoints,
-                m_endpoint.Description,
-                true) ??
-                FindMatchingDescription(
-                    serverEndpoints,
-                    m_endpoint.Description,
-                    false)) ??
+            EndpointDescription authenticatedEndpoint =
+                FindMatchingDescription(channelEndpoints, m_endpoint.Description, true) ??
+                FindMatchingDescription(channelEndpoints, m_endpoint.Description, false) ??
+                FindMatchingDescription(serverEndpoints, m_endpoint.Description, true) ??
+                FindMatchingDescription(serverEndpoints, m_endpoint.Description, false) ??
                 throw ServiceResultException.Create(
                     StatusCodes.BadSecurityChecksFailed,
                     "Server did not return an EndpointDescription " +
