@@ -254,11 +254,213 @@ namespace Opc.Ua.Server.Tests
             monitored.Dispose();
             monitored.Dispose();
 
-            configuration.VerifyAdd(value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>(), Times.Once);
+            // adding and removing items never subscribes the node itself: the defaults are
+            // observed through one server-wide counter.
+            configuration.VerifyAdd(
+                value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>(), Times.Never);
             configuration.VerifyRemove(
-                value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>(), Times.Once);
+                value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>(), Times.Never);
             Assert.That(node.OnStateChangedAsync, Is.Null);
             Assert.That(node.OnReportEventAsync, Is.Null);
+        }
+
+#if NET
+        /// <summary>
+        /// Adding and removing an item allocates the same, however many monitored nodes the
+        /// server has. A subscription per node to the server-wide default permission event
+        /// copied an invocation list as long as all monitored nodes on every first add and
+        /// last remove.
+        /// </summary>
+        [Test]
+        public void AddAndRemoveItemAllocationIsIndependentOfMonitoredNodeCount()
+        {
+            const int kRounds = 200;
+            EventHandler? handlers = null;
+            var configuration = new Mock<IConfigurationNodeManager>();
+            configuration.SetupAdd(value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>())
+                .Callback<EventHandler>(handler => handlers += handler);
+            configuration.SetupRemove(value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>())
+                .Callback<EventHandler>(handler => handlers -= handler);
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+            IAsyncNodeManager nodeManager = Mock.Of<IAsyncNodeManager>();
+            IDataChangeMonitoredItem2 probe = CreateDataChangeMonitoredItemMock(uint.MaxValue, Attributes.Value).Object;
+            var monitoredNodes = new List<MonitoredNode2>();
+            try
+            {
+                long MeasurePerPair()
+                {
+                    var target = new MonitoredNode2(
+                        nodeManager, server.Object, new BaseObjectState(null) { NodeId = new NodeId(0u, 2) });
+                    monitoredNodes.Add(target);
+                    // warm up the dictionaries and the mock interception.
+                    target.Add(probe);
+                    target.Remove(probe);
+                    configuration.Invocations.Clear();
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    for (int ii = 0; ii < kRounds; ii++)
+                    {
+                        target.Add(probe);
+                        target.Remove(probe);
+                    }
+                    long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / kRounds;
+                    configuration.Invocations.Clear();
+                    return bytes;
+                }
+
+                void AddMonitoredNodes(int count)
+                {
+                    for (int ii = 0; ii < count; ii++)
+                    {
+                        var node = new MonitoredNode2(
+                            nodeManager,
+                            server.Object,
+                            new BaseObjectState(null) { NodeId = new NodeId((uint)monitoredNodes.Count + 1, 3) });
+                        node.Add(CreateDataChangeMonitoredItemMock((uint)monitoredNodes.Count + 1, Attributes.Value).Object);
+                        monitoredNodes.Add(node);
+                    }
+                    configuration.Invocations.Clear();
+                }
+
+                AddMonitoredNodes(10);
+                long small = MeasurePerPair();
+                AddMonitoredNodes(5000);
+                long large = MeasurePerPair();
+                TestContext.Out.WriteLine(
+                    $"add+remove: {small} B at 10 monitored nodes, {large} B at 5,010 monitored nodes");
+                Assert.That(large - small, Is.LessThan(1024),
+                    "Adding and removing an item must not allocate in proportion to the monitored nodes.");
+            }
+            finally
+            {
+                foreach (MonitoredNode2 monitored in monitoredNodes)
+                {
+                    monitored.Dispose();
+                }
+            }
+        }
+#endif
+
+        [Test]
+        public async Task DefaultPermissionsVersionReturnsOnlyAfterTheHandlerIsAttachedAsync()
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            EventHandler? handlers = null;
+            var configuration = new Mock<IConfigurationNodeManager>();
+            configuration.SetupAdd(value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>())
+                .Callback<EventHandler>(handler =>
+                {
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(10));
+                    handlers += handler;
+                });
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+            DefaultPermissionsVersion? firstCache = null;
+            DefaultPermissionsVersion? secondCache = null;
+            try
+            {
+                Task<DefaultPermissionsVersion?> first = Task.Run(
+                    () => DefaultPermissionsVersion.Get(server.Object, ref firstCache));
+                Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+                Task<long> second = Task.Run(
+                    () => DefaultPermissionsVersion.Get(server.Object, ref secondCache)!.Value);
+
+                // a stamp taken while the handler is not attached could miss a notification.
+                Task completed = await Task.WhenAny(second, Task.Delay(200)).ConfigureAwait(false);
+                Assert.That(completed, Is.Not.SameAs(second),
+                    "A concurrent caller must wait until the handler is attached.");
+
+                release.Set();
+                long stamp = await second.ConfigureAwait(false);
+                handlers!.Invoke(configuration.Object, EventArgs.Empty);
+                DefaultPermissionsVersion? version = await first.ConfigureAwait(false);
+                Assert.That(version!.Value, Is.Not.EqualTo(stamp));
+                configuration.VerifyAdd(
+                    value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>(), Times.Once);
+            }
+            finally
+            {
+                release.Set();
+            }
+        }
+
+        [Test]
+        public async Task MonitoredNodesShareOneDefaultPermissionsSubscriptionAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var configuration = new Mock<IConfigurationNodeManager>();
+                server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+                int calls = 0;
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.Setup(value => value.ValidateRolePermissionsAsync(
+                        It.IsAny<OperationContext>(), It.IsAny<NodeId>(), PermissionType.Read,
+                        It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        Interlocked.Increment(ref calls);
+                        return new ValueTask<ServiceResult>(ServiceResult.Good);
+                    });
+                var monitoredNodes = new List<(MonitoredNode2 Monitored, BaseDataVariableState Node)>();
+                try
+                {
+                    for (uint ii = 1; ii <= 3; ii++)
+                    {
+                        var node = new BaseDataVariableState(null)
+                        {
+                            NodeId = new NodeId(ii, 1),
+                            DataType = DataTypeIds.Int32,
+                            Value = 42,
+                            AccessLevel = AccessLevels.CurrentRead,
+                            UserAccessLevel = AccessLevels.CurrentRead
+                        };
+                        var monitored = new MonitoredNode2(nodeManager.Object, server.Object, node);
+                        monitoredNodes.Add((monitored, node));
+                        monitored.Add(CreateDataChangeMonitoredItemMockWithSession(
+                            ii, Attributes.Value, new NodeId(2, 1)).Object);
+                    }
+
+                    async Task ChangeAllAsync()
+                    {
+                        foreach ((MonitoredNode2 monitored, BaseDataVariableState node) in monitoredNodes)
+                        {
+                            await monitored.OnMonitoredNodeChangedAsync(
+                                server.Object.DefaultSystemContext, node, NodeStateChangeMasks.Value)
+                                .ConfigureAwait(false);
+                            await monitored.WaitForPendingNotificationsAsync(CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
+                    }
+
+                    await ChangeAllAsync().ConfigureAwait(false);
+                    int validated = Volatile.Read(ref calls);
+                    Assert.That(validated, Is.EqualTo(3));
+
+                    // cached verdicts are reused while the defaults are unchanged.
+                    await ChangeAllAsync().ConfigureAwait(false);
+                    Assert.That(Volatile.Read(ref calls), Is.EqualTo(validated));
+
+                    // one notification invalidates the verdicts of every node.
+                    configuration.Raise(value => value.DefaultPermissionsChanged += null, EventArgs.Empty);
+                    await ChangeAllAsync().ConfigureAwait(false);
+                    Assert.That(Volatile.Read(ref calls), Is.EqualTo(validated + 3));
+                }
+                finally
+                {
+                    foreach ((MonitoredNode2 monitored, _) in monitoredNodes)
+                    {
+                        await monitored.DisposeAsync().ConfigureAwait(false);
+                    }
+                }
+
+                configuration.VerifyAdd(
+                    value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>(), Times.Once);
+                configuration.VerifyRemove(
+                    value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>(), Times.Never);
+            }
         }
 
         [TestCase(false)]
