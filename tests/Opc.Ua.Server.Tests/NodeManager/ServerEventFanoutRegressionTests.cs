@@ -2059,10 +2059,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeState source,
                 IEventMonitoredItem monitoredItem,
                 bool unsubscribe,
+                AllEventsRootChange? rootChange,
                 CancellationToken cancellationToken = default)
             {
                 ServiceResult result = await base.SubscribeToEventsAsync(
-                    context, source, monitoredItem, unsubscribe, cancellationToken).ConfigureAwait(false);
+                    context, source, monitoredItem, unsubscribe, rootChange, cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(result))
                 {
                     return result;

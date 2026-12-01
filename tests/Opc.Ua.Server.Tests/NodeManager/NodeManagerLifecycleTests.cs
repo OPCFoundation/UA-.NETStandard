@@ -9414,6 +9414,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 uint subscriptionId,
                 IEventMonitoredItem monitoredItem,
                 bool unsubscribe,
+                AllEventsBinding? binding,
                 CancellationToken cancellationToken = default)
             {
                 if (unsubscribe)
@@ -9453,6 +9454,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         subscriptionId,
                         monitoredItem,
                         unsubscribe,
+                        binding,
                         cancellationToken)
                     .ConfigureAwait(false);
                 return unsubscribe && ServiceResult.IsGood(result) ? AllEventsUnsubscribeResult : result;

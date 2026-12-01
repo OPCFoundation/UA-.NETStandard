@@ -1245,7 +1245,7 @@ namespace Opc.Ua.Server
             sessionNode.Create(SystemContext, default, sessionData.Summary.BrowseName, default, true);
             sessionNode.NodeId = nodeId;
 
-            await AddPredefinedNodeAsync(SystemContext, sessionNode, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(sessionNode, cancellationToken).ConfigureAwait(false);
             LinkSessionDiagnostics(sessionNode);
 
             return CreateSessionDiagnosticsData(
@@ -1503,7 +1503,7 @@ namespace Opc.Ua.Server
             diagnosticsNode.Create(SystemContext, default, previousNode.BrowseName, default, true);
             diagnosticsNode.NodeId = previousNode.NodeId;
 
-            await AddPredefinedNodeAsync(SystemContext, diagnosticsNode, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(diagnosticsNode, cancellationToken).ConfigureAwait(false);
             LinkSubscriptionDiagnostics(diagnosticsNode, subscriptionData.Diagnostics);
 
             return CreateSubscriptionDiagnosticsData(
@@ -1588,7 +1588,7 @@ namespace Opc.Ua.Server
                             parent.NodeId);
                     }
 
-                    await AddPredefinedNodeAsync(SystemContext, historyServerCapabilitiesNode, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(historyServerCapabilitiesNode, cancellationToken).ConfigureAwait(false);
                 }
 
                 // Overlay the registered-historian rollup onto the
@@ -1746,7 +1746,7 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                await AddPredefinedNodeAsync(SystemContext, state, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(state, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -1786,7 +1786,7 @@ namespace Opc.Ua.Server
                     state.AddReference(ReferenceTypeIds.Organizes, true, folder.NodeId);
                 }
 
-                await AddPredefinedNodeAsync(SystemContext, state, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(state, cancellationToken).ConfigureAwait(false);
             }
             finally
             {

@@ -4,10 +4,12 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Export;
+using Opc.Ua.Types;
 
 namespace Opc.Ua.Wot
 {
@@ -178,8 +180,11 @@ namespace Opc.Ua.Wot
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     Reference reference = methodReferences[referenceIndex];
-                    if (!reference.IsForward || reference.ReferenceType != WotVocabulary.HasProperty ||
-                        reference.Value is not { } target || index.ContainsKey(target) || !visited.Add(target))
+                    if (!reference.IsForward ||
+                        reference.ReferenceType != WotVocabulary.HasProperty ||
+                        reference.Value is not { } target ||
+                        index.ContainsKey(target) ||
+                        !visited.Add(target))
                     {
                         continue;
                     }
@@ -715,8 +720,9 @@ namespace Opc.Ua.Wot
             ReadableScalarContext scalarContext)
         {
             writer.WriteStartObject();
-            WriteRankedJsonType(
-                writer, argument.ReadableDataType ?? argument.DataType, argument.ValueRank, scalarContext);
+            WriteArgumentValueType(
+                writer, argument.ReadableDataType ?? argument.DataType, argument.ValueRank,
+                nodeSet, defaultLocale, scalarContext, new HashSet<string>(StringComparer.Ordinal));
             WriteLocalizedTextContext(writer, null, argument.Description, defaultLocale);
             WriteLocalizedDescription(writer, argument.Description, defaultLocale);
             WriteOptional(
@@ -726,6 +732,98 @@ namespace Opc.Ua.Wot
             writer.WriteNumber("uav:valueRank", argument.ValueRank);
             WriteFieldArrayDimensions(writer, argument.ArrayDimensions);
             writer.WriteEndObject();
+        }
+
+        /// <summary>
+        /// Writes argument value shapes without replacing the argument's own description with its DataType's text.
+        /// </summary>
+        private static void WriteArgumentValueType(
+            Utf8JsonWriter writer,
+            string? dataType,
+            int valueRank,
+            UANodeSet nodeSet,
+            string defaultLocale,
+            ReadableScalarContext scalarContext,
+            HashSet<string> ancestors,
+            bool writeElementMetadata = true)
+        {
+            scalarContext.CheckOutputSize(writer);
+            WriteRankedJsonType(
+                writer, dataType, valueRank, scalarContext,
+                elementWriter => WriteArgumentElement(
+                    elementWriter, dataType, writeElementMetadata && valueRank != ScalarValueRank,
+                    nodeSet, defaultLocale, scalarContext, ancestors));
+            scalarContext.CheckOutputSize(writer);
+        }
+
+        /// <summary>
+        /// Projects loaded element metadata and structure fields at the scalar leaf of a ranked argument.
+        /// </summary>
+        private static void WriteArgumentElement(
+            Utf8JsonWriter writer,
+            string? dataType,
+            bool writeMetadata,
+            UANodeSet nodeSet,
+            string defaultLocale,
+            ReadableScalarContext scalarContext,
+            HashSet<string> ancestors)
+        {
+            if (!scalarContext.TryGetDataType(dataType, out UADataType? nativeType))
+            {
+                return;
+            }
+            if (writeMetadata)
+            {
+                WriteLocalizedTextContext(
+                    writer, nativeType.DisplayName, nativeType.Description, defaultLocale,
+                    inheritedLanguageMayDiffer: true);
+                WriteLocalizedTitle(writer, nativeType.DisplayName, defaultLocale);
+                WriteLocalizedDescription(writer, nativeType.Description, defaultLocale);
+            }
+            if (!ancestors.Add(nativeType.NodeId!))
+            {
+                return;
+            }
+            try
+            {
+                Export.DataTypeDefinition? definition = scalarContext.GetStructureDefinition(nativeType);
+                if (definition is null || definition.IsUnion || HasEnumFields(definition))
+                {
+                    return;
+                }
+                writer.WritePropertyName("properties");
+                writer.WriteStartObject();
+                foreach (DataTypeField field in definition.Field ?? [])
+                {
+                    writer.WritePropertyName(field.Name!);
+                    writer.WriteStartObject();
+                    WriteArgumentValueType(
+                        writer, field.DataType, field.ValueRank, nodeSet, defaultLocale, scalarContext, ancestors);
+                    WriteLocalizedTextContext(
+                        writer, field.DisplayName, field.Description, defaultLocale, inheritedLanguageMayDiffer: true);
+                    WriteLocalizedTitle(writer, field.DisplayName, defaultLocale);
+                    WriteLocalizedDescription(writer, field.Description, defaultLocale);
+                    WriteOptional(writer, "uav:mapToType", ToPortableDataTypeId(field.DataType, nodeSet));
+                    writer.WriteNumber(ValueRankTerm, field.ValueRank);
+                    WriteFieldArrayDimensions(writer, field.ArrayDimensions);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndObject();
+                writer.WritePropertyName("required");
+                writer.WriteStartArray();
+                foreach (DataTypeField field in definition.Field ?? [])
+                {
+                    if (!field.IsOptional)
+                    {
+                        writer.WriteStringValue(field.Name);
+                    }
+                }
+                writer.WriteEndArray();
+            }
+            finally
+            {
+                ancestors.Remove(nativeType.NodeId!);
+            }
         }
 
         /// <summary>
@@ -800,16 +898,31 @@ namespace Opc.Ua.Wot
             /// <summary>
             /// Builds the lookup state once for a conversion or residue capture.
             /// </summary>
-            internal ReadableScalarContext(UANodeSet nodeSet, Dictionary<string, UANode>? index = null)
+            internal ReadableScalarContext(
+                UANodeSet nodeSet,
+                Dictionary<string, UANode>? index = null,
+                int maxDepth = 128,
+                int maxJsonDocumentSize = 16 * 1024 * 1024)
             {
                 m_nodeSet = nodeSet;
+                m_maxDepth = maxDepth;
+                m_maxJsonDocumentSize = maxJsonDocumentSize;
                 m_aliases = NodeSetDeclaredAliases.FromNodeSet(nodeSet, WotNodeSetAliases.Instance);
                 m_index = index ?? BuildIndex(nodeSet);
                 foreach (UANode node in m_index.Values)
                 {
-                    if (node is not UADataType)
+                    if (node is not UADataType dataType)
                     {
                         continue;
+                    }
+                    if (TryResolveQualifiedName(
+                        nodeSet, dataType.BrowseName, out string namespaceUri, out string localName))
+                    {
+                        string name = "nsu=" + namespaceUri + ";" + localName;
+                        if (!m_dataTypeNames.TryAdd(name, dataType))
+                        {
+                            m_dataTypeNames[name] = null;
+                        }
                     }
                     string identity = Normalize(node.NodeId);
                     foreach (Reference reference in node.References ?? [])
@@ -833,6 +946,84 @@ namespace Opc.Ua.Wot
                             m_supertypes.Add(child, parent);
                         }
                     }
+                }
+            }
+
+            /// <summary>
+            /// Completes a loaded structure's inherited field prefix without modifying its native definition.
+            /// </summary>
+            internal Export.DataTypeDefinition? GetStructureDefinition(UADataType dataType)
+            {
+                return CompleteStructureFieldPrefix(dataType, m_nodeSet, m_index);
+            }
+
+            /// <summary>
+            /// Finds the declared DataType without replacing its identity with a readable terminal.
+            /// </summary>
+            internal bool TryGetDataType(
+                string? dataType,
+                [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out UADataType? nativeType)
+            {
+                nativeType = m_index.TryGetValue(Normalize(dataType), out UANode? node) ? node as UADataType : null;
+                return nativeType is not null;
+            }
+
+            /// <summary>
+            /// Regenerates native argument value members so their annotations are not also stored as residue.
+            /// </summary>
+            internal JsonDocument? CreateArgumentValueType(
+                WotDocument document,
+                JsonElement schema,
+                bool writeElementMetadata = true,
+                string? dataType = null)
+            {
+                dataType ??= GetElementString(schema, "uav:mapToType") ??
+                    GetElementString(schema, "uav:dataTypeId");
+                if (dataType is null &&
+                    GetElementString(schema, "uav:dataTypeName") is { } name &&
+                    WotPortableIdentity.TryResolveQualifiedName(
+                        name, document, schema, out WotBrowsePathElement qualifiedName))
+                {
+                    string portableName = "nsu=" + qualifiedName.NamespaceUri + ";" + qualifiedName.Name;
+                    if (m_dataTypeNames.TryGetValue(portableName, out UADataType? nativeType))
+                    {
+                        dataType = nativeType?.NodeId;
+                    }
+                }
+                if (dataType is null)
+                {
+                    return null;
+                }
+                using var output = new MemoryStream();
+                using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { MaxDepth = m_maxDepth }))
+                {
+                    try
+                    {
+                        writer.WriteStartObject();
+                        WriteArgumentValueType(
+                            writer, dataType, ReadValueRank(schema), m_nodeSet, GetDocumentLocale(document, schema),
+                            this, new HashSet<string>(StringComparer.Ordinal), writeElementMetadata);
+                        writer.WriteEndObject();
+                        CheckOutputSize(writer);
+                    }
+                    catch (InvalidOperationException) when (writer.CurrentDepth >= m_maxDepth)
+                    {
+                        return null;
+                    }
+                }
+                return JsonDocument.Parse(output.ToArray(), new JsonDocumentOptions { MaxDepth = m_maxDepth });
+            }
+
+            /// <summary>
+            /// Bounds the entire writer output, including pending bytes, before schema expansion continues.
+            /// </summary>
+            internal void CheckOutputSize(Utf8JsonWriter writer)
+            {
+                if (writer.BytesCommitted + writer.BytesPending > m_maxJsonDocumentSize)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadEncodingLimitsExceeded,
+                        $"Generated WoT schema exceeds the configured {m_maxJsonDocumentSize} byte limit.");
                 }
             }
 
@@ -918,11 +1109,20 @@ namespace Opc.Ua.Wot
             /// <summary>Holds the conversion's native namespace table.</summary>
             private readonly UANodeSet m_nodeSet;
 
+            /// <summary>Bounds regenerated argument schemas during residue capture.</summary>
+            private readonly int m_maxDepth;
+
+            /// <summary>Bounds expanded schemas during both export and residue regeneration.</summary>
+            private readonly int m_maxJsonDocumentSize;
+
             /// <summary>Resolves declared and standard aliases.</summary>
             private readonly INodeSetAliasResolver m_aliases;
 
             /// <summary>Indexes the conversion's nodes once.</summary>
             private readonly Dictionary<string, UANode> m_index;
+
+            /// <summary>Resolves unambiguous declared DataType BrowseNames without repeated index scans.</summary>
+            private readonly Dictionary<string, UADataType?> m_dataTypeNames = new(StringComparer.Ordinal);
 
             /// <summary>Indexes both directions of subtype edges; null marks conflicting parents.</summary>
             private readonly Dictionary<string, string?> m_supertypes = new(StringComparer.Ordinal);

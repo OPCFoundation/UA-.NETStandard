@@ -140,11 +140,62 @@ namespace Opc.Ua.Server
             return result.handle;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Resolves a node's handle and owning node manager on live routing.
+        /// </summary>
+        /// <remarks>
+        /// This is the implementation of <see cref="IMasterNodeManager.GetManagerHandleAsync"/>, which remains
+        /// the context-free lookup for callers. Overriding it is obsolete: the override receives no operation
+        /// context, so service dispatch cannot pass the operation's routing image or readiness through it, and a
+        /// call to the base implementation resolves on live routing. Override
+        /// <see cref="GetManagerHandleAsync(OperationContext, NodeId, CancellationToken)"/> instead. The base
+        /// implementation calls that overload without a context.
+        /// </remarks>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        [Obsolete("Override GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken) instead; this " +
+            "overload receives no routing image. Callers use IMasterNodeManager.GetManagerHandleAsync or the " +
+            "context overload.")]
         public virtual ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>
             GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default)
         {
-            return m_serviceDispatch.GetManagerHandleAsync(nodeId, cancellationToken);
+            return GetManagerHandleAsync(null, nodeId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Resolves a node's handle and owning node manager for an operation.
+        /// </summary>
+        /// <remarks>
+        /// Service dispatch calls this overload with the operation's context, so an override that delegates to
+        /// the base implementation resolves through the routing image the operation pinned and the readiness it
+        /// carries. A null context resolves on live routing, which is what the context-free lookup
+        /// <see cref="IMasterNodeManager.GetManagerHandleAsync"/> does.
+        /// </remarks>
+        /// <param name="context">The operation selecting routes, or null for live routing.</param>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        public virtual ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            OperationContext? context,
+            NodeId nodeId,
+            CancellationToken cancellationToken = default)
+        {
+            return m_serviceDispatch.ResolveManagerHandleCoreAsync(context, nodeId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Performs a context-free lookup through the overridable lookup chain.
+        /// </summary>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        private ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> LookupManagerHandleAsync(
+            NodeId nodeId,
+            CancellationToken cancellationToken)
+        {
+            // Honors an override of either overload; the obsolete overload forwards to the context overload.
+            return ((IMasterNodeManager)this).GetManagerHandleAsync(nodeId, cancellationToken);
         }
 
         /// <summary>
@@ -154,9 +205,9 @@ namespace Opc.Ua.Server
         /// The query reads the live routing, so a caller inside a dispatched service call, such as a method
         /// callback that has just published a NodeManager, sees what was committed after the call captured its
         /// routing image. The result is a live published-existence answer only. It is not a retained captured
-        /// service handle: the handle resolved by the lookup is discarded, the ambient captured routing image is
-        /// not promoted, and the answer must not be used to perform later service operations. The lookup goes
-        /// through <see cref="GetManagerHandleAsync"/> exactly once.
+        /// service handle: the handle resolved by the lookup is discarded and the answer must not be used to
+        /// perform later service operations. The lookup goes through
+        /// <see cref="IMasterNodeManager.GetManagerHandleAsync"/> exactly once.
         /// </remarks>
         /// <param name="nodeId">The node to look up.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
@@ -165,7 +216,7 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken = default)
         {
-            (object? handle, IAsyncNodeManager? _) = await GetManagerHandleAsync(nodeId, cancellationToken)
+            (object? handle, IAsyncNodeManager? _) = await LookupManagerHandleAsync(nodeId, cancellationToken)
                 .ConfigureAwait(false);
             return handle is not null;
         }

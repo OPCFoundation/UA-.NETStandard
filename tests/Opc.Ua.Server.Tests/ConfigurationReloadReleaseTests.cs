@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.Tests
 
                 for (int ii = 0; ii < 2; ii++)
                 {
-                    await server.ReloadConfigurationFileAsync(
+                    await server.CallDefaultReloadAsync(
                         new ConfigurationWatcherEventArgs(fixture.Config, filePath)).ConfigureAwait(false);
 
                     Assert.That(server.UpdateCalls, Is.EqualTo(ii + 1));
@@ -93,6 +93,11 @@ namespace Opc.Ua.Server.Tests
             public CertificateManager? LoadedCertificateManager { get; private set; }
 
             public bool SwapInRunningManager { get; set; }
+
+            public Task CallDefaultReloadAsync(ConfigurationWatcherEventArgs args)
+            {
+                return OnConfigurationChangedAsync(args, CancellationToken.None);
+            }
 
             protected override ValueTask OnUpdateConfigurationAsync(
                 ApplicationConfiguration configuration,

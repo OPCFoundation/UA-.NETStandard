@@ -18,7 +18,7 @@ namespace Opc.Ua.Server.StateMachines
         /// already-resolved state-machine node. Use this from inside
         /// fluent node-manager build pipelines to attach
         /// <see cref="StateMachineBuilder{TState}.OnEnterState"/> /
-        /// <see cref="StateMachineBuilder{TState}.WithCause"/> /
+        /// <see cref="StateMachineBuilder{TState}.WithCause(NodeId, bool)"/> /
         /// <see cref="StateMachineBuilder{TState}.WithTimedTransition"/>
         /// behavior on top of a generator-emitted or stack-shipped
         /// state machine subclass.

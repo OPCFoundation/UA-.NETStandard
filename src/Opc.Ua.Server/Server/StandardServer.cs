@@ -387,7 +387,7 @@ namespace Opc.Ua.Server
 
             m_discoveryRegistration.RequestShutdown();
             await RunShutdownStageAsync(failures, m_discoveryRegistration.StopAsync).ConfigureAwait(false);
-            RunShutdownStage(failures, DisposeConfigurationWatcher);
+            await RunShutdownStageAsync(failures, m_configurationReload.StopAsync).ConfigureAwait(false);
             RunShutdownStage(failures, DisposeCertificateManagerSubscription);
 
             if (internalsDisposed)
@@ -408,11 +408,6 @@ namespace Opc.Ua.Server
             }
 
             ThrowShutdownFailures(failures);
-        }
-
-        private void DisposeConfigurationWatcher()
-        {
-            m_configurationReload.DisposeConfigurationWatcher();
         }
 
         private void DisposeCertificateManagerSubscription()
@@ -808,8 +803,10 @@ namespace Opc.Ua.Server
             TRequest request);
 
         /// <summary>
-        /// Reports the audit event of a session service that failed with a service fault,
-        /// before the fault is translated for the client.
+        /// Reports the specific audit event of a session service that failed with a service
+        /// fault, for the services whose audit event carries details of the request
+        /// (NodeManagement, Cancel). It replaces the envelope's generic failure audit
+        /// (<see cref="ReportServiceFaultAudit"/>), so the failure is audited once.
         /// </summary>
         /// <typeparam name="TRequest">The service parameters.</typeparam>
         private delegate void ServiceFaultAudit<TRequest>(
@@ -821,13 +818,22 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The service envelope shared by the session services: validates the request
         /// (which creates the operation context), runs the service, and on a service fault
-        /// counts the rejected request, reports the service's fault audit (if it has one)
-        /// and translates the fault for the client; the request is completed in any case.
+        /// counts the rejected request, reports the failure audit while auditing is on
+        /// (the service's specific <paramref name="faultAudit"/>, or else the generic one
+        /// of <see cref="ReportServiceFaultAudit"/>) and translates the fault for the
+        /// client; the request is completed in any case.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// The success path adds no audit work: services audited on success report their
+        /// specific events themselves (CloseSession, Cancel, NodeManagement, and per operation
+        /// Write, HistoryUpdate, Call and TransferSubscriptions).
+        /// </para>
+        /// <para>
         /// When the service has no fault audit, the envelope drops its copy of the request
         /// parameters once the service started, so a request that waits long (a held
         /// Publish) does not keep them alive for the whole wait.
+        /// </para>
         /// </remarks>
         /// <typeparam name="TRequest">The service parameters (a tuple for several).</typeparam>
         /// <typeparam name="TResponse">The service response.</typeparam>
@@ -868,13 +874,75 @@ namespace Opc.Ua.Server
             {
                 CountRejectedServiceRequest(context, e.StatusCode);
 
-                faultAudit?.Invoke(this, context, request, e);
+                if (ServerInternal.Auditing)
+                {
+                    if (faultAudit != null)
+                    {
+                        faultAudit(this, context, request, e);
+                    }
+                    else
+                    {
+                        ReportServiceFaultAudit(requestType, context, e);
+                    }
+                }
 
                 throw TranslateException(context, e);
             }
             finally
             {
                 OnRequestComplete(context);
+            }
+        }
+
+        /// <summary>
+        /// Reports the generic audit event of a session service that failed with a service
+        /// fault (OPC 10000-4 §6.5), for the service sets that audit failed invocations:
+        /// <list type="bullet">
+        /// <item>Attribute (§6.5.8): Read, HistoryRead, Write and HistoryUpdate raise an
+        /// AuditEventType event with SourceName <c>Attribute/&lt;Service&gt;</c>.</item>
+        /// <item>Method (§6.5.9): Call raises an AuditEventType event with SourceName
+        /// <c>Method/Call</c>; the per-call AuditUpdateMethodEventType events need a
+        /// method, which a service fault does not have.</item>
+        /// <item>Session (§6.5.6): CloseSession raises an AuditSessionEventType event with
+        /// Status false and SourceName <c>Session/CloseSession</c>.</item>
+        /// <item>Subscription (§6.5.10): TransferSubscriptions raises an AuditSessionEventType
+        /// event with SourceName <c>Session/TransferSubscriptions</c>.</item>
+        /// </list>
+        /// The other services of the View, Query, MonitoredItem and Subscription service sets
+        /// are not audited (§6.5.10). NodeManagement and Cancel pass a specific fault audit
+        /// that carries the request; CreateSession and ActivateSession have their own
+        /// envelope; the SecureChannel services are audited by the transport.
+        /// </summary>
+        internal void ReportServiceFaultAudit(
+            RequestType requestType,
+            OperationContext context,
+            ServiceResultException fault)
+        {
+            switch (requestType)
+            {
+                case RequestType.Read:
+                    ServerInternal.ReportAuditEvent(context, "Read", fault, m_logger);
+                    break;
+                case RequestType.HistoryRead:
+                    ServerInternal.ReportAuditEvent(context, "HistoryRead", fault, m_logger);
+                    break;
+                case RequestType.Write:
+                    ServerInternal.ReportAuditEvent(context, "Write", fault, m_logger);
+                    break;
+                case RequestType.HistoryUpdate:
+                    ServerInternal.ReportAuditEvent(context, "HistoryUpdate", fault, m_logger);
+                    break;
+                case RequestType.Call:
+                    ServerInternal.ReportMethodServiceAuditEvent(context, "Call", fault, m_logger);
+                    break;
+                case RequestType.CloseSession:
+                    ServerInternal.ReportAuditSessionServiceFaultEvent(
+                        context, "Session/CloseSession", fault, m_logger);
+                    break;
+                case RequestType.TransferSubscriptions:
+                    ServerInternal.ReportAuditSessionServiceFaultEvent(
+                        context, AuditEvents.kTransferSubscriptionsSourceName, fault, m_logger);
+                    break;
             }
         }
 
@@ -941,7 +1009,14 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return new ValueTask<CancelResponse>(response);
-                });
+                },
+                // OPC 10000-4 §6.5.6: a failed Cancel is audited like a successful one
+                static (server, context, requestHandle, e) =>
+                    server.ServerInternal.ReportAuditCancelEvent(
+                        context,
+                        requestHandle,
+                        e.StatusCode,
+                        server.m_logger));
         }
 
         /// <inheritdoc/>
@@ -1468,9 +1543,7 @@ namespace Opc.Ua.Server
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
                 },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportAuditEvent(context, "Read", e, server.m_logger),
-                readiness);
+                readiness: readiness);
         }
 
         /// <inheritdoc/>
@@ -1546,9 +1619,7 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
-                },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportAuditEvent(context, "HistoryRead", e, server.m_logger));
+                });
         }
 
         /// <inheritdoc/>
@@ -1582,9 +1653,7 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
-                },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportAuditEvent(context, "Write", e, server.m_logger));
+                });
         }
 
         /// <inheritdoc/>
@@ -1618,9 +1687,7 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
-                },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportAuditEvent(context, "HistoryUpdate", e, server.m_logger));
+                });
         }
 
         /// <summary>
@@ -2156,9 +2223,7 @@ namespace Opc.Ua.Server
                     };
                     response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
-                },
-                static (server, context, _, e) =>
-                    server.ServerInternal.ReportMethodServiceAuditEvent(context, "Call", e, server.m_logger));
+                });
         }
 
         /// <inheritdoc/>
@@ -2307,24 +2372,16 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="state">The state.</param>
         /// <exception cref="ServiceResultException"></exception>
+        /// <remarks>
+        /// Blocks on the server lock. Asynchronous callers use
+        /// <see cref="SetServerStateAsync"/>, which the startup calls.
+        /// </remarks>
         protected virtual void SetServerState(ServerState state)
         {
             m_semaphoreSlim.Wait();
             try
             {
-                if (ServiceResult.IsBad(ServerError))
-                {
-                    throw new ServiceResultException(ServerError);
-                }
-
-                if (m_serverInternal == null)
-                {
-                    throw new ServiceResultException(StatusCodes.BadServerHalted);
-                }
-
-                m_logger.ServerEnterStateState(state);
-
-                m_serverInternal.CurrentState = state;
+                ApplyServerState(state);
             }
             finally
             {
@@ -2333,12 +2390,106 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Updates the server state without blocking a thread on the server lock.
+        /// </summary>
+        /// <param name="state">The state.</param>
+        /// <param name="cancellationToken">Cancels waiting for the server lock.</param>
+        /// <exception cref="ServiceResultException"></exception>
+        /// <remarks>
+        /// The default implementation calls the synchronous <see cref="SetServerState"/>
+        /// when a subclass overrides it, so that override keeps observing the state
+        /// changes of the startup.
+        /// </remarks>
+        protected virtual async ValueTask SetServerStateAsync(
+            ServerState state,
+            CancellationToken cancellationToken = default)
+        {
+            if (IsSyncSetServerStateOverridden())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SetServerState(state);
+                return;
+            }
+
+            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ApplyServerState(state);
+            }
+            finally
+            {
+                m_semaphoreSlim.Release();
+            }
+        }
+
+        /// <summary>
+        /// Sets the server state; the caller holds the server lock.
+        /// </summary>
+        private void ApplyServerState(ServerState state)
+        {
+            if (ServiceResult.IsBad(ServerError))
+            {
+                throw new ServiceResultException(ServerError);
+            }
+
+            if (m_serverInternal == null)
+            {
+                throw new ServiceResultException(StatusCodes.BadServerHalted);
+            }
+
+            m_logger.ServerEnterStateState(state);
+
+            m_serverInternal.CurrentState = state;
+        }
+
+        /// <summary>
+        /// Whether the runtime type overrides the synchronous <see cref="SetServerState"/>.
+        /// When the method cannot be inspected, it is treated as overridden.
+        /// </summary>
+        private bool IsSyncSetServerStateOverridden()
+        {
+            try
+            {
+                Action<ServerState> setState = SetServerState;
+                return setState.Method.DeclaringType != typeof(StandardServer);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+
+        /// <summary>
         /// Reports an error during initialization after the base server object has been started.
         /// </summary>
         /// <param name="error">The error.</param>
+        /// <remarks>
+        /// Blocks on the server lock. Asynchronous callers use <see cref="SetServerErrorAsync"/>.
+        /// </remarks>
         protected virtual void SetServerError(ServiceResult error)
         {
             m_semaphoreSlim.Wait();
+            try
+            {
+                ServerError = error;
+            }
+            finally
+            {
+                m_semaphoreSlim.Release();
+            }
+        }
+
+        /// <summary>
+        /// Reports an error during initialization after the base server object has been
+        /// started, without blocking a thread on the server lock.
+        /// </summary>
+        /// <param name="error">The error.</param>
+        /// <param name="cancellationToken">Cancels waiting for the server lock.</param>
+        protected virtual async ValueTask SetServerErrorAsync(
+            ServiceResult error,
+            CancellationToken cancellationToken = default)
+        {
+            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 ServerError = error;
@@ -2742,21 +2893,38 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="sender">The sender.</param>
         /// <param name="args">The <see cref="ConfigurationWatcherEventArgs"/> instance containing the event data.</param>
-        protected virtual async void OnConfigurationChangedAsync(
+        /// <remarks>
+        /// The default implementation queues the reload behind any reload still in
+        /// flight and returns; the reload runs
+        /// <see cref="OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken)"/>,
+        /// which the server stop cancels and awaits. Override that method instead.
+        /// </remarks>
+        [Obsolete("Override OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken); the server stop cancels and awaits it.")]
+#pragma warning disable RCS1047 // The name is kept so existing overrides still compile.
+        protected virtual void OnConfigurationChangedAsync(
+#pragma warning restore RCS1047
             object? sender,
             ConfigurationWatcherEventArgs args)
         {
-            await ReloadConfigurationFileAsync(args).ConfigureAwait(false);
+            m_configurationReload.QueueReload(args);
         }
 
         /// <summary>
-        /// Loads the changed configuration file, applies it and releases what loading created.
-        /// Awaitable form of the default <see cref="OnConfigurationChangedAsync"/> handler.
+        /// Reloads the configuration file after it changed and applies it through
+        /// <see cref="OnUpdateConfigurationAsync"/>.
         /// </summary>
         /// <param name="args">The change of the configuration file.</param>
-        internal Task ReloadConfigurationFileAsync(ConfigurationWatcherEventArgs args)
+        /// <param name="cancellationToken">Cancelled when the server stops.</param>
+        /// <returns>A task that completes when the reload is done.</returns>
+        /// <remarks>
+        /// Reloads run one at a time. The server stop cancels the running reload and
+        /// waits for it; an exception the reload throws is logged.
+        /// </remarks>
+        protected virtual Task OnConfigurationChangedAsync(
+            ConfigurationWatcherEventArgs args,
+            CancellationToken cancellationToken)
         {
-            return m_configurationReload.ReloadAsync(args);
+            return m_configurationReload.ReloadAsync(args, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -2779,6 +2947,12 @@ namespace Opc.Ua.Server
         /// Called before the server starts.
         /// </summary>
         /// <param name="configuration">The configuration.</param>
+        /// <remarks>
+        /// Holds the server lock only around the <see cref="StandardServer"/> part of
+        /// the hook, never while subclass code runs, so an override may call
+        /// <see cref="SetServerError"/> before or after calling the base. Nothing else
+        /// takes the lock before the server runs, so the wait does not block.
+        /// </remarks>
         protected override void OnServerStarting(ApplicationConfiguration configuration)
         {
             m_semaphoreSlim.Wait();
@@ -3111,6 +3285,13 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Implements the server shutdown delay if session are connected.
         /// </summary>
+        /// <remarks>
+        /// Blocks the calling thread for up to the configured shutdown delay. The server
+        /// no longer calls this method; its own stop runs the countdown asynchronously.
+        /// </remarks>
+        [Obsolete(
+            "The server runs the shutdown countdown asynchronously during StopAsync. " +
+            "Do not call this blocking method.")]
         protected void ShutDownDelay()
         {
             try
@@ -3357,10 +3538,14 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The configured master node manager.</returns>
         /// <remarks>
-        /// Subclasses that need to plug in custom async node-manager factories should
-        /// override this method. The default implementation awaits each registered
+        /// This is the hook the startup awaits, with the startup cancellation token.
+        /// Subclasses that need to plug in custom node managers should override this
+        /// method. The default implementation awaits each registered
         /// <see cref="IAsyncNodeManagerFactory"/> and delegates the synchronous
         /// factories to the same initial Add pipeline after the system address spaces are initialized.
+        /// A subclass that still overrides the obsolete synchronous
+        /// <see cref="CreateMasterNodeManager"/> keeps working: the startup calls that
+        /// override instead of this method.
         /// </remarks>
         protected virtual async ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
             IServerInternal server,
@@ -3390,11 +3575,63 @@ namespace Opc.Ua.Server
         /// <param name="server">The server.</param>
         /// <param name="configuration">The configuration.</param>
         /// <returns>Returns the master node manager for the server, the return type is <seealso cref="MasterNodeManager"/>.</returns>
+        /// <remarks>
+        /// The startup no longer calls this method unless a subclass overrides it; it
+        /// awaits <see cref="CreateMasterNodeManagerAsync"/> instead. The default
+        /// implementation blocks on <see cref="CreateMasterNodeManagerAsync"/>.
+        /// </remarks>
+        [Obsolete("Override CreateMasterNodeManagerAsync instead; the startup awaits it with the startup cancellation token.")]
         protected virtual IMasterNodeManager CreateMasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
             return CreateMasterNodeManagerAsync(server, configuration).AsTask().GetAwaiter().GetResult();
+        }
+
+        /// <summary>
+        /// Creates the master node manager during startup: awaits
+        /// <see cref="CreateMasterNodeManagerAsync"/>, or calls the synchronous
+        /// <see cref="CreateMasterNodeManager"/> when a subclass still overrides it.
+        /// </summary>
+        /// <param name="server">The server.</param>
+        /// <param name="configuration">The configuration.</param>
+        /// <param name="cancellationToken">Cancels the startup.</param>
+        /// <returns>The master node manager of the server.</returns>
+        private ValueTask<IMasterNodeManager> CreateMasterNodeManagerForStartupAsync(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            CancellationToken cancellationToken)
+        {
+            if (IsSyncMasterNodeManagerHookOverridden())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+#pragma warning disable CS0618 // Type or member is obsolete
+                return new ValueTask<IMasterNodeManager>(CreateMasterNodeManager(server, configuration));
+#pragma warning restore CS0618 // Type or member is obsolete
+            }
+            return CreateMasterNodeManagerAsync(server, configuration, cancellationToken);
+        }
+
+        /// <summary>
+        /// Whether the runtime type overrides the obsolete synchronous
+        /// <see cref="CreateMasterNodeManager"/>. A delegate to the virtual method binds
+        /// the most derived override. When the method cannot be inspected, the
+        /// synchronous hook is treated as overridden: its default implementation
+        /// still reaches <see cref="CreateMasterNodeManagerAsync"/>, only blocking.
+        /// </summary>
+        private bool IsSyncMasterNodeManagerHookOverridden()
+        {
+            try
+            {
+#pragma warning disable CS0618 // Type or member is obsolete
+                Func<IServerInternal, ApplicationConfiguration, IMasterNodeManager> create = CreateMasterNodeManager;
+#pragma warning restore CS0618 // Type or member is obsolete
+                return create.Method.DeclaringType != typeof(StandardServer);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
         }
 
         /// <summary>

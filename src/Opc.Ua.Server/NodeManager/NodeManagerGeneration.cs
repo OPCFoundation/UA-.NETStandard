@@ -1988,6 +1988,11 @@ namespace Opc.Ua.Server
         internal IEventMonitoredItem Item { get; }
 
         /// <summary>
+        /// Gets the binding passed to the manager with every change of this record.
+        /// </summary>
+        internal AllEventsBinding Binding { get; } = new();
+
+        /// <summary>
         /// Protects short state transitions; no manager callback runs while it is held.
         /// </summary>
         internal Lock Sync { get; } = new();

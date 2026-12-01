@@ -72,6 +72,257 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
+        /// Exposes required fields of BACnet structure array arguments in the final exported payload schema.
+        /// </summary>
+        [TestCase("InputArguments", "input", false)]
+        [TestCase("InputArguments", "input", true)]
+        [TestCase("OutputArguments", "output", false)]
+        [TestCase("OutputArguments", "output", true)]
+        public async Task BacnetStructureArrayArgumentsRetainNestedRequiredFieldsAsync(
+            string argumentProperty, string member, bool optionalAddress)
+        {
+            string optionalAttribute = optionalAddress ? " IsOptional=\"true\"" : string.Empty;
+            string source = $$"""
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <NamespaceUris><Uri>http://opcfoundation.org/UA/BACnet_V2/</Uri></NamespaceUris>
+                  <Models>
+                    <Model ModelUri="http://opcfoundation.org/UA/BACnet_V2/" Version="2.00.1" />
+                  </Models>
+                  <Aliases>
+                    <Alias Alias="BACnetObjectIdentifier">ns=1;i=3020</Alias>
+                    <Alias Alias="BACnetAddress">ns=1;i=3022</Alias>
+                    <Alias Alias="UInt16">i=5</Alias>
+                    <Alias Alias="ByteString">i=15</Alias>
+                    <Alias Alias="HasSubtype">i=45</Alias>
+                  </Aliases>
+                  <UAObjectType NodeId="ns=1;i=1011" BrowseName="1:BACnetDeviceType">
+                    <References><Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference></References>
+                  </UAObjectType>
+                  <UADataType NodeId="ns=1;i=3020" BrowseName="1:BACnetObjectIdentifier">
+                    <References><Reference ReferenceType="HasSubtype" IsForward="false">i=7</Reference></References>
+                  </UADataType>
+                  <UADataType NodeId="ns=1;i=3022" BrowseName="1:BACnetAddress">
+                    <References><Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference></References>
+                    <Definition Name="1:BACnetAddress">
+                      <Field Name="NetworkNumber" DataType="UInt16" />
+                      <Field Name="MacAddress" DataType="ByteString" />
+                    </Definition>
+                  </UADataType>
+                  <UADataType NodeId="ns=1;i=103015" BrowseName="1:BACnetAddressBinding">
+                    <References><Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference></References>
+                    <Definition Name="1:BACnetAddressBinding">
+                      <Field Name="DeviceObjectIdentifier" DataType="BACnetObjectIdentifier" />
+                      <Field Name="DeviceAddress" DataType="BACnetAddress"{{optionalAttribute}} />
+                    </Definition>
+                  </UADataType>
+                  <UAMethod NodeId="ns=1;i=7024" BrowseName="1:AddDeviceAddressBindings" ParentNodeId="ns=1;i=1011">
+                    <References>
+                      <Reference ReferenceType="i=47" IsForward="false">ns=1;i=1011</Reference>
+                      <Reference ReferenceType="i=46">ns=1;i=6271</Reference>
+                    </References>
+                  </UAMethod>
+                  <UAVariable NodeId="ns=1;i=6271" BrowseName="{{argumentProperty}}"
+                    ParentNodeId="ns=1;i=7024" DataType="i=296" ValueRank="1" ArrayDimensions="1">
+                    <References>
+                      <Reference ReferenceType="i=40">i=68</Reference>
+                      <Reference ReferenceType="i=46" IsForward="false">ns=1;i=7024</Reference>
+                    </References>
+                    <Value>
+                      <ListOfExtensionObject xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">
+                        <ExtensionObject><TypeId><Identifier>i=297</Identifier></TypeId><Body>
+                          <Argument><Name>AddressBindings</Name>
+                            <DataType><Identifier>ns=1;i=103015</Identifier></DataType>
+                            <ValueRank>1</ValueRank><ArrayDimensions /><Description />
+                          </Argument>
+                        </Body></ExtensionObject>
+                      </ListOfExtensionObject>
+                    </Value>
+                  </UAVariable>
+                </UANodeSet>
+                """;
+            string path = Path.Combine(m_folder, "BACnet.NodeSet2.xml");
+            await File.WriteAllTextAsync(path, source).ConfigureAwait(false);
+
+            int code = await m_command.RunAsync([path]).ConfigureAwait(false);
+
+            Assert.That(code, Is.Zero, m_error.ToString());
+            Assert.That(m_error.ToString(), Does.Not.Contain("Incomplete generic WoT schema"));
+            string target = Path.Combine(m_folder, "out", "BACnet.NodeSet2.xml", "model.TM.json");
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(target).ConfigureAwait(false));
+            JsonElement payload = document.RootElement.GetProperty("actions").GetProperty("AddDeviceAddressBindings")
+                .GetProperty(member);
+            JsonElement argument = payload.GetProperty("properties").GetProperty("AddressBindings");
+            JsonElement item = argument.GetProperty("items");
+            Assert.That(item.TryGetProperty("required", out JsonElement required), Is.True,
+                "A native type annotation cannot replace the ordinary item schema's required fields.");
+            string[] expectedRequired = optionalAddress
+                ? ["DeviceObjectIdentifier"]
+                : ["DeviceObjectIdentifier", "DeviceAddress"];
+            Assert.That(required.EnumerateArray().Select(value => value.GetString()),
+                Is.EquivalentTo(expectedRequired));
+            JsonElement properties = item.GetProperty("properties");
+            Assert.That(properties.GetProperty("DeviceObjectIdentifier").GetProperty("type").GetString(),
+                Is.EqualTo("integer"));
+            JsonElement address = properties.GetProperty("DeviceAddress");
+            Assert.That(address.GetProperty("required").EnumerateArray().Select(value => value.GetString()),
+                Is.EquivalentTo(["NetworkNumber", "MacAddress"]));
+            Assert.That(address.GetProperty("properties").GetProperty("MacAddress")
+                .GetProperty("contentEncoding").GetString(), Is.EqualTo("base64"));
+        }
+
+        /// <summary>
+        /// Exposes cross-model enum argument schemas independently of source file order.
+        /// </summary>
+        [TestCase("A", "Z", -1)]
+        [TestCase("Z", "A", -1)]
+        [TestCase("A", "Z", 1)]
+        [TestCase("Z", "A", 1)]
+        public async Task EnumOutputsExposeOrdinaryValueSchemasAsync(
+            string methodPrefix, string dataPrefix, int valueRank)
+        {
+            string method = k_nodeSet.Replace("</NamespaceUris>",
+                "<Uri>http://opcfoundation.org/UA/FX/Data/</Uri></NamespaceUris>", StringComparison.Ordinal)
+                .Replace("</UANodeSet>", $$"""
+                <UAMethod NodeId="ns=1;i=301" BrowseName="1:Verify" ParentNodeId="ns=1;i=1">
+                  <References>
+                    <Reference ReferenceType="i=47" IsForward="false">ns=1;i=1</Reference>
+                    <Reference ReferenceType="i=46">ns=1;i=1359</Reference>
+                  </References>
+                </UAMethod>
+                <UAVariable NodeId="ns=1;i=1359" BrowseName="OutputArguments"
+                  ParentNodeId="ns=1;i=301" DataType="i=296" ValueRank="1" ArrayDimensions="1">
+                  <References>
+                    <Reference ReferenceType="i=40">i=68</Reference>
+                    <Reference ReferenceType="i=46" IsForward="false">ns=1;i=301</Reference>
+                  </References>
+                  <Value>
+                    <ListOfExtensionObject xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">
+                      <ExtensionObject><TypeId><Identifier>i=297</Identifier></TypeId><Body>
+                        <Argument><Name>VerificationResult</Name>
+                          <DataType><Identifier>ns=2;i=3002</Identifier></DataType>
+                          <ValueRank>{{valueRank.ToString(CultureInfo.InvariantCulture)}}</ValueRank>
+                          <ArrayDimensions /><Description />
+                        </Argument>
+                      </Body></ExtensionObject>
+                    </ListOfExtensionObject>
+                  </Value>
+                </UAVariable>
+                </UANodeSet>
+                """, StringComparison.Ordinal);
+            const string data = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <NamespaceUris><Uri>http://opcfoundation.org/UA/FX/Data/</Uri></NamespaceUris>
+                  <Models><Model ModelUri="http://opcfoundation.org/UA/FX/Data/" Version="1.00.04" /></Models>
+                  <UADataType NodeId="ns=1;i=3002" BrowseName="1:FunctionalEntityVerificationResultEnum">
+                    <References><Reference ReferenceType="i=45" IsForward="false">i=29</Reference></References>
+                    <Definition Name="1:FunctionalEntityVerificationResultEnum">
+                      <Field Name="NotSet" Value="0" /><Field Name="Match" Value="1" />
+                      <Field Name="Mismatch" Value="2" />
+                    </Definition>
+                  </UADataType>
+                </UANodeSet>
+                """;
+            string methodName = methodPrefix + ".Method.NodeSet2.xml";
+            await File.WriteAllTextAsync(Path.Combine(m_folder, methodName), method).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(m_folder, dataPrefix + ".Data.NodeSet2.xml"), data)
+                .ConfigureAwait(false);
+
+            int code = await m_command.RunAsync([m_folder]).ConfigureAwait(false);
+
+            Assert.That(code, Is.Zero, m_error.ToString());
+            string target = Path.Combine(m_folder, "out", methodName, "model.TM.json");
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(target).ConfigureAwait(false));
+            JsonElement output = document.RootElement.GetProperty("actions").GetProperty("Verify").GetProperty("output");
+            JsonElement argument = output.GetProperty("properties").GetProperty("VerificationResult");
+            Assert.That(argument.GetProperty("uav:mapToType").GetString(),
+                Is.EqualTo("nsu=http://opcfoundation.org/UA/FX/Data/;i=3002"));
+            Assert.That(argument.GetProperty("uav:valueRank").GetInt32(), Is.EqualTo(valueRank));
+            JsonElement scalar = argument;
+            if (valueRank == 1)
+            {
+                Assert.That(argument.GetProperty("type").GetString(), Is.EqualTo("array"));
+                scalar = argument.GetProperty("items");
+            }
+            Assert.That(scalar.GetProperty("type").GetString(), Is.EqualTo("integer"));
+            Assert.That(scalar.GetProperty("oneOf").EnumerateArray()
+                .Select(branch => branch.GetProperty("const").GetInt32()), Is.EqualTo([0, 1, 2]));
+            Assert.That(scalar.GetProperty("oneOf").EnumerateArray()
+                .Select(branch => branch.GetProperty("uav:enumName").GetString()),
+                Is.EqualTo(["NotSet", "Match", "Mismatch"]));
+        }
+
+        /// <summary>
+        /// Exposes AutoID unit properties as EUInformation objects regardless of dependency file order.
+        /// </summary>
+        [TestCase("A", "Z")]
+        [TestCase("Z", "A")]
+        public async Task AutoIdRotationalUnitExposesStructureSchemaAsync(string modelPrefix, string corePrefix)
+        {
+            const string model = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <NamespaceUris><Uri>http://opcfoundation.org/UA/AutoID/</Uri></NamespaceUris>
+                  <Models><Model ModelUri="http://opcfoundation.org/UA/AutoID/" Version="1.01" /></Models>
+                  <Aliases><Alias Alias="EUInformation">i=887</Alias></Aliases>
+                  <UAObjectType NodeId="ns=1;i=1012" BrowseName="1:RtlsDeviceType">
+                    <References>
+                      <Reference ReferenceType="i=45" IsForward="false">i=58</Reference>
+                      <Reference ReferenceType="i=46">ns=1;i=6216</Reference>
+                    </References>
+                  </UAObjectType>
+                  <UAVariable NodeId="ns=1;i=6216" BrowseName="1:RotationalUnit"
+                    ParentNodeId="ns=1;i=1012" DataType="EUInformation" AccessLevel="3" UserAccessLevel="3">
+                    <DisplayName>RotationalUnit</DisplayName>
+                    <References>
+                      <Reference ReferenceType="i=37">i=78</Reference>
+                      <Reference ReferenceType="i=40">i=68</Reference>
+                      <Reference ReferenceType="i=46" IsForward="false">ns=1;i=1012</Reference>
+                    </References>
+                  </UAVariable>
+                </UANodeSet>
+                """;
+            const string core = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <Models><Model ModelUri="http://opcfoundation.org/UA/" Version="1.05.07" /></Models>
+                  <UADataType NodeId="i=887" BrowseName="EUInformation">
+                    <DisplayName>EUInformation</DisplayName>
+                    <References><Reference ReferenceType="i=45" IsForward="false">i=22</Reference></References>
+                    <Definition Name="EUInformation">
+                      <Field Name="NamespaceUri" DataType="i=12" />
+                      <Field Name="UnitId" DataType="i=6" />
+                      <Field Name="DisplayName" DataType="i=21" />
+                      <Field Name="Description" DataType="i=21" />
+                    </Definition>
+                  </UADataType>
+                </UANodeSet>
+                """;
+            string modelName = modelPrefix + ".AutoID.NodeSet2.xml";
+            await File.WriteAllTextAsync(Path.Combine(m_folder, modelName), model).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(m_folder, corePrefix + ".Core.NodeSet2.xml"), core)
+                .ConfigureAwait(false);
+
+            int code = await m_command.RunAsync([m_folder]).ConfigureAwait(false);
+
+            Assert.That(code, Is.Zero, m_error.ToString());
+            string target = Path.Combine(m_folder, "out", modelName, "model.TM.json");
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(target).ConfigureAwait(false));
+            JsonElement property = document.RootElement.GetProperty("properties").GetProperty("RotationalUnit");
+            Assert.That(property.GetProperty("type").GetString(), Is.EqualTo("object"));
+            Assert.That(property.GetProperty("title").GetString(), Is.EqualTo("RotationalUnit"));
+            Assert.That(property.GetProperty("uav:mapToType").GetString(), Is.EqualTo("i=887"));
+            string[] expectedFields = ["NamespaceUri", "UnitId", "DisplayName", "Description"];
+            Assert.That(property.GetProperty("required").EnumerateArray().Select(value => value.GetString()),
+                Is.EquivalentTo(expectedFields));
+            JsonElement fields = property.GetProperty("properties");
+            Assert.That(fields.EnumerateObject().Select(field => field.Name),
+                Is.EquivalentTo(expectedFields));
+            Assert.That(fields.GetProperty("NamespaceUri").GetProperty("type").GetString(), Is.EqualTo("string"));
+            Assert.That(fields.GetProperty("UnitId").GetProperty("type").GetString(), Is.EqualTo("integer"));
+            Assert.That(fields.GetProperty("DisplayName").GetProperty("type").GetString(), Is.EqualTo("string"));
+            Assert.That(fields.GetProperty("Description").GetProperty("type").GetString(), Is.EqualTo("string"));
+            Assert.That(m_error.ToString(), Does.Not.Contain("No ordinary value schema"));
+        }
+
+        /// <summary>
         /// Rejects missing option values, duplicate options and registry URLs with ambiguous components.
         /// </summary>
         [TestCase("--registry-base-url")]
@@ -693,10 +944,87 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
-        /// Disambiguates duplicate native names in source order, including instance names.
+        /// Keeps a DataType's catalogue identity when dictionary descriptions share its BrowseName.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DataTypeModelIdIgnoresDictionaryDescriptionNamesAsync(bool descriptionsFirst)
+        {
+            const string dataType = """
+              <UADataType NodeId="ns=1;i=3023" BrowseName="1:DhcpGeoConfCoordinate">
+                <DisplayName>DhcpGeoConfCoordinate</DisplayName>
+                <References>
+                  <Reference ReferenceType="i=45" IsForward="false">i=22</Reference>
+                </References>
+                <Definition Name="1:DhcpGeoConfCoordinate">
+                  <Field Name="LatitudeInteger" DataType="i=4" />
+                </Definition>
+              </UADataType>
+            """;
+            const string descriptions = """
+              <UAVariable NodeId="ns=1;i=6016" BrowseName="1:BinarySchema" DataType="i=15">
+                <References><Reference ReferenceType="i=40">i=72</Reference></References>
+              </UAVariable>
+              <UAVariable NodeId="ns=1;i=6018" BrowseName="1:XmlSchema" DataType="i=15">
+                <References><Reference ReferenceType="i=40">i=72</Reference></References>
+              </UAVariable>
+              <UAVariable NodeId="ns=1;i=6189" BrowseName="1:DhcpGeoConfCoordinate"
+                  ParentNodeId="ns=1;i=6016" DataType="i=12">
+                <References>
+                  <Reference ReferenceType="i=40">i=69</Reference>
+                  <Reference ReferenceType="i=47" IsForward="false">ns=1;i=6016</Reference>
+                </References>
+              </UAVariable>
+              <UAVariable NodeId="ns=1;i=6190" BrowseName="1:DhcpGeoConfCoordinate"
+                  ParentNodeId="ns=1;i=6018" DataType="i=12">
+                <References>
+                  <Reference ReferenceType="i=40">i=69</Reference>
+                  <Reference ReferenceType="i=47" IsForward="false">ns=1;i=6018</Reference>
+                </References>
+              </UAVariable>
+            """;
+            string xml = $$"""
+            <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+              <NamespaceUris><Uri>http://opcfoundation.org/UA/AutoID/</Uri></NamespaceUris>
+              <Models><Model ModelUri="http://opcfoundation.org/UA/AutoID/" Version="1.01" /></Models>
+              {{(descriptionsFirst ? descriptions + dataType : dataType + descriptions)}}
+            </UANodeSet>
+            """;
+            string source = Path.Combine(m_folder, "AutoID.NodeSet2.xml");
+            await File.WriteAllTextAsync(source, xml).ConfigureAwait(false);
+            string metadata = Path.Combine(m_folder, "metadata.json");
+            await File.WriteAllTextAsync(metadata, /*lang=json,strict*/ """
+                {
+                  "i=69": {"name": "org.opcfoundation.UA.DataTypeDescriptionType"},
+                  "i=72": {"name": "org.opcfoundation.UA.DataTypeDictionaryType"},
+                  "nsu=http://opcfoundation.org/UA/AutoID/;i=6189": {"name": "AutoID.BinarySchema.Coordinate"},
+                  "nsu=http://opcfoundation.org/UA/AutoID/;i=6190": {"name": "AutoID.XmlSchema.Coordinate"}
+                }
+                """).ConfigureAwait(false);
+
+            Assert.That(await m_command.RunAsync([source, "--metadata", metadata]).ConfigureAwait(false),
+                Is.Zero, m_error.ToString());
+
+            string target = Path.Combine(m_folder, "out", "AutoID.NodeSet2.xml");
+            var ids = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (string path in Directory.GetFiles(target))
+            {
+                using var document = JsonDocument.Parse(await File.ReadAllTextAsync(path).ConfigureAwait(false));
+                JsonElement root = document.RootElement;
+                if (root.TryGetProperty("id", out JsonElement id))
+                {
+                    ids.Add(root.GetProperty("uav:id").GetString()!, id.GetString());
+                }
+            }
+            Assert.That(ids["nsu=http://opcfoundation.org/UA/AutoID/;i=3023"],
+                Is.EqualTo("urn:org.opcfoundation.UA.AutoID.DhcpGeoConfCoordinate"));
+        }
+
+        /// <summary>
+        /// Disambiguates actual model roots in source order without counting instance names.
         /// </summary>
         [Test]
-        public async Task DuplicateNamesReceiveBaselineSuffixesAsync()
+        public async Task DuplicateModelNamesReceiveBaselineSuffixesAsync()
         {
             const string xml = """
             <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
@@ -742,9 +1070,9 @@ namespace Opc.Ua.Wot.Exporter.Tests
             }
             Assert.That(ids, Has.Count.EqualTo(2));
             Assert.That(ids["nsu=http://opcfoundation.org/UA/AMLLibs/;i=40"],
-                Is.EqualTo("urn:org.opcfoundation.UA.AMLLibs.Communication_2"));
+                Is.EqualTo("urn:org.opcfoundation.UA.AMLLibs.Communication_1"));
             Assert.That(ids["nsu=http://opcfoundation.org/UA/AMLLibs/;i=179"],
-                Is.EqualTo("urn:org.opcfoundation.UA.AMLLibs.Communication_3"));
+                Is.EqualTo("urn:org.opcfoundation.UA.AMLLibs.Communication_2"));
         }
 
         /// <summary>

@@ -230,7 +230,7 @@ namespace Opc.Ua.XRegistry.Server
             proxy.Format!.Value = m_federatedFormat;
             proxy.Epoch!.Value = 1;
 
-            await AddPredefinedNodeAsync(SystemContext, proxy, cancellationToken)
+            await AddPredefinedNodeAsync(proxy, cancellationToken)
                 .ConfigureAwait(false);
             m_proxy = proxy;
         }

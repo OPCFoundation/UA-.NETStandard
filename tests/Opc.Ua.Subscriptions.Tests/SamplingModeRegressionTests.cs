@@ -211,7 +211,7 @@ namespace Opc.Ua.Subscriptions.Tests
                 variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
                 variable.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
                 variable.Value = new Variant(1.0);
-                await AddPredefinedNodeAsync(SystemContext, variable, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
         }
     }

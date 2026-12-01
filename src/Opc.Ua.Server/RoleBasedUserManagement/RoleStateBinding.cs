@@ -1238,15 +1238,12 @@ namespace Opc.Ua.Server
 
             var ruleVariant = Variant.FromStructure(rule);
             var result = new AddIdentityMethodStateResult();
-            ServiceResult auth = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
-            if (ServiceResult.IsBad(auth))
+            // one audit event for the call, whether it was denied, failed or succeeded
+            ServiceResult sr = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
+            if (!ServiceResult.IsBad(sr))
             {
-                result.ServiceResult = auth;
-                ReportAudit(context, roleId, method, [ruleVariant], success: false);
-                return result;
+                sr = m_roleManager.AddIdentity(roleId, rule);
             }
-
-            ServiceResult sr = m_roleManager.AddIdentity(roleId, rule);
             result.ServiceResult = sr;
             ReportAudit(context, roleId, method, [ruleVariant], ServiceResult.IsGood(sr));
             return result;
@@ -1262,15 +1259,12 @@ namespace Opc.Ua.Server
 
             var ruleVariant = Variant.FromStructure(rule);
             var result = new RemoveIdentityMethodStateResult();
-            ServiceResult auth = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
-            if (ServiceResult.IsBad(auth))
+            // one audit event for the call, whether it was denied, failed or succeeded
+            ServiceResult sr = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
+            if (!ServiceResult.IsBad(sr))
             {
-                result.ServiceResult = auth;
-                ReportAudit(context, roleId, method, [ruleVariant], success: false);
-                return result;
+                sr = m_roleManager.RemoveIdentity(roleId, rule);
             }
-
-            ServiceResult sr = m_roleManager.RemoveIdentity(roleId, rule);
             result.ServiceResult = sr;
             ReportAudit(context, roleId, method, [ruleVariant], ServiceResult.IsGood(sr));
             return result;
@@ -1286,15 +1280,12 @@ namespace Opc.Ua.Server
 
             var uriVariant = Variant.From(applicationUri);
             var result = new AddApplicationMethodStateResult();
-            ServiceResult auth = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
-            if (ServiceResult.IsBad(auth))
+            // one audit event for the call, whether it was denied, failed or succeeded
+            ServiceResult sr = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
+            if (!ServiceResult.IsBad(sr))
             {
-                result.ServiceResult = auth;
-                ReportAudit(context, roleId, method, [uriVariant], success: false);
-                return result;
+                sr = m_roleManager.AddApplication(roleId, applicationUri);
             }
-
-            ServiceResult sr = m_roleManager.AddApplication(roleId, applicationUri);
             result.ServiceResult = sr;
             ReportAudit(context, roleId, method, [uriVariant], ServiceResult.IsGood(sr));
             return result;
@@ -1310,15 +1301,12 @@ namespace Opc.Ua.Server
 
             var uriVariant = Variant.From(applicationUri);
             var result = new RemoveApplicationMethodStateResult();
-            ServiceResult auth = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
-            if (ServiceResult.IsBad(auth))
+            // one audit event for the call, whether it was denied, failed or succeeded
+            ServiceResult sr = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
+            if (!ServiceResult.IsBad(sr))
             {
-                result.ServiceResult = auth;
-                ReportAudit(context, roleId, method, [uriVariant], success: false);
-                return result;
+                sr = m_roleManager.RemoveApplication(roleId, applicationUri);
             }
-
-            ServiceResult sr = m_roleManager.RemoveApplication(roleId, applicationUri);
             result.ServiceResult = sr;
             ReportAudit(context, roleId, method, [uriVariant], ServiceResult.IsGood(sr));
             return result;
@@ -1334,15 +1322,12 @@ namespace Opc.Ua.Server
 
             var epVariant = Variant.FromStructure(endpoint);
             var result = new AddEndpointMethodStateResult();
-            ServiceResult auth = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
-            if (ServiceResult.IsBad(auth))
+            // one audit event for the call, whether it was denied, failed or succeeded
+            ServiceResult sr = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
+            if (!ServiceResult.IsBad(sr))
             {
-                result.ServiceResult = auth;
-                ReportAudit(context, roleId, method, [epVariant], success: false);
-                return result;
+                sr = m_roleManager.AddEndpoint(roleId, endpoint);
             }
-
-            ServiceResult sr = m_roleManager.AddEndpoint(roleId, endpoint);
             result.ServiceResult = sr;
             ReportAudit(context, roleId, method, [epVariant], ServiceResult.IsGood(sr));
             return result;
@@ -1358,15 +1343,12 @@ namespace Opc.Ua.Server
 
             var epVariant = Variant.FromStructure(endpoint);
             var result = new RemoveEndpointMethodStateResult();
-            ServiceResult auth = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
-            if (ServiceResult.IsBad(auth))
+            // one audit event for the call, whether it was denied, failed or succeeded
+            ServiceResult sr = RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.RoleManagement);
+            if (!ServiceResult.IsBad(sr))
             {
-                result.ServiceResult = auth;
-                ReportAudit(context, roleId, method, [epVariant], success: false);
-                return result;
+                sr = m_roleManager.RemoveEndpoint(roleId, endpoint);
             }
-
-            ServiceResult sr = m_roleManager.RemoveEndpoint(roleId, endpoint);
             result.ServiceResult = sr;
             ReportAudit(context, roleId, method, [epVariant], ServiceResult.IsGood(sr));
             return result;

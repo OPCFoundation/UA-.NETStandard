@@ -651,6 +651,10 @@ namespace Opc.Ua.Wot
                 resolvedEventAncestor: resolvedEventTypes is not null &&
                     resolvedEventTypes.TryGetValue(node.NodeId ?? string.Empty, out string? ancestor)
                         ? ancestor : null);
+            if (json.Length == 0)
+            {
+                return false;
+            }
             if (json.Length > options.MaxJsonDocumentSize ||
                 json.Length > options.MaxDocumentSetBytes - totalBytes)
             {

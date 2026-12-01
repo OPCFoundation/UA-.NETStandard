@@ -576,7 +576,7 @@ namespace Opc.Ua.Gds.Server
             CancellationToken cancellationToken)
         {
             node.AddReference(ReferenceTypeIds.Organizes, true, parentId);
-            await AddPredefinedNodeAsync(SystemContext, node, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
 
             if (m_aliasNodes.TryGetValue(parentId, out AliasNameNodeEntry? parent))
             {

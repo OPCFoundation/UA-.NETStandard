@@ -851,13 +851,13 @@ namespace Opc.Ua.Machinery.Tests
 
             /// <inheritdoc/>
             protected override async ValueTask AddPredefinedNodeAsync(
-                ISystemContext context, NodeState node, CancellationToken cancellationToken = default)
+                ISystemContext context, NodeState node, PredefinedNodeRegistration registration, CancellationToken cancellationToken = default)
             {
                 if (node is FileState staged && RegisteringFile != null)
                 {
                     await RegisteringFile(staged, cancellationToken);
                 }
-                await base.AddPredefinedNodeAsync(context, node, cancellationToken);
+                await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken);
                 if (node is FileState file && RegisteredFile != null)
                 {
                     await RegisteredFile(file, cancellationToken);

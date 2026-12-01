@@ -147,10 +147,12 @@ namespace Quickstarts.ReferenceServer
         /// always creates a CoreNodeManager which handles the built-in nodes defined by the specification.
         /// Any additional NodeManagers are expected to handle application specific nodes.
         /// </remarks>
-        protected override IMasterNodeManager CreateMasterNodeManager(
+        protected override ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
             IServerInternal server,
-            ApplicationConfiguration configuration)
+            ApplicationConfiguration configuration,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             m_logger.CreatingReferenceServerNodeManager();
 
             if (!ProvisioningMode)
@@ -175,13 +177,13 @@ namespace Quickstarts.ReferenceServer
             try
             {
                 ConfigureAliasNameStore(server);
-                return master;
             }
             catch
             {
                 master.Dispose();
                 throw;
             }
+            return new ValueTask<IMasterNodeManager>(master);
         }
 
         /// <summary>
