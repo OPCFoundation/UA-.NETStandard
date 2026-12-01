@@ -2151,16 +2151,12 @@ namespace Opc.Ua.Server
                                 }
                                 destinationPublishQueue.Add(subscription);
                                 destinationAdded = true;
-                                preparedTransfer.CommitMonitoredItemEffects();
-                                subscription.CompleteTransfer(context.Session);
-                                if (sourceQueueClaim != null)
-                                {
-                                    sourcePublishQueue!.CompleteTransferClaim(sourceQueueClaim);
-                                }
-                                preparedTransfer.Complete();
 
                                 // Create the destination status queue under the semaphore,
-                                // ordered with SessionClosingAsync removing it.
+                                // ordered with SessionClosingAsync removing it, and before
+                                // CompleteTransfer releases the reservation: from then on the
+                                // sweep may expire the subscription and queue its BadTimeout
+                                // here, which this filter must not drop.
                                 lock (m_statusMessagesLock)
                                 {
                                     var processedQueue = new Queue<StatusMessage>();
@@ -2182,6 +2178,14 @@ namespace Opc.Ua.Server
                                     }
                                     m_statusMessages[context.SessionId] = processedQueue;
                                 }
+
+                                preparedTransfer.CommitMonitoredItemEffects();
+                                subscription.CompleteTransfer(context.Session);
+                                if (sourceQueueClaim != null)
+                                {
+                                    sourcePublishQueue!.CompleteTransferClaim(sourceQueueClaim);
+                                }
+                                preparedTransfer.Complete();
                             }
                             catch (Exception e)
                             {

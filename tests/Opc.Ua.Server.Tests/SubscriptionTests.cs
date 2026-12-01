@@ -2440,6 +2440,110 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public async Task ExpiryDuringTransferCommitKeepsItsStatusMessageAsync()
+        {
+            TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
+            using SubscriptionManager manager = fixture.Manager;
+            Subscription subscription = fixture.Subscription;
+            NodeId destinationSessionId = fixture.DestinationContext.SessionId;
+            m_serverMock
+                .Setup(server => server.DeleteSubscriptionAsync(subscription.Id, It.IsAny<CancellationToken>()))
+                .Returns(() => default(ValueTask));
+
+            // Hold the status-messages lock on a dedicated thread, so the commit stops
+            // at the destination status queue with the destination entry added.
+            Lock statusMessagesLock = GetPrivateField<Lock>(manager, "m_statusMessagesLock");
+            using var lockHeld = new ManualResetEventSlim();
+            using var releaseLock = new ManualResetEventSlim();
+            var lockThread = new Thread(() =>
+            {
+                statusMessagesLock.Enter();
+                try
+                {
+                    lockHeld.Set();
+                    releaseLock.Wait();
+                }
+                finally
+                {
+                    statusMessagesLock.Exit();
+                }
+            })
+            {
+                IsBackground = true
+            };
+            lockThread.Start();
+            Task<TransferSubscriptionsResponse> transfer;
+            SessionPublishQueue? destinationQueue = null;
+            try
+            {
+                Assert.That(lockHeld.Wait(TimeSpan.FromSeconds(30)), Is.True);
+                // Off the test thread: the transfer can run synchronously into the lock.
+                transfer = Task.Run(() => manager.TransferSubscriptionsAsync(
+                    fixture.DestinationContext,
+                    [subscription.Id],
+                    sendInitialValues: false).AsTask());
+
+                NodeIdDictionary<SessionPublishQueue> publishQueues =
+                    GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_publishQueues");
+                Assert.That(
+                    SpinWait.SpinUntil(
+                        () => publishQueues.TryGetValue(destinationSessionId, out destinationQueue) &&
+                            destinationQueue.ContainsSubscription(subscription),
+                        TimeSpan.FromSeconds(30)),
+                    Is.True,
+                    "Transfer did not add the destination entry.");
+
+                // The subscription is still reserved: the sweep must not expire it
+                // before the destination status queue exists.
+                ExpireOnNextPublishTimer(subscription);
+                await WithinAsync(
+                    Task.Run(() => destinationQueue!.PublishTimerExpired(
+                        destinationQueue.CapturePublishTimerSnapshot())),
+                    "The sweep blocked on the commit.").ConfigureAwait(false);
+                Assert.That(((ISubscriptionPublishPipeline)subscription).IsExpirationClaimed, Is.False);
+            }
+            finally
+            {
+                releaseLock.Set();
+            }
+
+            TransferSubscriptionsResponse transferred = await WithinAsync(transfer, "Transfer did not complete.")
+                .ConfigureAwait(false);
+            Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+
+            ExpireOnNextPublishTimer(subscription);
+            destinationQueue!.PublishTimerExpired(destinationQueue.CapturePublishTimerSnapshot());
+            Assert.Multiple(() =>
+            {
+                Assert.That(((ISubscriptionPublishPipeline)subscription).IsExpirationClaimed, Is.True);
+                Assert.That(
+                    CountStatusMessages(manager, destinationSessionId, subscription.Id),
+                    Is.EqualTo(1));
+            });
+        }
+
+        private static int CountStatusMessages(SubscriptionManager manager, NodeId sessionId, uint subscriptionId)
+        {
+            object statusMessages = GetPrivateField<object>(manager, "m_statusMessages");
+            object?[] arguments = [sessionId, null];
+            bool found = (bool)statusMessages.GetType().GetMethod("TryGetValue")!.Invoke(statusMessages, arguments)!;
+            if (!found || arguments[1] is not System.Collections.IEnumerable queue)
+            {
+                return 0;
+            }
+            int count = 0;
+            foreach (object message in queue)
+            {
+                FieldInfo idField = message.GetType().GetField("SubscriptionId")!;
+                if ((uint)idField.GetValue(message)! == subscriptionId)
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        [Test]
         public async Task TransferReservedBeforeExpiryWinsOverTheSweepAsync()
         {
             TransferFixture fixture = await CreateTransferSubscriptionAsync().ConfigureAwait(false);
