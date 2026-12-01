@@ -20,7 +20,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [NoFixtureServer]
         public async Task WorkerCancellationFailureStillJoinsRetainedDrainAsync(bool subscriptionWorker)
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            // The budget covers the shutdown under test only: it is armed once the server has started, because
+            // certificate and server startup alone can take most of 30 s on a loaded runner.
+            using var timeout = new CancellationTokenSource();
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var workerExited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var retainedWorker = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -40,6 +42,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 RetainedWorkerTestServer owner = await fixture.StartAsync(m_pkiRoot).ConfigureAwait(false);
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 IServerInternal server = owner.CurrentInstance;
                 retainedDrain = await retainedWorker.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                 CancellationToken cancellation = subscriptionWorker

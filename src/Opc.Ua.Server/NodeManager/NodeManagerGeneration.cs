@@ -2089,6 +2089,15 @@ namespace Opc.Ua.Server
         internal long Number { get; }
 
         /// <summary>
+        /// Gets the host bound to the generation's stable slot, or null when the slot was collected
+        /// or no host bound it.
+        /// </summary>
+        internal IDynamicNodeManagerHost? Host
+        {
+            get => m_slot.TryGetTarget(out NodeManagerSlot? slot) ? slot.Host : null;
+        }
+
+        /// <summary>
         /// Attempts to resolve the generation without extending its lifetime.
         /// </summary>
         /// <param name="generation">The generation, when it remains alive.</param>

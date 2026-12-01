@@ -1976,41 +1976,28 @@ namespace Opc.Ua.Server
 
             try
             {
-                OperationContext context;
-                if (handler != null)
-                {
-                    var args = new ValidateSessionLessRequestEventArgs(
-                        requestHeader.AuthenticationToken,
-                        requestType);
-                    handler(this, args);
-
-                    if (ServiceResult.IsBad(args.Error))
-                    {
-                        throw new ServiceResultException(args.Error);
-                    }
-
-                    context = new OperationContext(
-                        requestHeader,
-                        secureChannelContext,
-                        requestType,
-                        requestLifetime,
-                        MapSessionlessRoles(args.Identity, secureChannelContext));
-                }
-                else
-                {
-                    IUserIdentity identity = await ValidateSessionlessRequestAsync(
+                IUserIdentity? identity = handler != null
+                    ? await ResolveSessionlessIdentityAsync(
+                            requestHeader.AuthenticationToken,
+                            secureChannelContext,
+                            requestType,
+                            sessionless,
+                            handler,
+                            requestLifetime.CancellationToken)
+                        .ConfigureAwait(false)
+                    : await ValidateSessionlessRequestAsync(
                             requestHeader.AuthenticationToken,
                             secureChannelContext,
                             sessionless!,
                             requestLifetime.CancellationToken)
                         .ConfigureAwait(false);
-                    context = new OperationContext(
-                        requestHeader,
-                        secureChannelContext,
-                        requestType,
-                        requestLifetime,
-                        MapSessionlessRoles(identity, secureChannelContext));
-                }
+
+                var context = new OperationContext(
+                    requestHeader,
+                    secureChannelContext,
+                    requestType,
+                    requestLifetime,
+                    MapSessionlessRoles(identity, secureChannelContext));
 
                 if (lease != null)
                 {
@@ -2112,8 +2099,7 @@ namespace Opc.Ua.Server
                 // An Access Token (§6.3.1). Session tokens are UInt32 or
                 // ByteString NodeIds; a String NodeId carries the token itself.
                 if (!options.AcceptAccessTokens ||
-                    !authenticationToken.TryGetValue(out string accessToken) ||
-                    string.IsNullOrEmpty(accessToken))
+                    !TryGetAccessToken(authenticationToken, out string accessToken))
                 {
                     throw new ServiceResultException(StatusCodes.BadSessionIdInvalid);
                 }
@@ -2128,27 +2114,20 @@ namespace Opc.Ua.Server
                         "An Access Token requires an encrypted SecureChannel.");
                 }
 
-                var tokenHandler = new IssuedIdentityTokenHandler(
-                    Profiles.JwtUserToken,
-                    System.Text.Encoding.UTF8.GetBytes(accessToken));
-                var policy = new UserTokenPolicy
-                {
-                    TokenType = UserTokenType.IssuedToken,
-                    IssuedTokenType = Profiles.JwtUserToken
-                };
-                AuthenticationResult result = await m_server.IdentityRegistry
-                    .AuthenticateAsync(
-                        new AuthenticationContext(tokenHandler, policy, endpoint, m_server.MessageContext),
+                IdentityResolution resolution = await ResolveAccessTokenAsync(
+                        accessToken,
+                        endpoint,
+                        legacyFallback: null,
                         cancellationToken)
                     .ConfigureAwait(false);
-                if (result.Outcome == AuthenticationOutcome.Accepted && result.Identity != null)
+                if (resolution.Outcome == AuthenticationOutcome.Accepted && resolution.Identity != null)
                 {
-                    return result.Identity;
+                    return resolution.Identity;
                 }
 
-                m_logger.SessionlessAccessTokenRejected(result.Outcome);
+                m_logger.SessionlessAccessTokenRejected(resolution.Outcome);
                 throw new ServiceResultException(
-                    result.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
+                    resolution.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
             }
 
             if (options.AllowAnonymous)
@@ -2160,6 +2139,121 @@ namespace Opc.Ua.Server
             throw ServiceResultException.Create(
                 StatusCodes.BadIdentityTokenInvalid,
                 "The Session-less request carries no Access Token.");
+        }
+
+        /// <summary>
+        /// Determines the identity of a Session-less request while a
+        /// <see cref="ValidateSessionLessRequest"/> handler is attached, in
+        /// the order ActivateSession uses: the identity registry decides an
+        /// Access Token first, and the handler only decides what no
+        /// authenticator handles. A rejection by the registry is final.
+        /// </summary>
+        /// <remarks>
+        /// The registry sees the Access Token where the built-in rules would
+        /// pass it on: when <paramref name="options"/> accept Access Tokens
+        /// (or are not set) and the channel keeps the token confidential.
+        /// A request the registry has nothing to decide on, such as one
+        /// without an Access Token, is the handler's.
+        /// </remarks>
+        /// <exception cref="ServiceResultException">
+        /// The registry or the handler rejects the request.
+        /// </exception>
+        private async ValueTask<IUserIdentity?> ResolveSessionlessIdentityAsync(
+            NodeId authenticationToken,
+            SecureChannelContext secureChannelContext,
+            RequestType requestType,
+            SessionlessInvocationOptions? options,
+            EventHandler<ValidateSessionLessRequestEventArgs> handler,
+            CancellationToken cancellationToken)
+        {
+            bool handlerDecided = false;
+            IdentityResolution RaiseHandler()
+            {
+                handlerDecided = true;
+                var args = new ValidateSessionLessRequestEventArgs(authenticationToken, requestType);
+                handler(this, args);
+                return ServiceResult.IsBad(args.Error)
+                    ? IdentityResolution.Reject(args.Error)
+                    : IdentityResolution.Accept(args.Identity, args.Identity);
+            }
+
+            EndpointDescription? endpoint = secureChannelContext.EndpointDescription;
+            IdentityResolution resolution;
+            if ((options?.AcceptAccessTokens ?? true) &&
+                TryGetAccessToken(authenticationToken, out string accessToken) &&
+                endpoint != null &&
+                IsConfidential(endpoint))
+            {
+                resolution = await ResolveAccessTokenAsync(
+                        accessToken,
+                        endpoint,
+                        RaiseHandler,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                resolution = RaiseHandler();
+            }
+
+            if (!handlerDecided &&
+                (resolution.Outcome != AuthenticationOutcome.Accepted || resolution.Identity == null))
+            {
+                m_logger.SessionlessAccessTokenRejected(resolution.Outcome);
+                throw new ServiceResultException(
+                    resolution.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
+            }
+
+            if (resolution.Outcome == AuthenticationOutcome.Rejected)
+            {
+                throw new ServiceResultException(resolution.Error!);
+            }
+
+            // a handler may leave the request without an identity, as it always could.
+            return resolution.Identity;
+        }
+
+        /// <summary>
+        /// Asks the identity registry about a Session-less Access Token, a JWT
+        /// (OPC 10000-6 §7.6.5.2.3), through <see cref="ResolveIdentityAsync"/>.
+        /// </summary>
+        private ValueTask<IdentityResolution> ResolveAccessTokenAsync(
+            string accessToken,
+            EndpointDescription endpoint,
+            Func<IdentityResolution>? legacyFallback,
+            CancellationToken cancellationToken)
+        {
+            var tokenHandler = new IssuedIdentityTokenHandler(
+                Profiles.JwtUserToken,
+                System.Text.Encoding.UTF8.GetBytes(accessToken));
+            var policy = new UserTokenPolicy
+            {
+                TokenType = UserTokenType.IssuedToken,
+                IssuedTokenType = Profiles.JwtUserToken
+            };
+            return ResolveIdentityAsync(
+                new AuthenticationContext(tokenHandler, policy, endpoint, m_server.MessageContext),
+                legacyFallback,
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Returns whether <paramref name="authenticationToken"/> carries an
+        /// Access Token: a non-empty String NodeId. Session tokens are UInt32
+        /// or ByteString NodeIds.
+        /// </summary>
+        private static bool TryGetAccessToken(NodeId authenticationToken, out string accessToken)
+        {
+            if (!authenticationToken.IsNull &&
+                authenticationToken.TryGetValue(out string value) &&
+                !string.IsNullOrEmpty(value))
+            {
+                accessToken = value;
+                return true;
+            }
+
+            accessToken = string.Empty;
+            return false;
         }
 
         /// <summary>
@@ -2306,24 +2400,6 @@ namespace Opc.Ua.Server
                     channelCert,
                     channelAppUri);
 
-                AuthenticationResult authResult = await m_server.IdentityRegistry
-                    .AuthenticateAsync(authCtx, cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (authResult.Outcome == AuthenticationOutcome.Accepted)
-                {
-                    return (authResult.Identity, authResult.Identity, null);
-                }
-
-                if (authResult.Outcome == AuthenticationOutcome.Rejected)
-                {
-                    return (
-                        null,
-                        null,
-                        ReportRejectedUserCertificate(newIdentity, authResult.Error) ??
-                            new ServiceResult(StatusCodes.BadIdentityTokenRejected));
-                }
-
                 // check if the application has a callback which validates the identity tokens.
                 // The callback may be slow (password hashing, directory lookups), so it runs
                 // outside m_eventLock, which every session event of every request takes.
@@ -2333,27 +2409,103 @@ namespace Opc.Ua.Server
                     impersonateUser = m_ImpersonateUser;
                 }
 
-                if (impersonateUser != null)
-                {
-                    var args = new ImpersonateEventArgs(
-                        newIdentity,
-                        userTokenPolicy,
-                        endpointDescription);
-                    impersonateUser(session, args);
+                IdentityResolution resolution = await ResolveIdentityAsync(
+                        authCtx,
+                        impersonateUser == null
+                            ? null
+                            : () =>
+                            {
+                                var args = new ImpersonateEventArgs(
+                                    newIdentity,
+                                    userTokenPolicy,
+                                    endpointDescription);
+                                impersonateUser(session, args);
 
-                    if (ServiceResult.IsBad(args.IdentityValidationError))
-                    {
-                        return (null, null, args.IdentityValidationError);
-                    }
+                                return ServiceResult.IsBad(args.IdentityValidationError)
+                                    ? IdentityResolution.Reject(args.IdentityValidationError)
+                                    : IdentityResolution.Accept(args.Identity, args.EffectiveIdentity);
+                            },
+                        cancellationToken)
+                    .ConfigureAwait(false);
 
-                    return (args.Identity, args.EffectiveIdentity, null);
-                }
-
-                return (null, null, null);
+                return (resolution.Identity, resolution.EffectiveIdentity, resolution.Error);
             }
             finally
             {
                 channelCert?.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Resolves the identity of a user token the way both ActivateSession
+        /// and a Session-less request do: the identity registry
+        /// (<see cref="IUserTokenAuthenticator"/>s) decides first; only when
+        /// no authenticator handles the token does the legacy event, if any,
+        /// decide. A rejection by the registry is final.
+        /// </summary>
+        /// <param name="context">The token to authenticate.</param>
+        /// <param name="legacyFallback">
+        /// Raises the obsolete event of the path, or <see langword="null"/>
+        /// when no handler is attached.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the authentication.</param>
+        private async ValueTask<IdentityResolution> ResolveIdentityAsync(
+            AuthenticationContext context,
+            Func<IdentityResolution>? legacyFallback,
+            CancellationToken cancellationToken)
+        {
+            AuthenticationResult result = await m_server.IdentityRegistry
+                .AuthenticateAsync(context, cancellationToken)
+                .ConfigureAwait(false);
+
+            switch (result.Outcome)
+            {
+                case AuthenticationOutcome.Accepted:
+                    return IdentityResolution.Accept(result.Identity, result.Identity);
+                case AuthenticationOutcome.Rejected:
+                    return IdentityResolution.Reject(
+                        ReportRejectedUserCertificate(context.TokenHandler, result.Error) ??
+                            new ServiceResult(StatusCodes.BadIdentityTokenRejected));
+                default:
+                    return legacyFallback?.Invoke() ?? IdentityResolution.NotHandled;
+            }
+        }
+
+        /// <summary>
+        /// What <see cref="ResolveIdentityAsync"/> decided.
+        /// </summary>
+        private readonly struct IdentityResolution
+        {
+            private IdentityResolution(
+                AuthenticationOutcome outcome,
+                IUserIdentity? identity,
+                IUserIdentity? effectiveIdentity,
+                ServiceResult? error)
+            {
+                Outcome = outcome;
+                Identity = identity;
+                EffectiveIdentity = effectiveIdentity;
+                Error = error;
+            }
+
+            public static IdentityResolution NotHandled => default;
+
+            public AuthenticationOutcome Outcome { get; }
+
+            public IUserIdentity? Identity { get; }
+
+            public IUserIdentity? EffectiveIdentity { get; }
+
+            public ServiceResult? Error { get; }
+
+            public static IdentityResolution Accept(IUserIdentity? identity, IUserIdentity? effectiveIdentity)
+            {
+                return new IdentityResolution(AuthenticationOutcome.Accepted, identity, effectiveIdentity, null);
+            }
+
+            public static IdentityResolution Reject(ServiceResult error)
+            {
+                return new IdentityResolution(AuthenticationOutcome.Rejected, null, null, error);
             }
         }
 
@@ -3442,6 +3594,11 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        [Obsolete(
+            "Replaced by IUserTokenAuthenticator + IServerIdentityRegistry, which Session-less requests " +
+            "ask first, as ActivateSession does; this event only decides what no authenticator handles. " +
+            "Register authenticators via services.AddIdentityAuthenticator<T>() or " +
+            "server.CurrentInstance.IdentityRegistry.Register(...). See docs/SessionlessInvocation.md.")]
         public event EventHandler<ValidateSessionLessRequestEventArgs> ValidateSessionLessRequest
         {
             add

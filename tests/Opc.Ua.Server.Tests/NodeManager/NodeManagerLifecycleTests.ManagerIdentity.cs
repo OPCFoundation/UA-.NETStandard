@@ -1451,7 +1451,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Gets or sets a callback invoked after references are added to this owner.
             /// </summary>
             public Func<IDictionary<NodeId, IList<IReference>>, CancellationToken, ValueTask>?
-                AfterReferenceAddAsync { get; set; }
+                AfterReferenceAddAsync
+            { get; set; }
 
             /// <summary>
             /// Gets or sets a callback invoked before a reference is removed from this owner.

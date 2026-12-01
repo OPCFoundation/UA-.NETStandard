@@ -164,7 +164,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             var dry = await client.Proxy.RefreshAsync([], new WoTRefreshOptionsDataType
             {
-                Atomicity = WoTAtomicityEnum.PerRegistry, Force = true, DryRun = true
+                Atomicity = WoTAtomicityEnum.PerRegistry,
+                Force = true,
+                DryRun = true
             }, 1, "uncommitted-preview").ConfigureAwait(false);
 
             Assert.That(dry.newGeneration, Is.EqualTo(1u));
@@ -298,7 +300,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         MonitoringMode = MonitoringMode.Reporting,
                         RequestedParameters = new MonitoringParameters
                         {
-                            ClientHandle = (uint)index + 1, SamplingInterval = 0, QueueSize = 10, DiscardOldest = true
+                            ClientHandle = (uint)index + 1,
+                            SamplingInterval = 0,
+                            QueueSize = 10,
+                            DiscardOldest = true
                         }
                     }).ToArrayOf(), CancellationToken.None).ConfigureAwait(false);
                 Assert.That(monitored.Results.ToList().All(item => item.StatusCode == StatusCodes.Good), Is.True);

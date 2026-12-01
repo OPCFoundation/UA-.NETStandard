@@ -401,6 +401,14 @@ namespace Opc.Ua.Server
         NodeManagerRoutingTable.RoutingSnapshot RoutingRevision { get; }
 
         /// <summary>
+        /// Returns the callback permit carried by <paramref name="context"/> only when this host issued it;
+        /// a permit from another host carries no admission here.
+        /// </summary>
+        /// <param name="context">The callback's operation context, if any.</param>
+        /// <returns>The permit issued by this host, or null.</returns>
+        NodeManagerCallbackPermit? GetExplicitCallbackPermit(OperationContext? context);
+
+        /// <summary>
         /// Stops routing item deletions to a retired generation after its all-events bindings were released.
         /// </summary>
         /// <param name="generation">The retired generation whose bindings were released.</param>

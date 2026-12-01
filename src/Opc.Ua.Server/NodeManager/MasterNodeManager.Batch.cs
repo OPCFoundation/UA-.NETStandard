@@ -127,6 +127,10 @@ namespace Opc.Ua.Server
             => m_nodeManagers.Revision;
 
         /// <inheritdoc/>
+        NodeManagerCallbackPermit? IDynamicNodeManagerBatchHost.GetExplicitCallbackPermit(OperationContext? context)
+            => GetExplicitCallbackPermit(context);
+
+        /// <inheritdoc/>
         void IDynamicNodeManagerBatchHost.ReleaseRetiringEventGeneration(NodeManagerGeneration generation)
         {
             if (generation is null)
