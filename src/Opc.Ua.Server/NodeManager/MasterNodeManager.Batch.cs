@@ -130,6 +130,10 @@ namespace Opc.Ua.Server
             => CaptureLifecycleCallbackPermit();
 
         /// <inheritdoc/>
+        NodeManagerCallbackPermit? IDynamicNodeManagerBatchHost.GetExplicitCallbackPermit(OperationContext? context)
+            => GetExplicitCallbackPermit(context);
+
+        /// <inheritdoc/>
         void IDynamicNodeManagerBatchHost.ReleaseRetiringEventGeneration(NodeManagerGeneration generation)
         {
             if (generation is null)

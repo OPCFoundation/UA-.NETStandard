@@ -1198,21 +1198,6 @@ namespace Opc.Ua.Server
             return host is not null && ReferenceEquals(server.NodeManager, host) ? host : null;
         }
 
-        private static NodeManagerGeneration GetCurrentGeneration(
-            IServerInternal server,
-            IAsyncNodeManager nodeManager)
-        {
-            if (server.NodeManager is MasterNodeManager master &&
-                master.TryGetCurrentGeneration(
-                    nodeManager,
-                    out NodeManagerGeneration? generation))
-            {
-                return generation!;
-            }
-            throw new InvalidOperationException(
-                "The NodeManager is not present in the current routing view.");
-        }
-
         private static async ValueTask ValidateDataTypeCompatibilityAsync(
             ChangePreparer.StagingServer server,
             IAsyncNodeManager nodeManager,
@@ -1901,9 +1886,8 @@ namespace Opc.Ua.Server
             {
                 ThrowIfDecisionCallbackActive(decision);
             }
-            NodeManagerCallbackPermit? permit = m_server.CurrentInstance.NodeManager is MasterNodeManager master
-                ? master.GetExplicitCallbackPermit(context)
-                : null;
+            NodeManagerCallbackPermit? permit = GetBoundHost(m_server.CurrentInstance)
+                ?.GetExplicitCallbackPermit(context);
             return PrepareChangesAsync(changes, null, permit, cancellationToken);
         }
 
@@ -2383,7 +2367,8 @@ namespace Opc.Ua.Server
             ArrayOf<NodeManagerSlotSnapshot> publishedSlotSnapshots = [];
             GenerationReconciler reconciler = batch.Host.GenerationReconciler;
             GenerationReconciler.ReconciliationWork reconciliation =
-                reconciler.CreateReconciliation(() => EnterLifecycleOperation(), () => m_writer.IsShuttingDown);
+                reconciler.CreateReconciliation(
+                    () => EnterLifecycleOperation(), () => m_writer.IsShuttingDown, batch.Host);
             try
             {
                 EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
