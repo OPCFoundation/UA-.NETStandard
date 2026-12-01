@@ -194,6 +194,84 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A reload whose reference discovery is slower than every commit of a disjoint manager that keeps
+        /// reloading still commits: the other manager's publications rebase it, but cannot starve it.
+        /// </summary>
+        [Test]
+        public async Task SlowDiscoveryReloadCommitsWhileDisjointManagerKeepsReloadingAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            NodeManagerSlot slow = await AddRuntimeManagerAsync(
+                lifecycle, kModelNamespaceUri, kFirstRegistrationValue, timeout.Token).ConfigureAwait(false);
+            NodeManagerSlot busy = await AddRuntimeManagerAsync(
+                lifecycle, kSecondModelNamespaceUri, kSecondRegistrationValue, timeout.Token).ConfigureAwait(false);
+            // Discovery asks every visible manager whether it owns each reference source. This one answers slowly
+            // for one source, and only to the slow reload, so each of its discovery passes outlasts several busy
+            // commits.
+            var slowDiscovery = new AsyncLocal<bool>();
+            var slowSourceLock = new object();
+            string? slowSource = null;
+            await lifecycle.ApplyAsync(
+                [LifecycleChange.Add(CreateTrackingNodeManagementFactory(
+                    kFirstRegistrationValue,
+                    manager => manager.ManagerHandleCallback = (nodeId, cancellationToken) =>
+                    {
+                        if (!slowDiscovery.Value)
+                        {
+                            return default;
+                        }
+                        lock (slowSourceLock)
+                        {
+                            slowSource ??= nodeId.ToString();
+                            if (slowSource != nodeId.ToString())
+                            {
+                                return default;
+                            }
+                        }
+                        return new ValueTask(Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken));
+                    }))],
+                timeout.Token).ConfigureAwait(false);
+
+            using var stop = new CancellationTokenSource();
+            int busyCommits = 0;
+            Task busyReloads = Task.Run(async () =>
+            {
+                for (int round = 0; !stop.IsCancellationRequested; round++)
+                {
+                    await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                        [LifecycleChange.Reload(busy, RuntimeFactory(kSecondModelNamespaceUri, 2000 + round))],
+                        timeout.Token).ConfigureAwait(false);
+                    await prepared.CommitAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+                    Interlocked.Increment(ref busyCommits);
+                }
+            });
+            try
+            {
+                slowDiscovery.Value = true;
+                await using IPreparedChanges reload = await lifecycle.PrepareAsync(
+                    [LifecycleChange.Reload(slow, RuntimeFactory(kModelNamespaceUri, 1000))],
+                    timeout.Token).ConfigureAwait(false);
+                await reload.CommitAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+                slowDiscovery.Value = false;
+                Assert.That(reload.IsCommitted, Is.True);
+            }
+            finally
+            {
+                stop.Cancel();
+                await busyReloads.ConfigureAwait(false);
+            }
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(slow.TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
+                Assert.That(current.Generation, Is.EqualTo(2));
+                Assert.That(Volatile.Read(ref busyCommits), Is.GreaterThan(0));
+            }
+            await AssertReadinessValueAsync(kModelNamespaceUri, 1000).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// A conflict raised by the durable decision callback itself is not reported as the host's retryable
         /// conflict: the callback already ran, so it reaches the caller unchanged.
         /// </summary>
