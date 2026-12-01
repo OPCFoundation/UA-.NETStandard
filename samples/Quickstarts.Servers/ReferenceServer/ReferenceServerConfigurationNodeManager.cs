@@ -156,7 +156,7 @@ namespace Quickstarts.ReferenceServer
                 };
                 serverNode.AddReference(ReferenceTypeIds.HasAddIn, false, addIn.NodeId);
                 addIn.AddReference(ReferenceTypeIds.HasAddIn, true, serverNode.NodeId);
-                await AddPredefinedNodeAsync(SystemContext, addIn, cancellationToken)
+                await AddPredefinedNodeAsync(addIn, cancellationToken)
                     .ConfigureAwait(false);
                 addedNodes.Add(addIn);
             }
@@ -191,7 +191,7 @@ namespace Quickstarts.ReferenceServer
                 euProperty.UserAccessLevel = AccessLevels.CurrentRead;
                 euProperty.Value = new EUInformation();
                 analogItemType.AddChild(euProperty);
-                await AddPredefinedNodeAsync(SystemContext, euProperty, cancellationToken)
+                await AddPredefinedNodeAsync(euProperty, cancellationToken)
                     .ConfigureAwait(false);
                 addedNodes.Add(euProperty);
             }
@@ -309,7 +309,7 @@ namespace Quickstarts.ReferenceServer
                     ReferenceTypeIds.HasComponent, false, dataSet.NodeId);
                 dataSet.AddReference(
                     ReferenceTypeIds.HasComponent, true, publishedDataSets.NodeId);
-                await AddPredefinedNodeAsync(SystemContext, dataSet, cancellationToken)
+                await AddPredefinedNodeAsync(dataSet, cancellationToken)
                     .ConfigureAwait(false);
             }
 

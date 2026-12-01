@@ -341,7 +341,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var first = new HistoryReadResult();
             var second = new HistoryReadResult();
 
-            using (harness.ContinuationPoints.BeginHistoryRequest(
+            using (harness.BeginHistoryRequest(
                 [new HistoryReadValueId(), new HistoryReadValueId()]))
             {
                 await harness.ReadProcessedAsync(
@@ -409,7 +409,7 @@ namespace Opc.Ua.Server.Tests.Historian
 
             var resumed = new HistoryReadResult();
             var large = new HistoryReadResult();
-            using (harness.ContinuationPoints.BeginHistoryRequest(
+            using (harness.BeginHistoryRequest(
                 [new HistoryReadValueId { ContinuationPoint = first.ContinuationPoint }, new HistoryReadValueId()]))
             {
                 await harness.ReadProcessedAsync(
@@ -625,6 +625,18 @@ namespace Opc.Ua.Server.Tests.Historian
             public void Dispose()
             {
                 AggregateManager.Dispose();
+            }
+
+            /// <summary>
+            /// Begins a HistoryRead request and binds it to the operation context of the reads.
+            /// </summary>
+            /// <param name="nodesToRead">The operations of the request.</param>
+            /// <returns>The request scope to dispose once the reads have completed.</returns>
+            public IDisposable BeginHistoryRequest(ArrayOf<HistoryReadValueId> nodesToRead)
+            {
+                IDisposable request = ContinuationPoints.BeginHistoryRequest(nodesToRead);
+                SystemContext.OperationContext!.HistoryFlow = SessionContinuationPoints.HistoryFlow.ForRequest(request);
+                return request;
             }
 
             public async Task<AggregationFilterHandler> CreateHandlerAsync(

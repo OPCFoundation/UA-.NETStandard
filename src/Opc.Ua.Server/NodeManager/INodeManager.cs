@@ -1033,7 +1033,10 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// This method may be called multiple times for the name monitoredItemId if the
         /// context for that MonitoredItem changes (i.e. UserIdentity and/or Locales).
+        /// The server calls <see cref="IAllEventsSubscriptionAsyncNodeManager.SubscribeToAllEventsAsync"/>
+        /// instead when the node manager implements it, and this member only otherwise.
         /// </remarks>
+        [Obsolete(EventSubscriptionDeprecation.AllEventsWithoutBinding)]
         ValueTask<ServiceResult> SubscribeToAllEventsAsync(
             OperationContext context,
             uint subscriptionId,

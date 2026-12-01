@@ -570,7 +570,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ServiceResult result = await reconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     item.Object,
-                    (_, _) =>
+                    (_, _, _) =>
                     {
                         callbacks++;
                         return new ValueTask<ServiceResult>(ServiceResult.Good);
@@ -602,7 +602,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ServiceResult result = await reconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     item.Object,
-                    (_, _) =>
+                    (_, _, _) =>
                     {
                         callbacks++;
                         return new ValueTask<ServiceResult>(ServiceResult.Good);
@@ -642,7 +642,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 item.SetupGet(value => value.MonitoringAllEvents).Returns(true);
                 int subscriptions = 0;
                 int releases = 0;
-                ValueTask<ServiceResult> DispatchAsync(bool unsubscribe, CancellationToken cancellationToken)
+                ValueTask<ServiceResult> DispatchAsync(
+                    bool unsubscribe, AllEventsBinding? binding, CancellationToken cancellationToken)
                 {
                     if (!unsubscribe)
                     {
@@ -707,8 +708,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 int subscriptions = 0;
                 int unsubscriptions = 0;
-                async ValueTask<ServiceResult> DispatchAsync(bool unsubscribe, CancellationToken cancellationToken)
+                var dispatchedBindings = new HashSet<AllEventsBinding?>();
+                async ValueTask<ServiceResult> DispatchAsync(
+                    bool unsubscribe, AllEventsBinding? binding, CancellationToken cancellationToken)
                 {
+                    dispatchedBindings.Add(binding);
                     if (unsubscribe)
                     {
                         unsubscriptions++;
@@ -750,6 +754,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ServiceResult removed = await reconciler.ChangeAllEventsSubscriptionAsync(
                         generation, item, DispatchAsync, true, timeout.Token).ConfigureAwait(false);
                     Assert.That(removed.StatusCode, Is.EqualTo(StatusCodes.Good));
+                    // Every change of one record carries the same binding explicitly.
+                    Assert.That(dispatchedBindings, Has.Count.EqualTo(1));
+                    Assert.That(dispatchedBindings, Has.None.Null);
                     Assert.That(unsubscriptions, Is.EqualTo(1));
                     Assert.That(generation.EventBindings, Is.Empty);
 
@@ -835,7 +842,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IEventMonitoredItem item = CreateAllEventsItem(events, manager.Object, context);
                 await reconciler.ChangeAllEventsSubscriptionAsync(
                     generation, item,
-                    (_, _) => new ValueTask<ServiceResult>(ServiceResult.Good),
+                    (_, _, _) => new ValueTask<ServiceResult>(ServiceResult.Good),
                     false, CancellationToken.None).ConfigureAwait(false);
                 GenerationEventBindingRecord record = generation.EventBindings[item];
                 var bindings = new GenerationReconciler.Bindings();

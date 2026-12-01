@@ -103,7 +103,7 @@ namespace Generators
                 UsdAssetDelivery.AttachStageAssets(SystemContext, m_powerhouseStage, ns, servedAssets, "generators");
 
                 SystemContext.AssignInstanceChildNodeIds(root);
-                await AddPredefinedNodeAsync(SystemContext, root, cancellationToken)
+                await AddPredefinedNodeAsync(root, cancellationToken)
                     .ConfigureAwait(false);
 
                 m_openUsdRoot = root;
@@ -391,7 +391,7 @@ namespace Generators
             {
                 if (signal != null)
                 {
-                    await AddPredefinedNodeAsync(SystemContext, signal, cancellationToken)
+                    await AddPredefinedNodeAsync(signal, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -482,7 +482,7 @@ namespace Generators
             // The sets then render as live values on prims that have nothing behind
             // them - an empty powerhouse that reports 250 kW.
             SystemContext.AssignInstanceChildNodeIds(plant);
-            await AddPredefinedNodeAsync(SystemContext, plant, cancellationToken)
+            await AddPredefinedNodeAsync(plant, cancellationToken)
                 .ConfigureAwait(false);
 
             if (m_openUsdRoot?.Representations is FolderState registry)

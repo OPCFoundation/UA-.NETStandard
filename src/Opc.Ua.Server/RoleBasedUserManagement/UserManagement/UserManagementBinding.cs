@@ -682,6 +682,8 @@ namespace Opc.Ua.Server.UserManagement
         /// <summary>
         /// Associates synchronous deactivation notifications with the user change that raised them.
         /// </summary>
+        // Ambient (keep): attributes the public, synchronous IUserManagement.UserDeactivated event to the change that
+        // raised it.
         private readonly AsyncLocal<NodeManagerAmbientScope<UserChangeDeactivations>?> m_currentUserChange = new();
         private UserManagementState? m_state;
 

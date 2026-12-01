@@ -467,7 +467,7 @@ namespace Alarms
                         b,
                     [.. GetAlarmStates()]);
 
-                await AddPredefinedNodeAsync(SystemContext, alarmsFolder, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(alarmsFolder, cancellationToken).ConfigureAwait(false);
 
                 // ownership transferred to predefined nodes
                 alarmsFolder = null;

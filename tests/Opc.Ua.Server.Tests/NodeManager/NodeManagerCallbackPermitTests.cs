@@ -1,25 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Threading;
@@ -29,7 +9,7 @@ using NUnit.Framework;
 namespace Opc.Ua.Server.Tests.NodeManager
 {
     /// <summary>
-    /// Verifies callback capabilities and their lifetime in captured execution contexts.
+    /// Verifies explicit callback capabilities and their lifetime.
     /// </summary>
     [TestFixture]
     [Category("Server")]
@@ -38,166 +18,90 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed class NodeManagerCallbackPermitTests
     {
         /// <summary>
-        /// Nested callbacks restore the earlier active permit after the inner callback ends.
+        /// A nested permit names its parent explicitly; either can close without revoking the other.
         /// </summary>
-        [Test]
-        public async Task NestedPermitRestoresParentCapabilitiesAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task NestedPermitClosesIndependentlyOfItsParentAsync(bool closeParentFirst)
         {
-            var current = new AsyncLocal<NodeManagerCallbackPermit?>();
-            var parentScope = new LegacyNodeManagerCallbackScope(
-                current, NodeManagerAdmissionCapability.ServerLifecycle);
-            NodeManagerCallbackPermit parent = parentScope.Permit;
+            var parent = new NodeManagerCallbackPermit(NodeManagerAdmissionCapability.ServerLifecycle);
+            var child = new NodeManagerCallbackPermit(NodeManagerAdmissionCapability.AddressSpaceMutation, parent);
             try
             {
-                var childScope = new LegacyNodeManagerCallbackScope(
-                    current, NodeManagerAdmissionCapability.AddressSpaceMutation);
-                NodeManagerCallbackPermit child = childScope.Permit;
-                try
-                {
-                    using (Assert.EnterMultipleScope())
-                    {
-                        Assert.That(current.Value, Is.SameAs(child));
-                        Assert.That(child.Previous, Is.SameAs(parent));
-                        Assert.That(
-                            child.Capabilities,
-                            Is.EqualTo(NodeManagerAdmissionCapability.AddressSpaceMutation));
-                        Assert.That(child.IsActive, Is.True);
-                        Assert.That(parent.IsActive, Is.True);
-                    }
-                }
-                finally
-                {
-                    await childScope.DisposeAsync().ConfigureAwait(false);
-                }
                 using (Assert.EnterMultipleScope())
                 {
-                    Assert.That(current.Value, Is.SameAs(parent));
+                    Assert.That(child.Previous, Is.SameAs(parent));
+                    Assert.That(child.Capabilities, Is.EqualTo(NodeManagerAdmissionCapability.AddressSpaceMutation));
                     Assert.That(parent.Capabilities, Is.EqualTo(NodeManagerAdmissionCapability.ServerLifecycle));
+                    Assert.That(child.IsActive, Is.True);
                     Assert.That(parent.IsActive, Is.True);
-                    Assert.That(child.IsActive, Is.False);
                 }
+                NodeManagerCallbackPermit closed = closeParentFirst ? parent : child;
+                NodeManagerCallbackPermit remaining = closeParentFirst ? child : parent;
+                await closed.DisposeAsync().ConfigureAwait(false);
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(closed.IsActive, Is.False);
+                    Assert.That(remaining.IsActive, Is.True);
+                }
+                using NodeManagerCallbackPermit.Borrow? borrow = remaining.TryBorrow(remaining.Capabilities);
+                Assert.That(borrow, Is.Not.Null);
             }
             finally
             {
-                await parentScope.DisposeAsync().ConfigureAwait(false);
+                await child.DisposeAsync().ConfigureAwait(false);
+                await parent.DisposeAsync().ConfigureAwait(false);
             }
-            Assert.That(current.Value, Is.Null);
             Assert.That(parent.IsActive, Is.False);
+            Assert.That(child.IsActive, Is.False);
         }
 
         /// <summary>
-        /// An execution context captured by a callback cannot retain its authority after disposal.
+        /// A callback context captured beyond the callback loses its permit's authority when the permit closes.
         /// </summary>
         [Test]
-        public async Task EscapedExecutionContextLosesPermitAuthorityAsync()
+        public async Task CapturedCallbackContextLosesPermitAuthorityAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             CancellationToken cancellationToken = timeout.Token;
-            var current = new AsyncLocal<NodeManagerCallbackPermit?>();
-            var scope = new LegacyNodeManagerCallbackScope(
-                current,
+            var permit = new NodeManagerCallbackPermit(
                 NodeManagerAdmissionCapability.ServerLifecycle | NodeManagerAdmissionCapability.AddressSpaceMutation);
-            NodeManagerCallbackPermit permit = scope.Permit;
+            using var request = new OperationContext(
+                new RequestHeader(), null, RequestType.CloseSession, RequestLifetime.None);
+            var callbackContext = new OperationContext(request, permit);
             var captured = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task<(NodeManagerCallbackPermit? Permit, bool ActiveBefore, bool ActiveAfter)> escaped =
-                Task.Run(async () =>
-                {
-                    NodeManagerCallbackPermit? inheritedPermit = current.Value;
-                    bool observedActive = inheritedPermit is { IsActive: true };
-                    captured.TrySetResult(true);
-                    await release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-                    return (current.Value, observedActive, inheritedPermit is { IsActive: true });
-                }, cancellationToken);
+            Task<(bool ActiveBefore, bool ActiveAfter, bool Borrowed)> escaped = Task.Run(async () =>
+            {
+                NodeManagerCallbackPermit? inherited = callbackContext.NodeManagerCallbackPermit;
+                bool activeBefore = inherited is { IsActive: true };
+                captured.TrySetResult(true);
+                await release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                using NodeManagerCallbackPermit.Borrow? borrow =
+                    inherited?.TryBorrow(NodeManagerAdmissionCapability.AddressSpaceMutation);
+                return (activeBefore, inherited is { IsActive: true }, borrow is not null);
+            }, cancellationToken);
             try
             {
                 await captured.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-                Assert.That(current.Value, Is.SameAs(permit));
-                await scope.DisposeAsync().ConfigureAwait(false);
-                Assert.That(current.Value, Is.Null);
-                Assert.That(permit.IsActive, Is.False);
+                await permit.DisposeAsync().ConfigureAwait(false);
+                callbackContext.Dispose();
+                Assert.That(callbackContext.NodeManagerCallbackPermit, Is.Null);
             }
             finally
             {
-                try
-                {
-                    await scope.DisposeAsync().ConfigureAwait(false);
-                }
-                finally
-                {
-                    release.TrySetResult(true);
-                }
+                release.TrySetResult(true);
+                callbackContext.Dispose();
+                await permit.DisposeAsync().ConfigureAwait(false);
             }
-            (NodeManagerCallbackPermit? inherited, bool activeBefore, bool activeAfter) =
+            (bool activeBefore, bool activeAfter, bool borrowed) =
                 await escaped.WaitAsync(cancellationToken).ConfigureAwait(false);
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(inherited, Is.SameAs(permit));
                 Assert.That(activeBefore, Is.True);
                 Assert.That(activeAfter, Is.False);
+                Assert.That(borrowed, Is.False);
             }
-        }
-
-        /// <summary>
-        /// A child can revoke a shared permit without changing the parent's execution-context slot.
-        /// </summary>
-        [Test]
-        public async Task ChildContextDisposalRevokesSharedPermitAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var current = new AsyncLocal<NodeManagerCallbackPermit?>();
-            var scope = new LegacyNodeManagerCallbackScope(current, NodeManagerAdmissionCapability.ServerLifecycle);
-            NodeManagerCallbackPermit permit = scope.Permit;
-            try
-            {
-                var child = Task.Run(async () =>
-                {
-                    Assert.That(current.Value, Is.SameAs(permit));
-                    await scope.DisposeAsync().ConfigureAwait(false);
-                    Assert.That(current.Value, Is.Null);
-                }, timeout.Token);
-                await child.WaitAsync(timeout.Token).ConfigureAwait(false);
-                Assert.That(current.Value, Is.SameAs(permit));
-                Assert.That(permit.IsActive, Is.False);
-            }
-            finally
-            {
-                await scope.DisposeAsync().ConfigureAwait(false);
-            }
-            Assert.That(current.Value, Is.Null);
-        }
-
-        /// <summary>
-        /// Disposing an outer permit cannot revoke a still-active inner callback or restore expired authority.
-        /// </summary>
-        [Test]
-        public async Task OutOfOrderDisposalPreservesOnlyActivePermitAsync()
-        {
-            var current = new AsyncLocal<NodeManagerCallbackPermit?>();
-            var parentScope = new LegacyNodeManagerCallbackScope(
-                current, NodeManagerAdmissionCapability.ServerLifecycle);
-            var childScope = new LegacyNodeManagerCallbackScope(
-                current, NodeManagerAdmissionCapability.AddressSpaceMutation);
-            NodeManagerCallbackPermit parent = parentScope.Permit;
-            NodeManagerCallbackPermit child = childScope.Permit;
-            try
-            {
-                await parentScope.DisposeAsync().ConfigureAwait(false);
-                using (Assert.EnterMultipleScope())
-                {
-                    Assert.That(current.Value, Is.SameAs(child));
-                    Assert.That(child.IsActive, Is.True);
-                    Assert.That(parent.IsActive, Is.False);
-                }
-                await childScope.DisposeAsync().ConfigureAwait(false);
-                Assert.That(current.Value?.IsActive, Is.Not.True);
-            }
-            finally
-            {
-                await childScope.DisposeAsync().ConfigureAwait(false);
-                await parentScope.DisposeAsync().ConfigureAwait(false);
-            }
-            Assert.That(current.Value?.IsActive, Is.Not.True);
         }
 
         /// <summary>

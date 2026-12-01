@@ -490,11 +490,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             protected override async ValueTask AddPredefinedNodeAsync(
                 ISystemContext context,
                 NodeState node,
+                PredefinedNodeRegistration registration,
                 CancellationToken cancellationToken = default)
             {
                 RestorationEntered.TrySetResult(true);
                 await ReleaseRestoration.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-                await base.AddPredefinedNodeAsync(context, node, cancellationToken).ConfigureAwait(false);
+                await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken).ConfigureAwait(false);
             }
         }
     }
