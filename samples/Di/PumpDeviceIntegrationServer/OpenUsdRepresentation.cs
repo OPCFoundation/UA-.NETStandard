@@ -135,7 +135,7 @@ namespace Pumps
             {
                 if (signal != null)
                 {
-                    await AddPredefinedNodeAsync(SystemContext, signal, cancellationToken)
+                    await AddPredefinedNodeAsync(signal, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -237,7 +237,7 @@ namespace Pumps
                 UsdAssetDelivery.AttachStageAssets(SystemContext, m_plantStage, ns, servedAssets, "pumps");
 
                 SystemContext.AssignInstanceChildNodeIds(root);
-                await AddPredefinedNodeAsync(SystemContext, root, cancellationToken)
+                await AddPredefinedNodeAsync(root, cancellationToken)
                     .ConfigureAwait(false);
 
                 m_openUsdRoot = root;

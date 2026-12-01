@@ -408,7 +408,8 @@ namespace Opc.Ua.Server.Tests
             server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
             using var manager = new ConformanceUnitsManager(server.Object);
             await manager.PublishAsync(timeout.Token).ConfigureAwait(false);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager.Object);
+            NodeManagerGeneration generation =
+                NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(nodeManager.Object);
 
             contributor.BlockNextRead();
             var publication = Task.Run(async () => await manager.PublishAsync(timeout.Token).ConfigureAwait(false));

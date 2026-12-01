@@ -97,8 +97,8 @@ namespace Opc.Ua.Server
         {
             get
             {
-                return m_server.CurrentInstance.NodeManager is IDynamicNodeManagerBatchHost batchHost
-                    ? batchHost.RoutingRevision.Revision
+                return GetBoundHost(m_server.CurrentInstance) is { } host
+                    ? host.RoutingRevision.Revision
                     : 0;
             }
         }
@@ -565,7 +565,7 @@ namespace Opc.Ua.Server
                 IPreparedChanges batch = await PrepareChangesAsync(
                     changes,
                     null,
-                    CaptureLifecycleCallbackPermit(),
+                    null,
                     ct,
                     shutdown: shutdown).ConfigureAwait(false);
                 await using var lifetime = batch.ConfigureAwait(false);
@@ -810,7 +810,7 @@ namespace Opc.Ua.Server
                     "NodeManagers can only be changed while the server is running.");
             }
 
-            if (server.NodeManager is not IDynamicNodeManagerHost host)
+            if (GetBoundHost(server) is not { } host)
             {
                 throw new NotSupportedException(
                     "The configured master NodeManager does not support live lifecycle operations.");
@@ -825,13 +825,6 @@ namespace Opc.Ua.Server
         private OperationLifetime EnterLifecycleOperation()
         {
             return m_writer.EnterOperation();
-        }
-
-        private NodeManagerCallbackPermit? CaptureLifecycleCallbackPermit()
-        {
-            return m_server.CurrentInstance.NodeManager is IDynamicNodeManagerBatchHost batchHost
-                ? batchHost.CaptureLifecycleCallbackPermit()
-                : null;
         }
 
         private void EnsureSameRunningServer(
@@ -864,14 +857,8 @@ namespace Opc.Ua.Server
         {
             lock (m_registrationLock)
             {
-                return m_registrations.Values.Any(state =>
-                        NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                            state.Registration.NodeManager,
-                            nodeManager)) ||
-                    m_reclaimer.Snapshot().Any(retired =>
-                        NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                            retired.NodeManager,
-                            nodeManager));
+                return m_registrations.Values.Any(state => state.Registration.Identity.Represents(nodeManager)) ||
+                    m_reclaimer.Snapshot().Any(retired => retired.Generation.Represents(nodeManager));
             }
         }
 
@@ -929,6 +916,7 @@ namespace Opc.Ua.Server
         {
             MonitoredItemTransition monitoredItemTransition =
                 await PrepareMonitoredItemTransitionAsync(
+                    server,
                     nodeManager,
                     replacement: null,
                     CancellationToken.None).ConfigureAwait(false);
@@ -1004,13 +992,14 @@ namespace Opc.Ua.Server
             IAsyncNodeManager replacement)
         {
             if (!HasActiveMonitoredItems(server, retired) &&
-                !NodeManagerGenerationRegistry.GetOrCreate(retired).HasPendingSourceReleases)
+                !NodeManagerGenerationRegistry.Of(server).GetOrCreate(retired).HasPendingSourceReleases)
             {
                 return;
             }
 
             MonitoredItemTransition monitoredItemTransition =
                 await PrepareMonitoredItemTransitionAsync(
+                    server,
                     retired,
                     replacement,
                     CancellationToken.None).ConfigureAwait(false);
@@ -1042,12 +1031,13 @@ namespace Opc.Ua.Server
         /// </exception>
         private static async ValueTask<MonitoredItemTransition>
             PrepareMonitoredItemTransitionAsync(
+                IServerInternal server,
                 IAsyncNodeManager current,
                 IAsyncNodeManager? replacement,
                 CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(current);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(current);
             var ownedItems = new HashSet<IMonitoredItem>(generation.MonitoredItems.Keys.Where(item =>
                 (item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
                 item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true }),
@@ -1158,7 +1148,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(server));
             }
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(nodeManager);
             foreach (IMonitoredItem item in generation.MonitoredItems.Keys)
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
@@ -1186,31 +1176,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets the reconciler owned by the server's node-manager host.
+        /// Gets the dynamic host the server bound to <paramref name="server"/> when it created its
+        /// master NodeManager. The binding is explicit; it is only checked against the instance so a
+        /// stale binding from an earlier server start is never used.
         /// </summary>
-        /// <param name="server">The server that owns the generation bindings.</param>
-        /// <returns>The server-owned binding reconciler.</returns>
-        private static GenerationReconciler GetGenerationReconciler(IServerInternal server)
+        /// <param name="server">The server instance whose host is requested.</param>
+        /// <returns>The bound host, or null when the instance's master does not support live operations.</returns>
+        private IDynamicNodeManagerHost? GetBoundHost(IServerInternal server)
         {
-            return server.NodeManager is IDynamicNodeManagerHost host
-                ? host.GenerationReconciler
-                : throw new InvalidOperationException(
-                    "The NodeManager host does not provide generation binding reconciliation.");
-        }
-
-        private static NodeManagerGeneration GetCurrentGeneration(
-            IServerInternal server,
-            IAsyncNodeManager nodeManager)
-        {
-            if (server.NodeManager is MasterNodeManager master &&
-                master.TryGetCurrentGeneration(
-                    nodeManager,
-                    out NodeManagerGeneration? generation))
-            {
-                return generation!;
-            }
-            throw new InvalidOperationException(
-                "The NodeManager is not present in the current routing view.");
+            IDynamicNodeManagerHost? host = m_server.CurrentNodeManagerHost;
+            return host is not null && ReferenceEquals(server.NodeManager, host) ? host : null;
         }
 
         private static async ValueTask ValidateDataTypeCompatibilityAsync(
@@ -1873,7 +1848,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentException("A publication unit must contain at least one change.", nameof(changes));
             }
-            return PrepareChangesAsync(changes, null, CaptureLifecycleCallbackPermit(), cancellationToken);
+            return PrepareChangesAsync(changes, null, null, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -1901,9 +1876,8 @@ namespace Opc.Ua.Server
             {
                 ThrowIfDecisionCallbackActive(decision);
             }
-            NodeManagerCallbackPermit? permit = m_server.CurrentInstance.NodeManager is MasterNodeManager master
-                ? master.GetExplicitCallbackPermit(context)
-                : null;
+            NodeManagerCallbackPermit? permit = GetBoundHost(m_server.CurrentInstance)
+                ?.GetExplicitCallbackPermit(context);
             return PrepareChangesAsync(changes, null, permit, cancellationToken);
         }
 
@@ -1921,7 +1895,7 @@ namespace Opc.Ua.Server
                 throw new InvalidOperationException("The initializer is not active for this server.");
             }
             var prepared = (PreparedChanges)await PrepareChangesAsync(
-                changes, null, CaptureLifecycleCallbackPermit(), cancellationToken, readiness: readiness)
+                changes, null, null, cancellationToken, readiness: readiness)
                 .ConfigureAwait(false);
             await using (prepared.ConfigureAwait(false))
             {
@@ -2091,8 +2065,8 @@ namespace Opc.Ua.Server
                             ChangePreparer.ValidateHistorianReadiness(entry.Manager);
                             stagingServer.Attach(entry.Manager);
                             NodeManagerGeneration generation = current is null
-                                ? NodeManagerGenerationRegistry.CreateAddition(entry.Manager)
-                                : NodeManagerGenerationRegistry.CreateReplacement(
+                                ? NodeManagerGenerationRegistry.Of(stagingServer).CreateAddition(entry.Manager)
+                                : NodeManagerGenerationRegistry.Of(stagingServer).CreateReplacement(
                                     current.Registration.Identity, entry.Manager);
                             stagingServer.BindForwardedSource(generation);
                             entry.Prepared = await host.PrepareAsync(
@@ -2125,7 +2099,7 @@ namespace Opc.Ua.Server
                             var registration = new NodeManagerRegistration(
                                 current?.Registration.Id ?? Guid.NewGuid(),
                                 (current?.Registration.Generation ?? 0) + 1,
-                                entry.Manager);
+                                generation);
                             entry.Next = new RegistrationState(registration, entry.Prepared)
                             {
                                 ReadinessPending = NodeManagerReadiness.IsParticipant(entry.Manager)
@@ -2521,9 +2495,10 @@ namespace Opc.Ua.Server
             LifecycleCommit? committedLifecycle = null;
             NodeManagerSlot[] publishedSlots = [];
             ArrayOf<NodeManagerSlotSnapshot> publishedSlotSnapshots = [];
-            GenerationReconciler reconciler = GetGenerationReconciler(batch.Server);
+            GenerationReconciler reconciler = batch.Host.GenerationReconciler;
             GenerationReconciler.ReconciliationWork reconciliation =
-                reconciler.CreateReconciliation(() => EnterLifecycleOperation(), () => m_writer.IsShuttingDown);
+                reconciler.CreateReconciliation(
+                    () => EnterLifecycleOperation(), () => m_writer.IsShuttingDown, batch.Host);
             try
             {
                 EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
@@ -2587,6 +2562,7 @@ namespace Opc.Ua.Server
                         if (!validationOnly)
                         {
                             MonitoredItemTransition transition = await PrepareMonitoredItemTransitionAsync(
+                                batch.Server,
                                 entry.Current.Prepared.NodeManager,
                                 entry.Change.TransitionMode == NodeManagerMonitoredItemTransitionMode.Migrate
                                     ? entry.Manager
@@ -3281,9 +3257,9 @@ namespace Opc.Ua.Server
                 if (entry.TakePrivateManager() is { } manager)
                 {
                     NodeManagerGeneration generation = entry.Prepared?.Generation ??
-                        (NodeManagerGenerationRegistry.TryGet(manager, out NodeManagerGeneration? reserved)
+                        (NodeManagerGenerationRegistry.Of(server).TryGet(manager, out NodeManagerGeneration? reserved)
                             ? reserved!
-                            : NodeManagerGenerationRegistry.CreateAddition(manager));
+                            : NodeManagerGenerationRegistry.Of(server).CreateAddition(manager));
                     candidates.Add(new PrivateCandidateCleanup(manager, entry.Prepared, generation));
                 }
             }
@@ -4234,7 +4210,8 @@ namespace Opc.Ua.Server
                 {
                     PreparationPayload payload = GetOpenPayload();
                     if (metadata.Owner is not { } owner ||
-                        !NodeManagerGenerationRegistry.TryGet(owner, out NodeManagerGeneration? generation) ||
+                        !NodeManagerGenerationRegistry.Of(payload.Server).TryGet(
+                            owner, out NodeManagerGeneration? generation) ||
                         generation is null ||
                         (slot is not null && !ReferenceEquals(generation.Slot, slot)))
                     {
@@ -4763,9 +4740,8 @@ namespace Opc.Ua.Server
                 return Session.PrepareAsync(() =>
                 {
                     NodeManagerLifecycle owner = GetOwner();
-                    NodeManagerCallbackPermit? callbackPermit = owner.CaptureLifecycleCallbackPermit();
                     return owner.PrepareChangesAsync(
-                        capturedChanges, Session, callbackPermit, cancellationToken, capturedImages,
+                        capturedChanges, Session, null, cancellationToken, capturedImages,
                         validationOnly, readiness: readiness, bindReadiness: m_readiness is not null);
                 });
             }

@@ -134,6 +134,7 @@ namespace Opc.Ua.SpecTraceability
             }
             return frameworks.EnumerateArray().Select(value => value.GetString()!).ToArray();
         }
+
         /// <summary>
         /// Reads the header the whole-ledger invariants are checked against.
         /// </summary>

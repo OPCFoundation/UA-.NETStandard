@@ -125,7 +125,7 @@ namespace MemoryBuffer
                 // buffer is handed them; without this they resolve to
                 // nothing. The virtual tags below are still ephemeral
                 // and are not registered.
-                await AddPredefinedNodeAsync(SystemContext, bufferNode, cancellationToken)
+                await AddPredefinedNodeAsync(bufferNode, cancellationToken)
                     .ConfigureAwait(false);
 
                 // save the buffers for easy look up later. The dictionary

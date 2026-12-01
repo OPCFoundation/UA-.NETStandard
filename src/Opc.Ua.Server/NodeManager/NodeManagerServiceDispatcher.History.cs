@@ -41,16 +41,19 @@ namespace Opc.Ua.Server
                 : null;
             // Protect both captured-generation resumes and new pages for the full request.
             using IDisposable? historyRequest = sessionContinuationPoints?.BeginHistoryRequest(nodesToRead);
+            // A request-local context keeps overlapping reads on the same context apart.
+            using var requestContext = new OperationContext(
+                context, SessionContinuationPoints.HistoryFlow.ForRequest(historyRequest));
             try
             {
                 return await HistoryReadCoreAsync(
-                    context, historyReadDetails, timestampsToReturn, releaseContinuationPoints, nodesToRead,
+                    requestContext, historyReadDetails, timestampsToReturn, releaseContinuationPoints, nodesToRead,
                     clientTokens, historyRequest, results, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
                 List<Exception>? cleanupFailures = ReleaseUnreturnedHistoryContinuationPoints(
-                    context, sessionContinuationPoints, historyRequest, clientTokens, results);
+                    requestContext, sessionContinuationPoints, historyRequest, clientTokens, results);
                 if (cleanupFailures is not null)
                 {
                     cleanupFailures.Insert(0, failure);
@@ -161,9 +164,9 @@ namespace Opc.Ua.Server
                         ? ServiceResult.Good
                         : StatusCodes.BadContinuationPointInvalid);
             }
+            SessionContinuationPoints.HistoryFlow requestFlow = context.HistoryFlow;
             using SessionContinuationPoints.HistoryReadScope use = await holder.RestoreHistoryReadAsync(
-                node.ContinuationPoint, cancellationToken).ConfigureAwait(false);
-            holder.ActivateHistoryRead(use);
+                node.ContinuationPoint, requestFlow, cancellationToken).ConfigureAwait(false);
             var result = new HistoryReadResult();
             if (use.Point is null ||
                 (use.Point is HistorianContinuationState saved &&
@@ -203,15 +206,20 @@ namespace Opc.Ua.Server
                     IDisposable currentRequest = historyRequest ??
                         throw new InvalidOperationException("The history request is unavailable.");
                     using IDisposable historyDispatch = holder.BeginHistoryDispatch(currentRequest, generation);
-                    await generation.NodeManager.HistoryReadAsync(
-                        context,
-                        details,
-                        timestampsToReturn,
-                        release,
-                        [node],
-                        results,
-                        errors,
-                        cancellationToken).ConfigureAwait(false);
+                    // Each callback gets its own context so work it leaves running keeps this callback's flow.
+                    using (var callbackContext = new OperationContext(
+                        context, requestFlow.WithRead(use).WithDispatch(historyDispatch)))
+                    {
+                        await generation.NodeManager.HistoryReadAsync(
+                            callbackContext,
+                            details,
+                            timestampsToReturn,
+                            release,
+                            [node],
+                            results,
+                            errors,
+                            cancellationToken).ConfigureAwait(false);
+                    }
                     if (node.Processed &&
                         results[0] is { ContinuationPoint.IsEmpty: false } page &&
                         !holder.TryBindHistoryResult(
@@ -223,7 +231,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
-                    ReportUnattributedHistoryResults(holder, clientTokens, results, failure);
+                    ReportUnattributedHistoryResults(holder, historyRequest, clientTokens, results, failure);
                     throw;
                 }
             }
@@ -274,6 +282,7 @@ namespace Opc.Ua.Server
         /// Reports result tokens whose exact ownership cannot be established after a failed request.
         /// </summary>
         /// <param name="holder">The session continuation points.</param>
+        /// <param name="historyRequest">The request that owns the saved points.</param>
         /// <param name="clientTokens">The continuation points the client still holds.</param>
         /// <param name="results">The results produced so far.</param>
         /// <param name="failure">The failure that aborted the request.</param>
@@ -282,6 +291,7 @@ namespace Opc.Ua.Server
         /// </exception>
         private static void ReportUnattributedHistoryResults(
             SessionContinuationPoints holder,
+            IDisposable? historyRequest,
             HashSet<ByteString>? clientTokens,
             List<HistoryReadResult> results,
             Exception failure)
@@ -292,7 +302,7 @@ namespace Opc.Ua.Server
                 if (result is null ||
                     result.ContinuationPoint.IsEmpty ||
                     IsClientSupplied(clientTokens, result) ||
-                    holder.IsSavedByCurrentHistoryRequest(result.ContinuationPoint))
+                    holder.IsSavedByHistoryRequest(historyRequest, result.ContinuationPoint))
                 {
                     continue;
                 }

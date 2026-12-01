@@ -126,8 +126,9 @@ namespace Opc.Ua.Server
         NodeManagerRoutingTable.RoutingSnapshot IDynamicNodeManagerBatchHost.RoutingRevision
             => m_nodeManagers.Revision;
 
-        NodeManagerCallbackPermit? IDynamicNodeManagerBatchHost.CaptureLifecycleCallbackPermit()
-            => CaptureLifecycleCallbackPermit();
+        /// <inheritdoc/>
+        NodeManagerCallbackPermit? IDynamicNodeManagerBatchHost.GetExplicitCallbackPermit(OperationContext? context)
+            => GetExplicitCallbackPermit(context);
 
         /// <inheritdoc/>
         void IDynamicNodeManagerBatchHost.ReleaseRetiringEventGeneration(NodeManagerGeneration generation)
@@ -602,8 +603,9 @@ namespace Opc.Ua.Server
                             referenceOwners.Add(source.Key, source.Value);
                         }
 
-                        // Route preparation can invoke context-free manager properties and enumerate their results.
-                        using (publicationScope.EnterCallbackFlow())
+                        // Route preparation synchronously invokes the context-free namespace getters; a getter that
+                        // re-enters serving namespace registration on this thread is rejected instead of deadlocking.
+                        using (publicationScope.EnterRoutePreparation())
                         {
                             routes = m_nodeManagers.PrepareBatch(
                                 candidates, removed,

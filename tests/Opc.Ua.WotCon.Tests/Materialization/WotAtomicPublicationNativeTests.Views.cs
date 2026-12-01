@@ -683,7 +683,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 GroupId = thingModel ? WotRegistryGroups.ThingModels : WotRegistryGroups.ThingDescriptions,
                 Kind = thingModel ? WoTDocumentKindEnum.ThingModel : WoTDocumentKindEnum.ThingDescription,
-                ResourceId = id, VersionId = "v1",
+                ResourceId = id,
+                VersionId = "v1",
                 Format = thingModel ? "WoT-TM/1.1" : "WoT-TD/1.1",
                 ContentType = contentType,
                 Content = ByteString.From(Encoding.UTF8.GetBytes(content))

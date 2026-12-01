@@ -375,7 +375,8 @@ namespace Opc.Ua.Server.Tests.Hosting
         {
             var manager = new Mock<IAsyncNodeManager>();
             manager.SetupGet(owner => owner.NamespaceUris).Returns(["urn:hosted:identity"]);
-            return new NodeManagerRegistration(Guid.NewGuid(), 1, manager.Object);
+            return new NodeManagerRegistration(
+                Guid.NewGuid(), 1, new NodeManagerGenerationRegistry().GetOrCreate(manager.Object));
         }
 
         /// <summary>The native primary transaction member names.</summary>

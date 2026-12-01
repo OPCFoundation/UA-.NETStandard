@@ -189,17 +189,23 @@ namespace Opc.Ua.Server
     public sealed class NodeManagerRegistration
     {
         /// <summary>
-        /// Creates a registration for the manager's associated generation.
+        /// Creates a registration for a generation assigned by the server's registry.
         /// </summary>
         /// <param name="id">The identifier to assign to the generation's slot.</param>
         /// <param name="generation">The expected generation number.</param>
-        /// <param name="nodeManager">The manager associated with the generation.</param>
+        /// <param name="identity">The generation the registration represents.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="identity"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException">The generation number does not match.</exception>
         internal NodeManagerRegistration(
             Guid id,
             long generation,
-            IAsyncNodeManager nodeManager)
+            NodeManagerGeneration identity)
         {
-            NodeManagerGeneration identity = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            if (identity is null)
+            {
+                throw new ArgumentNullException(nameof(identity));
+            }
+            IAsyncNodeManager nodeManager = identity.NodeManager;
             if (identity.Number != generation)
             {
                 throw new InvalidOperationException(

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.ComponentModel;
+using Opc.Ua.Server.StateMachines;
 
 namespace Opc.Ua.Server.Fluent
 {
@@ -10,6 +12,14 @@ namespace Opc.Ua.Server.Fluent
     /// into a <see cref="IStateMachineBuilder{TState}"/> for any
     /// <see cref="FiniteStateMachineState"/> subclass.
     /// </summary>
+    /// <remarks>
+    /// <see cref="IStateMachineBuilder{TState}"/> is a narrow facade over
+    /// <see cref="StateMachineBuilder{TState}"/>, which owns state-machine
+    /// building. A file that imports both <c>Opc.Ua.Server.Fluent</c> and
+    /// <c>Opc.Ua.Server.StateMachines</c> binds <c>AsStateMachine()</c> to
+    /// <see cref="StateMachines.StateMachineBuilderExtensions.AsStateMachine{TState}(INodeBuilder{TState})"/>:
+    /// the optional parameter here makes that overload the better match.
+    /// </remarks>
     public static class StateMachineBuilderExtensions
     {
         /// <summary>
@@ -27,16 +37,41 @@ namespace Opc.Ua.Server.Fluent
         /// <see cref="INodeBuilder.As{TState}"/> or
         /// <see cref="INodeManagerBuilder.Node{TState}(string)"/>.
         /// </param>
+        /// <param name="timedTransitionTickInterval">
+        /// How often <see cref="IStateMachineBuilder{TState}.WithTimedTransition"/>
+        /// checks for an elapsed timeout; <c>null</c> uses 100 ms.
+        /// </param>
         /// <exception cref="ArgumentNullException"><paramref name="nodeBuilder"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="timedTransitionTickInterval"/> is zero or negative.
+        /// </exception>
         public static IStateMachineBuilder<TState> AsStateMachine<TState>(
-            this INodeBuilder<TState> nodeBuilder)
+            this INodeBuilder<TState> nodeBuilder,
+            TimeSpan? timedTransitionTickInterval = null)
             where TState : FiniteStateMachineState
         {
             if (nodeBuilder == null)
             {
                 throw new ArgumentNullException(nameof(nodeBuilder));
             }
-            return new StateMachineBuilder<TState>(nodeBuilder);
+            return new FluentStateMachineBuilderAdapter<TState>(
+                nodeBuilder, timedTransitionTickInterval);
+        }
+
+        /// <summary>
+        /// Binary-compatibility entry point for assemblies compiled
+        /// against the single-parameter extension method. Source code
+        /// binds to
+        /// <see cref="AsStateMachine{TState}(INodeBuilder{TState}, TimeSpan?)"/>.
+        /// </summary>
+        /// <typeparam name="TState">Concrete finite state machine state type.</typeparam>
+        /// <exception cref="ArgumentNullException"><paramref name="nodeBuilder"/> is <c>null</c>.</exception>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static IStateMachineBuilder<TState> AsStateMachine<TState>(
+            INodeBuilder<TState> nodeBuilder)
+            where TState : FiniteStateMachineState
+        {
+            return AsStateMachine(nodeBuilder, null);
         }
 
         /// <summary>
@@ -70,7 +105,7 @@ namespace Opc.Ua.Server.Fluent
             NodeBuilder<ProgramStateMachineState> nb =
                 AttachStateMachine(
                     parent, browseName, p => new ProgramStateMachineState(p));
-            return new StateMachineBuilder<ProgramStateMachineState>(nb);
+            return new FluentStateMachineBuilderAdapter<ProgramStateMachineState>(nb);
         }
 
         /// <summary>
@@ -86,7 +121,7 @@ namespace Opc.Ua.Server.Fluent
             NodeBuilder<ShelvedStateMachineState> nb =
                 AttachStateMachine(
                     parent, browseName, p => new ShelvedStateMachineState(p));
-            return new StateMachineBuilder<ShelvedStateMachineState>(nb);
+            return new FluentStateMachineBuilderAdapter<ShelvedStateMachineState>(nb);
         }
 
         /// <summary>
@@ -102,7 +137,7 @@ namespace Opc.Ua.Server.Fluent
             NodeBuilder<ExclusiveLimitStateMachineState> nb =
                 AttachStateMachine(
                     parent, browseName, p => new ExclusiveLimitStateMachineState(p));
-            return new StateMachineBuilder<ExclusiveLimitStateMachineState>(nb);
+            return new FluentStateMachineBuilderAdapter<ExclusiveLimitStateMachineState>(nb);
         }
 
         private static NodeBuilder<TState> AttachStateMachine<TState>(

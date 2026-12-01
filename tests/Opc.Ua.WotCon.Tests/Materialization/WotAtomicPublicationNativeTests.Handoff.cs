@@ -1175,6 +1175,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     Data, configuration, null, Array.Empty<IAsyncNodeManager>(), null);
 #pragma warning restore CS0618
                 Data.SetNodeManager(master);
+                typeof(StandardServer).GetField("m_nodeManagerHost",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(Server, master);
                 Assert.That(Data.IsRunning, Is.True);
                 Assert.That(configuration.ServerConfiguration.BaseAddresses, Is.Empty);
             }

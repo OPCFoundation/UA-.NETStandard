@@ -162,17 +162,19 @@ namespace Opc.Ua.Vision.Server
         /// The system context to resolve default type definitions against.
         /// </param>
         /// <param name="node">The node to register.</param>
+        /// <param name="registration">The registration the node is part of.</param>
         /// <param name="cancellationToken">Cancels the registration.</param>
         protected override ValueTask AddPredefinedNodeAsync(
             ISystemContext context,
             NodeState node,
+            PredefinedNodeRegistration registration,
             CancellationToken cancellationToken = default)
         {
             if (node != null)
             {
                 NormalizeInstanceMetadata(context, node);
             }
-            return base.AddPredefinedNodeAsync(context, node!, cancellationToken);
+            return base.AddPredefinedNodeAsync(context, node!, registration, cancellationToken);
         }
 
         internal static void NormalizeInstanceMetadata(ISystemContext context, NodeState node)

@@ -168,12 +168,13 @@ namespace Opc.Ua.Server
             NodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
             ExternalReferences = externalReferences ?? throw new ArgumentNullException(nameof(externalReferences));
             Generation = generation ?? throw new ArgumentNullException(nameof(generation));
-            if (!NodeManagerGenerationRegistry.HasSameGenerationIdentity(nodeManager, generation.NodeManager))
+            if (!generation.Represents(nodeManager))
             {
                 throw new ArgumentException("The generation belongs to another NodeManager.", nameof(generation));
             }
             if (replacedNodeManager is not null &&
-                (!NodeManagerGenerationRegistry.TryGet(replacedNodeManager, out NodeManagerGeneration? predecessor) ||
+                (generation.Registry is not { } registry ||
+                    !registry.TryGet(replacedNodeManager, out NodeManagerGeneration? predecessor) ||
                     !ReferenceEquals(predecessor!.Slot, generation.Slot) ||
                     predecessor.Number + 1 != generation.Number))
             {

@@ -2983,7 +2983,8 @@ namespace Opc.Ua.Server.Historian
             }
 
             ISessionContinuationPoints? points = systemContext.OperationContext?.Session?.ContinuationPoints;
-            IHistoryContinuationPoint? restored = points?.RestoreHistory(nodeToRead.ContinuationPoint);
+            IHistoryContinuationPoint? restored = HistoryContinuationPointExtensions.RestoreHistory(
+                points, systemContext.OperationContext, nodeToRead.ContinuationPoint);
             if (restored != null)
             {
                 bool matches = restored is HistorianContinuationState state &&
@@ -3024,8 +3025,10 @@ namespace Opc.Ua.Server.Historian
             {
                 return StatusCodes.BadContinuationPointInvalid;
             }
-            IHistoryContinuationPoint? state = await continuationPoints
+            IHistoryContinuationPoint? state = await HistoryContinuationPointExtensions
                 .RestoreHistoryAsync(
+                    continuationPoints,
+                    systemContext.OperationContext,
                     nodeToRead.ContinuationPoint,
                     cancellationToken)
                 .ConfigureAwait(false);
@@ -3592,8 +3595,9 @@ namespace Opc.Ua.Server.Historian
                 return null;
             }
             ILogger logger = systemContext.Server.Telemetry.CreateLogger(nameof(HistorianContinuationClaim));
-            IHistoryContinuationPoint? raw = await continuationPoints
-                .RestoreHistoryAsync(nodeToRead.ContinuationPoint, cancellationToken)
+            IHistoryContinuationPoint? raw = await HistoryContinuationPointExtensions
+                .RestoreHistoryAsync(
+                    continuationPoints, systemContext.OperationContext, nodeToRead.ContinuationPoint, cancellationToken)
                 .ConfigureAwait(false);
             if (raw is not HistorianContinuationState state)
             {
@@ -3603,7 +3607,8 @@ namespace Opc.Ua.Server.Historian
             var claim = new HistorianContinuationClaim(
                 continuationPoints,
                 state,
-                logger);
+                logger,
+                systemContext.OperationContext);
             try
             {
                 bool annotationProviderNodeMatches =
@@ -3804,7 +3809,9 @@ namespace Opc.Ua.Server.Historian
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 transferred = true;
-                await continuationPoints.SaveHistoryAsync(
+                await HistoryContinuationPointExtensions.SaveHistoryAsync(
+                    continuationPoints,
+                    systemContext.OperationContext,
                     state,
                     cancellationToken).ConfigureAwait(false);
                 return true;

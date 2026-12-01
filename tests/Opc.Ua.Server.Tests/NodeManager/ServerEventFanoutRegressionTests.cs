@@ -45,7 +45,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 facade.SetupGet(value => value.SyncNodeManager).Returns(manager.SyncNodeManager);
                 IAsyncNodeManager registered = forwarded ? facade.Object : manager;
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [registered]);
-                NodeManagerGeneration published = NodeManagerGenerationRegistry.GetOrCreate(registered);
+                NodeManagerGeneration published = master.Generations.GetOrCreate(registered);
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
                 var filter = new EventFilter();
@@ -166,7 +166,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     false, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [manager]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(manager);
                 var root = new BaseObjectState(null)
                 {
                     NodeId = new NodeId("root-context", manager.NamespaceIndex),
@@ -274,7 +274,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 facade.SetupGet(value => value.SyncNodeManager).Returns(manager.SyncNodeManager);
                 IAsyncNodeManager registered = forwarded ? facade.Object : manager;
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [registered]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(registered);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(registered);
                 var serverNode = new BaseObjectState(null) { NodeId = ObjectIds.Server };
                 Mock.Get(master.CoreNodeManager!).Setup(value => value.ValidateEventRolePermissionsAsync(
                         It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
@@ -352,7 +352,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 facade.SetupGet(value => value.SyncNodeManager).Returns(manager.SyncNodeManager);
                 IAsyncNodeManager registered = forwarded ? facade.Object : manager;
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [registered]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(registered);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(registered);
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
                 var filter = new EventFilter();
@@ -458,8 +458,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 unpublishedFacade.SetupGet(value => value.SyncNodeManager).Returns(manager.SyncNodeManager);
                 using MasterNodeManager master =
                     DeterministicServerMock.CreateMasterNodeManager(server, [publishedFacade.Object]);
-                NodeManagerGeneration published = NodeManagerGenerationRegistry.GetOrCreate(publishedFacade.Object);
-                NodeManagerGeneration unpublished = NodeManagerGenerationRegistry.GetOrCreate(unpublishedFacade.Object);
+                NodeManagerGeneration published = master.Generations.GetOrCreate(publishedFacade.Object);
+                NodeManagerGeneration unpublished = master.Generations.GetOrCreate(unpublishedFacade.Object);
 
                 bool rejected = MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, unpublishedFacade.Object,
@@ -515,8 +515,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 preparedFacade.SetupGet(value => value.SyncNodeManager).Returns(sync);
                 using MasterNodeManager master =
                     DeterministicServerMock.CreateMasterNodeManager(server, [publishedFacade.Object]);
-                NodeManagerGeneration published = NodeManagerGenerationRegistry.GetOrCreate(publishedFacade.Object);
-                NodeManagerGeneration prepared = NodeManagerGenerationRegistry.CreateAddition(preparedFacade.Object);
+                NodeManagerGeneration published = master.Generations.GetOrCreate(publishedFacade.Object);
+                NodeManagerGeneration prepared = master.Generations.CreateAddition(preparedFacade.Object);
                 Assert.That(prepared, Is.Not.SameAs(published));
                 Assert.That(prepared.NodeManager, Is.SameAs(preparedFacade.Object));
                 Assert.That(prepared.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
@@ -589,14 +589,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerRoutingTable.RoutingSnapshot earlier = routing.Revision;
                 Assert.That(earlier.TryGetSourceGeneration(resource.Object, out _), Is.False);
 
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(facade.Object);
+                NodeManagerGeneration generation = routing.Generations.CreateAddition(facade.Object);
                 routing.Add(facade.Object, [1]);
                 NodeManagerGeneration resolved = routing.ResolveUnregisteredSource(resource.Object, null);
 
                 Assert.Multiple(() =>
                 {
                     Assert.That(resolved, Is.SameAs(generation));
-                    Assert.That(NodeManagerGenerationRegistry.TryGet(resource.Object, out _), Is.False);
+                    Assert.That(routing.Generations.TryGet(resource.Object, out _), Is.False);
                     Assert.That(
                         MasterNodeManager.GetSourceGeneration(server.Object, resource.Object),
                         Is.SameAs(generation));
@@ -649,15 +649,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 else
                 {
-                    NodeManagerGeneration prepared = NodeManagerGenerationRegistry.CreateAddition(
+                    NodeManagerGeneration prepared = routing.Generations.CreateAddition(
                         unpublishedFacade.Object);
                     Assert.That(prepared.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
                 }
 
-                NodeManagerGeneration registered = NodeManagerGenerationRegistry.CreateAddition(facade.Object);
+                NodeManagerGeneration registered = routing.Generations.CreateAddition(facade.Object);
                 if (legacyFirst)
                 {
-                    NodeManagerGenerationRegistry.CreateAddition(unpublishedFacade.Object);
+                    routing.Generations.CreateAddition(unpublishedFacade.Object);
                 }
                 routing.Add(facade.Object, [1]);
 
@@ -763,7 +763,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 NodeManagerGeneration earlier = routing.ResolveUnregisteredSource(resource.Object, null);
-                NodeManagerGeneration registered = NodeManagerGenerationRegistry.CreateAddition(facade.Object);
+                NodeManagerGeneration registered = routing.Generations.CreateAddition(facade.Object);
                 Assert.That(earlier.NodeManager, Is.SameAs(resource.Object));
                 routing.Add(facade.Object, [1]);
                 using var context = new OperationContext(
@@ -812,7 +812,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Task<NodeManagerGeneration> publication = Task.Run(async () =>
                 {
                     await start.Task.ConfigureAwait(false);
-                    NodeManagerGeneration reserved = NodeManagerGenerationRegistry.CreateAddition(facade.Object);
+                    NodeManagerGeneration reserved = routing.Generations.CreateAddition(facade.Object);
                     routing.Add(facade.Object, [1]);
                     return reserved;
                 });
@@ -826,7 +826,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 if (earlier is not null && !ReferenceEquals(earlier, published))
                 {
                     Assert.That(earlier.NodeManager, Is.SameAs(resource.Object));
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(resource.Object), Is.SameAs(earlier));
+                    Assert.That(routing.Generations.GetOrCreate(resource.Object), Is.SameAs(earlier));
                     Assert.That(earlier.Slot, Is.Not.SameAs(published.Slot));
                 }
             }
@@ -843,7 +843,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, []);
                 var external = new Mock<IAsyncNodeManager>();
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(external.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(external.Object);
 
                 bool eventAccepted = MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, external.Object, out MasterNodeManager.SourceEmissionAdmission? eventAdmission,
@@ -877,7 +877,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using var owner = new AsyncNodeManagerAdapter(sync.Object);
                 using var alias = new AsyncNodeManagerAdapter(sync.Object);
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [owner]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(owner);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(owner);
 
                 bool eventAccepted = MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, alias, out MasterNodeManager.SourceEmissionAdmission? eventAdmission,
@@ -1007,8 +1007,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     : [first.Object, second.Object];
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, new ArrayOf<IAsyncNodeManager>(new ReadOnlyMemory<IAsyncNodeManager>(owners)));
-                NodeManagerGeneration firstGeneration = NodeManagerGenerationRegistry.GetOrCreate(first.Object);
-                NodeManagerGeneration secondGeneration = NodeManagerGenerationRegistry.GetOrCreate(second.Object);
+                NodeManagerGeneration firstGeneration = master.Generations.GetOrCreate(first.Object);
+                NodeManagerGeneration secondGeneration = master.Generations.GetOrCreate(second.Object);
                 Assert.That(firstGeneration, Is.Not.SameAs(secondGeneration));
 
                 MasterNodeManager.SourceEmissionAdmission? unboundEvent = null;
@@ -1122,8 +1122,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(view.Generations[1], Is.SameAs(original));
             if (conflicting)
             {
-                view.Generations[1] = new NodeManagerGeneration(
-                    new NodeManagerSlot(), 1, second, NodeManagerGenerationState.Live);
+                var secondOwner = new NodeManagerRoutingTable.RoutingOwner(
+                    second,
+                    new NodeManagerGeneration(new NodeManagerSlot(), 1, second, NodeManagerGenerationState.Live));
+                view = new NodeManagerRoutingTable.RoutingSnapshot(
+                    [new NodeManagerRoutingTable.RoutingOwner(first, original), secondOwner],
+                    new Dictionary<int, NodeManagerRoutingTable.RoutingOwner[]>(),
+                    hideSecond ? [secondOwner] : [],
+                    null,
+                    null,
+                    null);
             }
 
             bool found = view.TryGetSourceGeneration(source, out NodeManagerGeneration? generation);
@@ -1282,7 +1290,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, []);
                 var external = new Mock<IAsyncNodeManager>();
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(external.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(external.Object);
                 using var monitored = new MonitoredNode2(
                     external.Object, server.Object, new BaseObjectState(null) { NodeId = new NodeId("legacy", 1) });
 
@@ -1320,7 +1328,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 resource.SetupGet(value => value.SyncNodeManager).Returns(sync);
                 var facade = new Mock<IAsyncNodeManager>();
                 facade.SetupGet(value => value.SyncNodeManager).Returns(sync);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(facade.Object);
+                NodeManagerGeneration generation = routing.Generations.CreateAddition(facade.Object);
                 if (registerHidden)
                 {
                     routing.Add(facade.Object, [1], visible: false);
@@ -1432,7 +1440,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 facade.SetupGet(value => value.SyncNodeManager).Returns(sync);
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [facade.Object]);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(facade.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(facade.Object);
                 using MonitoredItem item = CreateDataItem(server.Object, resource.Object);
                 Assert.That(item.Generation, Is.SameAs(generation.Reference));
 
@@ -1518,10 +1526,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var facade = new Mock<IAsyncNodeManager>();
                 facade.SetupGet(value => value.NamespaceUris).Returns(() => manager.NamespaceUris);
                 facade.SetupGet(value => value.SyncNodeManager).Returns(manager.SyncNodeManager);
-                NodeManagerGeneration unpublished = NodeManagerGenerationRegistry.GetOrCreate(facade.Object);
                 var other = new Mock<IAsyncNodeManager>();
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [other.Object]);
+                NodeManagerGeneration unpublished = master.Generations.GetOrCreate(facade.Object);
                 var root = new BaseObjectState(null)
                 {
                     NodeId = new NodeId("unpublished-root", manager.NamespaceIndex),
@@ -1576,7 +1584,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     first.Object, other.Object, out var unrelatedAdmission, context: context);
                 bool rebound = MasterNodeManager.TryCaptureSourceEmission(
                     first.Object, source.Object, out var reboundAdmission,
-                    NodeManagerGenerationRegistry.GetOrCreate(other.Object).Reference, context: context);
+                    firstMaster.Generations.GetOrCreate(other.Object).Reference, context: context);
                 bool crossServer = MasterNodeManager.TryCaptureSourceEmission(
                     second.Object, secondMaster.CoreNodeManager!, out var foreignAdmission,
                     isGlobalServerEventSink: true, context: context);
@@ -1591,9 +1599,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(unrelated, Is.False);
                     Assert.That(rebound, Is.False);
                     Assert.That(crossServer, Is.False);
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(source.Object).Gate.ActiveCount, Is.EqualTo(1));
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(other.Object).Gate.ActiveCount, Is.Zero);
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(foreign.Object).Gate.ActiveCount, Is.Zero);
+                    Assert.That(firstMaster.Generations.GetOrCreate(source.Object).Gate.ActiveCount, Is.EqualTo(1));
+                    Assert.That(firstMaster.Generations.GetOrCreate(other.Object).Gate.ActiveCount, Is.Zero);
+                    Assert.That(secondMaster.Generations.GetOrCreate(foreign.Object).Gate.ActiveCount, Is.Zero);
                 });
             }
         }
@@ -2059,10 +2067,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeState source,
                 IEventMonitoredItem monitoredItem,
                 bool unsubscribe,
+                AllEventsRootChange? rootChange,
                 CancellationToken cancellationToken = default)
             {
                 ServiceResult result = await base.SubscribeToEventsAsync(
-                    context, source, monitoredItem, unsubscribe, cancellationToken).ConfigureAwait(false);
+                    context, source, monitoredItem, unsubscribe, rootChange, cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(result))
                 {
                     return result;

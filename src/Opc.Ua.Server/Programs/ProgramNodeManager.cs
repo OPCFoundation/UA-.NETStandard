@@ -149,7 +149,7 @@ namespace Opc.Ua.Server.Programs
                     {
                         throw new ArgumentException("Program models must not replace namespace-zero nodes.");
                     }
-                    await AddPredefinedNodeAsync(SystemContext, model, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(model, cancellationToken).ConfigureAwait(false);
                 }
                 for (int index = 0; index < m_definitions.Count; index++)
                 {
@@ -171,7 +171,7 @@ namespace Opc.Ua.Server.Programs
                     {
                         throw new ArgumentException("A concrete Program type may be registered only once.");
                     }
-                    await AddPredefinedNodeAsync(SystemContext, type, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(type, cancellationToken).ConfigureAwait(false);
                 }
                 m_root = new FolderState(null)
                 {
@@ -184,7 +184,7 @@ namespace Opc.Ua.Server.Programs
                 m_root.Create(SystemContext, NodeId.Null, m_root.BrowseName, default, true);
                 m_root.EventNotifier = EventNotifiers.SubscribeToEvents;
                 m_root.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
-                await AddPredefinedNodeAsync(SystemContext, m_root, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(m_root, cancellationToken).ConfigureAwait(false);
                 await AddRootNotifierAsync(m_root, cancellationToken).ConfigureAwait(false);
                 await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
             }

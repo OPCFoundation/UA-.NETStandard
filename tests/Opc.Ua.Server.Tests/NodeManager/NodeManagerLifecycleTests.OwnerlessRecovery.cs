@@ -82,7 +82,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(binding.SourceRevision, Is.EqualTo(originalRevision + 1));
                 Assert.That(item.SubscriptionCallback, Is.SameAs(owner));
                 Assert.That(item.ToStorableMonitoredItem().IsDurable, Is.True);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+                NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(manager);
                 Assert.That(generation.MonitoredItems.TryGetValue(item, out ISubscription? registered), Is.True);
                 Assert.That(registered, Is.SameAs(owner));
                 Assert.That(generation.Slot.UnresolvedItems.ContainsKey(item), Is.False);

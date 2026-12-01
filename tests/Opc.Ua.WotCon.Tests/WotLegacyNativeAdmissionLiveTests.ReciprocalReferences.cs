@@ -683,6 +683,7 @@ namespace Opc.Ua.WotCon.Tests
 
             private readonly StatusCode m_status;
             private readonly bool m_throws;
+
             /// <summary>Controls the first real peer deletion during old-generation retirement.</summary>
             private readonly NativeReferenceRetirementCheckpoint? m_checkpoint;
         }

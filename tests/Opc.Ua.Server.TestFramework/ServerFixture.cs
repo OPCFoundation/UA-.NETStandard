@@ -61,6 +61,11 @@ namespace Opc.Ua.Server.TestFramework
         public string UriScheme { get; set; } = Utils.UriSchemeOpcTcp;
 
         /// <summary>
+        /// A token that cancels the server startup in <see cref="StartAsync(int)"/>.
+        /// </summary>
+        public CancellationToken StartupCancellationToken { get; set; }
+
+        /// <summary>
         /// When <c>true</c> (default), HTTPS / WSS endpoints require client
         /// TLS authentication and the listener emits the configured
         /// secure security policy. When <c>false</c>, mutual TLS is off and
@@ -276,11 +281,9 @@ namespace Opc.Ua.Server.TestFramework
                 .SetHttpsMutualTls(HttpsMutualTls)
                 // Tests always close the session explicitly before stopping the server,
                 // so no real client needs the shutdown-delay grace period. Setting to 0
-                // eliminates the Thread.Sleep(1000)×ShutdownDelay blocking call in
-                // StandardServer.ShutDownDelay(), which otherwise races with the
-                // ServerFixture teardown watchdog (both default to 5 s) and causes a
-                // post-test process hang on macOS where Thread.Sleep drifts slightly
-                // above 1 s per iteration.
+                // skips the shutdown countdown of StandardServer.StopAsync, which
+                // otherwise races with the ServerFixture teardown watchdog (both
+                // default to 5 s).
                 .SetShutdownDelay(0);
 
             if (ReverseConnectTimeout != 0)
@@ -417,7 +420,9 @@ namespace Opc.Ua.Server.TestFramework
             {
                 Quickstarts.Servers.Utils.EnableProvisioningMode(provisioningReferenceServer);
             }
-            m_startupCts = new CancellationTokenSource();
+            m_startupCts = StartupCancellationToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(StartupCancellationToken)
+                : new CancellationTokenSource();
             await Application.StartAsync(server, m_startupCts.Token).ConfigureAwait(false);
             Server = server;
             Port = port;
