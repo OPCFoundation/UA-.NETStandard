@@ -2550,8 +2550,6 @@ namespace Opc.Ua.Server
                 ArrayOf<INodeManagerReadImage> readImages;
                 PreparedAddressSpaceReferences? preparedReferences = null;
                 INodeManagerBatchAdmission? acquiredAdmission = null;
-                bool joinsRebasePriority =
-                    !IsNestedInCallback(batch.CallbackPermit) && !RunsInsideRebasePriorityDiscovery();
                 TaskCompletionSource<bool>? rebasePriority = null;
                 try
                 {
@@ -2559,6 +2557,10 @@ namespace Opc.Ua.Server
                     {
                         if (rebasePriority is null)
                         {
+                            // Evaluated per attempt: a commit detached from a holder's discovery, or from a callback,
+                            // waits like any other once that discovery or callback has ended.
+                            bool joinsRebasePriority =
+                                !IsNestedInCallback(batch.CallbackPermit) && !RunsInsideRebasePriorityDiscovery();
                             if (attempt < kRebasePriorityAttempt)
                             {
                                 if (joinsRebasePriority)
