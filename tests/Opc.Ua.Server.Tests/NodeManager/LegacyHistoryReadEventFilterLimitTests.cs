@@ -195,12 +195,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     errors[handle.Index] = ServiceResult.Good;
                     if (IssueContinuationPoints &&
-                        context.OperationContext?.Session?.ContinuationPoints is { } continuationPoints)
+                        context.OperationContext is { Session: not null } operationContext)
                     {
 #pragma warning disable CA2000 // The session takes ownership of the saved point.
                         var point = new ContinuationPoint();
 #pragma warning restore CA2000
-                        continuationPoints.SaveHistory(point);
+                        operationContext.SaveHistoryContinuationPoint(point);
                         results[handle.Index].ContinuationPoint = point.Id.ToByteArray().ToByteString();
                     }
                 }

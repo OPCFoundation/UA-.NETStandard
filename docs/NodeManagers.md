@@ -1078,12 +1078,12 @@ task. A captured context may retain the expired marker, but that marker grants n
 authority. Application callbacks can still retain their own captured objects;
 scope expiration does not remove references from application closures.
 
-Derived `MasterNodeManager` instances use a separate compatibility scope during
-the virtual `GetManagerHandleAsync` call. It carries the caller's pinned routing
-image so an override that calls the base implementation resolves against that
-same image. The dispatcher clears the shared image and restores the previous
-scope when the override returns or throws. A later base lookup from a captured
-execution context falls back to the live routing image.
+Derived `MasterNodeManager` instances override
+`GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`. The
+dispatcher passes the operation's context, so an override that calls the base
+implementation resolves against the caller's pinned routing image and readiness.
+The context-free overload is obsolete as an override point; an override of it
+still dispatches, but its base call resolves on the live routing image.
 `MasterNodeManagerViewOwnershipTests.CompletedLegacyLookupDoesNotRetainOperationInCapturedContextAsync`
 checks that the completed operation and its superseded image can be collected
 while the captured context remains live.
@@ -1101,6 +1101,52 @@ The source-slot inventory and owning control fixtures are recorded in
 [`NativeLifecycleAmbientScopes.csv`](../tests/Opc.Ua.Server.Tests/NodeManager/NativeLifecycleAmbientScopes.csv).
 The generic guard and callback-permit types hold references to their caller's
 slots; those references are not additional `AsyncLocal` allocations.
+`AmbientScopeInventoryTests` fails when an `AsyncLocal` field in `Opc.Ua.Server`
+or `Opc.Ua.Types` has no row in the inventory, or when a row names a field that no longer exists.
+Each declaration carries a `// Ambient (<disposition>): <reason>` comment that
+matches its row.
+
+Explicit parameters or context objects replace an ambient slot wherever the
+call chain is internal. Where a released contract sat between the code that sets
+a slot and the code that reads it, the contract gained an overload that carries
+the state, the old member became `[Obsolete]`, and the slot was removed. The
+obsolete members keep working but lose the guarantee the slot provided; see the
+migration guide. The `Removal` column records one of these dispositions:
+
+| Disposition | Meaning | Slots |
+| --- | --- | --- |
+| keep | The slot serves a public callback, event, extension point or re-entrant API that the server does not plan to change | operation admission, `DisposeAsyncCore` admission, permission-read snapshot, push certificate rotation collector, NodeVersion guard, user-change attribution, restored-queue staging, event propagation, `AmbientMessageContext` |
+| reference | The field holds another field's slot | `NodeManagerAmbientScope<T>` |
+
+These slots were removed, together with their replacements:
+
+| Removed slot | Explicit replacement | Obsolete member |
+| --- | --- | --- |
+| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` | `ISessionContinuationPoints.SaveHistory[Async]`, `RestoreHistory[Async]` |
+| `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` | `AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)` |
+| All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` | the old `SubscribeToEventsAsync` hook, `IAsyncNodeManager.SubscribeToAllEventsAsync` |
+| Legacy virtual lookup context | `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` | `MasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)` as an override point |
+| Session-close callback permit | the `OperationContext` passed to `SessionClosingAsync` carries the permit | none; context-free re-entry no longer borrows the closing admission |
+| Namespace getter decision window | a route-preparation thread marker (the getter is synchronous) | none |
+
+One session can carry several concurrent HistoryRead requests. A saved or
+restored history continuation point must therefore be attributed to its
+request: the request pins the point, holds the continuation-slot reservation
+(Part 4 §7.9), and records the issuing manager callback. The dispatcher binds
+this request, the manager callback and the resumed read to the
+`OperationContext` it passes to `HistoryReadAsync`, as
+`SessionContinuationPoints.HistoryFlow`. Calls through
+`SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` and their
+asynchronous variants use that explicit flow. So do the historian and every
+other in-tree caller. The obsolete, context-free
+`ISessionContinuationPoints` save and restore methods have no request: a save
+is not pinned or reserved, and its returned token binds to the callback only
+once; a restore reserves no slot and cannot see the point the dispatcher
+checked out for a resumed read.
+`HistoryReadContinuationDispatchTests.ContextBoundSaveDoesNotNeedExecutionContextFlowAsync`
+and `ContextBoundRestoreDoesNotNeedExecutionContextFlowAsync` run the node
+manager's work without the caller's execution context. Their test cases show
+that the context-bound calls keep the request and the obsolete calls lose it.
 `AmbientMessageContext` is deliberately separate: it carries deserialization
 and telemetry context, not lifecycle admission or route selection. Its ordinary
 execution-context flow is not suppressed or treated as a revocable lifetime lease.

@@ -121,7 +121,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
             // types, and the remaining roots follow.
             foreach (BaseTypeState type in OrderTypes(predefinedNodes, cancellationToken))
             {
-                await AddPredefinedNodeAsync(SystemContext, type, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(type, cancellationToken).ConfigureAwait(false);
             }
             for (int i = 0; i < predefinedNodes.Count; i++)
             {
@@ -130,9 +130,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
                     continue;
                 }
 
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    predefinedNodes[i],
+                await AddPredefinedNodeAsync(predefinedNodes[i],
                     cancellationToken).ConfigureAwait(false);
             }
 

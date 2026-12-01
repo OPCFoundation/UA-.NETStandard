@@ -345,7 +345,7 @@ namespace Opc.Ua.AMB.Server
                 node.ReferenceTypeId = Ua.ReferenceTypeIds.Organizes;
                 node.AddReference(Ua.ReferenceTypeIds.AliasFor, false, handle.NodeId);
                 category.AddChild(node);
-                await AddPredefinedNodeAsync(SystemContext, node, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 shared = new SharedAlias(node);
                 m_aliasNodes.Add((category.NodeId, name), shared);
                 ModelChangeAggregator.RecordNodeAdded(node.NodeId, node.TypeDefinitionId);

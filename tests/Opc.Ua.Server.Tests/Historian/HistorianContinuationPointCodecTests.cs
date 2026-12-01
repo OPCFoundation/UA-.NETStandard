@@ -186,11 +186,15 @@ namespace Opc.Ua.Server.Tests.Historian
                 sessionId, original.Id, It.IsAny<CancellationToken>()), Times.Once);
             using (SessionContinuationPoints.HistoryReadScope read = points.BeginHistoryRead(token, claimed))
             {
+                SessionContinuationPoints.HistoryFlow flow = default(SessionContinuationPoints.HistoryFlow)
+                    .WithRead(read);
                 Assert.That(read.Point, Is.SameAs(original));
                 Assert.That(
-                    await points.RestoreHistoryAsync(token).ConfigureAwait(false),
+                    await points.RestoreHistoryAsync(token, flow, CancellationToken.None).ConfigureAwait(false),
                     Is.SameAs(original));
-                Assert.That(await points.RestoreHistoryAsync(token).ConfigureAwait(false), Is.Null);
+                Assert.That(
+                    await points.RestoreHistoryAsync(token, flow, CancellationToken.None).ConfigureAwait(false),
+                    Is.Null);
                 store.Verify(value => value.TryTakeAsync(
                     sessionId, original.Id, It.IsAny<CancellationToken>()), Times.Once);
             }

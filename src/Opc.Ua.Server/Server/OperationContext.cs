@@ -204,7 +204,20 @@ namespace Opc.Ua.Server
             Readiness = request.Readiness;
             PublicationDecision = request.PublicationDecision;
             NodeManagerCallbackPermit = callbackPermit;
+            HistoryFlow = request.HistoryFlow;
             m_callbackRequest = Volatile.Read(ref request.m_callbackRequest) ?? request;
+        }
+
+        /// <summary>
+        /// Gives one HistoryRead manager callback its own history flow, so work the callback leaves running
+        /// keeps the flow of that callback instead of the one the request context holds later. Routing,
+        /// admission and the response byte budget stay those of the request.
+        /// </summary>
+        internal OperationContext(OperationContext request, SessionContinuationPoints.HistoryFlow historyFlow)
+            : this(request, request.NodeManagerCallbackPermit!)
+        {
+            HistoryFlow = historyFlow;
+            m_responseBudgetOwner = request.m_responseBudgetOwner ?? request;
         }
 
         /// <summary>
@@ -248,6 +261,12 @@ namespace Opc.Ua.Server
         /// Gets or sets the revocable permit for a node-management callback.
         /// </summary>
         internal NodeManagerCallbackPermit? NodeManagerCallbackPermit { get; set; }
+
+        /// <summary>
+        /// Gets or sets the HistoryRead request, manager callback and resumed read that history continuation
+        /// calls made through this context belong to. The dispatcher sets it around each manager callback.
+        /// </summary>
+        internal SessionContinuationPoints.HistoryFlow HistoryFlow { get; set; }
 
         /// <summary>
         /// Passes a node-management callback's admission to a nested local operation.
@@ -361,7 +380,7 @@ namespace Opc.Ua.Server
         {
             // an unused budget is kept negated until the first charge.
             Volatile.Write(
-                ref m_responseBudget,
+                ref ResponseBudget,
                 maxResponseBytes <= 0 ? kNoResponseBudget :
                 maxResponseBytes == int.MaxValue ? -int.MaxValue : -(maxResponseBytes + 1));
         }
@@ -375,7 +394,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void StartExhaustedResponseBudget()
         {
-            Volatile.Write(ref m_responseBudget, kResponseBudgetExhausted);
+            Volatile.Write(ref ResponseBudget, kResponseBudgetExhausted);
         }
 
         /// <summary>
@@ -384,7 +403,7 @@ namespace Opc.Ua.Server
         /// results may not use the framing reserved for them for values.
         /// </summary>
         internal bool ResponseBudgetExhausted =>
-            Volatile.Read(ref m_responseBudget) == kResponseBudgetExhausted;
+            Volatile.Read(ref ResponseBudget) == kResponseBudgetExhausted;
 
         /// <summary>
         /// Whether the call has a response byte budget that nothing was charged against
@@ -394,7 +413,7 @@ namespace Opc.Ua.Server
         {
             get
             {
-                int current = Volatile.Read(ref m_responseBudget);
+                int current = Volatile.Read(ref ResponseBudget);
                 return current < 0 && current != kResponseBudgetExceeded;
             }
         }
@@ -406,7 +425,7 @@ namespace Opc.Ua.Server
         /// <returns><c>false</c> once the charged bytes exceed the budget.</returns>
         internal bool TryChargeResponse(long bytes)
         {
-            int current = Volatile.Read(ref m_responseBudget);
+            int current = Volatile.Read(ref ResponseBudget);
             while (true)
             {
                 if (current == kNoResponseBudget)
@@ -423,7 +442,7 @@ namespace Opc.Ua.Server
                 }
                 long remaining = (current < 0 ? -(long)current : current) - bytes;
                 int next = remaining < 1 ? kResponseBudgetExceeded : (int)remaining;
-                int observed = Interlocked.CompareExchange(ref m_responseBudget, next, current);
+                int observed = Interlocked.CompareExchange(ref ResponseBudget, next, current);
                 if (observed == current)
                 {
                     return next != kResponseBudgetExceeded;
@@ -445,7 +464,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            int current = Volatile.Read(ref m_responseBudget);
+            int current = Volatile.Read(ref ResponseBudget);
             while (current != kNoResponseBudget &&
                 current != kResponseBudgetExceeded &&
                 current != kResponseBudgetExhausted)
@@ -454,7 +473,7 @@ namespace Opc.Ua.Server
                     (current < 0 ? -(long)current : current) + bytes,
                     int.MaxValue);
                 int stored = current < 0 ? -(int)next : (int)next;
-                int observed = Interlocked.CompareExchange(ref m_responseBudget, stored, current);
+                int observed = Interlocked.CompareExchange(ref ResponseBudget, stored, current);
                 if (observed == current)
                 {
                     return;
@@ -470,7 +489,7 @@ namespace Opc.Ua.Server
         {
             get
             {
-                int current = Volatile.Read(ref m_responseBudget);
+                int current = Volatile.Read(ref ResponseBudget);
                 return current == kNoResponseBudget ? -1 :
                     current == kResponseBudgetExceeded ? 0 :
                     current < 0 ? -(long)current - 1L : current - 1L;
@@ -480,7 +499,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Whether the results charged so far exceed the response byte budget.
         /// </summary>
-        internal bool ResponseBudgetExceeded => Volatile.Read(ref m_responseBudget) == kResponseBudgetExceeded;
+        internal bool ResponseBudgetExceeded => Volatile.Read(ref ResponseBudget) == kResponseBudgetExceeded;
 
         /// <summary>
         /// Updates the status code (thread safe).
@@ -1400,6 +1419,16 @@ namespace Opc.Ua.Server
         /// one (negated while nothing was charged), or <see cref="kResponseBudgetExceeded"/>.
         /// </summary>
         private int m_responseBudget;
+
+        /// <summary>
+        /// The request context whose budget a per-callback context charges, or <c>null</c> for its own.
+        /// </summary>
+        private readonly OperationContext? m_responseBudgetOwner;
+
+        /// <summary>
+        /// The budget this context charges.
+        /// </summary>
+        private ref int ResponseBudget => ref (m_responseBudgetOwner ?? this).m_responseBudget;
         private const int kNoResponseBudget = 0;
         private const int kResponseBudgetExceeded = int.MinValue;
 

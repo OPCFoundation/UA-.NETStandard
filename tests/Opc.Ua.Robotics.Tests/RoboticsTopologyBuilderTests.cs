@@ -2301,6 +2301,7 @@ namespace Opc.Ua.Robotics.Server.Tests
             protected override async ValueTask AddPredefinedNodeAsync(
                 ISystemContext context,
                 NodeState node,
+                PredefinedNodeRegistration registration,
                 CancellationToken cancellationToken = default)
             {
                 Task? resumeTask = null;
@@ -2325,7 +2326,7 @@ namespace Opc.Ua.Robotics.Server.Tests
                     await resumeTask.ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                 }
-                await base.AddPredefinedNodeAsync(context, node, cancellationToken)
+                await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken)
                     .ConfigureAwait(false);
             }
 

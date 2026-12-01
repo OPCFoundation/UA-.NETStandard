@@ -171,7 +171,7 @@ namespace Opc.Ua.Gds.Server
                     registration.KeyGenerator,
                     registration.ConfigurationFileProvider);
                 await binding.RecoverConfigurationFileUpdateAsync(cancellationToken).ConfigureAwait(false);
-                await AddPredefinedNodeAsync(SystemContext, node, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 NodeId parentId = device is null ? ManagedApplicationsFolderId : device.NodeId;
                 NodeId referenceType = device == null ? ReferenceTypeIds.Organizes : ReferenceTypeIds.HasComponent;
                 node.AddReference(referenceType, true, parentId);

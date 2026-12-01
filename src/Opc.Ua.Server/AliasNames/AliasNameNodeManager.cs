@@ -340,7 +340,7 @@ namespace Opc.Ua.Server.AliasNames
         ValueTask IAliasNameMaterializerHost.RegisterNodeAsync(
             NodeState node, CancellationToken cancellationToken)
         {
-            return AddPredefinedNodeAsync(SystemContext, node, cancellationToken);
+            return AddPredefinedNodeAsync(node, cancellationToken);
         }
 
         async ValueTask IAliasNameMaterializerHost.RemoveNodeAsync(
