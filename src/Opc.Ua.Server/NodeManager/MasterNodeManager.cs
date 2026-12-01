@@ -231,7 +231,9 @@ namespace Opc.Ua.Server
             // or predates the split and gets the default diagnostics node manager.
             IDiagnosticsNodeManager? diagnosticsManager =
                 server.MainNodeManagerFactory.CreateDiagnosticsNodeManager();
-            if (diagnosticsManager == null && configurationManager is ConfigurationNodeManager)
+            if (diagnosticsManager == null &&
+                configurationManager is ConfigurationNodeManager &&
+                configurationManager is not IDiagnosticsNodeManager)
             {
 #pragma warning disable CA2000 // Registered below; the master disposes its node managers.
                 diagnosticsManager = new DiagnosticsNodeManager(server, configuration);

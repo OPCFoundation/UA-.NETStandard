@@ -216,6 +216,39 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public void ConfigurationManagerThatImplementsDiagnosticsKeepsBothRoles()
+        {
+            // A factory that creates no diagnostics manager keeps a configuration manager
+            // that implements IDiagnosticsNodeManager itself in both roles.
+            ConfigurationNodeManager? combined = null;
+            using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
+                m_server.CurrentInstance,
+                m_fixture.Config,
+                configure: server =>
+                {
+                    var factory = new Mock<IMainNodeManagerFactory>();
+                    factory.Setup(value => value.CreateConfigurationNodeManager())
+                        .Returns(() =>
+                        {
+                            var manager = new Mock<ConfigurationNodeManager>(server.Object, m_fixture.Config)
+                            {
+                                CallBase = true
+                            };
+                            manager.As<IDiagnosticsNodeManager>();
+                            return combined = manager.Object;
+                        });
+                    factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
+                        .Returns((ushort index) => new CoreNodeManager(server.Object, m_fixture.Config, index));
+                    server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
+                });
+
+            Assert.That(combined, Is.InstanceOf<IDiagnosticsNodeManager>());
+            Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(2));
+            Assert.That(sut.ConfigurationNodeManager, Is.SameAs(combined));
+            Assert.That(sut.DiagnosticsNodeManager, Is.SameAs(combined));
+        }
+
+        [Test]
         public async Task UnroutedNamespaceResolvesThroughCoreWithSeparateConfigurationAndDiagnosticsAsync()
         {
             // The core manager follows the configuration and diagnostics managers, so the
