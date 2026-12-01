@@ -209,32 +209,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var probeReleased = new SemaphoreSlim(0);
             bool blocking = false;
             NodeId blockedSource = NodeId.Null;
-            Mock<IAsyncNodeManager> owner = CreateLifecycleNodeManager(kModelNamespaceUri);
-            owner.Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
-                .Returns((NodeId nodeId, CancellationToken token) => ProbeAsync(nodeId, token));
-            var ownerFactory = new Mock<IAsyncNodeManagerFactory>();
-            ownerFactory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(owner.Object);
-            await lifecycle.ApplyAsync([LifecycleChange.Add(ownerFactory.Object)], timeout.Token)
-                .ConfigureAwait(false);
-            NodeManagerSlot other = await AddRuntimeManagerAsync(
-                lifecycle, kSecondModelNamespaceUri, kSecondRegistrationValue, timeout.Token).ConfigureAwait(false);
-            var source = new NodeId(9911, (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri));
-            blockedSource = source;
-            Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kModelNamespaceUri + ":Starved");
-            candidate.Setup(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
-                    references.Add(source,
-                        [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]))
-                .Returns(default(ValueTask));
-            var factory = new Mock<IAsyncNodeManagerFactory>();
-            factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(candidate.Object);
-            await using IPreparedChanges starved = await lifecycle.PrepareAsync(
-                [LifecycleChange.Add(factory.Object)], timeout.Token).ConfigureAwait(false);
+            (IPreparedChanges starved, NodeManagerSlot other, blockedSource) =
+                await PrepareStarvedBatchAsync(ProbeAsync, timeout.Token).ConfigureAwait(false);
+            await using IPreparedChanges scope = starved;
 
             // Every discovery of the batch that runs without the priority is overtaken by a disjoint reload, which
             // without the priority exhausts the rebase attempts. The reload started while the batch holds the
@@ -291,6 +268,109 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 return null;
             }
+        }
+
+        /// <summary>
+        /// An owner lookup in the discovery of the batch that holds the rebase priority can await a commit of its
+        /// own: that commit does not wait for the priority its caller holds, and both commit.
+        /// </summary>
+        [Test]
+        public async Task CommitAwaitedByPriorityHolderDiscoveryDoesNotWaitForPriorityAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            var host = (NodeManagerLifecycle)lifecycle;
+            using var probeEntered = new SemaphoreSlim(0);
+            using var probeReleased = new SemaphoreSlim(0);
+            bool blocking = false;
+            NodeId blockedSource = NodeId.Null;
+            NodeManagerSlot? other = null;
+            LifecycleResult? nested = null;
+            (IPreparedChanges starved, other, blockedSource) =
+                await PrepareStarvedBatchAsync(ProbeAsync, timeout.Token).ConfigureAwait(false);
+            await using IPreparedChanges scope = starved;
+
+            // The first discovery is overtaken by a disjoint reload, so the batch is rebased and takes the
+            // priority. Its next owner lookup awaits a reload of its own.
+            blocking = true;
+            Task<LifecycleResult> pending = starved.CommitAsync(cancellationToken: timeout.Token).AsTask();
+            Task entered = probeEntered.WaitAsync(timeout.Token);
+            Assert.That(await Task.WhenAny(entered, pending).ConfigureAwait(false), Is.SameAs(entered));
+            await lifecycle.ApplyAsync(
+                [LifecycleChange.Reload(other, RuntimeFactory(kSecondModelNamespaceUri, 2001))],
+                timeout.Token).ConfigureAwait(false);
+            probeReleased.Release();
+            LifecycleResult committed = await pending.ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(starved.IsCommitted, Is.True);
+                LifecycleResult awaited = RequireLifecycleValue(nested);
+                Assert.That(committed.Revision, Is.GreaterThan(awaited.Revision));
+                Assert.That(host.IsRebasePriorityHeld, Is.False);
+                Assert.That(other.TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
+                Assert.That(current.Generation, Is.EqualTo(3));
+            }
+            await AssertReadinessValueAsync(kSecondModelNamespaceUri, 2002).ConfigureAwait(false);
+
+            async ValueTask<object?> ProbeAsync(NodeId nodeId, CancellationToken token)
+            {
+                if (!blocking || !nodeId.Equals(blockedSource))
+                {
+                    return null;
+                }
+                if (!host.IsRebasePriorityHeld)
+                {
+                    probeEntered.Release();
+                    await probeReleased.WaitAsync(token).ConfigureAwait(false);
+                    return null;
+                }
+                blocking = false;
+                NodeManagerSlot reloaded = RequireLifecycleValue(other);
+                nested = await lifecycle.ApplyAsync(
+                    [LifecycleChange.Reload(reloaded, RuntimeFactory(kSecondModelNamespaceUri, 2002))],
+                    token).ConfigureAwait(false);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Adds an owner whose lookups run <paramref name="probeAsync"/> and a runtime manager, and prepares the
+        /// addition of a manager that contributes a reference to a node of that owner, so that every discovery of
+        /// the prepared batch looks the node up.
+        /// </summary>
+        private async Task<(IPreparedChanges Starved, NodeManagerSlot Other, NodeId Source)>
+            PrepareStarvedBatchAsync(
+            Func<NodeId, CancellationToken, ValueTask<object?>> probeAsync,
+            CancellationToken cancellationToken)
+        {
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            Mock<IAsyncNodeManager> owner = CreateLifecycleNodeManager(kModelNamespaceUri);
+            owner.Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns((NodeId nodeId, CancellationToken token) => probeAsync(nodeId, token));
+            var ownerFactory = new Mock<IAsyncNodeManagerFactory>();
+            ownerFactory.Setup(value => value.CreateAsync(
+                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(owner.Object);
+            await lifecycle.ApplyAsync([LifecycleChange.Add(ownerFactory.Object)], cancellationToken)
+                .ConfigureAwait(false);
+            NodeManagerSlot other = await AddRuntimeManagerAsync(
+                lifecycle, kSecondModelNamespaceUri, kSecondRegistrationValue, cancellationToken).ConfigureAwait(false);
+            var source = new NodeId(9911, (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri));
+            Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kModelNamespaceUri + ":Starved");
+            candidate.Setup(value => value.CreateAddressSpaceAsync(
+                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
+                .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
+                    references.Add(source,
+                        [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]))
+                .Returns(default(ValueTask));
+            var factory = new Mock<IAsyncNodeManagerFactory>();
+            factory.Setup(value => value.CreateAsync(
+                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(candidate.Object);
+            IPreparedChanges starved = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(factory.Object)], cancellationToken).ConfigureAwait(false);
+            return (starved, other, source);
         }
 
         /// <summary>

@@ -2205,6 +2205,22 @@ namespace Opc.Ua.Server
         internal bool IsRebasePriorityHeld => Volatile.Read(ref m_rebasePriority) is not null;
 
         /// <summary>
+        /// The rebase priority held by the batch whose reference discovery runs on this asynchronous flow. Owner
+        /// lookups run without a callback permit, so a commit they await is recognized through this flow instead.
+        /// </summary>
+        private static readonly AsyncLocal<TaskCompletionSource<bool>?> s_discoveryRebasePriority = new();
+
+        /// <summary>
+        /// Gets whether the current flow runs inside the reference discovery of the batch that holds this
+        /// lifecycle's rebase priority. A commit there is awaited by the holder, so it must not wait for it.
+        /// </summary>
+        private bool RunsInsideRebasePriorityHolder()
+        {
+            return s_discoveryRebasePriority.Value is { } priority &&
+                ReferenceEquals(priority, Volatile.Read(ref m_rebasePriority));
+        }
+
+        /// <summary>
         /// Gets whether a batch is prepared from inside a manager callback. Such a batch can run inside the
         /// discovery of the batch that holds the rebase priority, so it neither waits for nor takes the priority.
         /// </summary>
@@ -2537,7 +2553,8 @@ namespace Opc.Ua.Server
                 ArrayOf<INodeManagerReadImage> readImages;
                 PreparedAddressSpaceReferences? preparedReferences = null;
                 INodeManagerBatchAdmission? acquiredAdmission = null;
-                bool joinsRebasePriority = !IsNestedInCallback(batch.CallbackPermit);
+                bool joinsRebasePriority =
+                    !IsNestedInCallback(batch.CallbackPermit) && !RunsInsideRebasePriorityHolder();
                 TaskCompletionSource<bool>? rebasePriority = null;
                 try
                 {
@@ -2558,12 +2575,26 @@ namespace Opc.Ua.Server
                         try
                         {
                             readImages = PrepareConformanceReadImages(batch, stagedConformance);
-                            preparedReferences = await batch.Host.PrepareReferencesAsync(
-                                candidates,
-                                removed,
-                                batch.RoutingRevision,
-                                cancellationToken,
-                                batch.CallbackPermit).ConfigureAwait(false);
+                            // Owner lookups during discovery may await a commit of their own: it must not wait
+                            // for the priority this batch holds.
+                            TaskCompletionSource<bool>? enclosingPriority = s_discoveryRebasePriority.Value;
+                            if (rebasePriority is not null)
+                            {
+                                s_discoveryRebasePriority.Value = rebasePriority;
+                            }
+                            try
+                            {
+                                preparedReferences = await batch.Host.PrepareReferencesAsync(
+                                    candidates,
+                                    removed,
+                                    batch.RoutingRevision,
+                                    cancellationToken,
+                                    batch.CallbackPermit).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                s_discoveryRebasePriority.Value = enclosingPriority;
+                            }
                             acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
                                 batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
                             mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
