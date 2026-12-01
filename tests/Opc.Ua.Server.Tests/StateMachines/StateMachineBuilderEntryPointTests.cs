@@ -141,6 +141,61 @@ namespace Opc.Ua.Server.Tests.StateMachines
         }
 
         [Test]
+        public void GuardFromAnEarlierFacadeSurvivesALaterFacadeOnTheSameMachine()
+        {
+            ServerSystemContext context = StateMachineTestFixtures.CreateContext();
+            Rig rig = Rig.Create(context);
+            var observed = new List<string>();
+
+            // Both facades exist before either registers a hook, so both
+            // dispatchers start from the same (empty) callback factory.
+            IStateMachineBuilder<FluentFiniteStateMachineState> first =
+                Ua.Server.Fluent.StateMachineBuilderExtensions.AsStateMachine(rig.NodeBuilder);
+            IStateMachineBuilder<FluentFiniteStateMachineState> second =
+                Ua.Server.Fluent.StateMachineBuilderExtensions.AsStateMachine(rig.NodeBuilder);
+            first.OnBeforeTransition((_, _, _) => new ServiceResult(StatusCodes.BadInvalidState));
+            second
+                .OnTransition((_, _, from, to) => observed.Add($"{from}->{to}"))
+                .WithCause(rig.StartMethod.NodeId, kStartCause);
+
+            ServiceResult result = rig.StartMethod.OnCallMethod2!(
+                context, rig.StartMethod, rig.Machine.NodeId, default, []);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(Current(rig.Machine), Is.EqualTo(kIdle));
+            Assert.That(observed, Is.Empty);
+        }
+
+        [Test]
+        public void ThrowingPreExistingAfterHandlerDoesNotSuppressLifecycleCallbacks()
+        {
+            ServerSystemContext context = StateMachineTestFixtures.CreateContext();
+            Rig rig = Rig.Create(context);
+            var callbacks = new List<string>();
+            rig.Machine.OnAfterTransition = (_, _, _, _, _, _) =>
+                throw new InvalidOperationException("pre-existing handler failed");
+
+            rig.NodeBuilder.AsStateMachine()
+                .OnExitState(kIdle, (_, _) => callbacks.Add("exit 1"))
+                .OnTransition((_, _, from, to) => callbacks.Add($"transition {from}->{to}"))
+                .OnEnterState(kRunning, (_, _) => callbacks.Add("enter 2"))
+                .WithCause(rig.StartMethod.NodeId);
+
+            try
+            {
+                rig.StartMethod.OnCallMethod2!(context, rig.StartMethod, rig.Machine.NodeId, default, []);
+            }
+            catch (InvalidOperationException)
+            {
+                // The pre-existing handler's failure still reaches the
+                // caller; only the lifecycle dispatch is under test here.
+            }
+
+            Assert.That(Current(rig.Machine), Is.EqualTo(kRunning));
+            Assert.That(callbacks, Is.EqualTo(s_expectedLifecycle));
+        }
+
+        [Test]
         public void TimedCauseRejectsInvalidArguments()
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
@@ -294,6 +349,8 @@ namespace Opc.Ua.Server.Tests.StateMachines
         [
             "Start <- 10: True", "Start <- 20: False", "Finish <- 10: False", "Finish <- 20: True"
         ];
+
+        private static readonly string[] s_expectedLifecycle = ["exit 1", "transition 1->2", "enter 2"];
 
         private static readonly HashSet<string> s_volatileFields =
             ["EventId", "Time", "ReceiveTime", "LocalTime", "TransitionTime", "ClientAuditEntryId"];

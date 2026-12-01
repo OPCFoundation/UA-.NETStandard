@@ -1674,13 +1674,16 @@ namespace Opc.Ua.Server.StateMachines
 
         /// <summary>
         /// Preserves the machine's callback factory for composition with builder callbacks.
+        /// Captured when this dispatcher installs itself, so a dispatcher installed earlier
+        /// on the same machine is composed rather than overwritten.
         /// </summary>
-        private readonly StateMachineTransitionCallbackFactory? m_originalCallbacks;
+        private StateMachineTransitionCallbackFactory? m_originalCallbacks;
 
         /// <summary>
         /// Preserves native asynchronous coordination installed before this dispatcher.
+        /// Captured when this dispatcher installs itself.
         /// </summary>
-        private readonly StateMachineAsyncTransitionCallbackFactory? m_originalAsyncCallbacks;
+        private StateMachineAsyncTransitionCallbackFactory? m_originalAsyncCallbacks;
 
         /// <summary>
         /// Schedules native hierarchical synchronization for an admitted asynchronous transition.
@@ -1719,8 +1722,6 @@ namespace Opc.Ua.Server.StateMachines
             m_stateMachine = stateMachine;
             m_context = context;
             m_timeProvider = timeProvider ?? TimeProvider.System;
-            m_originalCallbacks = stateMachine.TransitionCallbackFactory;
-            m_originalAsyncCallbacks = stateMachine.AsyncTransitionCallbackFactory;
             m_logger = context.Telemetry.CreateLogger<StateMachineDispatcher<TState>>();
         }
 
@@ -1993,6 +1994,10 @@ namespace Opc.Ua.Server.StateMachines
                 return;
             }
             m_installed = true;
+            // Capture whatever is installed now (including another builder's
+            // dispatcher for this machine) so it is composed, not replaced.
+            m_originalCallbacks = m_stateMachine.TransitionCallbackFactory;
+            m_originalAsyncCallbacks = m_stateMachine.AsyncTransitionCallbackFactory;
             m_stateMachine.TransitionCallbackFactory = CreateCallbacks;
             m_stateMachine.AsyncTransitionCallbackFactory = CreateAsyncCallbacks;
             m_stateMachine.InitialStateSynchronizationAsync += (_, stateId) =>
@@ -2178,26 +2183,53 @@ namespace Opc.Ua.Server.StateMachines
             }
             // Pre-existing OnAfter runs first so its side effects (e.g.
             // stack-shipped state-change reporting) complete before the
-            // builder's observers see the new state.
+            // builder's observers see the new state. The state has already
+            // committed, so a failing pre-existing handler must not suppress
+            // the lifecycle callbacks (or timer re-arming); its failure is
+            // reported to the caller after they are dispatched, as in the
+            // asynchronous path.
+            List<Exception>? failures = null;
             ServiceResult? originalResult = null;
             if (originalAfter != null)
             {
-                originalResult = originalAfter(
-                    context, machine, transitionId, causeId,
-                    inputArguments, outputArguments);
+                try
+                {
+                    originalResult = originalAfter(
+                        context, machine, transitionId, causeId,
+                        inputArguments, outputArguments);
+                }
+                catch (Exception ex)
+                {
+                    (failures ??= []).Add(ex);
+                }
             }
 
             if (m_transitionSynchronizers.Count != 0)
             {
                 foreach (Action<ISystemContext, TState, uint, uint> synchronizer in m_transitionSynchronizers)
                 {
-                    synchronizer(context, m_stateMachine, from, to);
+                    try
+                    {
+                        synchronizer(context, m_stateMachine, from, to);
+                    }
+                    catch (Exception ex)
+                    {
+                        (failures ??= []).Add(ex);
+                    }
                 }
                 m_stateMachine.ScheduleTransitionObserver(() => DispatchLifecycle(context, from, to, revision));
             }
             else
             {
                 DispatchLifecycle(context, from, to, revision);
+            }
+            if (failures != null)
+            {
+                if (failures.Count == 1)
+                {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+                }
+                throw new AggregateException("Transition coordination failed.", failures);
             }
             return originalResult ?? ServiceResult.Good;
         }
