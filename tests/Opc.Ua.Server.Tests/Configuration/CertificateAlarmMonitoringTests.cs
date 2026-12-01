@@ -80,6 +80,14 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(m_configManager.SystemContext.NodeIdFactory, Is.Not.Null);
+
+                // Runtime nodes of the configuration manager take string identifiers in the
+                // diagnostics namespace, apart from the diagnostics manager's numeric counters.
+                ushort diagnosticsNamespace = m_server.CurrentInstance.NamespaceUris.GetIndexOrAppend(
+                    Ua.Namespaces.OpcUa + "Diagnostics");
+                Assert.That(defaultGroup.CertificateExpired!.NodeId.IdType, Is.EqualTo(IdType.String));
+                Assert.That(defaultGroup.CertificateExpired.NodeId.NamespaceIndex, Is.EqualTo(diagnosticsNamespace));
+                Assert.That(defaultGroup.TrustListOutOfDate!.NodeId.IdType, Is.EqualTo(IdType.String));
                 Assert.That(defaultGroup.CertificateExpired, Is.Not.Null);
                 Assert.That(defaultGroup.TrustListOutOfDate, Is.Not.Null);
                 Assert.That(

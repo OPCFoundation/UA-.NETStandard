@@ -137,10 +137,14 @@ namespace Opc.Ua.Server
 
             // New nodes (certificate-group alarms, namespace metadata, KeyCredential
             // services) are created in the diagnostics namespace, as before the split.
-            // They take browse-path identifiers, which cannot collide with the numeric
-            // counter identifiers the diagnostics node manager assigns there.
-            NodeIdFactory = NodeIdFactory.WithDefaultNamespaceIndex(
-                Server.NamespaceUris.GetIndexOrAppend(Ua.Namespaces.OpcUa + "Diagnostics"));
+            // They take string browse-path identifiers, which cannot collide with the
+            // numeric counter identifiers the diagnostics node manager assigns there.
+            // The mode is set explicitly: an inherited numeric (hashed) mode could collide
+            // with those counters, and an inherited None mode would mint no identifiers.
+            NodeIdFactory = NodeIdFactory
+                .WithMode(NodeIdAssignmentMode.String)
+                .WithDefaultNamespaceIndex(
+                    Server.NamespaceUris.GetIndexOrAppend(Ua.Namespaces.OpcUa + "Diagnostics"));
             m_namespaceMetadata = new NamespaceMetadataRegistry(this, m_logger);
             m_push = new ServerPushConfiguration(
                 server,
