@@ -2184,101 +2184,6 @@ namespace Opc.Ua.Server
         private const int kMaxRebaseAttempts = 8;
 
         /// <summary>
-        /// The number of rebases after which a batch takes publication priority over other batches.
-        /// </summary>
-        private const int kPriorityAfterRebases = 3;
-
-        /// <summary>
-        /// The batch that has publication priority, completed when it releases it; null when none has.
-        /// </summary>
-        private TaskCompletionSource<bool>? m_publicationPriority;
-
-        /// <summary>
-        /// The completion scope of the batch whose completion the current flow runs in, inherited by everything
-        /// that completion awaits, including owner callbacks during reference discovery that run without a
-        /// callback permit.
-        /// </summary>
-        private readonly AsyncLocal<CompletionScope?> m_completionScope = new();
-
-        /// <summary>
-        /// Marks one batch completion. A flow that inherited it keeps the object after the completion returns,
-        /// so the completion deactivates it on the way out.
-        /// </summary>
-        private sealed class CompletionScope
-        {
-            public CompletionScope(CompletionScope? parent)
-            {
-                m_parent = parent;
-            }
-
-            /// <summary>
-            /// Gets whether <paramref name="scope"/> or one of its ancestors is still completing.
-            /// </summary>
-            public static bool IsActive(CompletionScope? scope)
-            {
-                for (; scope is not null; scope = scope.m_parent)
-                {
-                    if (Volatile.Read(ref scope.m_active))
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            }
-
-            /// <summary>
-            /// Ends the completion.
-            /// </summary>
-            public void Deactivate()
-            {
-                Volatile.Write(ref m_active, false);
-            }
-
-            private readonly CompletionScope? m_parent;
-            private bool m_active = true;
-        }
-
-        /// <summary>
-        /// Gets whether a batch currently holds publication priority.
-        /// </summary>
-        internal bool HasPublicationPriority => Volatile.Read(ref m_publicationPriority) is not null;
-
-        /// <summary>
-        /// Takes publication priority, waiting while another batch holds it. The caller holds neither the
-        /// writer nor a commit admission.
-        /// </summary>
-        private async ValueTask<TaskCompletionSource<bool>> AcquirePublicationPriorityAsync(
-            CancellationToken cancellationToken)
-        {
-            var mine = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            while (Interlocked.CompareExchange(ref m_publicationPriority, mine, null) is { } holder)
-            {
-                await holder.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-            return mine;
-        }
-
-        /// <summary>
-        /// Releases publication priority taken by <see cref="AcquirePublicationPriorityAsync"/>.
-        /// </summary>
-        private void ReleasePublicationPriority(TaskCompletionSource<bool> priority)
-        {
-            Interlocked.CompareExchange(ref m_publicationPriority, null, priority);
-            priority.TrySetResult(true);
-        }
-
-        /// <summary>
-        /// Waits while another batch holds publication priority. The caller never passes a nested batch.
-        /// </summary>
-        private async ValueTask WaitForPublicationPriorityAsync(CancellationToken cancellationToken)
-        {
-            while (Volatile.Read(ref m_publicationPriority) is { } holder)
-            {
-                await holder.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
         /// Gets whether a batch may move onto a newer serving view. Explicit captures
         /// (<see cref="ILifecycleCapture"/>) and startup or shutdown publications require their exact view.
         /// </summary>
@@ -2438,51 +2343,6 @@ namespace Opc.Ua.Server
             Action? publishCommittedState,
             CancellationToken cancellationToken)
         {
-            // The scope flows into everything this completion awaits, including owner callbacks, and also into
-            // work those callbacks start in the background. It only counts while this completion runs, so such
-            // work is not treated as nested once the completion has returned.
-            CompletionScope? outer = m_completionScope.Value;
-            var scope = new CompletionScope(outer);
-            m_completionScope.Value = scope;
-            try
-            {
-                return await CompleteChangesCoreAsync(
-                    batch,
-                    decideAsync,
-                    validationOnly,
-                    readiness,
-                    publishCommittedState,
-                    CompletionScope.IsActive(outer),
-                    cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                scope.Deactivate();
-            }
-        }
-
-        /// <summary>
-        /// Completes a batch for <see cref="CompleteChangesAsync"/>.
-        /// </summary>
-        /// <param name="batch">The prepared batch to complete.</param>
-        /// <param name="decideAsync">An optional external durable decision.</param>
-        /// <param name="validationOnly">Whether to validate without publishing.</param>
-        /// <param name="readiness">The initializer that requested completion, if any.</param>
-        /// <param name="publishCommittedState">The callback invoked after the committed image is installed, or
-        /// null.</param>
-        /// <param name="outerCompletion">Whether this batch completes while another batch's completion is still
-        /// running and may be awaiting it.</param>
-        /// <param name="cancellationToken">The token used to cancel the operation.</param>
-        /// <returns>The committed result, or null for a validation candidate.</returns>
-        private async ValueTask<LifecycleResult?> CompleteChangesCoreAsync(
-            PreparationPayload batch,
-            Func<NodeManagerDecisionContext, CancellationToken, ValueTask>? decideAsync,
-            bool validationOnly,
-            NodeManagerReadinessScope? readiness,
-            Action? publishCommittedState,
-            bool outerCompletion,
-            CancellationToken cancellationToken)
-        {
             LifecycleWriter.Mutation mutation =
                 await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
             var retired = new List<RetiredGeneration>();
@@ -2594,95 +2454,55 @@ namespace Opc.Ua.Server
                 ArrayOf<INodeManagerReadImage> readImages;
                 PreparedAddressSpaceReferences? preparedReferences = null;
                 INodeManagerBatchAdmission? acquiredAdmission = null;
-                // Every rebase means another batch published, so the server makes progress, but a batch whose
-                // discovery is slower than the other batches' commits could be rebased again and again. After a
-                // few rebases the batch takes publication priority: other batches then wait before their commit
-                // admission until it has published, and only its own bound applies from there on. A batch completed
-                // inside another batch's completion (from an owner callback, with or without a callback permit)
-                // neither waits for nor takes priority: the outer batch may hold it and be awaiting this one.
-                bool nested = batch.CallbackPermit is not null || outerCompletion;
-                TaskCompletionSource<bool>? priority = null;
-                int attemptLimit = kMaxRebaseAttempts;
-                try
+                for (int attempt = 1; ; attempt++)
                 {
-                    for (int attempt = 1; ; attempt++)
+                    try
                     {
-                        // No writer or commit admission is held at the start of an attempt.
-                        if (priority is null && !nested)
+                        readImages = PrepareConformanceReadImages(batch, stagedConformance);
+                        preparedReferences = await batch.Host.PrepareReferencesAsync(
+                            candidates,
+                            removed,
+                            batch.RoutingRevision,
+                            cancellationToken,
+                            batch.CallbackPermit).ConfigureAwait(false);
+                        acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
+                            batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
+                        mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                        EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
+                        if (ReferenceEquals(batch.Host.RoutingRevision, batch.RoutingRevision))
                         {
-                            if (attempt > kPriorityAfterRebases && CanRebase(batch))
-                            {
-                                priority = await AcquirePublicationPriorityAsync(cancellationToken)
-                                    .ConfigureAwait(false);
-                                attemptLimit = attempt + kMaxRebaseAttempts - 1;
-                            }
-                            else
-                            {
-                                await WaitForPublicationPriorityAsync(cancellationToken).ConfigureAwait(false);
-                            }
+                            break;
                         }
-                        try
+                        if (attempt >= kMaxRebaseAttempts)
                         {
-                            readImages = PrepareConformanceReadImages(batch, stagedConformance);
-                            preparedReferences = await batch.Host.PrepareReferencesAsync(
-                                candidates,
-                                removed,
-                                batch.RoutingRevision,
-                                cancellationToken,
-                                batch.CallbackPermit).ConfigureAwait(false);
-                            if (priority is null && !nested)
-                            {
-                                await WaitForPublicationPriorityAsync(cancellationToken).ConfigureAwait(false);
-                            }
-                            acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
-                                batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
-                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
-                            EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
-                            if (ReferenceEquals(batch.Host.RoutingRevision, batch.RoutingRevision))
-                            {
-                                break;
-                            }
-                            if (attempt >= attemptLimit)
-                            {
-                                throw new NodeManagerRoutingConflictException(
-                                    "The address space changed while transitions were prepared.",
-                                    batch.RoutingRevision);
-                            }
-                            RebaseOrReject(batch, "The address space changed while transitions were prepared.");
+                            throw new NodeManagerRoutingConflictException(
+                                "The address space changed while transitions were prepared.", batch.RoutingRevision);
                         }
-                        catch (NodeManagerRoutingConflictException stale) when (
-                            stale.StaleDiscovery && acquiredAdmission is null)
+                        RebaseOrReject(batch, "The address space changed while transitions were prepared.");
+                    }
+                    catch (NodeManagerRoutingConflictException stale) when (
+                        stale.StaleDiscovery && acquiredAdmission is null)
+                    {
+                        // The host's own discovery observed a newer view (never a nested batch's conflict raised
+                        // inside an owner callback). Rebase under the writer and discover again.
+                        if (attempt >= kMaxRebaseAttempts || !CanRebase(batch))
                         {
-                            // The host's own discovery observed a newer view (never a nested batch's conflict raised
-                            // inside an owner callback). Rebase under the writer and discover again.
-                            if (attempt >= attemptLimit || !CanRebase(batch))
-                            {
-                                throw new NodeManagerRoutingConflictException(stale.Message, batch.RoutingRevision);
-                            }
-                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
-                            RebaseOrReject(batch, stale.Message);
+                            throw new NodeManagerRoutingConflictException(stale.Message, batch.RoutingRevision);
                         }
-                        catch
-                        {
-                            preparedReferences?.Dispose();
-                            acquiredAdmission?.Dispose();
-                            throw;
-                        }
-                        mutation.Dispose();
+                        mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                        RebaseOrReject(batch, stale.Message);
+                    }
+                    catch
+                    {
                         preparedReferences?.Dispose();
-                        preparedReferences = null;
                         acquiredAdmission?.Dispose();
-                        acquiredAdmission = null;
+                        throw;
                     }
-                }
-                finally
-                {
-                    // The batch holds the writer and its commit admission from here on, so no other batch can
-                    // publish before it does.
-                    if (priority is not null)
-                    {
-                        ReleasePublicationPriority(priority);
-                    }
+                    mutation.Dispose();
+                    preparedReferences?.Dispose();
+                    preparedReferences = null;
+                    acquiredAdmission?.Dispose();
+                    acquiredAdmission = null;
                 }
                 using PreparedAddressSpaceReferences references = preparedReferences!;
                 using INodeManagerBatchAdmission admission = acquiredAdmission!;

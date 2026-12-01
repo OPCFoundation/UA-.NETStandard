@@ -1508,8 +1508,10 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     batch.Add(acknowledgement.SequenceNumber);
                 }
-                publishBatches.Enqueue(batch.ToArray());
                 await Task.Delay(5, ct).ConfigureAwait(false);
+                // Record only Publish calls that complete. The quiesce below cancels one still in flight, and
+                // its acknowledgements are then correctly requeued and resent (seen on net48 CI).
+                publishBatches.Enqueue(batch.ToArray());
                 return CreatePublishResponse(1, acknowledgements);
             };
             manager.Add(m_mockNotificationDataHandler.Object, new OptionsMonitor<SubscriptionOptions>(

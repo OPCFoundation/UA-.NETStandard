@@ -64,9 +64,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private const string kSecondModelNamespaceUri =
             "urn:opcfoundation.org:Tests:NodeManagerLifecycleSecond";
 
-        private const string kThirdModelNamespaceUri =
-            "urn:opcfoundation.org:Tests:NodeManagerLifecycleThird";
-
         private const uint kRootNodeId = 8000;
         private const uint kValueNodeId = 8001;
         private const uint kEuRangeNodeId = 8002;
