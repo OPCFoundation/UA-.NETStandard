@@ -28,7 +28,22 @@ namespace Opc.Ua.Server.Tests
         /// the certificate manager that the load created, without a manual dispose.
         /// </summary>
         [Test]
-        public async Task DefaultReloadReleasesLoadedCertificateManagerAsync()
+        public Task DefaultReloadReleasesLoadedCertificateManagerAsync()
+        {
+            return ReloadAndAssertReleasedAsync(swapInRunningManager: false);
+        }
+
+        /// <summary>
+        /// An update hook that assigns the running manager to the loaded configuration keeps
+        /// the running manager alive, and the reload still releases the manager the load created.
+        /// </summary>
+        [Test]
+        public Task ReloadReleasesLoadedManagerWhenHookSwapsInRunningManagerAsync()
+        {
+            return ReloadAndAssertReleasedAsync(swapInRunningManager: true);
+        }
+
+        private static async Task ReloadAndAssertReleasedAsync(bool swapInRunningManager)
         {
             var fixture = new ServerFixture<ReloadCaptureServer>(telemetry => new ReloadCaptureServer(telemetry))
             {
@@ -37,6 +52,7 @@ namespace Opc.Ua.Server.Tests
             await fixture.LoadConfigurationAsync().ConfigureAwait(false);
             await fixture.StartAsync().ConfigureAwait(false);
             ReloadCaptureServer server = fixture.Server;
+            server.SwapInRunningManager = swapInRunningManager;
             string filePath = Path.Combine(Path.GetTempPath(), $"reload-release-{Guid.NewGuid():N}.xml");
             try
             {
@@ -76,12 +92,18 @@ namespace Opc.Ua.Server.Tests
 
             public CertificateManager? LoadedCertificateManager { get; private set; }
 
+            public bool SwapInRunningManager { get; set; }
+
             protected override ValueTask OnUpdateConfigurationAsync(
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 UpdateCalls++;
                 LoadedCertificateManager = configuration.CertificateManager as CertificateManager;
+                if (SwapInRunningManager)
+                {
+                    configuration.CertificateManager = CertificateManager!;
+                }
                 return base.OnUpdateConfigurationAsync(configuration, cancellationToken);
             }
         }

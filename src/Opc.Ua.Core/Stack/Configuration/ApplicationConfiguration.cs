@@ -1000,7 +1000,7 @@ namespace Opc.Ua
         /// </summary>
         private ValueTask DisposeCertificateManagersOnLoadFailureAsync(Exception failure)
         {
-            return ReleaseValidationCertificateManagersAsync(failure);
+            return ReleaseValidationCertificateManagersAsync(null, failure);
         }
 
         /// <summary>
@@ -1016,17 +1016,23 @@ namespace Opc.Ua
         /// <see cref="CertificateManager"/>. Released managers cannot be adopted again; assign a
         /// fresh manager to reuse the configuration.
         /// </remarks>
+        /// <param name="keep">
+        /// A manager that stays alive even if this configuration's validation created it,
+        /// for example the manager of a running server; <c>null</c> to keep none.
+        /// </param>
         /// <exception cref="AggregateException">One or more managers failed to dispose.</exception>
-        internal ValueTask ReleaseValidationCertificateManagersAsync()
+        internal ValueTask ReleaseValidationCertificateManagersAsync(ICertificateManager? keep = null)
         {
-            return ReleaseValidationCertificateManagersAsync(null);
+            return ReleaseValidationCertificateManagersAsync(keep, null);
         }
 
         /// <summary>
-        /// Releases the unheld managers created by validation and reports disposal failures
-        /// after an optional preceding failure.
+        /// Releases the unheld managers created by validation, except <paramref name="keep"/>,
+        /// and reports disposal failures after an optional preceding failure.
         /// </summary>
-        private async ValueTask ReleaseValidationCertificateManagersAsync(Exception? failure)
+        private async ValueTask ReleaseValidationCertificateManagersAsync(
+            ICertificateManager? keep,
+            Exception? failure)
         {
             List<Exception>? failures = null;
             var disposing = new List<CertificateManagerLifetime>();
@@ -1036,6 +1042,10 @@ namespace Opc.Ua
                 {
                     foreach (CertificateManager manager in m_validationCreatedCertificateManagers)
                     {
+                        if (ReferenceEquals(manager, keep))
+                        {
+                            continue;
+                        }
                         CertificateManagerLifetime lifetime = GetCertificateManagerLifetime(manager);
                         if (lifetime.References == 0 && !lifetime.Borrowed)
                         {

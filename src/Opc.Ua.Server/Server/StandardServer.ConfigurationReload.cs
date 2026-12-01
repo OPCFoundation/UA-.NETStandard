@@ -130,21 +130,22 @@ namespace Opc.Ua.Server
             /// <remarks>
             /// Only the trust-list store identifiers are copied onto the running configuration,
             /// so the loaded configuration and the managers its validation created are discarded.
-            /// Managers that the running server uses, or that an application or container holds,
-            /// are left alone.
+            /// The running server's manager, and managers that an application or container holds,
+            /// are left alone; an update hook that swapped the running manager into the loaded
+            /// configuration still gets the manager the load created released.
             /// </remarks>
             /// <param name="configuration">The loaded configuration.</param>
             private async ValueTask ReleaseLoadedConfigurationAsync(ApplicationConfiguration configuration)
             {
                 StandardServer server = m_server;
-                if (ReferenceEquals(configuration, server.Configuration) ||
-                    ReferenceEquals(configuration.CertificateManager, server.CertificateManager))
+                if (ReferenceEquals(configuration, server.Configuration))
                 {
                     return;
                 }
                 try
                 {
-                    await configuration.ReleaseValidationCertificateManagersAsync().ConfigureAwait(false);
+                    await configuration.ReleaseValidationCertificateManagersAsync(server.CertificateManager)
+                        .ConfigureAwait(false);
                 }
                 catch (Exception e)
                 {
