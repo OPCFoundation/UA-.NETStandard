@@ -2421,10 +2421,15 @@ namespace Opc.Ua.Server.Tests
                 fixture.DestinationContext,
                 [subscription.Id],
                 sendInitialValues: false).ConfigureAwait(false);
+            TransferSubscriptionsResponse sameSession = await manager.TransferSubscriptionsAsync(
+                fixture.SourceContext,
+                [subscription.Id],
+                sendInitialValues: false).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
                 Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
+                Assert.That(sameSession.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
                 Assert.That(subscription.Session, Is.SameAs(m_sessionMock.Object));
                 Assert.That(sourceQueue.ContainsSubscription(subscription), Is.False);
                 Assert.That(

@@ -1936,8 +1936,11 @@ namespace Opc.Ua.Server
                         if (!m_subscriptions.TryGetValue(
                                 subscriptionIds[ii],
                                 out ISubscriptionPublishPipeline? currentSubscription) ||
-                            !ReferenceEquals(currentSubscription, subscription))
+                            !ReferenceEquals(currentSubscription, subscription) ||
+                            subscription.IsExpirationClaimed)
                         {
+                            // An expiry-claimed subscription is gone for every caller,
+                            // including its owner, even before cleanup removes it.
                             result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
                             results.Add(result);
                             if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
