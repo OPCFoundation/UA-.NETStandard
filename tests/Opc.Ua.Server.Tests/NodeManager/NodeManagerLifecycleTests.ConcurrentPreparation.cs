@@ -272,6 +272,101 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// An owner callback of a batch that holds publication priority can await a nested publication: reference
+        /// discovery runs the callback without a callback permit, and the nested batch must not wait for the
+        /// priority its own outer batch holds.
+        /// </summary>
+        [Test]
+        public async Task PriorityBatchDiscoveryCallbackAwaitsNestedPublicationAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            NodeManagerSlot slow = await AddRuntimeManagerAsync(
+                lifecycle, kModelNamespaceUri, kFirstRegistrationValue, timeout.Token).ConfigureAwait(false);
+            NodeManagerSlot busy = await AddRuntimeManagerAsync(
+                lifecycle, kSecondModelNamespaceUri, kSecondRegistrationValue, timeout.Token).ConfigureAwait(false);
+            NodeManagerSlot nestedSlot = await AddRuntimeManagerAsync(
+                lifecycle, kThirdModelNamespaceUri, 3000, timeout.Token).ConfigureAwait(false);
+            var slowDiscovery = new AsyncLocal<bool>();
+            var slowSourceLock = new object();
+            string? slowSource = null;
+            int nestedStarted = 0;
+            var nestedCommitted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await lifecycle.ApplyAsync(
+                [LifecycleChange.Add(CreateTrackingNodeManagementFactory(
+                    kFirstRegistrationValue,
+                    manager => manager.ManagerHandleCallback = OnManagerHandleAsync))],
+                timeout.Token).ConfigureAwait(false);
+
+            using var stop = new CancellationTokenSource();
+            Task busyReloads = Task.Run(async () =>
+            {
+                for (int round = 0; !stop.IsCancellationRequested; round++)
+                {
+                    await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                        [LifecycleChange.Reload(busy, RuntimeFactory(kSecondModelNamespaceUri, 2000 + round))],
+                        timeout.Token).ConfigureAwait(false);
+                    await prepared.CommitAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+                }
+            });
+            try
+            {
+                slowDiscovery.Value = true;
+                await using IPreparedChanges reload = await lifecycle.PrepareAsync(
+                    [LifecycleChange.Reload(slow, RuntimeFactory(kModelNamespaceUri, 1000))],
+                    timeout.Token).ConfigureAwait(false);
+                await reload.CommitAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+                slowDiscovery.Value = false;
+                Assert.That(reload.IsCommitted, Is.True);
+            }
+            finally
+            {
+                stop.Cancel();
+                await busyReloads.ConfigureAwait(false);
+            }
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(nestedCommitted.Task.IsCompleted, Is.True, "the nested publication never ran");
+                Assert.That(slow.TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
+                Assert.That(current.Generation, Is.EqualTo(2));
+                Assert.That(nestedSlot.TryGetCurrent(out NodeManagerSlotSnapshot nested), Is.True);
+                Assert.That(nested.Generation, Is.EqualTo(2));
+            }
+            await AssertReadinessValueAsync(kModelNamespaceUri, 1000).ConfigureAwait(false);
+            await AssertReadinessValueAsync(kThirdModelNamespaceUri, 3001).ConfigureAwait(false);
+
+            async ValueTask OnManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken)
+            {
+                if (!slowDiscovery.Value)
+                {
+                    return;
+                }
+                lock (slowSourceLock)
+                {
+                    slowSource ??= nodeId.ToString();
+                    if (slowSource != nodeId.ToString())
+                    {
+                        return;
+                    }
+                }
+                // Only the slow reload is rebased often enough to take publication priority. Once it holds it,
+                // its discovery callback publishes a nested batch and awaits it, once.
+                if (((NodeManagerLifecycle)lifecycle).HasPublicationPriority &&
+                    Interlocked.Exchange(ref nestedStarted, 1) == 0)
+                {
+                    slowDiscovery.Value = false;
+                    await lifecycle.ApplyAsync(
+                        [LifecycleChange.Reload(nestedSlot, RuntimeFactory(kThirdModelNamespaceUri, 3001))],
+                        cancellationToken).ConfigureAwait(false);
+                    nestedCommitted.TrySetResult(true);
+                    return;
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// A conflict raised by the durable decision callback itself is not reported as the host's retryable
         /// conflict: the callback already ran, so it reaches the caller unchanged.
         /// </summary>

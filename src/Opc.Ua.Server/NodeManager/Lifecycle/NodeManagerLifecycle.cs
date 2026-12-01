@@ -2220,6 +2220,17 @@ namespace Opc.Ua.Server
         private TaskCompletionSource<bool>? m_publicationPriority;
 
         /// <summary>
+        /// Set while a batch completes, and inherited by everything that completion awaits, including owner
+        /// callbacks during reference discovery that run without a callback permit.
+        /// </summary>
+        private readonly AsyncLocal<bool> m_completingBatch = new();
+
+        /// <summary>
+        /// Gets whether a batch currently holds publication priority.
+        /// </summary>
+        internal bool HasPublicationPriority => Volatile.Read(ref m_publicationPriority) is not null;
+
+        /// <summary>
         /// Takes publication priority, waiting while another batch holds it. The caller holds neither the
         /// writer nor a commit admission.
         /// </summary>
@@ -2244,17 +2255,10 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Waits while another batch holds publication priority. A batch nested in an owner callback never
-        /// waits, because the batch with priority may be the one running that callback.
+        /// Waits while another batch holds publication priority. The caller never passes a nested batch.
         /// </summary>
-        private async ValueTask WaitForPublicationPriorityAsync(
-            PreparationPayload batch,
-            CancellationToken cancellationToken)
+        private async ValueTask WaitForPublicationPriorityAsync(CancellationToken cancellationToken)
         {
-            if (batch.CallbackPermit is not null)
-            {
-                return;
-            }
             while (Volatile.Read(ref m_publicationPriority) is { } holder)
             {
                 await holder.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -2421,6 +2425,9 @@ namespace Opc.Ua.Server
             Action? publishCommittedState,
             CancellationToken cancellationToken)
         {
+            // Restored for the caller when this method returns: async methods do not leak AsyncLocal changes.
+            bool outerCompletion = m_completingBatch.Value;
+            m_completingBatch.Value = true;
             LifecycleWriter.Mutation mutation =
                 await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
             var retired = new List<RetiredGeneration>();
@@ -2533,7 +2540,10 @@ namespace Opc.Ua.Server
                 // Every rebase means another batch published, so the server makes progress, but a batch whose
                 // discovery is slower than the other batches' commits could be rebased again and again. After a
                 // few rebases the batch takes publication priority: other batches then wait before their commit
-                // admission until it has published, and only its own bound applies from there on.
+                // admission until it has published, and only its own bound applies from there on. A batch completed
+                // inside another batch's completion (from an owner callback, with or without a callback permit)
+                // neither waits for nor takes priority: the outer batch may hold it and be awaiting this one.
+                bool nested = batch.CallbackPermit is not null || outerCompletion;
                 TaskCompletionSource<bool>? priority = null;
                 int attemptLimit = kMaxRebaseAttempts;
                 try
@@ -2541,9 +2551,9 @@ namespace Opc.Ua.Server
                     for (int attempt = 1; ; attempt++)
                     {
                         // No writer or commit admission is held at the start of an attempt.
-                        if (priority is null)
+                        if (priority is null && !nested)
                         {
-                            if (attempt > kPriorityAfterRebases && batch.CallbackPermit is null && CanRebase(batch))
+                            if (attempt > kPriorityAfterRebases && CanRebase(batch))
                             {
                                 priority = await AcquirePublicationPriorityAsync(cancellationToken)
                                     .ConfigureAwait(false);
@@ -2551,7 +2561,7 @@ namespace Opc.Ua.Server
                             }
                             else
                             {
-                                await WaitForPublicationPriorityAsync(batch, cancellationToken).ConfigureAwait(false);
+                                await WaitForPublicationPriorityAsync(cancellationToken).ConfigureAwait(false);
                             }
                         }
                         try
@@ -2563,9 +2573,9 @@ namespace Opc.Ua.Server
                                 batch.RoutingRevision,
                                 cancellationToken,
                                 batch.CallbackPermit).ConfigureAwait(false);
-                            if (priority is null)
+                            if (priority is null && !nested)
                             {
-                                await WaitForPublicationPriorityAsync(batch, cancellationToken).ConfigureAwait(false);
+                                await WaitForPublicationPriorityAsync(cancellationToken).ConfigureAwait(false);
                             }
                             acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
                                 batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
