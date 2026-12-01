@@ -241,11 +241,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
 
             public bool IsServing()
             {
-                if (server.NodeManager is IDynamicNodeManagerHost host &&
-                    NodeManagerGenerationRegistry.Of(server).TryGet(owner, out NodeManagerGeneration? generation) &&
-                    generation is not null)
+                if (NodeManagerGenerationRegistry.Of(server)
+                    .GetHost(owner, out NodeManagerGeneration? generation) is { } host)
                 {
-                    return NodeManagerLifecycle.IsSelected(host, generation);
+                    return NodeManagerLifecycle.IsSelected(host, generation!);
                 }
                 return server is not ChangePreparer.StagingServer;
             }
