@@ -336,26 +336,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Discovery markers are per lifecycle: when the priority holder of one server awaits a priority holder
-        /// of another server whose discovery awaits a commit on the first, that commit still bypasses the first
-        /// server's priority, and all of them commit.
+        /// When the priority holder of one server awaits a priority holder of another server whose discovery awaits
+        /// a commit on the first, that commit runs inside a holder's discovery and bypasses the first server's
+        /// priority, and all of them commit.
         /// </summary>
         [Test]
         public async Task CommitChainAcrossServersDoesNotWaitForItsOwnPriorityAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            string otherPkiRoot = CreatePkiRoot();
-            var otherFixture = new ServerFixture<LifecycleTestServer>(telemetry => new LifecycleTestServer(telemetry))
+            await WithOtherServerAsync(async otherServer =>
             {
-                UriScheme = Utils.UriSchemeOpcTcp,
-                SecurityNone = true,
-                ReuseCachedCertificates = true,
-                AutoAccept = true
-            };
-            LifecycleTestServer? otherServer = null;
-            try
-            {
-                otherServer = await otherFixture.StartAsync(otherPkiRoot).ConfigureAwait(false);
                 var first = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
                 var second = (NodeManagerLifecycle)otherServer.NodeManagerLifecycle;
                 NodeId firstSource = NodeId.Null;
@@ -435,17 +425,143 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         token).ConfigureAwait(false);
                     return null;
                 }
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Priority holders of two servers on independent flows whose discoveries each await a commit on the other
+        /// server do not deadlock: those commits run inside a holder's discovery, so they never wait for a priority,
+        /// and both batches commit.
+        /// </summary>
+        [Test]
+        public async Task ReciprocalCommitsOfPriorityHoldersAcrossServersDoNotDeadlockAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await WithOtherServerAsync(async otherServer =>
+            {
+                var first = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
+                var second = (NodeManagerLifecycle)otherServer.NodeManagerLifecycle;
+                var firstHeld = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var secondHeld = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                NodeId firstSource = NodeId.Null;
+                NodeId secondSource = NodeId.Null;
+                NodeManagerSlot? firstOther = null;
+                NodeManagerSlot? secondOther = null;
+                bool firstDone = false;
+                bool secondDone = false;
+                LifecycleResult? intoFirst = null;
+                LifecycleResult? intoSecond = null;
+                (IPreparedChanges firstStarved, firstOther, firstSource) = await PrepareStarvedBatchAsync(
+                    FirstProbeAsync, timeout.Token).ConfigureAwait(false);
+                await using IPreparedChanges firstScope = firstStarved;
+                (IPreparedChanges secondStarved, secondOther, secondSource) = await PrepareStarvedBatchAsync(
+                    SecondProbeAsync, timeout.Token, otherServer).ConfigureAwait(false);
+                await using IPreparedChanges secondScope = secondStarved;
+
+                // The batches commit on independent flows; each holder waits until the other holds its priority
+                // before it awaits a commit on the other server.
+                Task<LifecycleResult> firstPending = Task.Run(
+                    () => firstStarved.CommitAsync(cancellationToken: timeout.Token).AsTask(), timeout.Token);
+                Task<LifecycleResult> secondPending = Task.Run(
+                    () => secondStarved.CommitAsync(cancellationToken: timeout.Token).AsTask(), timeout.Token);
+                LifecycleResult[] committed = await Task.WhenAll(firstPending, secondPending)
+                    .WaitAsync(timeout.Token).ConfigureAwait(false);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(firstStarved.IsCommitted, Is.True);
+                    Assert.That(secondStarved.IsCommitted, Is.True);
+                    Assert.That(committed, Has.Length.EqualTo(2));
+                    Assert.That(RequireLifecycleValue(intoFirst), Is.Not.Null);
+                    Assert.That(RequireLifecycleValue(intoSecond), Is.Not.Null);
+                    Assert.That(first.IsRebasePriorityHeld, Is.False);
+                    Assert.That(second.IsRebasePriorityHeld, Is.False);
+                    Assert.That(firstOther.TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
+                    Assert.That(current.Generation, Is.EqualTo(3));
+                    Assert.That(secondOther.TryGetCurrent(out NodeManagerSlotSnapshot other), Is.True);
+                    Assert.That(other.Generation, Is.EqualTo(3));
+                }
+
+                async ValueTask<object?> FirstProbeAsync(NodeId nodeId, CancellationToken token)
+                {
+                    if (firstDone || !nodeId.Equals(firstSource))
+                    {
+                        return null;
+                    }
+                    if (!first.IsRebasePriorityHeld)
+                    {
+                        await first.ApplyAsync(
+                            [LifecycleChange.Reload(RequireLifecycleValue(firstOther),
+                                RuntimeFactory(kSecondModelNamespaceUri, 2001))],
+                            token).ConfigureAwait(false);
+                        return null;
+                    }
+                    firstDone = true;
+                    firstHeld.TrySetResult(true);
+                    await secondHeld.Task.WaitAsync(token).ConfigureAwait(false);
+                    intoSecond = await second.ApplyAsync(
+                        [LifecycleChange.Reload(RequireLifecycleValue(secondOther),
+                            RuntimeFactory(kSecondModelNamespaceUri, 3002))],
+                        token).ConfigureAwait(false);
+                    return null;
+                }
+
+                async ValueTask<object?> SecondProbeAsync(NodeId nodeId, CancellationToken token)
+                {
+                    if (secondDone || !nodeId.Equals(secondSource))
+                    {
+                        return null;
+                    }
+                    if (!second.IsRebasePriorityHeld)
+                    {
+                        await second.ApplyAsync(
+                            [LifecycleChange.Reload(RequireLifecycleValue(secondOther),
+                                RuntimeFactory(kSecondModelNamespaceUri, 3001))],
+                            token).ConfigureAwait(false);
+                        return null;
+                    }
+                    secondDone = true;
+                    secondHeld.TrySetResult(true);
+                    await firstHeld.Task.WaitAsync(token).ConfigureAwait(false);
+                    intoFirst = await first.ApplyAsync(
+                        [LifecycleChange.Reload(RequireLifecycleValue(firstOther),
+                            RuntimeFactory(kSecondModelNamespaceUri, 2002))],
+                        token).ConfigureAwait(false);
+                    return null;
+                }
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Starts a second lifecycle test server next to the fixture server, runs <paramref name="body"/> against it,
+        /// and stops it.
+        /// </summary>
+        private async Task WithOtherServerAsync(Func<LifecycleTestServer, Task> body)
+        {
+            string pkiRoot = CreatePkiRoot();
+            var fixture = new ServerFixture<LifecycleTestServer>(telemetry => new LifecycleTestServer(telemetry))
+            {
+                UriScheme = Utils.UriSchemeOpcTcp,
+                SecurityNone = true,
+                ReuseCachedCertificates = true,
+                AutoAccept = true
+            };
+            LifecycleTestServer? server = null;
+            try
+            {
+                server = await fixture.StartAsync(pkiRoot).ConfigureAwait(false);
+                await body(server).ConfigureAwait(false);
             }
             finally
             {
                 try
                 {
-                    otherServer?.Dispose();
-                    await otherFixture.StopAsync().ConfigureAwait(false);
+                    server?.Dispose();
+                    await fixture.StopAsync().ConfigureAwait(false);
                 }
                 finally
                 {
-                    DeletePkiRoot(otherPkiRoot);
+                    DeletePkiRoot(pkiRoot);
                 }
             }
         }

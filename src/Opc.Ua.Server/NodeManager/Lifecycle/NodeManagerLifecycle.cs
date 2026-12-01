@@ -2195,18 +2195,20 @@ namespace Opc.Ua.Server
         internal bool IsRebasePriorityHeld => Volatile.Read(ref m_rebasePriority) is not null;
 
         /// <summary>
-        /// Gets whether the current flow runs inside the reference discovery of the batch that holds this
-        /// lifecycle's rebase priority. A commit there is awaited by the holder, so it must not wait for it.
+        /// Gets whether the current flow runs inside the reference discovery of a batch that holds the rebase
+        /// priority of any lifecycle. A commit there may be awaited by that holder, directly or through a holder
+        /// on another server, so it never waits for a priority: such a wait could close a cycle of holders that
+        /// await each other. It takes a priority only when that is free.
         /// </summary>
-        private bool RunsInsideRebasePriorityHolder()
+        private static bool RunsInsideRebasePriorityDiscovery()
         {
-            return m_discoveryRebasePriority.Value is { } priority &&
-                ReferenceEquals(priority, Volatile.Read(ref m_rebasePriority));
+            return s_insideRebasePriorityDiscovery.Value;
         }
 
         /// <summary>
         /// Gets whether a batch is prepared from inside a manager callback. Such a batch can run inside the
-        /// discovery of the batch that holds the rebase priority, so it neither waits for nor takes the priority.
+        /// discovery of the batch that holds the rebase priority, so it never waits for the priority; it takes the
+        /// priority only when that is free.
         /// </summary>
         private static bool IsNestedInCallback(NodeManagerCallbackPermit? permit)
         {
@@ -2218,6 +2220,16 @@ namespace Opc.Ua.Server
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// Takes the rebase priority when no batch holds it, without waiting.
+        /// </summary>
+        /// <returns>The priority, released with <see cref="ReleaseRebasePriority"/>, or null when it is held.</returns>
+        private TaskCompletionSource<bool>? TryAcquireRebasePriority()
+        {
+            var priority = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            return Interlocked.CompareExchange(ref m_rebasePriority, priority, null) is null ? priority : null;
         }
 
         /// <summary>
@@ -2539,33 +2551,41 @@ namespace Opc.Ua.Server
                 PreparedAddressSpaceReferences? preparedReferences = null;
                 INodeManagerBatchAdmission? acquiredAdmission = null;
                 bool joinsRebasePriority =
-                    !IsNestedInCallback(batch.CallbackPermit) && !RunsInsideRebasePriorityHolder();
+                    !IsNestedInCallback(batch.CallbackPermit) && !RunsInsideRebasePriorityDiscovery();
                 TaskCompletionSource<bool>? rebasePriority = null;
                 try
                 {
                     for (int attempt = 1; ; attempt++)
                     {
-                        if (joinsRebasePriority && rebasePriority is null)
+                        if (rebasePriority is null)
                         {
-                            if (attempt >= kRebasePriorityAttempt)
+                            if (attempt < kRebasePriorityAttempt)
+                            {
+                                if (joinsRebasePriority)
+                                {
+                                    await WaitForRebasePriorityAsync(cancellationToken).ConfigureAwait(false);
+                                }
+                            }
+                            else if (joinsRebasePriority)
                             {
                                 rebasePriority = await AcquireRebasePriorityAsync(cancellationToken)
                                     .ConfigureAwait(false);
                             }
                             else
                             {
-                                await WaitForRebasePriorityAsync(cancellationToken).ConfigureAwait(false);
+                                // Never waits: the holder may be the caller, or await it.
+                                rebasePriority = TryAcquireRebasePriority();
                             }
                         }
                         try
                         {
                             readImages = PrepareConformanceReadImages(batch, stagedConformance);
                             // Owner lookups during discovery may await a commit of their own: it must not wait
-                            // for the priority this batch holds.
-                            TaskCompletionSource<bool>? enclosingPriority = m_discoveryRebasePriority.Value;
+                            // for the priority this batch holds, nor for one whose holder may await this batch.
+                            bool enclosingDiscovery = s_insideRebasePriorityDiscovery.Value;
                             if (rebasePriority is not null)
                             {
-                                m_discoveryRebasePriority.Value = rebasePriority;
+                                s_insideRebasePriorityDiscovery.Value = true;
                             }
                             try
                             {
@@ -2578,7 +2598,7 @@ namespace Opc.Ua.Server
                             }
                             finally
                             {
-                                m_discoveryRebasePriority.Value = enclosingPriority;
+                                s_insideRebasePriorityDiscovery.Value = enclosingDiscovery;
                             }
                             acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
                                 batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
@@ -4732,12 +4752,12 @@ namespace Opc.Ua.Server
         private TaskCompletionSource<bool>? m_rebasePriority;
 
         /// <summary>
-        /// The rebase priority of this lifecycle held by the batch whose reference discovery runs on this
-        /// asynchronous flow. Owner lookups run without a callback permit, so a commit they await is recognized
-        /// through this flow instead. The slot is per lifecycle: discovery of another server on the same flow
-        /// does not hide this one.
+        /// Whether this asynchronous flow runs inside the reference discovery of a batch that holds the rebase
+        /// priority of any lifecycle. Owner lookups run without a callback permit, so a commit they await is
+        /// recognized through this flow instead. The flag only marks the flow and is restored when that discovery
+        /// ends, so discovery on another server along the same flow cannot hide it.
         /// </summary>
-        private readonly AsyncLocal<TaskCompletionSource<bool>?> m_discoveryRebasePriority = new();
+        private static readonly AsyncLocal<bool> s_insideRebasePriorityDiscovery = new();
         private readonly Lock m_registrationLock = new();
         private Dictionary<Guid, RegistrationState> m_registrations = [];
 
