@@ -2746,7 +2746,17 @@ namespace Opc.Ua.Server
             object? sender,
             ConfigurationWatcherEventArgs args)
         {
-            await m_configurationReload.ReloadAsync(args).ConfigureAwait(false);
+            await ReloadConfigurationFileAsync(args).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Loads the changed configuration file, applies it and releases what loading created.
+        /// Awaitable form of the default <see cref="OnConfigurationChangedAsync"/> handler.
+        /// </summary>
+        /// <param name="args">The change of the configuration file.</param>
+        internal Task ReloadConfigurationFileAsync(ConfigurationWatcherEventArgs args)
+        {
+            return m_configurationReload.ReloadAsync(args);
         }
 
         /// <inheritdoc/>
