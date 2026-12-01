@@ -40,6 +40,8 @@ namespace Opc.Ua.Server.Tests.Programs
             await using Fixture fixture = await Fixture.CreateAsync(diagnostics: true).ConfigureAwait(false);
             await fixture.CallAsync(ProgramControlMethod.Start, ProgramState.Running).ConfigureAwait(false);
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            // the registry decides an Access Token before the handler; without authenticators it declines.
+            server.Setup(s => s.IdentityRegistry).Returns(new Opc.Ua.Identity.ServerIdentityRegistry());
             using (queues)
             using (var sessions = new SessionManager(server.Object, new ApplicationConfiguration
             {
