@@ -262,6 +262,12 @@ namespace Opc.Ua.Server
                 server.TypeTree,
                 factory);
 
+            // Hosted managers reach this host through their slot, never by type-testing the server.
+            foreach (NodeManagerGeneration generation in m_nodeManagers.Revision.Generations)
+            {
+                generation.Slot.BindHost(this);
+            }
+
             m_serviceDispatch = new NodeManagerServiceDispatcher(
                 this, m_nodeManagers, server, configuration.ServerConfiguration, m_logger);
         }
@@ -836,6 +842,7 @@ namespace Opc.Ua.Server
             IAsyncNodeManager suppressionOwner = GetReferenceOwnerIdentity(nodeManager);
             var candidate = new PreparedNodeManager(nodeManager, [], generation, replacedNodeManager);
             candidate.ValidateForPublication();
+            generation.Slot.BindHost(this);
             bool prepared = false;
             bool preparationStarted = false;
             try

@@ -66,7 +66,7 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>The retained host whose generations belong to this shutdown.</summary>
-            private readonly IDynamicNodeManagerHost m_host = server.NodeManager as IDynamicNodeManagerHost ??
+            private readonly IDynamicNodeManagerHost m_host = owner.GetBoundHost(server) ??
                 throw new NotSupportedException("The server does not support generation removal publication.");
         }
     }

@@ -97,8 +97,8 @@ namespace Opc.Ua.Server
         {
             get
             {
-                return m_server.CurrentInstance.NodeManager is IDynamicNodeManagerBatchHost batchHost
-                    ? batchHost.RoutingRevision.Revision
+                return GetBoundHost(m_server.CurrentInstance) is { } host
+                    ? host.RoutingRevision.Revision
                     : 0;
             }
         }
@@ -810,7 +810,7 @@ namespace Opc.Ua.Server
                     "NodeManagers can only be changed while the server is running.");
             }
 
-            if (server.NodeManager is not IDynamicNodeManagerHost host)
+            if (GetBoundHost(server) is not { } host)
             {
                 throw new NotSupportedException(
                     "The configured master NodeManager does not support live lifecycle operations.");
@@ -1179,16 +1179,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets the reconciler owned by the server's node-manager host.
+        /// Gets the dynamic host the server bound to <paramref name="server"/> when it created its
+        /// master NodeManager. The binding is explicit; it is only checked against the instance so a
+        /// stale binding from an earlier server start is never used.
         /// </summary>
-        /// <param name="server">The server that owns the generation bindings.</param>
-        /// <returns>The server-owned binding reconciler.</returns>
-        private static GenerationReconciler GetGenerationReconciler(IServerInternal server)
+        /// <param name="server">The server instance whose host is requested.</param>
+        /// <returns>The bound host, or null when the instance's master does not support live operations.</returns>
+        private IDynamicNodeManagerHost? GetBoundHost(IServerInternal server)
         {
-            return server.NodeManager is IDynamicNodeManagerHost host
-                ? host.GenerationReconciler
-                : throw new InvalidOperationException(
-                    "The NodeManager host does not provide generation binding reconciliation.");
+            IDynamicNodeManagerHost? host = m_server.CurrentNodeManagerHost;
+            return host is not null && ReferenceEquals(server.NodeManager, host) ? host : null;
         }
 
         private static NodeManagerGeneration GetCurrentGeneration(
@@ -2374,7 +2374,7 @@ namespace Opc.Ua.Server
             LifecycleCommit? committedLifecycle = null;
             NodeManagerSlot[] publishedSlots = [];
             ArrayOf<NodeManagerSlotSnapshot> publishedSlotSnapshots = [];
-            GenerationReconciler reconciler = GetGenerationReconciler(batch.Server);
+            GenerationReconciler reconciler = batch.Host.GenerationReconciler;
             GenerationReconciler.ReconciliationWork reconciliation =
                 reconciler.CreateReconciliation(() => EnterLifecycleOperation(), () => m_writer.IsShuttingDown);
             try

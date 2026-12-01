@@ -50,7 +50,7 @@ namespace Opc.Ua.Server
                 throw new InvalidOperationException("An initial publication requires an unstarted server.");
             }
             if (!ReferenceEquals(server, m_server.CurrentInstance) ||
-                server.NodeManager is not IDynamicNodeManagerHost host)
+                GetBoundHost(server) is not { } host)
             {
                 throw new InvalidOperationException("The initial publication does not belong to this server.");
             }
