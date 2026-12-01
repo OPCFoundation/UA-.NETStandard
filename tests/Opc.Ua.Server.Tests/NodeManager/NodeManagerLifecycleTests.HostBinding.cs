@@ -52,6 +52,24 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Server-level services such as the conformance catalog reach the host through the diagnostics
+        /// NodeManager's slot, and monitored nodes through their cached generation token; both must name
+        /// the same host as the server's master NodeManager.
+        /// </summary>
+        [Test]
+        public void DiagnosticsSlotAndGenerationTokenNameServerHost()
+        {
+            IMasterNodeManager master = m_server.CurrentInstance.NodeManager;
+            IDiagnosticsNodeManager diagnostics = m_server.CurrentInstance.DiagnosticsNodeManager;
+
+            Assert.That(
+                ((MasterNodeManager)master).Generations.GetHost(diagnostics, out NodeManagerGeneration? generation),
+                Is.SameAs(master));
+            Assert.That(generation, Is.Not.Null);
+            Assert.That(generation!.Reference.Host, Is.SameAs(master));
+        }
+
+        /// <summary>
         /// A completed stop releases the server's host binding, so a stopped server does not keep its old
         /// master NodeManager and server internals alive.
         /// </summary>
@@ -85,8 +103,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(registry.GetHost(manager.Object, out NodeManagerGeneration? none), Is.Null);
             Assert.That(none, Is.Null);
 
-            NodeManagerSlot slot = registry.CreateAddition(manager.Object).Slot;
+            NodeManagerGeneration addition = registry.CreateAddition(manager.Object);
+            NodeManagerSlot slot = addition.Slot;
             Assert.That(slot.Host, Is.Null);
+            Assert.That(addition.Reference.Host, Is.Null);
             Assert.That(registry.GetHost(manager.Object, out _), Is.Null);
             Assert.That(() => slot.BindHost(null!), Throws.ArgumentNullException);
         }

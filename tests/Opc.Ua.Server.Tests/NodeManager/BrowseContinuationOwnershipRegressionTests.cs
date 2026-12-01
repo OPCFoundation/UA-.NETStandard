@@ -592,8 +592,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
                         CancellationToken _) =>
                     {
-                            current.Data ??= new BrowseContinuationData(Metadata.NodeId);
-                            references.Add(new ReferenceDescription { NodeId = Metadata.NodeId });
+                        current.Data ??= new BrowseContinuationData(Metadata.NodeId);
+                        references.Add(new ReferenceDescription { NodeId = Metadata.NodeId });
                         return new ValueTask<ContinuationPoint?>(current);
                     });
             }

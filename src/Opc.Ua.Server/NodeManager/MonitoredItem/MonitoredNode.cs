@@ -2032,6 +2032,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Resolves the host that routes this node through the manager's own slot, without type-testing
+        /// the server's master NodeManager. The cached generation avoids the registry lookup once bound.
+        /// </summary>
+        private IDynamicNodeManagerBatchHost? GetRoutingHost()
+        {
+            return Volatile.Read(ref m_generation)?.Host ??
+                NodeManagerGenerationRegistry.Of(m_server).GetHost(m_nodeManager, out _);
+        }
+
+        /// <summary>
         /// Captures the authorization inputs that may change while a monitored-item permission lookup is suspended.
         /// </summary>
         private MonitoredItemPermissionContext CapturePermissionContext(IMonitoredItem monitoredItem)
@@ -2042,7 +2052,7 @@ namespace Opc.Ua.Server
                 NodeState.RolePermissionsVersion,
                 Node,
                 Node.PermissionVersion,
-                (m_server.NodeManager as IDynamicNodeManagerBatchHost)?.RoutingRevision,
+                GetRoutingHost()?.RoutingRevision,
                 session,
                 session?.EffectiveIdentity ?? monitoredItem.EffectiveIdentity,
                 session?.CaptureIdentityRefreshSnapshot().Generation ?? 0);

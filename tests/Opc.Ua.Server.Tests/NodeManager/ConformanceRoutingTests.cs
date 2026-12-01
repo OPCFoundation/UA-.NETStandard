@@ -188,13 +188,51 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Creates a server whose batch host exposes the supplied routing table.
         /// </summary>
+        /// <summary>
+        /// A host binding left on the diagnostics slot by an earlier master is ignored: the catalog reads the
+        /// server's current master instead of the stale host's routing image.
+        /// </summary>
+        [Test]
+        public async Task PublicationIgnoresHostThatIsNoLongerTheServerMasterAsync()
+        {
+            var staleRouting = new NodeManagerRoutingTable();
+            var staleManager = new Mock<IAsyncNodeManager>();
+            Mock<IConformanceContributor> staleContributor = staleManager.As<IConformanceContributor>();
+            staleContributor.SetupGet(value => value.ConformanceUnits).Returns([new("Stale Unit")]);
+            staleContributor.SetupGet(value => value.ServerProfiles).Returns([]);
+            staleRouting.Add(staleManager.Object, [1]);
+
+            var currentManager = new Mock<IAsyncNodeManager>();
+            Mock<IConformanceContributor> currentContributor = currentManager.As<IConformanceContributor>();
+            currentContributor.SetupGet(value => value.ConformanceUnits).Returns([new("Current Unit")]);
+            currentContributor.SetupGet(value => value.ServerProfiles).Returns([]);
+
+            var diagnostics = new Mock<IDiagnosticsNodeManager>();
+            diagnostics.Setup(value => value.PublishConformanceUnitsAsync(
+                    It.IsAny<ArrayOf<QualifiedName>>(), It.IsAny<ArrayOf<string>>(), It.IsAny<CancellationToken>()))
+                .Returns(default(ValueTask));
+            // The earlier master bound the diagnostics slot and was then replaced.
+            Mock<IServerInternal> server = CreateServer(staleRouting, diagnostics.Object);
+            var current = new Mock<IMasterNodeManager>();
+            current.SetupGet(value => value.AsyncNodeManagers).Returns([currentManager.Object]);
+            server.SetupGet(value => value.NodeManager).Returns(current.Object);
+            using var catalog = new ConformanceUnitsManager(server.Object);
+
+            await catalog.PublishAsync().ConfigureAwait(false);
+            Assert.That(catalog.IsSupported(new QualifiedName("Current Unit")), Is.True);
+            Assert.That(catalog.IsSupported(new QualifiedName("Stale Unit")), Is.False);
+        }
+
         private static Mock<IServerInternal> CreateServer(
             NodeManagerRoutingTable routing,
             IDiagnosticsNodeManager diagnostics)
         {
             var master = new Mock<IMasterNodeManager>();
+            Mock<IDynamicNodeManagerHost> host = master.As<IDynamicNodeManagerHost>();
             master.As<IDynamicNodeManagerBatchHost>()
                 .SetupGet(value => value.RoutingRevision).Returns(() => routing.Revision);
+            // The catalog reaches the host through the diagnostics NodeManager's slot, as the master binds it.
+            routing.Generations.GetOrCreate(diagnostics).Slot.BindHost(host.Object);
             var server = new Mock<IServerInternal>();
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
             server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics);

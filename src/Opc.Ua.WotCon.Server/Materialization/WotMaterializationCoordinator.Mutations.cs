@@ -177,7 +177,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         {
                             return new WotDeleteOutcome(plan.Result, new WoTRefreshSummaryDataType
                             {
-                                RequestId = requestId, Generation = m_generation, Outcome = plan.Result.Outcome,
+                                RequestId = requestId,
+                                Generation = m_generation,
+                                Outcome = plan.Result.Outcome,
                                 Atomicity = WoTAtomicityEnum.PerRegistry
                             }, [], m_generation);
                         }
@@ -198,7 +200,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             .Where(resource => affected.Contains(resource.Xid))
                             .Select(resource => new WoTResourceSelectorDataType
                             {
-                                Kind = resource.Kind, Xid = resource.Xid
+                                Kind = resource.Kind,
+                                Xid = resource.Xid
                             }).ToArrayOf();
                         WotCapturedRefreshRequest request = WotCapturedRefreshRequest.Capture(new WotRefreshRequest
                         {
@@ -207,7 +210,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             Selection = [.. selection],
                             Options = new WoTRefreshOptionsDataType
                             {
-                                Atomicity = WoTAtomicityEnum.PerRegistry, DeletePolicy = policy
+                                Atomicity = WoTAtomicityEnum.PerRegistry,
+                                DeletePolicy = policy
                             }
                         });
                         IWotProjectionPublicationCapture nativeCapture = source.CapturePublication();
