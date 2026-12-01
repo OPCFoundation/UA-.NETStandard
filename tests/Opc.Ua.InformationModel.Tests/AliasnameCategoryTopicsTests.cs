@@ -87,7 +87,7 @@ namespace Opc.Ua.InformationModel.Tests
             Assert.That(aliasForDataSet, Is.GreaterThan(0),
                 "Topics should contain at least one AliasName referencing a dataset.");
             // The datasets are created by the reference server's
-            // ReferenceServerConfigurationNodeManager under PublishedDataSets.
+            // ReferenceServerDiagnosticsNodeManager under PublishedDataSets.
             Assert.That(browseNames, Contains.Item("ServerEvents"));
             Assert.That(browseNames, Contains.Item("ReferenceDataSet"));
         }

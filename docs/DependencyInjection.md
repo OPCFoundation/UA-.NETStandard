@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Dependency Injection
 
 This guide describes the unified `Microsoft.Extensions.DependencyInjection`
@@ -639,7 +644,7 @@ Application `IServerPreStartupTask` registrations run first, in their
 registration order, so they can initialize source registries before the
 stores are copied into the server's registry.
 `ConfigureAliasNames(Action<AliasNameServerOptions>)` controls whether
-the normal `ConfigurationNodeManager` also materializes their aliases
+the normal `DiagnosticsNodeManager` also materializes their aliases
 and declared optional capabilities under the standard `TagVariables`
 and `Topics` categories:
 

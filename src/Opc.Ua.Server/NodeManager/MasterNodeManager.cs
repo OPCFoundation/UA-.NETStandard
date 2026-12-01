@@ -212,16 +212,44 @@ namespace Opc.Ua.Server
                 [1] = registeredManagers = []
             };
 
-            // always add the diagnostics and configuration node manager to the start of the list.
-            IConfigurationNodeManager configurationAndDiagnosticsManager
+            // always add the configuration node manager to the start of the list: it owns
+            // the ServerConfiguration, KeyCredentialConfiguration and UserManagement
+            // subtrees of the OPC UA namespace, so it routes ahead of the diagnostics
+            // node manager that hosts the rest of that namespace.
+            IConfigurationNodeManager configurationManager
                 = server.MainNodeManagerFactory.CreateConfigurationNodeManager();
 
             RegisterNodeManager(
-                configurationAndDiagnosticsManager,
+                configurationManager,
                 registeredManagers,
                 namespaceManagers);
             m_configurationSlot =
-                Generations.GetOrCreate(configurationAndDiagnosticsManager).Slot;
+                Generations.GetOrCreate(configurationManager).Slot;
+
+            // the diagnostics node manager follows. A factory that returns none either keeps
+            // a configuration node manager that also serves as the diagnostics node manager,
+            // or predates the split and gets the default diagnostics node manager.
+            IDiagnosticsNodeManager? diagnosticsManager =
+                server.MainNodeManagerFactory.CreateDiagnosticsNodeManager();
+            if (diagnosticsManager == null && configurationManager is ConfigurationNodeManager)
+            {
+#pragma warning disable CA2000 // Registered below; the master disposes its node managers.
+                diagnosticsManager = new DiagnosticsNodeManager(server, configuration);
+#pragma warning restore CA2000
+            }
+            if (diagnosticsManager != null && !ReferenceEquals(diagnosticsManager, configurationManager))
+            {
+                RegisterNodeManager(
+                    diagnosticsManager,
+                    registeredManagers,
+                    namespaceManagers);
+                m_diagnosticsSlot =
+                    Generations.GetOrCreate(diagnosticsManager).Slot;
+            }
+            else
+            {
+                m_diagnosticsSlot = m_configurationSlot;
+            }
 
             // add the core node manager second because the diagnostics node manager takes priority.
             // always add the core node manager to the second of the list.
@@ -472,7 +500,7 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         public IDiagnosticsNodeManager? DiagnosticsNodeManager
-            => m_configurationSlot.Current?.NodeManager as IDiagnosticsNodeManager;
+            => m_diagnosticsSlot.Current?.NodeManager as IDiagnosticsNodeManager;
 
         /// <inheritdoc/>
         public IConfigurationNodeManager? ConfigurationNodeManager
@@ -488,6 +516,7 @@ namespace Opc.Ua.Server
         {
             if (m_nodeManagers.Any(manager =>
                 !ReferenceEquals(manager, m_configurationSlot.Current?.NodeManager) &&
+                !ReferenceEquals(manager, m_diagnosticsSlot.Current?.NodeManager) &&
                 !ReferenceEquals(manager, m_coreSlot.Current?.NodeManager)))
             {
                 throw new InvalidOperationException(
@@ -3041,7 +3070,10 @@ namespace Opc.Ua.Server
         GenerationReconciler IDynamicNodeManagerHost.GenerationReconciler => GenerationReconciler;
 
         /// <inheritdoc/>
-        ArrayOf<NodeManagerSlot> IDynamicNodeManagerHost.SystemSlots => [m_configurationSlot, m_coreSlot];
+        ArrayOf<NodeManagerSlot> IDynamicNodeManagerHost.SystemSlots =>
+            ReferenceEquals(m_diagnosticsSlot, m_configurationSlot)
+                ? [m_configurationSlot, m_coreSlot]
+                : [m_configurationSlot, m_diagnosticsSlot, m_coreSlot];
 
         /// <inheritdoc/>
         void IDynamicNodeManagerHost.SetLifetimeOwner(
@@ -3427,9 +3459,15 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Identifies the system configuration and diagnostics role across view changes.
+        /// Identifies the system configuration role across view changes.
         /// </summary>
         private readonly NodeManagerSlot m_configurationSlot;
+
+        /// <summary>
+        /// Identifies the system diagnostics role; the configuration slot when one manager
+        /// serves both roles.
+        /// </summary>
+        private readonly NodeManagerSlot m_diagnosticsSlot;
 
         /// <summary>
         /// Identifies the core system role independently of manager enumeration order.

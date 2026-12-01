@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA Part 17 — Alias Names
 
 OPC UA Part 17 defines a hierarchy of human-readable **alias names**.
@@ -109,7 +114,7 @@ registries. The opt-in
 `RefreshAliasNodesOnChange` separately defaults to `true`, keeping the
 browse view current whenever materialization is enabled.
 
-When enabled, the normal `ConfigurationNodeManager` materializes
+When enabled, the normal `DiagnosticsNodeManager` materializes
 registered standard-category aliases and their declared optional
 capabilities after the standard nodes have loaded. No server or
 diagnostics-node-manager subclass is needed. The same setting applies
@@ -227,7 +232,7 @@ Part 17 trees and every fix lands in both at once.
 
 For the standard DI server, `ConfigureAliasNames(options =>
 options.MaterializeAliasNodes = true)` makes the normal
-`ConfigurationNodeManager` invoke that helper. Its default is `false`,
+`DiagnosticsNodeManager` invoke that helper. Its default is `false`,
 independent of the custom `AliasNameNodeManagerOptions` default of
 `true`. Metadata, resource, and alias configuration use the
 `DependencyInjectionStandardServer` hooks; a non-DI custom
@@ -343,7 +348,7 @@ Two things the caller controls:
   preserve it.
 
 `Quickstarts.ReferenceServer` applies these rules in
-`ReferenceServerConfigurationNodeManager`. The manager creates
+`ReferenceServerDiagnosticsNodeManager`. The manager creates
 `PublishedDataSet` instances and seeds the `Topics` aliases in the same
 component. An alias therefore cannot target a dataset that the manager did
 not create. `ReferenceServer.ConfigureAliasNameStore` seeds the nested

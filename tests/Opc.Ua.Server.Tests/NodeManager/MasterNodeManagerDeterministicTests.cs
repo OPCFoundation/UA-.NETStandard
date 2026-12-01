@@ -204,12 +204,15 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void Constructor_NoAdditionalManagers_RegistersConfigurationAndCore()
+        public void ConstructorWithoutAdditionalManagersRegistersConfigurationDiagnosticsAndCore()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
 
-            Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(2));
-            Assert.That(sut.NodeManagers, Has.Count.EqualTo(2));
+            Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(3));
+            Assert.That(sut.NodeManagers, Has.Count.EqualTo(3));
+            Assert.That(sut.ConfigurationNodeManager, Is.TypeOf<ConfigurationNodeManager>());
+            Assert.That(sut.DiagnosticsNodeManager, Is.Not.Null);
+            Assert.That(sut.DiagnosticsNodeManager, Is.Not.SameAs(sut.ConfigurationNodeManager));
         }
 
         /// <summary>

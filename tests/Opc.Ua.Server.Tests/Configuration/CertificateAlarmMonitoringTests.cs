@@ -59,9 +59,11 @@ namespace Opc.Ua.Server.Tests
             CertificateGroupState defaultGroup =
                 m_configManager.FindPredefinedNode<CertificateGroupState>(
                     ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup);
-            BaseInstanceState expirationDate = m_configManager.FindPredefinedNode<BaseInstanceState>(
+            // The type declarations stay with the diagnostics node manager.
+            IDiagnosticsNodeManager diagnostics = m_server.CurrentInstance.DiagnosticsNodeManager;
+            BaseInstanceState expirationDate = diagnostics.FindPredefinedNode<BaseInstanceState>(
                 VariableIds.CertificateExpirationAlarmType_ExpirationDate);
-            BaseInstanceState trustListId = m_configManager.FindPredefinedNode<BaseInstanceState>(
+            BaseInstanceState trustListId = diagnostics.FindPredefinedNode<BaseInstanceState>(
                 VariableIds.TrustListOutOfDateAlarmType_TrustListId);
             var groupChildren = new List<BaseInstanceState>();
             defaultGroup.GetChildren(m_configManager.SystemContext, groupChildren);

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Server;
 
@@ -8,7 +9,8 @@ namespace Quickstarts.ReferenceServer
 {
     /// <summary>
     /// Main node manager factory variant that returns the reference-server-specific
-    /// <see cref="ReferenceServerConfigurationNodeManager"/> in place of the default
+    /// <see cref="ReferenceServerDiagnosticsNodeManager"/> in place of the default
+    /// <see cref="DiagnosticsNodeManager"/>, next to the SDK's
     /// <see cref="ConfigurationNodeManager"/>. This keeps CTT-only address-space
     /// tweaks out of the SDK.
     /// </summary>
@@ -27,8 +29,20 @@ namespace Quickstarts.ReferenceServer
         /// <inheritdoc/>
         public IConfigurationNodeManager CreateConfigurationNodeManager()
         {
-            return new ReferenceServerConfigurationNodeManager(
-                m_server, m_applicationConfiguration, m_serverConfigurationOptions);
+            return new ConfigurationNodeManager(
+                m_server,
+                m_applicationConfiguration,
+                m_server.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                timeProvider: null,
+                coordinator: null,
+                pendingKeyStore: null,
+                serverConfigurationOptions: m_serverConfigurationOptions);
+        }
+
+        /// <inheritdoc/>
+        public IDiagnosticsNodeManager? CreateDiagnosticsNodeManager()
+        {
+            return new ReferenceServerDiagnosticsNodeManager(m_server, m_applicationConfiguration);
         }
 
         /// <inheritdoc/>

@@ -11,7 +11,7 @@ using Opc.Ua.Server;
 namespace Quickstarts.ReferenceServer
 {
     /// <summary>
-    /// Reference-server-specific <see cref="ConfigurationNodeManager"/> that
+    /// Reference-server-specific <see cref="DiagnosticsNodeManager"/> that
     /// applies a few address-space tweaks needed by the OPC UA Conformance
     /// Test (CTT) suite. These tweaks intentionally live outside of the SDK
     /// because they are test-suite-specific and modify the standard nodeset:
@@ -26,35 +26,24 @@ namespace Quickstarts.ReferenceServer
     ///     expect this child don't skip.</description></item>
     /// </list>
     /// </summary>
-    public sealed class ReferenceServerConfigurationNodeManager : ConfigurationNodeManager
+    /// <remarks>
+    /// The ServerConfiguration surface is configured on the SDK's
+    /// <see cref="ConfigurationNodeManager"/>, which
+    /// <see cref="ReferenceServerMainNodeManagerFactory"/> creates next to this manager.
+    /// </remarks>
+    public sealed class ReferenceServerDiagnosticsNodeManager : DiagnosticsNodeManager
     {
         /// <summary>
-        /// Initializes the configuration node manager.
+        /// Initializes the diagnostics node manager.
         /// </summary>
-        public ReferenceServerConfigurationNodeManager(
+        public ReferenceServerDiagnosticsNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration)
-            : base(server, configuration)
-        {
-        }
-
-        /// <summary>
-        /// Initializes the configuration node manager with the optional
-        /// ServerConfiguration surface (for example <c>InApplicationSetup</c>
-        /// while the server runs in provisioning mode).
-        /// </summary>
-        public ReferenceServerConfigurationNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            ServerConfigurationOptions? serverConfigurationOptions)
             : base(
                 server,
                 configuration,
-                server.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null,
-                coordinator: null,
-                pendingKeyStore: null,
-                serverConfigurationOptions: serverConfigurationOptions)
+                server.Telemetry.CreateLogger<DiagnosticsNodeManager>(),
+                timeProvider: null)
         {
         }
 

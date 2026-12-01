@@ -4283,11 +4283,28 @@ namespace Opc.Ua.Server
 
         private bool HasDeclarationNodeIdCollision(NodeState node)
         {
-            return !node.NodeId.IsNull &&
-                PredefinedNodes.TryGetValue(node.NodeId, out NodeState? indexedNode) &&
-                !ReferenceEquals(indexedNode, node) &&
-                indexedNode.IsPartOfTypeHierarchy &&
-                !node.IsPartOfTypeHierarchy;
+            if (node.NodeId.IsNull || node.IsPartOfTypeHierarchy)
+            {
+                return false;
+            }
+            if (PredefinedNodes.TryGetValue(node.NodeId, out NodeState? indexedNode))
+            {
+                return !ReferenceEquals(indexedNode, node) && indexedNode.IsPartOfTypeHierarchy;
+            }
+            return IsForeignTypeDeclarationNodeId(node.NodeId);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="nodeId"/> identifies a type declaration that another node
+        /// manager indexes, so an instance child still carrying it must get its own NodeId.
+        /// </summary>
+        /// <remarks>
+        /// The default only knows this manager's own declarations. A manager that hosts
+        /// instances of a namespace whose types another manager loads overrides it.
+        /// </remarks>
+        private protected virtual bool IsForeignTypeDeclarationNodeId(NodeId nodeId)
+        {
+            return false;
         }
 
         private void AddExternalParentReferenceIfNeeded(
@@ -4411,7 +4428,7 @@ namespace Opc.Ua.Server
             if (Server is INodeIdFactoryProvider { NodeIdFactory: INodeIdFactoryPolicy policy })
             {
                 policy.ValidateRegistration(
-                    SystemContext, activeNode, this is IDiagnosticsNodeManager or ICoreNodeManager);
+                    SystemContext, activeNode, this is IDiagnosticsNodeManager or IConfigurationNodeManager or ICoreNodeManager);
             }
 
             // assign a default value to any variable in namespace 0

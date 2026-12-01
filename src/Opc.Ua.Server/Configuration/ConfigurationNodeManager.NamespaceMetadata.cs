@@ -72,23 +72,16 @@ namespace Opc.Ua.Server
             return m_namespaceMetadata.CreateAsync(namespaceUri, cancellationToken);
         }
 
-        /// <inheritdoc/>
-        /// <remarks>
-        /// Another node manager links its <see cref="NamespaceMetadataState"/>
-        /// to <c>Server/Namespaces</c> this way, which raises no
-        /// <c>StateChanged</c> event, so the metadata lookup cache is dropped.
-        /// </remarks>
-        public override async ValueTask AddReferencesAsync(
-            IDictionary<NodeId, IList<IReference>> references,
-            CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Drops and primes the metadata lookups after the diagnostics node manager, which
+        /// hosts <c>Server/Namespaces</c>, changed references. Another node manager links its
+        /// <see cref="NamespaceMetadataState"/> to <c>Server/Namespaces</c> this way, which
+        /// raises no <c>StateChanged</c> event.
+        /// </summary>
+        private async ValueTask OnServerNamespacesChangedAsync(CancellationToken cancellationToken)
         {
-            await base.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
-
-            if (references != null && references.ContainsKey(ObjectIds.Server_Namespaces))
-            {
-                m_namespaceMetadata.Invalidate();
-                await m_namespaceMetadata.PrimeReferencesAsync(cancellationToken).ConfigureAwait(false);
-            }
+            m_namespaceMetadata.Invalidate();
+            await m_namespaceMetadata.PrimeReferencesAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
@@ -162,7 +155,9 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         NamespacesState? INamespaceMetadataHost.FindServerNamespacesNode()
         {
-            return FindPredefinedNode<NamespacesState>(ObjectIds.Server_Namespaces);
+            // Server/Namespaces belongs to the Server Object of the diagnostics node manager.
+            IDiagnosticsNodeManager? diagnostics = Volatile.Read(ref m_diagnostics) ?? Server.DiagnosticsNodeManager;
+            return diagnostics?.FindPredefinedNode<NamespacesState>(ObjectIds.Server_Namespaces);
         }
     }
 }

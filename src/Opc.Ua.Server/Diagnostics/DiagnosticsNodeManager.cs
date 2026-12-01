@@ -60,8 +60,34 @@ namespace Opc.Ua.Server
             ApplicationConfiguration configuration,
             ILogger logger,
             TimeProvider? timeProvider)
+            : this(server, configuration, logger, timeProvider, aliasNameOptions: null)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the node manager with an explicit <see cref="TimeProvider"/> and
+        /// optional alias-name materialization.
+        /// </summary>
+        /// <param name="server">The server.</param>
+        /// <param name="configuration">The application configuration.</param>
+        /// <param name="logger">The logger.</param>
+        /// <param name="timeProvider">
+        /// The timer provider, or <see langword="null"/> to use the server's provider when
+        /// available and <see cref="TimeProvider.System"/> otherwise.
+        /// </param>
+        /// <param name="aliasNameOptions">
+        /// The alias-name address-space options, or <see langword="null"/> to leave
+        /// materialization disabled.
+        /// </param>
+        public DiagnosticsNodeManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            ILogger logger,
+            TimeProvider? timeProvider,
+            AliasNames.AliasNameServerOptions? aliasNameOptions)
             : base(server, configuration, logger)
         {
+            m_aliasNameOptions = aliasNameOptions ?? new AliasNames.AliasNameServerOptions();
             m_timeProvider = timeProvider
                 ?? (server as ITimeProviderProvider)?.TimeProvider
                 ?? TimeProvider.System;
@@ -207,6 +233,62 @@ namespace Opc.Ua.Server
             // TagVariables / Topics methods through the server-wide
             // IAliasNameStoreRegistry. See DiagnosticsNodeManager.AliasNames.cs.
             WireStandardAliasMethods();
+
+            if (m_aliasNameOptions.MaterializeAliasNodes)
+            {
+                await MaterializeRegisteredAliasNameNodesAsync(externalReferences, cancellationToken)
+                    .ConfigureAwait(false);
+                if (m_aliasNameOptions.RefreshAliasNodesOnChange)
+                {
+                    EnableAliasNameRefresh();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Raised after references of <c>Server/Namespaces</c> were added, or after any
+        /// reference was deleted, so the namespace-metadata registry of the configuration
+        /// node manager drops and primes its lookups.
+        /// </summary>
+        internal Func<CancellationToken, ValueTask>? ServerNamespacesChanged { get; set; }
+
+        /// <inheritdoc/>
+        public override async ValueTask AddReferencesAsync(
+            IDictionary<NodeId, IList<IReference>> references,
+            CancellationToken cancellationToken = default)
+        {
+            await base.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
+
+            if (references != null && references.ContainsKey(ObjectIds.Server_Namespaces) &&
+                ServerNamespacesChanged is { } changed)
+            {
+                await changed(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <inheritdoc/>
+        public override async ValueTask<ServiceResult> DeleteReferenceAsync(
+            object sourceHandle,
+            NodeId referenceTypeId,
+            bool isInverse,
+            ExpandedNodeId targetId,
+            bool deleteBidirectional,
+            CancellationToken cancellationToken = default)
+        {
+            ServiceResult result = await base.DeleteReferenceAsync(
+                sourceHandle,
+                referenceTypeId,
+                isInverse,
+                targetId,
+                deleteBidirectional,
+                cancellationToken).ConfigureAwait(false);
+
+            if (ServiceResult.IsGood(result) && ServerNamespacesChanged is { } changed)
+            {
+                await changed(cancellationToken).ConfigureAwait(false);
+            }
+
+            return result;
         }
 
         /// <summary>
@@ -355,6 +437,10 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             NodeStateCollection nodes = new NodeStateCollection().AddOpcUa(context);
+
+            // The ServerConfiguration, KeyCredentialConfiguration and UserManagement
+            // subtrees are owned by the configuration node manager.
+            nodes.RemoveAll(static node => ConfigurationNodeManager.IsConfigurationRoot(node.NodeId));
 
             AddSdkImplementedOptionalChildren(context, nodes);
 
@@ -2849,6 +2935,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private readonly Lock m_diagnosticsCollectionLock = new();
         private readonly TimeProvider m_timeProvider;
+        private readonly AliasNames.AliasNameServerOptions m_aliasNameOptions;
         private readonly ushort m_namespaceIndex;
         private ITimer? m_diagnosticsScanTimer;
         private int m_diagnosticsMonitoringCount;

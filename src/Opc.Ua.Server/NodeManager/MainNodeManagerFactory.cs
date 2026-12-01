@@ -155,7 +155,17 @@ namespace Opc.Ua.Server
                 m_pendingKeyStore,
                 m_keyGenerator,
                 m_trustListEffectHandler,
-                m_serverConfigurationOptions,
+                m_serverConfigurationOptions);
+        }
+
+        /// <inheritdoc/>
+        public IDiagnosticsNodeManager? CreateDiagnosticsNodeManager()
+        {
+            return new DiagnosticsNodeManager(
+                m_server,
+                m_applicationConfiguration,
+                m_server.Telemetry.CreateLogger<DiagnosticsNodeManager>(),
+                timeProvider: null,
                 m_aliasNameOptions);
         }
 

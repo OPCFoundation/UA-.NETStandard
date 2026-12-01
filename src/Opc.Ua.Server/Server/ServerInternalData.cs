@@ -1794,7 +1794,7 @@ namespace Opc.Ua.Server
                 m_configuration.ServerConfiguration.DiagnosticsEnabled,
                 cancellationToken).ConfigureAwait(false);
 
-            var configurationNodeManager = DiagnosticsNodeManager as ConfigurationNodeManager;
+            var configurationNodeManager = ConfigurationNodeManager as ConfigurationNodeManager;
             if (configurationNodeManager != null)
             {
                 await configurationNodeManager.CreateServerConfigurationAsync(

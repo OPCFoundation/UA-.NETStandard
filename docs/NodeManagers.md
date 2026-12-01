@@ -337,21 +337,23 @@ deactivations and deferred configuration effects complete.
 
 The core manager owns and imports built-in nodes that other server components need to expose as part of the standard server address space. It is also the target for nodes loaded by the diagnostics/configuration manager from generated model output: `DiagnosticsNodeManager.CreateAddressSpaceAsync` loads predefined diagnostics/configuration nodes and then imports them into the core manager with `ImportNodesAsync(..., isInternal: true)`. When application nodes are imported with `isInternal: false`, the core manager updates the diagnostics manager so diagnostics metadata stays in sync.
 
-### Diagnostics and configuration node manager
+### Diagnostics and configuration node managers
 
-The default configuration and diagnostics manager is a single object.
-`MainNodeManagerFactory.CreateConfigurationNodeManager` creates a
-`ConfigurationNodeManager`, which derives from `DiagnosticsNodeManager` and
-implements `IConfigurationNodeManager`. The master's diagnostics and
-configuration accessors resolve the current configuration system slot.
-During server binding, `ServerInternalData.SetNodeManager` stores those
-accessors' current values and the current core manager. With the default
-factory, the stored diagnostics and configuration references identify the
-same `ConfigurationNodeManager` through different interfaces.
+The diagnostics and the configuration managers are separate system node
+managers. `MainNodeManagerFactory.CreateConfigurationNodeManager` creates a
+`ConfigurationNodeManager` (an `AsyncCustomNodeManager` that implements
+`IConfigurationNodeManager`), and `CreateDiagnosticsNodeManager` creates a
+`DiagnosticsNodeManager`. The master keeps each in its own system slot, in
+the order configuration, diagnostics, core, and routes the OPC UA namespace
+through them in that order. A custom `IMainNodeManagerFactory` whose
+`CreateDiagnosticsNodeManager` returns `null` keeps one manager that serves
+both roles in a single slot. During server binding,
+`ServerInternalData.SetNodeManager` stores the master's current diagnostics,
+configuration and core managers.
 
-As a diagnostics manager, it loads the standard diagnostics and server-support nodes generated for the stack, manages session and subscription diagnostics, diagnostics enable/disable state, aggregate functions, event notifier updates, and the well-known OPC UA Part 17 alias-name methods that dispatch through the server-wide alias-name registry. It registers namespace URIs for the OPC UA namespace and the diagnostics namespace.
+The diagnostics manager loads the standard diagnostics and server-support nodes generated for the stack, except the configuration subtrees below, manages session and subscription diagnostics, diagnostics enable/disable state, aggregate functions, event notifier updates, the well-known OPC UA Part 17 alias-name methods that dispatch through the server-wide alias-name registry, and the optional alias-node materialization (`AliasNameServerOptions`). It registers namespace URIs for the OPC UA namespace and the diagnostics namespace.
 
-As a configuration manager, the same instance hosts the OPC UA Part 12 ServerConfiguration nodes, but it does not implement push configuration itself. It composes one internal `ServerPushConfiguration` engine, which owns the push state (certificate groups and stores, transaction coordination, pending regenerated keys, the key generator) and binds the ServerConfiguration methods to its components: `ServerCertificatePush` (the certificate methods and slot bookkeeping), `PushConfigurationApplyChanges` (`ApplyChanges`, `CancelChanges`, `ResetToServerDefaults` and the deferred post-`ApplyChanges` effects), `PushConfigurationTrustMaterial` (the §7.10.9 TrustList effects and the trust-material enforcement pump) and `KeyCredentialPushBinder`. The components reach the shared state through the internal `IServerPushContext`. `ApplicationConfigurationPushBinding` composes its own engine, with `ManagedApplicationPush` for the managed application's effects, instead of a whole configuration node manager. The node manager keeps the certificate alarms (`ConfigurationNodeManager.CertificateAlarms.cs`) and namespace metadata (`.NamespaceMetadata.cs`), and delegates them to the internal `CertificateAlarmScheduler` and `NamespaceMetadataRegistry` collaborators.
+The configuration manager loads and owns the `ServerConfiguration`, `KeyCredentialConfiguration` and `UserManagement` subtrees of the OPC UA namespace, and imports them into the core manager like the diagnostics manager does with the rest. Nodes it creates at runtime (certificate-group alarms, namespace metadata, KeyCredential services) live in the diagnostics namespace with browse-path identifiers. `Server/Namespaces` stays in the diagnostics manager's Server Object; the configuration manager's namespace-metadata registry resolves it there and follows its reference changes. The configuration manager does not implement push configuration itself. It composes one internal `ServerPushConfiguration` engine, which owns the push state (certificate groups and stores, transaction coordination, pending regenerated keys, the key generator) and binds the ServerConfiguration methods to its components: `ServerCertificatePush` (the certificate methods and slot bookkeeping), `PushConfigurationApplyChanges` (`ApplyChanges`, `CancelChanges`, `ResetToServerDefaults` and the deferred post-`ApplyChanges` effects), `PushConfigurationTrustMaterial` (the §7.10.9 TrustList effects and the trust-material enforcement pump) and `KeyCredentialPushBinder`. The components reach the shared state through the internal `IServerPushContext`. `ApplicationConfigurationPushBinding` composes its own engine, with `ManagedApplicationPush` for the managed application's effects, instead of a whole configuration node manager. The node manager keeps the certificate alarms (`ConfigurationNodeManager.CertificateAlarms.cs`) and namespace metadata (`.NamespaceMetadata.cs`), and delegates them to the internal `CertificateAlarmScheduler` and `NamespaceMetadataRegistry` collaborators.
 
 ### Managers supplied by server features
 

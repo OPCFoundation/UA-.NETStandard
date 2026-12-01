@@ -690,7 +690,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var methodId = new NodeId(29880u);
                 (_, IAsyncNodeManager? fallbackOwner) = await server.CurrentInstance.NodeManager
                     .GetManagerHandleAsync(singletonId, cancellationToken).ConfigureAwait(false);
-                Assert.That(fallbackOwner, Is.TypeOf<ReferenceServerConfigurationNodeManager>());
+                Assert.That(fallbackOwner, Is.TypeOf<ReferenceServerDiagnosticsNodeManager>());
                 DataValue fallbackRead = await ReadSingletonAsync(
                     server, requestHeader, secureChannelContext, cancellationToken).ConfigureAwait(false);
                 CallMethodResult fallbackCall = await RequestTicketsAsync(

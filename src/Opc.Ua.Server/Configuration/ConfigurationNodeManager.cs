@@ -9,20 +9,21 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.Redaction;
 using Opc.Ua.Security.Certificates;
-using Opc.Ua.Server.AliasNames;
 
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// The Server Configuration Node Manager: the diagnostics manager that also hosts the OPC UA
-    /// Part 12 ServerConfiguration nodes. Push configuration (certificate methods, ApplyChanges,
-    /// TrustList effects, KeyCredential push) is not implemented here: this manager composes one
+    /// The Server Configuration Node Manager. It owns the OPC 10000-12 <c>ServerConfiguration</c>,
+    /// <c>KeyCredentialConfiguration</c> and <c>UserManagement</c> subtrees of the OPC UA
+    /// namespace; the <see cref="DiagnosticsNodeManager"/> hosts the rest of that namespace and
+    /// the diagnostics namespace. Push configuration (certificate methods, ApplyChanges, TrustList
+    /// effects, KeyCredential push) is not implemented here: this manager composes one
     /// <c>ServerPushConfiguration</c> engine and hands it the ServerConfiguration nodes to wire.
     /// This file holds construction, address-space setup, node hosting and lifecycle; certificate
     /// alarms and namespace metadata live in the sibling <c>ConfigurationNodeManager.*.cs</c> files.
     /// </summary>
     public partial class ConfigurationNodeManager :
-        DiagnosticsNodeManager,
+        AsyncCustomNodeManager,
         IConfigurationNodeManager,
         INodeManagerShutdown,
         IKeyCredentialPushHost
@@ -130,64 +131,16 @@ namespace Opc.Ua.Server
             IPushCertificateKeyGenerator? keyGenerator = null,
             IPushConfigurationTrustListEffectHandler? trustListEffectHandler = null,
             ServerConfigurationOptions? serverConfigurationOptions = null)
-            : this(
-                server,
-                configuration,
-                logger,
-                timeProvider,
-                coordinator,
-                pendingKeyStore,
-                keyGenerator,
-                trustListEffectHandler,
-                serverConfigurationOptions,
-                aliasNameOptions: null)
-        {
-        }
-
-        /// <summary>
-        /// Initializes the configuration and diagnostics manager with explicit
-        /// PushManagement dependencies and optional alias-name materialization.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The application configuration.</param>
-        /// <param name="logger">The logger.</param>
-        /// <param name="timeProvider">
-        /// The timer and delay provider, or <see langword="null"/> to use the server's provider
-        /// when available and <see cref="TimeProvider.System"/> otherwise.
-        /// </param>
-        /// <param name="coordinator">
-        /// The shared transaction coordinator, or <see langword="null"/> to create the default.
-        /// </param>
-        /// <param name="pendingKeyStore">
-        /// The pending signing-request key store, or <see langword="null"/> to create the default.
-        /// </param>
-        /// <param name="keyGenerator">
-        /// The signing-request key generator, or <see langword="null"/> to create the default.
-        /// </param>
-        /// <param name="trustListEffectHandler">
-        /// The post-ApplyChanges TrustList effect handler, or <see langword="null"/> to create the default.
-        /// </param>
-        /// <param name="serverConfigurationOptions">
-        /// The optional ServerConfiguration surface, or <see langword="null"/> to use its defaults.
-        /// </param>
-        /// <param name="aliasNameOptions">
-        /// The alias-name address-space options, or <see langword="null"/> to leave materialization disabled.
-        /// </param>
-        public ConfigurationNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            ILogger logger,
-            TimeProvider? timeProvider,
-            IPushConfigurationTransactionCoordinator? coordinator,
-            IPendingCertificateKeyStore? pendingKeyStore,
-            IPushCertificateKeyGenerator? keyGenerator,
-            IPushConfigurationTrustListEffectHandler? trustListEffectHandler,
-            ServerConfigurationOptions? serverConfigurationOptions,
-            AliasNameServerOptions? aliasNameOptions)
-            : base(server, configuration, logger, timeProvider)
+            : base(server, configuration, logger, Ua.Namespaces.OpcUa, Ua.Namespaces.OpcUa + "Diagnostics")
         {
             m_configuration = configuration;
-            m_aliasNameOptions = aliasNameOptions ?? new AliasNameServerOptions();
+
+            // New nodes (certificate-group alarms, namespace metadata, KeyCredential
+            // services) are created in the diagnostics namespace, as before the split.
+            // They take browse-path identifiers, which cannot collide with the numeric
+            // counter identifiers the diagnostics node manager assigns there.
+            NodeIdFactory = NodeIdFactory.WithDefaultNamespaceIndex(
+                Server.NamespaceUris.GetIndexOrAppend(Ua.Namespaces.OpcUa + "Diagnostics"));
             m_namespaceMetadata = new NamespaceMetadataRegistry(this, m_logger);
             m_push = new ServerPushConfiguration(
                 server,
@@ -336,6 +289,11 @@ namespace Opc.Ua.Server
                 // work to stop before it tears down the handlers and state they use.
                 m_push.Dispose();
 
+                DiagnosticsNodeManager? diagnostics = Interlocked.Exchange(ref m_diagnostics, null);
+                if (diagnostics?.ServerNamespacesChanged == OnServerNamespacesChangedAsync)
+                {
+                    diagnostics.ServerNamespacesChanged = null;
+                }
                 m_namespaceMetadata.Detach();
 
                 // m_serverConfigurationNode is owned by the address space, not by this manager
@@ -348,8 +306,81 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Loads the predefined configuration nodes, materializes registered
-        /// aliases when enabled, and then creates the optional per-certificate-group alarm instances
+        /// The roots of the OPC UA namespace this manager owns: <c>ServerConfiguration</c>,
+        /// <c>KeyCredentialConfiguration</c> and <c>UserManagement</c>, with their subtrees.
+        /// </summary>
+        private static readonly NodeId[] s_configurationRoots =
+        [
+            ObjectIds.ServerConfiguration,
+            ObjectIds.KeyCredentialConfiguration,
+            new NodeId(Objects.UserManagement)
+        ];
+
+        /// <summary>
+        /// Whether <paramref name="nodeId"/> is a root of the OPC UA namespace that the
+        /// configuration node manager owns instead of the diagnostics node manager.
+        /// </summary>
+        internal static bool IsConfigurationRoot(NodeId nodeId)
+        {
+            return Array.IndexOf(s_configurationRoots, nodeId) >= 0;
+        }
+
+        /// <summary>
+        /// Loads the <c>ServerConfiguration</c>, <c>KeyCredentialConfiguration</c> and
+        /// <c>UserManagement</c> subtrees of the OPC UA namespace.
+        /// </summary>
+        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
+            ISystemContext context,
+            CancellationToken cancellationToken = default)
+        {
+            NodeStateCollection nodes = new NodeStateCollection().AddOpcUa(context);
+
+            // The OPC UA namespace types stay with the diagnostics node manager; remember
+            // their instance declarations so runtime instances created here never keep them.
+            var declarations = new HashSet<NodeId>();
+            var pending = new Stack<NodeState>();
+            var children = new List<BaseInstanceState>();
+            foreach (NodeState node in nodes)
+            {
+                if (node is not BaseTypeState)
+                {
+                    continue;
+                }
+                pending.Push(node);
+                while (pending.Count > 0)
+                {
+                    children.Clear();
+                    pending.Pop().GetChildren(context, children);
+                    foreach (BaseInstanceState child in children)
+                    {
+                        declarations.Add(child.NodeId);
+                        pending.Push(child);
+                    }
+                }
+            }
+            m_foreignDeclarations = declarations;
+
+            nodes.RemoveAll(static node => !IsConfigurationRoot(node.NodeId));
+            return new ValueTask<NodeStateCollection>(nodes);
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The OPC UA namespace types are loaded by the diagnostics node manager. Instances
+        /// created here at runtime, such as the certificate-group alarms, get their own
+        /// NodeIds instead of keeping the instance-declaration NodeIds of those types.
+        /// </remarks>
+        private protected override bool IsForeignTypeDeclarationNodeId(NodeId nodeId)
+        {
+            return nodeId.NamespaceIndex == 0 &&
+                Volatile.Read(ref m_foreignDeclarations) is { } declarations &&
+                declarations.Contains(nodeId);
+        }
+
+        /// <summary>
+        /// Loads the configuration subtrees, imports them into the core node manager like the
+        /// rest of the OPC UA namespace, follows the namespace references of the diagnostics
+        /// node manager, and then creates the optional per-certificate-group alarm instances
         /// (<c>CertificateExpired</c> and <c>TrustListOutOfDate</c>,
         /// OPC 10000-12 §7.8.3). The alarm nodes are created here - once the
         /// certificate-group nodes exist - and initialized in an inactive,
@@ -365,14 +396,21 @@ namespace Opc.Ua.Server
             await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
                 .ConfigureAwait(false);
 
-            if (m_aliasNameOptions.MaterializeAliasNodes)
+            // Like the diagnostics node manager, register the OPC UA namespace nodes with
+            // the core node manager as well.
+            if (Server.CoreNodeManager is { } core)
             {
-                await MaterializeRegisteredAliasNameNodesAsync(externalReferences, cancellationToken)
+                await core.ImportNodesAsync(SystemContext, PredefinedNodes.Values, true, cancellationToken)
                     .ConfigureAwait(false);
-                if (m_aliasNameOptions.RefreshAliasNodesOnChange)
-                {
-                    EnableAliasNameRefresh();
-                }
+            }
+
+            // Server/Namespaces is hosted by the diagnostics node manager; follow its
+            // reference changes so the namespace-metadata lookups stay current.
+            if (Server.DiagnosticsNodeManager is DiagnosticsNodeManager diagnostics &&
+                !ReferenceEquals(diagnostics, this))
+            {
+                m_diagnostics = diagnostics;
+                diagnostics.ServerNamespacesChanged = OnServerNamespacesChangedAsync;
             }
 
             await CreateCertificateAlarmsAsync(
@@ -609,8 +647,18 @@ namespace Opc.Ua.Server
         private UserManagement.UserManagementBinding? m_userManagementBinding;
 #pragma warning restore CA2213
         private readonly ApplicationConfiguration m_configuration;
-        private readonly AliasNameServerOptions m_aliasNameOptions;
         private readonly NamespaceMetadataRegistry m_namespaceMetadata;
+
+        /// <summary>
+        /// The diagnostics node manager that hosts <c>Server/Namespaces</c>, once resolved.
+        /// </summary>
+        private DiagnosticsNodeManager? m_diagnostics;
+
+        /// <summary>
+        /// The instance-declaration NodeIds of the OPC UA namespace types, which the
+        /// diagnostics node manager indexes.
+        /// </summary>
+        private HashSet<NodeId>? m_foreignDeclarations;
 
         /// <summary>
         /// The push configuration engine bound to the ServerConfiguration nodes.
