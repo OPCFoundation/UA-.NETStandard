@@ -106,7 +106,7 @@ namespace Opc.Ua.MachineTool.Tests
 
                 ServiceResultException wrongOwner = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
                     await secondFile.ReadAsync(firstHandle, 3, ct).ConfigureAwait(false)))!;
-                Assert.That(wrongOwner.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(wrongOwner.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 if (!abandonFile)
                 {
                     await firstFile.CloseAsync(firstHandle, ct).ConfigureAwait(false);

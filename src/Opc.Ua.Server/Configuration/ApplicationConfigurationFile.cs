@@ -425,7 +425,15 @@ namespace Opc.Ua.Server
                             if (!handleAdded)
                             {
                                 m_handles.RemoveNoLock(reservation);
-                                if (writerFlagSet)
+                                // The flag is file-wide. If this Session closed
+                                // while the provider read, another Session may
+                                // have reserved the writer and set the flag again
+                                // since; only release it when no writer or update
+                                // remains.
+                                if (writerFlagSet &&
+                                    !m_handles.HasWriterNoLock &&
+                                    !m_updateInProgress &&
+                                    !m_deferredApplyPending)
                                 {
                                     m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
                                 }

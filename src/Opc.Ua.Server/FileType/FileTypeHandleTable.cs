@@ -176,21 +176,11 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The number of handles whose open completed.
         /// </summary>
-        public int OpenCountNoLock
-        {
-            get
-            {
-                int count = 0;
-                foreach (FileTypeHandle<TState> handle in m_handles.Values)
-                {
-                    if (handle.IsOpen)
-                    {
-                        count++;
-                    }
-                }
-                return count;
-            }
-        }
+        /// <remarks>
+        /// Maintained incrementally, so the per-call activity refresh stays
+        /// constant-time however many handles are open.
+        /// </remarks>
+        public int OpenCountNoLock => m_openCount;
 
         /// <summary>
         /// The <c>OpenCount</c> property value: the completed opens, clamped
@@ -201,20 +191,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Whether a handle (open or reserved) is open for writing.
         /// </summary>
-        public bool HasWriterNoLock
-        {
-            get
-            {
-                foreach (FileTypeHandle<TState> handle in m_handles.Values)
-                {
-                    if (handle.ForWrite)
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        }
+        public bool HasWriterNoLock => m_writerCount != 0;
 
         /// <summary>
         /// The handles, reserved ones included. Enumerate under the lock and do
@@ -284,6 +261,10 @@ namespace Opc.Ua.Server
 
             handle = new FileTypeHandle<TState>(AllocateIdNoLock(), sessionId, forWrite);
             m_handles.Add(handle.Id, handle);
+            if (forWrite)
+            {
+                m_writerCount++;
+            }
             return ServiceResult.Good;
         }
 
@@ -339,7 +320,11 @@ namespace Opc.Ua.Server
                 return false;
             }
             handle.State = state;
-            handle.IsOpen = true;
+            if (!handle.IsOpen)
+            {
+                handle.IsOpen = true;
+                m_openCount++;
+            }
             TouchNoLock(handle, timeProvider);
             return true;
         }
@@ -441,6 +426,14 @@ namespace Opc.Ua.Server
                 return false;
             }
             m_handles.Remove(handle.Id);
+            if (handle.IsOpen)
+            {
+                m_openCount--;
+            }
+            if (handle.ForWrite)
+            {
+                m_writerCount--;
+            }
             StopTimerNoLock(handle);
             if (m_scope == FileTypeActivityScope.PerFile && m_handles.Count == 0)
             {
@@ -696,6 +689,8 @@ namespace Opc.Ua.Server
 
         private readonly Lock m_lock;
         private readonly Dictionary<uint, FileTypeHandle<TState>> m_handles = [];
+        private int m_openCount;
+        private int m_writerCount;
         private readonly int m_maxHandles;
         private readonly FileTypeHandleAllocation m_allocation;
         private readonly FileTypeActivityScope m_scope;
