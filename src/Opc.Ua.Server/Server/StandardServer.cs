@@ -387,7 +387,7 @@ namespace Opc.Ua.Server
 
             m_discoveryRegistration.RequestShutdown();
             await RunShutdownStageAsync(failures, m_discoveryRegistration.StopAsync).ConfigureAwait(false);
-            RunShutdownStage(failures, DisposeConfigurationWatcher);
+            await RunShutdownStageAsync(failures, m_configurationReload.StopAsync).ConfigureAwait(false);
             RunShutdownStage(failures, DisposeCertificateManagerSubscription);
 
             if (internalsDisposed)
@@ -408,11 +408,6 @@ namespace Opc.Ua.Server
             }
 
             ThrowShutdownFailures(failures);
-        }
-
-        private void DisposeConfigurationWatcher()
-        {
-            m_configurationReload.DisposeConfigurationWatcher();
         }
 
         private void DisposeCertificateManagerSubscription()
@@ -2377,24 +2372,16 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="state">The state.</param>
         /// <exception cref="ServiceResultException"></exception>
+        /// <remarks>
+        /// Blocks on the server lock. Asynchronous callers use
+        /// <see cref="SetServerStateAsync"/>, which the startup calls.
+        /// </remarks>
         protected virtual void SetServerState(ServerState state)
         {
             m_semaphoreSlim.Wait();
             try
             {
-                if (ServiceResult.IsBad(ServerError))
-                {
-                    throw new ServiceResultException(ServerError);
-                }
-
-                if (m_serverInternal == null)
-                {
-                    throw new ServiceResultException(StatusCodes.BadServerHalted);
-                }
-
-                m_logger.ServerEnterStateState(state);
-
-                m_serverInternal.CurrentState = state;
+                ApplyServerState(state);
             }
             finally
             {
@@ -2403,12 +2390,106 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Updates the server state without blocking a thread on the server lock.
+        /// </summary>
+        /// <param name="state">The state.</param>
+        /// <param name="cancellationToken">Cancels waiting for the server lock.</param>
+        /// <exception cref="ServiceResultException"></exception>
+        /// <remarks>
+        /// The default implementation calls the synchronous <see cref="SetServerState"/>
+        /// when a subclass overrides it, so that override keeps observing the state
+        /// changes of the startup.
+        /// </remarks>
+        protected virtual async ValueTask SetServerStateAsync(
+            ServerState state,
+            CancellationToken cancellationToken = default)
+        {
+            if (IsSyncSetServerStateOverridden())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SetServerState(state);
+                return;
+            }
+
+            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ApplyServerState(state);
+            }
+            finally
+            {
+                m_semaphoreSlim.Release();
+            }
+        }
+
+        /// <summary>
+        /// Sets the server state; the caller holds the server lock.
+        /// </summary>
+        private void ApplyServerState(ServerState state)
+        {
+            if (ServiceResult.IsBad(ServerError))
+            {
+                throw new ServiceResultException(ServerError);
+            }
+
+            if (m_serverInternal == null)
+            {
+                throw new ServiceResultException(StatusCodes.BadServerHalted);
+            }
+
+            m_logger.ServerEnterStateState(state);
+
+            m_serverInternal.CurrentState = state;
+        }
+
+        /// <summary>
+        /// Whether the runtime type overrides the synchronous <see cref="SetServerState"/>.
+        /// When the method cannot be inspected, it is treated as overridden.
+        /// </summary>
+        private bool IsSyncSetServerStateOverridden()
+        {
+            try
+            {
+                Action<ServerState> setState = SetServerState;
+                return setState.Method.DeclaringType != typeof(StandardServer);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+
+        /// <summary>
         /// Reports an error during initialization after the base server object has been started.
         /// </summary>
         /// <param name="error">The error.</param>
+        /// <remarks>
+        /// Blocks on the server lock. Asynchronous callers use <see cref="SetServerErrorAsync"/>.
+        /// </remarks>
         protected virtual void SetServerError(ServiceResult error)
         {
             m_semaphoreSlim.Wait();
+            try
+            {
+                ServerError = error;
+            }
+            finally
+            {
+                m_semaphoreSlim.Release();
+            }
+        }
+
+        /// <summary>
+        /// Reports an error during initialization after the base server object has been
+        /// started, without blocking a thread on the server lock.
+        /// </summary>
+        /// <param name="error">The error.</param>
+        /// <param name="cancellationToken">Cancels waiting for the server lock.</param>
+        protected virtual async ValueTask SetServerErrorAsync(
+            ServiceResult error,
+            CancellationToken cancellationToken = default)
+        {
+            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 ServerError = error;
@@ -2812,11 +2893,38 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="sender">The sender.</param>
         /// <param name="args">The <see cref="ConfigurationWatcherEventArgs"/> instance containing the event data.</param>
-        protected virtual async void OnConfigurationChangedAsync(
+        /// <remarks>
+        /// The default implementation queues the reload behind any reload still in
+        /// flight and returns; the reload runs
+        /// <see cref="OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken)"/>,
+        /// which the server stop cancels and awaits. Override that method instead.
+        /// </remarks>
+        [Obsolete("Override OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken); the server stop cancels and awaits it.")]
+#pragma warning disable RCS1047 // The name is kept so existing overrides still compile.
+        protected virtual void OnConfigurationChangedAsync(
+#pragma warning restore RCS1047
             object? sender,
             ConfigurationWatcherEventArgs args)
         {
-            await m_configurationReload.ReloadAsync(args).ConfigureAwait(false);
+            m_configurationReload.QueueReload(args);
+        }
+
+        /// <summary>
+        /// Reloads the configuration file after it changed and applies it through
+        /// <see cref="OnUpdateConfigurationAsync"/>.
+        /// </summary>
+        /// <param name="args">The change of the configuration file.</param>
+        /// <param name="cancellationToken">Cancelled when the server stops.</param>
+        /// <returns>A task that completes when the reload is done.</returns>
+        /// <remarks>
+        /// Reloads run one at a time. The server stop cancels the running reload and
+        /// waits for it; an exception the reload throws is logged.
+        /// </remarks>
+        protected virtual Task OnConfigurationChangedAsync(
+            ConfigurationWatcherEventArgs args,
+            CancellationToken cancellationToken)
+        {
+            return m_configurationReload.ReloadAsync(args, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -2839,6 +2947,12 @@ namespace Opc.Ua.Server
         /// Called before the server starts.
         /// </summary>
         /// <param name="configuration">The configuration.</param>
+        /// <remarks>
+        /// Holds the server lock only around the <see cref="StandardServer"/> part of
+        /// the hook, never while subclass code runs, so an override may call
+        /// <see cref="SetServerError"/> before or after calling the base. Nothing else
+        /// takes the lock before the server runs, so the wait does not block.
+        /// </remarks>
         protected override void OnServerStarting(ApplicationConfiguration configuration)
         {
             m_semaphoreSlim.Wait();
@@ -3171,6 +3285,13 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Implements the server shutdown delay if session are connected.
         /// </summary>
+        /// <remarks>
+        /// Blocks the calling thread for up to the configured shutdown delay. The server
+        /// no longer calls this method; its own stop runs the countdown asynchronously.
+        /// </remarks>
+        [Obsolete(
+            "The server runs the shutdown countdown asynchronously during StopAsync. " +
+            "Do not call this blocking method.")]
         protected void ShutDownDelay()
         {
             try
@@ -3417,10 +3538,14 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The configured master node manager.</returns>
         /// <remarks>
-        /// Subclasses that need to plug in custom async node-manager factories should
-        /// override this method. The default implementation awaits each registered
+        /// This is the hook the startup awaits, with the startup cancellation token.
+        /// Subclasses that need to plug in custom node managers should override this
+        /// method. The default implementation awaits each registered
         /// <see cref="IAsyncNodeManagerFactory"/> and delegates the synchronous
         /// factories to the same initial Add pipeline after the system address spaces are initialized.
+        /// A subclass that still overrides the obsolete synchronous
+        /// <see cref="CreateMasterNodeManager"/> keeps working: the startup calls that
+        /// override instead of this method.
         /// </remarks>
         protected virtual async ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
             IServerInternal server,
@@ -3450,11 +3575,63 @@ namespace Opc.Ua.Server
         /// <param name="server">The server.</param>
         /// <param name="configuration">The configuration.</param>
         /// <returns>Returns the master node manager for the server, the return type is <seealso cref="MasterNodeManager"/>.</returns>
+        /// <remarks>
+        /// The startup no longer calls this method unless a subclass overrides it; it
+        /// awaits <see cref="CreateMasterNodeManagerAsync"/> instead. The default
+        /// implementation blocks on <see cref="CreateMasterNodeManagerAsync"/>.
+        /// </remarks>
+        [Obsolete("Override CreateMasterNodeManagerAsync instead; the startup awaits it with the startup cancellation token.")]
         protected virtual IMasterNodeManager CreateMasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration)
         {
             return CreateMasterNodeManagerAsync(server, configuration).AsTask().GetAwaiter().GetResult();
+        }
+
+        /// <summary>
+        /// Creates the master node manager during startup: awaits
+        /// <see cref="CreateMasterNodeManagerAsync"/>, or calls the synchronous
+        /// <see cref="CreateMasterNodeManager"/> when a subclass still overrides it.
+        /// </summary>
+        /// <param name="server">The server.</param>
+        /// <param name="configuration">The configuration.</param>
+        /// <param name="cancellationToken">Cancels the startup.</param>
+        /// <returns>The master node manager of the server.</returns>
+        private ValueTask<IMasterNodeManager> CreateMasterNodeManagerForStartupAsync(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            CancellationToken cancellationToken)
+        {
+            if (IsSyncMasterNodeManagerHookOverridden())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+#pragma warning disable CS0618 // Type or member is obsolete
+                return new ValueTask<IMasterNodeManager>(CreateMasterNodeManager(server, configuration));
+#pragma warning restore CS0618 // Type or member is obsolete
+            }
+            return CreateMasterNodeManagerAsync(server, configuration, cancellationToken);
+        }
+
+        /// <summary>
+        /// Whether the runtime type overrides the obsolete synchronous
+        /// <see cref="CreateMasterNodeManager"/>. A delegate to the virtual method binds
+        /// the most derived override. When the method cannot be inspected, the
+        /// synchronous hook is treated as overridden: its default implementation
+        /// still reaches <see cref="CreateMasterNodeManagerAsync"/>, only blocking.
+        /// </summary>
+        private bool IsSyncMasterNodeManagerHookOverridden()
+        {
+            try
+            {
+#pragma warning disable CS0618 // Type or member is obsolete
+                Func<IServerInternal, ApplicationConfiguration, IMasterNodeManager> create = CreateMasterNodeManager;
+#pragma warning restore CS0618 // Type or member is obsolete
+                return create.Method.DeclaringType != typeof(StandardServer);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
         }
 
         /// <summary>

@@ -881,7 +881,7 @@ The protected system roles participate in the initial batch's binding and awaite
 including when no application factories are registered. They retain their stable slot identities
 but are not included in the public application `Registrations` or `Slots` collections.
 
-A `CreateMasterNodeManager` or `CreateMasterNodeManagerAsync` override composes registered
+A `CreateMasterNodeManagerAsync` override (or the obsolete synchronous `CreateMasterNodeManager`) composes registered
 factories with `GetInitialNodeManagerFactories()` and passes the result to the
 `MasterNodeManager` constructor. Collect factories without invoking them. The server
 owns their creation, publication and readiness; the override must not initialize them again.
