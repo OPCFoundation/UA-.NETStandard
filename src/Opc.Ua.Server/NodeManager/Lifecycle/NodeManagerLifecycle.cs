@@ -2205,18 +2205,12 @@ namespace Opc.Ua.Server
         internal bool IsRebasePriorityHeld => Volatile.Read(ref m_rebasePriority) is not null;
 
         /// <summary>
-        /// The rebase priority held by the batch whose reference discovery runs on this asynchronous flow. Owner
-        /// lookups run without a callback permit, so a commit they await is recognized through this flow instead.
-        /// </summary>
-        private static readonly AsyncLocal<TaskCompletionSource<bool>?> s_discoveryRebasePriority = new();
-
-        /// <summary>
         /// Gets whether the current flow runs inside the reference discovery of the batch that holds this
         /// lifecycle's rebase priority. A commit there is awaited by the holder, so it must not wait for it.
         /// </summary>
         private bool RunsInsideRebasePriorityHolder()
         {
-            return s_discoveryRebasePriority.Value is { } priority &&
+            return m_discoveryRebasePriority.Value is { } priority &&
                 ReferenceEquals(priority, Volatile.Read(ref m_rebasePriority));
         }
 
@@ -2577,10 +2571,10 @@ namespace Opc.Ua.Server
                             readImages = PrepareConformanceReadImages(batch, stagedConformance);
                             // Owner lookups during discovery may await a commit of their own: it must not wait
                             // for the priority this batch holds.
-                            TaskCompletionSource<bool>? enclosingPriority = s_discoveryRebasePriority.Value;
+                            TaskCompletionSource<bool>? enclosingPriority = m_discoveryRebasePriority.Value;
                             if (rebasePriority is not null)
                             {
-                                s_discoveryRebasePriority.Value = rebasePriority;
+                                m_discoveryRebasePriority.Value = rebasePriority;
                             }
                             try
                             {
@@ -2593,7 +2587,7 @@ namespace Opc.Ua.Server
                             }
                             finally
                             {
-                                s_discoveryRebasePriority.Value = enclosingPriority;
+                                m_discoveryRebasePriority.Value = enclosingPriority;
                             }
                             acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
                                 batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
@@ -4745,6 +4739,14 @@ namespace Opc.Ua.Server
 
         private readonly LifecycleWriter m_writer;
         private TaskCompletionSource<bool>? m_rebasePriority;
+
+        /// <summary>
+        /// The rebase priority of this lifecycle held by the batch whose reference discovery runs on this
+        /// asynchronous flow. Owner lookups run without a callback permit, so a commit they await is recognized
+        /// through this flow instead. The slot is per lifecycle: discovery of another server on the same flow
+        /// does not hide this one.
+        /// </summary>
+        private readonly AsyncLocal<TaskCompletionSource<bool>?> m_discoveryRebasePriority = new();
         private readonly Lock m_registrationLock = new();
         private Dictionary<Guid, RegistrationState> m_registrations = [];
 

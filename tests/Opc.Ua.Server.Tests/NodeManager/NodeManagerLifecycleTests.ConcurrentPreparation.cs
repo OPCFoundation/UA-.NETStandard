@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.RuntimeNodeSet;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -335,16 +336,133 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Discovery markers are per lifecycle: when the priority holder of one server awaits a priority holder
+        /// of another server whose discovery awaits a commit on the first, that commit still bypasses the first
+        /// server's priority, and all of them commit.
+        /// </summary>
+        [Test]
+        public async Task CommitChainAcrossServersDoesNotWaitForItsOwnPriorityAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            string otherPkiRoot = CreatePkiRoot();
+            var otherFixture = new ServerFixture<LifecycleTestServer>(telemetry => new LifecycleTestServer(telemetry))
+            {
+                UriScheme = Utils.UriSchemeOpcTcp,
+                SecurityNone = true,
+                ReuseCachedCertificates = true,
+                AutoAccept = true
+            };
+            LifecycleTestServer? otherServer = null;
+            try
+            {
+                otherServer = await otherFixture.StartAsync(otherPkiRoot).ConfigureAwait(false);
+                var first = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
+                var second = (NodeManagerLifecycle)otherServer.NodeManagerLifecycle;
+                NodeId firstSource = NodeId.Null;
+                NodeId secondSource = NodeId.Null;
+                NodeManagerSlot? firstOther = null;
+                NodeManagerSlot? secondOther = null;
+                IPreparedChanges? secondStarved = null;
+                bool firstDone = false;
+                bool secondDone = false;
+                LifecycleResult? secondCommitted = null;
+                LifecycleResult? innermost = null;
+                (IPreparedChanges firstStarved, firstOther, firstSource) = await PrepareStarvedBatchAsync(
+                    FirstProbeAsync, timeout.Token).ConfigureAwait(false);
+                await using IPreparedChanges firstScope = firstStarved;
+                (secondStarved, secondOther, secondSource) = await PrepareStarvedBatchAsync(
+                    SecondProbeAsync, timeout.Token, otherServer).ConfigureAwait(false);
+                await using IPreparedChanges secondScope = secondStarved;
+
+                LifecycleResult committed = await firstStarved.CommitAsync(cancellationToken: timeout.Token)
+                    .ConfigureAwait(false);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(firstStarved.IsCommitted, Is.True);
+                    Assert.That(secondStarved.IsCommitted, Is.True);
+                    Assert.That(RequireLifecycleValue(secondCommitted), Is.Not.Null);
+                    Assert.That(committed.Revision, Is.GreaterThan(RequireLifecycleValue(innermost).Revision));
+                    Assert.That(first.IsRebasePriorityHeld, Is.False);
+                    Assert.That(second.IsRebasePriorityHeld, Is.False);
+                    Assert.That(firstOther.TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
+                    Assert.That(current.Generation, Is.EqualTo(3));
+                    Assert.That(secondOther.TryGetCurrent(out NodeManagerSlotSnapshot other), Is.True);
+                    Assert.That(other.Generation, Is.EqualTo(2));
+                }
+
+                // Unprioritized lookups are overtaken by a reload of their own server, so both batches are rebased
+                // and take their priority. The first holder then awaits the second batch, whose holder awaits a
+                // reload on the first server.
+                async ValueTask<object?> FirstProbeAsync(NodeId nodeId, CancellationToken token)
+                {
+                    if (firstDone || !nodeId.Equals(firstSource))
+                    {
+                        return null;
+                    }
+                    if (!first.IsRebasePriorityHeld)
+                    {
+                        await first.ApplyAsync(
+                            [LifecycleChange.Reload(RequireLifecycleValue(firstOther),
+                                RuntimeFactory(kSecondModelNamespaceUri, 2001))],
+                            token).ConfigureAwait(false);
+                        return null;
+                    }
+                    firstDone = true;
+                    secondCommitted = await RequireLifecycleValue(secondStarved)
+                        .CommitAsync(cancellationToken: token).ConfigureAwait(false);
+                    return null;
+                }
+
+                async ValueTask<object?> SecondProbeAsync(NodeId nodeId, CancellationToken token)
+                {
+                    if (secondDone || !nodeId.Equals(secondSource))
+                    {
+                        return null;
+                    }
+                    if (!second.IsRebasePriorityHeld)
+                    {
+                        await second.ApplyAsync(
+                            [LifecycleChange.Reload(RequireLifecycleValue(secondOther),
+                                RuntimeFactory(kSecondModelNamespaceUri, 3001))],
+                            token).ConfigureAwait(false);
+                        return null;
+                    }
+                    secondDone = true;
+                    innermost = await first.ApplyAsync(
+                        [LifecycleChange.Reload(RequireLifecycleValue(firstOther),
+                            RuntimeFactory(kSecondModelNamespaceUri, 2002))],
+                        token).ConfigureAwait(false);
+                    return null;
+                }
+            }
+            finally
+            {
+                try
+                {
+                    otherServer?.Dispose();
+                    await otherFixture.StopAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    DeletePkiRoot(otherPkiRoot);
+                }
+            }
+        }
+
+        /// <summary>
         /// Adds an owner whose lookups run <paramref name="probeAsync"/> and a runtime manager, and prepares the
         /// addition of a manager that contributes a reference to a node of that owner, so that every discovery of
-        /// the prepared batch looks the node up.
+        /// the prepared batch looks the node up. Uses the fixture server unless <paramref name="server"/> is given.
         /// </summary>
         private async Task<(IPreparedChanges Starved, NodeManagerSlot Other, NodeId Source)>
             PrepareStarvedBatchAsync(
             Func<NodeId, CancellationToken, ValueTask<object?>> probeAsync,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            LifecycleTestServer? server = null)
         {
-            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            server ??= m_server;
+            INodeManagerLifecycle lifecycle = server.NodeManagerLifecycle;
             Mock<IAsyncNodeManager> owner = CreateLifecycleNodeManager(kModelNamespaceUri);
             owner.Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns((NodeId nodeId, CancellationToken token) => probeAsync(nodeId, token));
@@ -356,7 +474,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .ConfigureAwait(false);
             NodeManagerSlot other = await AddRuntimeManagerAsync(
                 lifecycle, kSecondModelNamespaceUri, kSecondRegistrationValue, cancellationToken).ConfigureAwait(false);
-            var source = new NodeId(9911, (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri));
+            var source = new NodeId(9911, (ushort)server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri));
             Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kModelNamespaceUri + ":Starved");
             candidate.Setup(value => value.CreateAddressSpaceAsync(
                 It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
