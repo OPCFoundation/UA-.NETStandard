@@ -958,13 +958,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The state that one sampling loop keeps between its cycles: the read requests and
-        /// results of its items, and the role permission verdicts of their last validation.
+        /// The state that one sampling loop keeps between its cycles: the partitions of its
+        /// items, each with the read requests and results of its items and the role permission
+        /// verdicts of their last validation.
         /// </summary>
         /// <remarks>
         /// <para>
         /// Each loop owns its state, so a detached loop that still finishes a cycle cannot
         /// interfere with its successor.
+        /// </para>
+        /// <para>
+        /// A group whose cycle does not fit comfortably into its sampling interval on one worker
+        /// is sampled in up to <see cref="MaxPartitions"/> partitions in parallel, so its sampling
+        /// capacity scales with the cores of the server instead of being bound to one. The loop
+        /// measures how long its partitions take and adapts their number about once per second;
+        /// a group that one worker samples in time stays in one partition, which is the cheapest
+        /// way to sample it.
         /// </para>
         /// <para>
         /// The Read permission of an item is validated when the item joins the loop and again
@@ -984,18 +993,314 @@ namespace Opc.Ua.Server
                 // round down, so that no verdict is used for longer than the period.
                 double cycles = Math.Floor(kPermissionRevalidationPeriod / Math.Max(group.m_samplingInterval, 1));
                 m_revalidationStride = (int)Math.Min(Math.Max(cycles, 1), int.MaxValue);
+                m_intervalTicks = group.m_samplingInterval * group.m_timeProvider.TimestampFrequency / 1000.0;
+                // evaluate about once per second, but at least every cycle of a slow group.
+                m_window = (int)Math.Min(Math.Max(Math.Round(kPartitionWindow / Math.Max(group.m_samplingInterval, 1)), 1), 1000);
+                m_partitionCount = Math.Max(group.FixedPartitions ?? 1, 1);
             }
 
             /// <summary>
             /// Reads and queues the values of the enabled items.
             /// </summary>
+            /// <remarks>
+            /// The items are split into contiguous partitions that are sampled in parallel, each
+            /// on its own worker, with the same deadline. Every item belongs to exactly one
+            /// partition and the next cycle starts only after all partitions finished, so the
+            /// samples of an item stay in order.
+            /// </remarks>
             public async ValueTask SampleAsync(
                 ISampledDataChangeMonitoredItem[] items,
                 CancellationToken cancellationToken)
             {
+                if (!ReferenceEquals(items, m_items))
+                {
+                    try
+                    {
+                        Reset(items);
+                    }
+                    catch (Exception e)
+                    {
+                        // an item failed to provide its read request: retry in the next cycle.
+                        m_items = null;
+                        m_partitions = [];
+                        m_group.m_logger.ServerUnexpectedErrorSamplingValues(e);
+                        return;
+                    }
+                }
+
+                long cycle = m_cycle++;
+                long start = m_group.m_timeProvider.GetTimestamp();
+                SamplingPartition[] partitions = m_partitions;
+                if (partitions.Length == 1)
+                {
+                    await partitions[0].SampleAsync(cycle, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    // start the other partitions on the thread pool and sample the first one on
+                    // this thread; a partition never throws, so all of them are awaited.
+                    Task[] others = m_others;
+                    for (int ii = 1; ii < partitions.Length; ii++)
+                    {
+                        others[ii - 1] = partitions[ii].Start(cycle, cancellationToken);
+                    }
+
+                    await partitions[0].SampleAsync(cycle, cancellationToken).ConfigureAwait(false);
+                    await Task.WhenAll(others).ConfigureAwait(false);
+                    Array.Clear(others, 0, others.Length);
+                }
+
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    long work = 0;
+                    for (int ii = 0; ii < partitions.Length; ii++)
+                    {
+                        work += partitions[ii].Elapsed;
+                    }
+
+                    Adapt(m_group.m_timeProvider.GetTimestamp() - start, work);
+                }
+            }
+
+            /// <summary>
+            /// Accumulates the duration of a cycle and, once per evaluation window, changes the
+            /// number of partitions when the cycles need more workers or fewer would do.
+            /// </summary>
+            /// <param name="wall">The ticks from the start to the end of the cycle.</param>
+            /// <param name="work">The ticks the partitions of the cycle took, summed up.</param>
+            private void Adapt(long wall, long work)
+            {
+                m_windowWall += wall;
+                m_windowWork += work;
+                if (++m_windowCycles < m_window)
+                {
+                    return;
+                }
+
+                double averageWall = (double)m_windowWall / m_windowCycles;
+                double averageWork = (double)m_windowWork / m_windowCycles;
+                m_windowCycles = 0;
+                m_windowWall = 0;
+                m_windowWork = 0;
+
+                if (m_group.FixedPartitions != null || m_items == null)
+                {
+                    return;
+                }
+
+                int count = GetAdaptedPartitionCount(
+                    m_partitionCount,
+                    averageWall,
+                    averageWork,
+                    m_intervalTicks,
+                    GetMaxPartitions(m_items.Length, m_group.MinPartitionSize, m_group.MaxPartitions));
+                if (count != m_partitionCount)
+                {
+                    m_group.m_logger.SamplingGroupPartitionsChanged(
+                        m_group.m_samplingInterval, m_items.Length, m_partitionCount, count);
+                    m_partitionCount = count;
+                    Split(m_items, m_partitions, count);
+                }
+            }
+
+            /// <summary>
+            /// Splits the items into partitions after items were added to or removed from the group.
+            /// </summary>
+            private void Reset(ISampledDataChangeMonitoredItem[] items)
+            {
+                m_items = items;
+                int count = m_group.FixedPartitions ??
+                    Math.Min(m_partitionCount, GetMaxPartitions(items.Length, m_group.MinPartitionSize, m_group.MaxPartitions));
+                m_partitionCount = Math.Max(Math.Min(count, Math.Max(items.Length, 1)), 1);
+                Split(items, previous: null, m_partitionCount);
+            }
+
+            /// <summary>
+            /// Splits the items into <paramref name="count"/> contiguous partitions. When the
+            /// items did not change, the read requests and permission verdicts of the previous
+            /// partitions are carried over, so a new split does not revalidate every item.
+            /// </summary>
+            private void Split(ISampledDataChangeMonitoredItem[] items, SamplingPartition[]? previous, int count)
+            {
+                ReadValueId[]? readValueIds = null;
+                PermissionVerdict[]? verdicts = null;
+                if (previous != null)
+                {
+                    readValueIds = new ReadValueId[items.Length];
+                    verdicts = new PermissionVerdict[items.Length];
+                    int offset = 0;
+                    foreach (SamplingPartition partition in previous)
+                    {
+                        offset = partition.CopyStateTo(readValueIds, verdicts, offset);
+                    }
+                }
+
+                var partitions = new SamplingPartition[count];
+                for (int ii = 0; ii < count; ii++)
+                {
+                    int start = (int)((long)items.Length * ii / count);
+                    int end = (int)((long)items.Length * (ii + 1) / count);
+                    partitions[ii] = new SamplingPartition(
+                        m_group,
+                        m_loopCts,
+                        m_revalidationStride,
+                        count == 1 ? items : items.AsSpan(start, end - start).ToArray(),
+                        readValueIds?.AsSpan(start, end - start).ToArray(),
+                        verdicts?.AsSpan(start, end - start).ToArray());
+                }
+
+                m_partitions = partitions;
+                m_others = count > 1 ? new Task[count - 1] : [];
+            }
+
+            private readonly SamplingGroup m_group;
+            private readonly CancellationTokenSource m_loopCts;
+            private readonly int m_revalidationStride;
+            private readonly double m_intervalTicks;
+            private readonly int m_window;
+            private long m_cycle;
+            private int m_partitionCount;
+            private int m_windowCycles;
+            private long m_windowWall;
+            private long m_windowWork;
+            private ISampledDataChangeMonitoredItem[]? m_items;
+            private SamplingPartition[] m_partitions = [];
+            private Task[] m_others = [];
+        }
+
+        /// <summary>
+        /// The most partitions a group of <paramref name="itemCount"/> items is sampled in: no
+        /// partition has fewer than <paramref name="minPartitionSize"/> items, and there are at
+        /// most <paramref name="maxPartitions"/>.
+        /// </summary>
+        internal static int GetMaxPartitions(int itemCount, int minPartitionSize, int maxPartitions)
+        {
+            int bySize = minPartitionSize <= 1 ? itemCount : itemCount / minPartitionSize;
+            return Math.Max(Math.Min(bySize, maxPartitions), 1);
+        }
+
+        /// <summary>
+        /// Decides the number of partitions for the next cycles from the measured ones.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A cycle that takes more than <see cref="kSplitUtilization"/> of the interval is split
+        /// further, into as many partitions as its work needs to take
+        /// <see cref="kTargetUtilization"/> of the interval per partition. The work of a cycle
+        /// is the time all its partitions took, summed up; it includes the overhead of running
+        /// in parallel, so a split is only undone when fewer partitions fit again with that
+        /// overhead.
+        /// </para>
+        /// <para>
+        /// Between the two thresholds the count stays, which keeps a group from flapping
+        /// between counts. A group that one worker samples in time stays in one partition.
+        /// </para>
+        /// </remarks>
+        /// <param name="current">The current number of partitions.</param>
+        /// <param name="averageWall">The average ticks from start to end of a cycle.</param>
+        /// <param name="averageWork">The average ticks of all partitions of a cycle, summed up.</param>
+        /// <param name="intervalTicks">The sampling interval in ticks.</param>
+        /// <param name="maxPartitions">The most partitions the group may have.</param>
+        internal static int GetAdaptedPartitionCount(
+            int current,
+            double averageWall,
+            double averageWork,
+            double intervalTicks,
+            int maxPartitions)
+        {
+            if (!(intervalTicks > 0) || maxPartitions <= 1)
+            {
+                return 1;
+            }
+
+            double needed = Math.Ceiling(averageWork / (intervalTicks * kTargetUtilization));
+            int desired = (int)Math.Min(Math.Max(needed, 1), maxPartitions);
+            if (averageWall > intervalTicks * kSplitUtilization)
+            {
+                // too slow: at least one more partition, even when the work underestimates it.
+                return Math.Min(Math.Max(desired, current + 1), maxPartitions);
+            }
+
+            return Math.Min(desired, Math.Min(current, maxPartitions));
+        }
+
+        /// <summary>
+        /// A contiguous slice of the items of a sampling loop with the state it keeps between
+        /// cycles: the read requests and results of its items, and the role permission verdicts
+        /// of their last validation.
+        /// </summary>
+        private sealed class SamplingPartition
+        {
+            public SamplingPartition(
+                SamplingGroup group,
+                CancellationTokenSource loopCts,
+                int revalidationStride,
+                ISampledDataChangeMonitoredItem[] items,
+                ReadValueId[]? readValueIds = null,
+                PermissionVerdict[]? verdicts = null)
+            {
+                m_group = group;
+                m_loopCts = loopCts;
+                m_revalidationStride = revalidationStride;
+                m_items = items;
+                if (readValueIds == null)
+                {
+                    readValueIds = new ReadValueId[items.Length];
+                    for (int ii = 0; ii < items.Length; ii++)
+                    {
+                        readValueIds[ii] = items[ii].GetReadValueId();
+                    }
+                }
+
+                m_readValueIds = readValueIds;
+                m_values = new DataValue[items.Length];
+                m_errors = new ServiceResult[items.Length];
+                m_enabled = new bool[items.Length];
+                m_verdicts = verdicts ?? new PermissionVerdict[items.Length];
+                m_run = RunAsync;
+            }
+
+            /// <summary>
+            /// The ticks the last cycle of the partition took.
+            /// </summary>
+            public long Elapsed { get; private set; }
+
+            /// <summary>
+            /// Copies the read requests and permission verdicts of the items to the given
+            /// position of a whole-group copy.
+            /// </summary>
+            /// <returns>The position after the items of this partition.</returns>
+            public int CopyStateTo(ReadValueId[] readValueIds, PermissionVerdict[] verdicts, int offset)
+            {
+                Array.Copy(m_readValueIds, 0, readValueIds, offset, m_readValueIds.Length);
+                Array.Copy(m_verdicts, 0, verdicts, offset, m_verdicts.Length);
+                return offset + m_readValueIds.Length;
+            }
+
+            /// <summary>
+            /// Samples the partition on the thread pool.
+            /// </summary>
+            public Task Start(long cycle, CancellationToken cancellationToken)
+            {
+                m_pendingCycle = cycle;
+                m_pendingToken = cancellationToken;
+                return Task.Run(m_run, CancellationToken.None);
+            }
+
+            private Task RunAsync()
+            {
+                return SampleAsync(m_pendingCycle, m_pendingToken).AsTask();
+            }
+
+            /// <summary>
+            /// Reads and queues the values of the enabled items.
+            /// </summary>
+            public async ValueTask SampleAsync(long cycle, CancellationToken cancellationToken)
+            {
+                long start = m_group.m_timeProvider.GetTimestamp();
                 try
                 {
-                    await SampleItemsAsync(items, cancellationToken).ConfigureAwait(false);
+                    await SampleItemsAsync(cycle, cancellationToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -1005,16 +1310,15 @@ namespace Opc.Ua.Server
                 {
                     m_group.m_logger.ServerUnexpectedErrorSamplingValues(e);
                 }
+                finally
+                {
+                    Elapsed = m_group.m_timeProvider.GetTimestamp() - start;
+                }
             }
 
-            private async ValueTask SampleItemsAsync(
-                ISampledDataChangeMonitoredItem[] items,
-                CancellationToken cancellationToken)
+            private async ValueTask SampleItemsAsync(long cycle, CancellationToken cancellationToken)
             {
-                if (!ReferenceEquals(items, m_items))
-                {
-                    Reset(items);
-                }
+                ISampledDataChangeMonitoredItem[] items = m_items;
 
                 // prepare the reads; disabled items are marked processed so no node manager reads them.
                 ISampledDataChangeMonitoredItem? first = null;
@@ -1074,8 +1378,12 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                // if session of the Sampling group is not set yet, adopt the session of the first monitored item.
-                m_group.m_session ??= first.Session;
+                // if session of the Sampling group is not set yet, adopt the session of the first
+                // monitored item; partitions may race here, the first one wins.
+                if (Volatile.Read(ref m_group.m_session) == null)
+                {
+                    Interlocked.CompareExchange(ref m_group.m_session, first.Session, null);
+                }
 
                 bool admitted = MasterNodeManager.TryCaptureItemEmission(
                     m_group.m_server, m_group.m_nodeManager, null, out var emission);
@@ -1097,7 +1405,7 @@ namespace Opc.Ua.Server
                     context, 0, m_readValueIds, m_values, m_errors, cancellationToken).ConfigureAwait(false);
 
                 long epoch = m_group.PermissionEpoch;
-                int slice = (int)(m_cycle++ % m_revalidationStride);
+                int slice = (int)(cycle % m_revalidationStride);
                 long identityGeneration = context.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
                 ServerSystemContext? systemContext = null;
 
@@ -1113,6 +1421,11 @@ namespace Opc.Ua.Server
                     if (m_group.IsSamplingStopped(m_loopCts, cancellationToken))
                     {
                         return;
+                    }
+
+                    if (TryQueueCachedSample(ii, items[ii], context, epoch, slice, identityGeneration, emission))
+                    {
+                        continue;
                     }
 
                     ReadValueId readValueId = m_readValueIds[ii];
@@ -1195,33 +1508,60 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
-            /// Rebuilds the per-item state after items were added to or removed from the group.
+            /// Queues the sample of an item whose cached verdict and exact-source grant are still
+            /// valid, without suspending. Reads the verdict in place: a copy hoisted into the
+            /// async state machine costs a write-barrier copy of every verdict per cycle.
             /// </summary>
-            private void Reset(ISampledDataChangeMonitoredItem[] items)
+            /// <returns>False when the item needs the full (async) check.</returns>
+            private bool TryQueueCachedSample(
+                int index,
+                ISampledDataChangeMonitoredItem item,
+                OperationContext context,
+                long epoch,
+                int slice,
+                long identityGeneration,
+                MasterNodeManager.SourceEmissionAdmission? emission)
             {
-                m_items = items;
-                m_readValueIds = new ReadValueId[items.Length];
-                for (int ii = 0; ii < items.Length; ii++)
+                ref readonly PermissionVerdict verdict = ref m_verdicts[index];
+                ServiceResult? permissionResult = verdict.Result;
+                if (permissionResult == null ||
+                    index % m_revalidationStride == slice ||
+                    verdict.Epoch != epoch ||
+                    verdict.IdentityGeneration != identityGeneration ||
+                    !ReferenceEquals(verdict.Context, context) ||
+                    !ReferenceEquals(verdict.Session, context.Session) ||
+                    !ReferenceEquals(verdict.Identity, context.UserIdentity) ||
+                    !ReferenceEquals(verdict.Handle, m_readValueIds[index].Handle) ||
+                    !ServiceResult.IsGood(permissionResult) ||
+                    context.Session?.IsIdentityStale == true)
                 {
-                    m_readValueIds[ii] = items[ii].GetReadValueId();
+                    return false;
                 }
 
-                m_values = new DataValue[items.Length];
-                m_errors = new ServiceResult[items.Length];
-                m_enabled = new bool[items.Length];
-                m_verdicts = new PermissionVerdict[items.Length];
+                NodeState? node = m_group.ResolveSampledNode(item);
+                if (node == null ||
+                    verdict.NodeVersion != node.PermissionVersion ||
+                    !m_group.TryReuseSampleReadAccess(item, node, context, in verdict, out ServiceResult? reused))
+                {
+                    return false;
+                }
+
+                m_group.QueueSample(item, context, m_values[index], m_errors[index], reused, emission);
+                return true;
             }
 
             private readonly SamplingGroup m_group;
             private readonly CancellationTokenSource m_loopCts;
             private readonly int m_revalidationStride;
-            private long m_cycle;
-            private ISampledDataChangeMonitoredItem[]? m_items;
-            private ReadValueId[] m_readValueIds = [];
-            private DataValue[] m_values = [];
-            private ServiceResult[] m_errors = [];
-            private bool[] m_enabled = [];
-            private PermissionVerdict[] m_verdicts = [];
+            private readonly Func<Task> m_run;
+            private readonly ISampledDataChangeMonitoredItem[] m_items;
+            private readonly ReadValueId[] m_readValueIds;
+            private readonly DataValue[] m_values;
+            private readonly ServiceResult[] m_errors;
+            private readonly bool[] m_enabled;
+            private readonly PermissionVerdict[] m_verdicts;
+            private long m_pendingCycle;
+            private CancellationToken m_pendingToken;
         }
 
         /// <summary>
@@ -1248,6 +1588,44 @@ namespace Opc.Ua.Server
             long NodeVersion,
             MonitoredReadVerdict? Read = null,
             NodeState? ReadNode = null);
+
+        /// <summary>
+        /// The least number of items per partition when a group is sampled in parallel.
+        /// </summary>
+        internal int MinPartitionSize { get; set; } = kDefaultMinPartitionSize;
+
+        /// <summary>
+        /// The most partitions a group is sampled in per cycle.
+        /// </summary>
+        internal int MaxPartitions { get; set; } = Environment.ProcessorCount;
+
+        /// <summary>
+        /// A fixed number of partitions instead of the measured one, for tests; read when a
+        /// sampling loop starts and when the items of the group change.
+        /// </summary>
+        internal int? FixedPartitions { get; set; }
+
+        /// <summary>
+        /// The default <see cref="MinPartitionSize"/>: below it, handing a partition to another
+        /// worker costs more than it saves.
+        /// </summary>
+        internal const int kDefaultMinPartitionSize = 256;
+
+        /// <summary>
+        /// The share of the sampling interval a cycle may take before it is split further.
+        /// </summary>
+        internal const double kSplitUtilization = 0.7;
+
+        /// <summary>
+        /// The share of the sampling interval each partition should take after a split.
+        /// </summary>
+        internal const double kTargetUtilization = 0.5;
+
+        /// <summary>
+        /// The time over which the cycles are measured before the number of partitions is
+        /// reconsidered, in milliseconds.
+        /// </summary>
+        private const double kPartitionWindow = 1000;
 
         /// <summary>
         /// The longest time a cached role permission verdict of a sampled item is used
@@ -1337,5 +1715,17 @@ namespace Opc.Ua.Server
         [LoggerMessage(EventId = ServerEventIds.SamplingGroup + 5, Level = LogLevel.Warning,
             Message = "Server: A cancellation callback threw while stopping the sampling loop.")]
         public static partial void SamplingLoopCancellationFailed(this ILogger logger, Exception ex);
+
+        /// <summary>
+        /// Logs a change of the number of partitions a sampling group is sampled in.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.SamplingGroup + 6, Level = LogLevel.Debug,
+            Message = "SamplingGroup {SamplingInterval}ms with {Items} items: partitions {Previous} -> {Partitions}.")]
+        public static partial void SamplingGroupPartitionsChanged(
+            this ILogger logger,
+            double samplingInterval,
+            int items,
+            int previous,
+            int partitions);
     }
 }
