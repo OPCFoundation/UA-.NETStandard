@@ -1518,7 +1518,7 @@ namespace Opc.Ua.Server
                         return;
                     }
 
-                    if (TryQueueCachedSample(ii, items[ii], context, epoch, slice, identityGeneration, emission))
+                    if (TryQueueCachedSample(ii, items[ii], context, epoch, slice, identityGeneration, emission, cancellationToken))
                     {
                         continue;
                     }
@@ -1615,7 +1615,8 @@ namespace Opc.Ua.Server
                 long epoch,
                 int slice,
                 long identityGeneration,
-                MasterNodeManager.SourceEmissionAdmission? emission)
+                MasterNodeManager.SourceEmissionAdmission? emission,
+                CancellationToken cancellationToken)
             {
                 ref readonly PermissionVerdict verdict = ref m_verdicts[index];
                 ServiceResult? permissionResult = verdict.Result;
@@ -1641,7 +1642,12 @@ namespace Opc.Ua.Server
                     return false;
                 }
 
-                m_group.QueueSample(item, context, m_values[index], m_errors[index], reused, emission);
+                // as on the full path: the group may have stopped while the grant was checked,
+                // and its items may already be deleted. The loop returns on its next check.
+                if (!m_group.IsSamplingStopped(m_loopCts, cancellationToken))
+                {
+                    m_group.QueueSample(item, context, m_values[index], m_errors[index], reused, emission);
+                }
                 return true;
             }
 
