@@ -289,6 +289,32 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A heavily overloaded group is split after about one second of sampling, not after
+        /// the cycles one second of its interval would hold.
+        /// </summary>
+        [Test]
+        public async Task OverloadedGroupIsSplitAfterAboutOneSecondAsync()
+        {
+            const int kItems = 1024;
+            var split = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+            // a read of all items takes 200 ms of a 20 ms interval: 50 cycles would take 10 s.
+            using var harness = new Harness(kItems, 20, async count =>
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(200.0 * count / kItems)).ConfigureAwait(false);
+                if (count < kItems)
+                {
+                    split.TrySetResult(true);
+                }
+            }, group => { group.MinPartitionSize = 16; group.MaxPartitions = 8; });
+            await harness.StartAsync(() => split.Task.WaitAsync(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+
+            TestContext.Out.WriteLine($"split after {stopwatch.ElapsedMilliseconds} ms");
+            Assert.That(stopwatch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(5)));
+        }
+
+        /// <summary>
         /// Drives a sampling group with items of one session; every read returns, per item, the
         /// number of times the item was read, so the queued values show order and gaps.
         /// </summary>

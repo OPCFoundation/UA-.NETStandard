@@ -996,6 +996,9 @@ namespace Opc.Ua.Server
                 m_intervalTicks = group.m_samplingInterval * group.m_timeProvider.TimestampFrequency / 1000.0;
                 // evaluate about once per second, but at least every cycle of a slow group.
                 m_window = (int)Math.Min(Math.Max(Math.Round(kPartitionWindow / Math.Max(group.m_samplingInterval, 1)), 1), 1000);
+                // an overloaded group whose cycles take longer than their interval ends its window
+                // after the same wall time, so it is split as early as a group that keeps up.
+                m_windowTicks = (long)(kPartitionWindow * group.m_timeProvider.TimestampFrequency / 1000.0);
                 m_partitionCount = Math.Max(group.FixedPartitions ?? 1, 1);
             }
 
@@ -1072,7 +1075,7 @@ namespace Opc.Ua.Server
             {
                 m_windowWall += wall;
                 m_windowWork += work;
-                if (++m_windowCycles < m_window)
+                if (++m_windowCycles < m_window && m_windowWall < m_windowTicks)
                 {
                     return;
                 }
@@ -1160,6 +1163,7 @@ namespace Opc.Ua.Server
             private readonly int m_revalidationStride;
             private readonly double m_intervalTicks;
             private readonly int m_window;
+            private readonly long m_windowTicks;
             private long m_cycle;
             private readonly PartitionCountAdapter m_adapter = new();
             private int m_partitionCount;
