@@ -420,7 +420,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 SetPositionMethodStateResult rejected = await harness.File.SetPosition!.OnCallAsync!(
                     harness.Manager.SystemContext, harness.File.SetPosition, harness.File.NodeId, id, 0,
                     CancellationToken.None).ConfigureAwait(false);
-                Assert.That(rejected.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(rejected.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
                 Assert.That(harness.GetHandle().TryBlockOpens(), Is.False);
             }
             finally

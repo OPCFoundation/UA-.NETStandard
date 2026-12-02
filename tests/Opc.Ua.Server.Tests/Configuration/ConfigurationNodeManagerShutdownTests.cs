@@ -264,11 +264,7 @@ namespace Opc.Ua.Server.Tests
             NodeId certificateType,
             Certificate oldCertificateWithKey)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "RegisterPendingRotation",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method RegisterPendingRotation not found.");
-            method.Invoke(manager, [certificateType, oldCertificateWithKey]);
+            manager.CertificatePush.RegisterPendingRotation(certificateType, oldCertificateWithKey);
         }
 
         private static Task GetPendingApplyChangesTask(ConfigurationNodeManager manager)

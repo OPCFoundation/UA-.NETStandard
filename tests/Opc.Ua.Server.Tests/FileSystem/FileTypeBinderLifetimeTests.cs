@@ -270,7 +270,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             Assert.That(overflow.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
             harness.Context.SessionId = harness.OtherSession.Object.Id;
             (ServiceResult foreign, _) = await harness.CallAsync("GetPosition", [id]).ConfigureAwait(false);
-            Assert.That(foreign.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(foreign.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             harness.Context.SessionId = harness.Session.Object.Id;
             (_, List<Variant> output) = await harness.CallAsync("GetPosition", [id]).ConfigureAwait(false);
             Assert.That(output[0].TryGetValue(out ulong position), Is.True);

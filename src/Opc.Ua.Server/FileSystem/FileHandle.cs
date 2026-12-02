@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,6 +31,9 @@ namespace Opc.Ua.Server.FileSystem
             ProviderPath = providerPath;
             m_isSessionTerminated = isSessionTerminated;
             m_openCountChanged = openCountChanged;
+            m_table = new FileTypeHandleTable<OpenFile>(
+                m_lock,
+                new FileTypeHandleTableOptions { Allocation = FileTypeHandleAllocation.Random });
         }
 
         public string ProviderPath { get; }
@@ -49,10 +53,10 @@ namespace Opc.Ua.Server.FileSystem
             {
                 lock (m_lock)
                 {
-                    int count = m_write is { Stream: not null, Closing: false } ? 1 : 0;
-                    foreach (OpenFile file in m_reads.Values)
+                    int count = 0;
+                    foreach (FileTypeHandle<OpenFile> handle in m_table.HandlesNoLock)
                     {
-                        if (file.Stream != null && !file.Closing)
+                        if (handle.State is { Stream: not null, Closing: false })
                         {
                             count++;
                         }
@@ -148,20 +152,51 @@ namespace Opc.Ua.Server.FileSystem
         {
             lock (m_lock)
             {
-                if (m_write != null && !m_write.Closing &&
-                    fileHandle == m_write.Handle &&
-                    m_write.SessionId.Equals(sessionId) &&
-                    (m_write.Mode & requiredMode) == requiredMode)
-                {
-                    return m_write.Stream;
-                }
-                if (m_reads.TryGetValue(fileHandle, out OpenFile? openFile) &&
+                OpenFile? openFile = m_table.FindNoLock(fileHandle)?.State;
+                if (openFile != null &&
                     !openFile.Closing && openFile.SessionId.Equals(sessionId) &&
                     (openFile.Mode & requiredMode) == requiredMode)
                 {
                     return openFile.Stream;
                 }
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// Explains why <paramref name="fileHandle"/> cannot be used by
+        /// <paramref name="sessionId"/> for an operation that needs
+        /// <paramref name="requiredMode"/> access.
+        /// </summary>
+        /// <returns>
+        /// Bad_InvalidArgument for an unknown, pending or closed handle
+        /// (OPC 10000-20 §4.2: "Invalid file handle in the call"),
+        /// Bad_UserAccessDenied for a handle of another Session, Bad_InvalidState
+        /// for a handle not opened for the access, or Good.
+        /// </returns>
+        public ServiceResult Validate(NodeId sessionId, uint fileHandle, byte requiredMode = 0)
+        {
+            lock (m_lock)
+            {
+                ServiceResult result = m_table.LookupNoLock(sessionId, fileHandle, out FileTypeHandle<OpenFile>? handle);
+                if (ServiceResult.IsBad(result))
+                {
+                    return result;
+                }
+                OpenFile file = handle!.State!;
+                if (file.Closing || file.Stream == null)
+                {
+                    return ServiceResult.Create(StatusCodes.BadInvalidArgument, "The file handle is closed.");
+                }
+                if ((file.Mode & requiredMode) != requiredMode)
+                {
+                    return ServiceResult.Create(
+                        StatusCodes.BadInvalidState,
+                        (requiredMode & 0x2) != 0
+                            ? "The file was not opened for writing."
+                            : "The file was not opened for reading.");
+                }
+                return ServiceResult.Good;
             }
         }
 
@@ -438,32 +473,25 @@ namespace Opc.Ua.Server.FileSystem
                                 "The file is being deleted or moved and thus not readable.");
                         return false;
                     }
-                    if (m_write != null && !wantsWrite)
+                    // Many readers or one writer (OPC 10000-20 §4.2.2). Handles
+                    // that are still closing or whose provider open is pending
+                    // count as open.
+                    error = m_table.CheckOpenNoLock(wantsWrite);
+                    if (ServiceResult.IsBad(error))
                     {
-                        error = ServiceResult.Create(StatusCodes.BadNotReadable,
-                            "The file is locked for writing and thus not readable.");
-                        return false;
-                    }
-                    if (m_write != null || (wantsWrite && m_reads.Count != 0))
-                    {
-                        error = ServiceResult.Create(StatusCodes.BadNotWritable,
-                            "File already open with incompatible access.");
                         return false;
                     }
                     if (OpenQuota != null && !OpenQuota.TryAcquire(sessionId, out error))
                     {
                         return false;
                     }
-                    pending = new OpenFile(CreateFileHandle(), sessionId, mode, linkedOpenCancellation);
-                    if (wantsWrite)
-                    {
-                        m_write = pending;
-                    }
-                    else
-                    {
-                        m_reads.Add(pending.Handle, pending);
-                    }
-                    error = ServiceResult.Good;
+                    error = m_table.TryReserveNoLock(
+                        sessionId,
+                        wantsWrite,
+                        handle => new OpenFile(handle, sessionId, mode, linkedOpenCancellation),
+                        out FileTypeHandle<OpenFile>? reserved);
+                    Debug.Assert(ServiceResult.IsGood(error));
+                    pending = reserved!.State;
                     return true;
                 }
             }
@@ -485,9 +513,8 @@ namespace Opc.Ua.Server.FileSystem
             }
             lock (m_lock)
             {
-                if (pending.Closing || (!ReferenceEquals(m_write, pending) &&
-                    (!m_reads.TryGetValue(pending.Handle, out OpenFile? current) ||
-                    !ReferenceEquals(current, pending))))
+                FileTypeHandle<OpenFile>? current = FindEntryNoLock(pending);
+                if (pending.Closing || current == null)
                 {
                     return ServiceResult.Create(StatusCodes.BadSessionClosed,
                         "The file open was closed before the provider completed.");
@@ -498,6 +525,7 @@ namespace Opc.Ua.Server.FileSystem
                         "Combined access requires one seekable, readable and writable stream.");
                 }
                 pending.Stream = stream;
+                m_table.PublishNoLock(current, pending, null);
                 return ServiceResult.Good;
             }
         }
@@ -509,18 +537,22 @@ namespace Opc.Ua.Server.FileSystem
         {
             lock (m_lock)
             {
-                if (ReferenceEquals(m_write, pending))
+                FileTypeHandle<OpenFile>? current = FindEntryNoLock(pending);
+                if (current != null)
                 {
-                    m_write = null;
-                    OpenQuota?.Release(pending.SessionId);
-                }
-                else if (m_reads.TryGetValue(pending.Handle, out OpenFile? current) &&
-                    ReferenceEquals(current, pending))
-                {
-                    m_reads.Remove(pending.Handle);
+                    m_table.RemoveNoLock(current);
                     OpenQuota?.Release(pending.SessionId);
                 }
             }
+        }
+
+        /// <summary>
+        /// Finds the table entry that still holds <paramref name="file"/>.
+        /// </summary>
+        private FileTypeHandle<OpenFile>? FindEntryNoLock(OpenFile file)
+        {
+            FileTypeHandle<OpenFile>? entry = m_table.FindNoLock(file.Handle);
+            return entry != null && ReferenceEquals(entry.State, file) ? entry : null;
         }
 
         /// <summary>
@@ -706,8 +738,7 @@ namespace Opc.Ua.Server.FileSystem
 
         private OpenFile? Find(NodeId session, uint id, byte mode)
         {
-            OpenFile? file = m_write?.Handle == id ? m_write :
-                m_reads.TryGetValue(id, out OpenFile? read) ? read : null;
+            OpenFile? file = m_table.FindNoLock(id)?.State;
             return file != null && file.SessionId == session && (file.Mode & mode) == mode ? file : null;
         }
 
@@ -747,15 +778,11 @@ namespace Opc.Ua.Server.FileSystem
                 {
                     m_disposed = true;
                 }
-                if (m_write != null && (all || m_write.SessionId == session))
+                foreach (FileTypeHandle<OpenFile> handle in m_table.HandlesNoLock)
                 {
-                    files.Add(m_write);
-                }
-                foreach (OpenFile file in m_reads.Values)
-                {
-                    if (all || file.SessionId == session)
+                    if (all || handle.SessionId == session)
                     {
-                        files.Add(file);
+                        files.Add(handle.State!);
                     }
                 }
                 foreach (OpenFile file in files)
@@ -921,7 +948,7 @@ namespace Opc.Ua.Server.FileSystem
         {
             lock (m_lock)
             {
-                if (m_write != null || m_reads.Count != 0 || m_cleanup.Count != 0)
+                if (m_table.CountNoLock != 0 || m_cleanup.Count != 0)
                 {
                     return false;
                 }
@@ -940,7 +967,7 @@ namespace Opc.Ua.Server.FileSystem
         {
             lock (m_lock)
             {
-                if (m_write != null || m_reads.Count != 0)
+                if (m_table.CountNoLock != 0)
                 {
                     return false;
                 }
@@ -975,28 +1002,17 @@ namespace Opc.Ua.Server.FileSystem
             }
         }
 
-        private uint CreateFileHandle()
-        {
-            uint fileHandle;
-            do
-            {
-                fileHandle = BitConverter.ToUInt32(
-                    Nonce.CreateRandomNonceData(sizeof(uint)),
-                    0);
-            }
-            while (fileHandle == 0 ||
-                m_write?.Handle == fileHandle ||
-                m_reads.ContainsKey(fileHandle));
-
-            return fileHandle;
-        }
-
         private readonly Lock m_lock = new();
         private readonly List<Task> m_cleanup = [];
 
         /// <summary>Bounds lifecycle waiting without shortening stream ownership.</summary>
         private TimeSpan m_closeTimeout = TimeSpan.FromSeconds(10);
-        private readonly Dictionary<uint, OpenFile> m_reads = [];
+
+        /// <summary>
+        /// The handles of the file, including reservations whose provider open
+        /// is pending and handles whose cleanup has not finished.
+        /// </summary>
+        private readonly FileTypeHandleTable<OpenFile> m_table;
         private readonly IFileSystemProvider m_provider;
 
         /// <summary>Rejects a late reservation after its session's close notification has already run.</summary>
@@ -1004,8 +1020,6 @@ namespace Opc.Ua.Server.FileSystem
 
         /// <summary>Publishes the count after asynchronous stream cleanup.</summary>
         private readonly Action? m_openCountChanged;
-
-        private OpenFile? m_write;
 
         /// <summary>
         /// Prevents new open reservations after the handle bag has been disposed.

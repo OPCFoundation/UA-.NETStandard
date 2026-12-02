@@ -77,7 +77,7 @@ namespace Opc.Ua.AutoID.Tests
             var proxy = new FileTypeClient(other, image.NodeId, NUnitTelemetryContext.Create());
             ServiceResultException foreign = (await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await proxy.ReadAsync(old.Handle, 1, CancellationToken.None).ConfigureAwait(false)))!;
-            Assert.That(foreign.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
+            Assert.That(foreign.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
         }
 
         /// <summary>
