@@ -268,7 +268,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     item.Setup(m => m.QueueValue(in It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult?>()))
                         .Callback(new QueueValueCallback((in DataValue value, ServiceResult _) =>
                         {
-                            lock (m_queued[index])
+                            lock (m_queuedLock)
                             {
                                 m_queued[index].Add(value.WrappedValue.TryGetValue(out int v) ? v : -1);
                             }
@@ -281,7 +281,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 get
                 {
-                    lock (m_readSizes)
+                    lock (m_readSizesLock)
                     {
                         return [.. m_readSizes];
                     }
@@ -323,7 +323,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 for (int ii = 0; ii < m_queued.Length; ii++)
                 {
                     int[] values;
-                    lock (m_queued[ii])
+                    lock (m_queuedLock)
                     {
                         values = [.. m_queued[ii]];
                     }
@@ -341,7 +341,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             private async Task ReadAsync(ArrayOf<ReadValueId> nodesToRead, IList<DataValue> values)
             {
-                lock (m_readSizes)
+                lock (m_readSizesLock)
                 {
                     m_readSizes.Add(nodesToRead.Count);
                 }
@@ -371,6 +371,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly int[] m_readCounters;
             private readonly List<int>[] m_queued;
             private readonly List<int> m_readSizes = [];
+            private readonly Lock m_readSizesLock = new();
+            private readonly Lock m_queuedLock = new();
         }
 
         /// <summary>
