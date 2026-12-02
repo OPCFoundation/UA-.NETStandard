@@ -62,7 +62,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await Task.Yield();
             try
             {
-                CollectFully();
+                await CollectUntilReleasedAsync(() => !provider.IsAlive && !candidate.TryGetTarget(out _))
+                    .ConfigureAwait(false);
                 NodeManagerRegistrationSnapshot snapshot = changes.Registrations[0];
                 using (Assert.EnterMultipleScope())
                 {
@@ -100,7 +101,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             (IPreparedChanges changes, NodeManagerRegistration owner, WeakReference provider) =
                 await CreateDisposedChangesWithIndependentOwnerAsync().ConfigureAwait(false);
-            CollectFully();
+            await CollectUntilReleasedAsync(() => !provider.IsAlive).ConfigureAwait(false);
 
             NodeManagerRegistrationSnapshot snapshot = changes.Registrations[0];
             bool acquiredManager = snapshot.TryGetNodeManager(out IAsyncNodeManager? manager);
@@ -774,6 +775,29 @@ namespace Opc.Ua.Server.Tests.NodeManager
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
+        }
+
+        /// <summary>
+        /// Collects until <paramref name="released"/> reports that the observed targets are gone,
+        /// for at most about five seconds.
+        /// </summary>
+        /// <remarks>
+        /// Retirement completes the awaited Retired task from a pool-thread reclaim worker that
+        /// keeps running afterwards and still holds the retired generation, and through it the
+        /// lifecycle, on its stack. On a loaded runner (seen on net48 CI) a single collection
+        /// right after the await can find the provider alive.
+        /// </remarks>
+        private static async Task CollectUntilReleasedAsync(Func<bool> released)
+        {
+            for (int attempt = 0; attempt < 200; attempt++)
+            {
+                CollectFully();
+                if (released())
+                {
+                    return;
+                }
+                await Task.Delay(TimeSpan.FromMilliseconds(25)).ConfigureAwait(false);
+            }
         }
 
         /// <summary>

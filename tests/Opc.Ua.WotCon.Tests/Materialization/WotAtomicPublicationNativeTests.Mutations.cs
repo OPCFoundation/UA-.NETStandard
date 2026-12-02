@@ -73,7 +73,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(m_registry.Current, Is.SameAs(before));
             Assert.That((await ReadNodeClassAsync(StockNode("Source")).ConfigureAwait(false)).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
-            Assert.That(probe.RuntimeCreatedCount - probe.RuntimeDisposedCount, Is.EqualTo(1));
+            await AssertSingleLiveRuntimeAsync(probe).ConfigureAwait(false);
             m_failDecision = false;
             if (delete)
             {

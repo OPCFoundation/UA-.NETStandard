@@ -553,6 +553,20 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(completion.Summary.RequestId, Is.EqualTo(requestId));
         }
 
+        /// <summary>
+        /// Asserts that exactly one binding runtime is live. A replaced generation disposes its
+        /// runtime when its retirement completes, and RefreshAsync does not wait for that, so on
+        /// a loaded runner (seen on net48 CI) the old runtime can still be live for a moment.
+        /// </summary>
+        private static async Task AssertSingleLiveRuntimeAsync(HandoffProbe probe)
+        {
+            for (int attempt = 0; attempt < 200 && probe.LiveRuntimeCount > 1; attempt++)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(25)).ConfigureAwait(false);
+            }
+            Assert.That(probe.LiveRuntimeCount, Is.EqualTo(1));
+        }
+
         private HandoffProbe ObserveHandoff(
             IWotViewProjectionHost? viewHost = null,
             IWotDocumentConverter? converter = null,
@@ -564,12 +578,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 It.IsAny<INodeManagerBuilder>(), It.IsAny<ArrayOf<WotBindingPlan>>(),
                 It.IsAny<CancellationToken>())).Returns((INodeManagerBuilder _, ArrayOf<WotBindingPlan> plans, CancellationToken _) =>
                 {
-                    probe.RuntimeCreatedCount++;
+                    probe.IncrementRuntimeCreated();
                     probe.LastRuntimeResourceXids = [.. plans.ToList().Select(plan => plan.ResourceXid)];
                     var runtime = new Mock<IAsyncDisposable>(MockBehavior.Strict);
                     runtime.Setup(owner => owner.DisposeAsync()).Returns(() =>
                     {
-                        probe.RuntimeDisposedCount++;
+                        probe.IncrementRuntimeDisposed();
                         probe.OnRuntimeDisposed?.Invoke();
                         return default;
                     });
@@ -774,9 +788,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public int DisposalCount { get; set; }
 
             /// <summary>
-            /// Gets or sets the runtime created count for <c>HandoffProbe</c>.
+            /// Gets the runtime created count for <c>HandoffProbe</c>.
             /// </summary>
-            public int RuntimeCreatedCount { get; set; }
+            public int RuntimeCreatedCount => Volatile.Read(ref m_runtimeCreatedCount);
+
+            /// <summary>
+            /// Gets the number of created runtimes that are not disposed yet.
+            /// </summary>
+            public int LiveRuntimeCount => RuntimeCreatedCount - RuntimeDisposedCount;
 
             /// <summary>
             /// Gets or sets the resource xids of the binding plans of the last created runtime.
@@ -784,9 +803,28 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public string[] LastRuntimeResourceXids { get; set; } = [];
 
             /// <summary>
-            /// Gets or sets the runtime disposed count for <c>HandoffProbe</c>.
+            /// Gets the runtime disposed count for <c>HandoffProbe</c>.
             /// </summary>
-            public int RuntimeDisposedCount { get; set; }
+            public int RuntimeDisposedCount => Volatile.Read(ref m_runtimeDisposedCount);
+
+            private int m_runtimeCreatedCount;
+            private int m_runtimeDisposedCount;
+
+            /// <summary>
+            /// Counts a created runtime.
+            /// </summary>
+            public void IncrementRuntimeCreated()
+            {
+                Interlocked.Increment(ref m_runtimeCreatedCount);
+            }
+
+            /// <summary>
+            /// Counts a disposed runtime. Retirement disposes on a background thread.
+            /// </summary>
+            public void IncrementRuntimeDisposed()
+            {
+                Interlocked.Increment(ref m_runtimeDisposedCount);
+            }
 
             /// <summary>
             /// Gets or sets the callback observing completion of a runtime's asynchronous retirement.
