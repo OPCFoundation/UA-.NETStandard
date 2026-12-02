@@ -9,15 +9,18 @@ param(
     [Parameter(Mandatory)][string]$Out,
     [string]$Probe = 'C:\smallfp\o6\small_client.exe',
     [int]$Port = 4841,
-    [string]$Client = ''
+    [string]$Client = '',
+    [int]$TimeoutSeconds = 60
 )
 $ErrorActionPreference = 'Stop'
 $env:DOTNET_JitStdOutFile = $Out
 $env:DOTNET_JitDisasmSummary = '1'
+$p = $null
 try {
     if ($Client) {
         # Client mode: the server is already running; summarise the client's JIT work.
         & $Client --url "opc.tcp://localhost:$Port" --pki (Join-Path (Split-Path $Out) 'jit-cpki') --items 10 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "client failed with exit code $LASTEXITCODE" }
     }
     else {
         $psi = [Diagnostics.ProcessStartInfo]::new($Server)
@@ -25,14 +28,26 @@ try {
         $psi.RedirectStandardOutput = $true; $psi.RedirectStandardInput = $true; $psi.UseShellExecute = $false
         $p = [Diagnostics.Process]::Start($psi)
         Remove-Item env:DOTNET_JitStdOutFile, env:DOTNET_JitDisasmSummary
+        # Drain stdout so the server never blocks on a full pipe.
+        $null = $p.StandardOutput.ReadToEndAsync()
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         $props = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
-        while (-not ($props.GetActiveTcpListeners() | Where-Object Port -eq $Port)) { Start-Sleep -Milliseconds 5 }
-        do { & $Probe --url "opc.tcp://localhost:$Port" --items 0 | Out-Null } while ($LASTEXITCODE -ne 0)
+        while (-not ($props.GetActiveTcpListeners() | Where-Object Port -eq $Port)) {
+            if ($p.HasExited) { throw "server exited with code $($p.ExitCode) before listening on $Port" }
+            if ([DateTime]::UtcNow -gt $deadline) { throw "server did not listen on $Port within $TimeoutSeconds s" }
+            Start-Sleep -Milliseconds 5
+        }
+        do {
+            if ($p.HasExited) { throw "server exited with code $($p.ExitCode) before a session succeeded" }
+            if ([DateTime]::UtcNow -gt $deadline) { throw "no session succeeded within $TimeoutSeconds s" }
+            & $Probe --url "opc.tcp://localhost:$Port" --items 0 | Out-Null
+        } while ($LASTEXITCODE -ne 0)
         Start-Sleep -Milliseconds 500
-        $p.Kill(); $p.WaitForExit()
     }
 }
 finally {
+    if ($p -and -not $p.HasExited) { $p.Kill() }
+    if ($p) { $p.WaitForExit() }
     Remove-Item env:DOTNET_JitStdOutFile, env:DOTNET_JitDisasmSummary -ErrorAction SilentlyContinue
 }
 

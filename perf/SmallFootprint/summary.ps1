@@ -13,11 +13,18 @@ function Get-Median([double[]]$v) {
 }
 
 $rows = foreach ($f in $Files) {
+    # The .NET build variant (JIT, -r2r, -aot) is only in the run header ("net=netsrv-aot"); carry it onto
+    # every row so files from different builds never merge into one group.
+    $build = 'jit'
     foreach ($line in Get-Content $f) {
+        if ($line -match '^# smallfp .* net=netsrv(\S*)') { $build = if ($Matches[1]) { $Matches[1].TrimStart('-') } else { 'jit' }; continue }
         if ($line -notmatch '^(server|client) ') { continue }
         $m = [ordered]@{ type = $Matches[1] }
         foreach ($kv in ($line -split ' ')) { if ($kv -match '^([\w.]+)=(\S+)$') { $m[$Matches[1]] = $Matches[2] } }
         if ($m.Contains('exit') -and $m.exit -ne '0') { continue }
+        # o6 probes do not depend on the .NET build; label each .NET side with the build it ran.
+        $m['build'] = if ($m.kind -eq 'net') { $build } else { 'o6' }
+        if ($m.type -eq 'client') { $m['serverBuild'] = if ($m.server -eq 'net') { $build } else { 'o6' } }
         [pscustomobject]$m
     }
 }
@@ -30,9 +37,10 @@ function Show([object[]]$set, [string]$label, [hashtable]$metrics) {
     '{0,-34} n={1,-3} {2}' -f $label, $set.Count, ($parts -join '  ')
 }
 
-$rows | Where-Object type -eq 'server' | Group-Object kind, mode | ForEach-Object {
+$rows | Where-Object type -eq 'server' | Group-Object kind, build, mode | ForEach-Object {
     Show $_.Group "server $($_.Name)" ([ordered]@{
         firstSessionMs = { param($r) [double]$r.firstSessionMs }
+        probeDoneMs = { param($r) if ($r.probeDoneMs) { [double]$r.probeDoneMs } }
         listenMs = { param($r) if ($r.listenMs) { [double]$r.listenMs } }
         probe1ConnectMs = { param($r) [double]$r.probe1Connect }
         probe2ConnectMs = { param($r) [double]$r.probe2Connect }
@@ -41,7 +49,7 @@ $rows | Where-Object type -eq 'server' | Group-Object kind, mode | ForEach-Objec
         cpuMs = { param($r) [double]$r.cpuMs }
     })
 }
-$rows | Where-Object type -eq 'client' | Group-Object kind, server, secure, mode | ForEach-Object {
+$rows | Where-Object type -eq 'client' | Group-Object kind, build, server, serverBuild, secure, mode | ForEach-Object {
     Show $_.Group "client $($_.Name)" ([ordered]@{
         main = { param($r) [double]$r.main }
         built = { param($r) [double]$r.built }
