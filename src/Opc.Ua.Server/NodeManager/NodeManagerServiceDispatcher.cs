@@ -2173,7 +2173,8 @@ namespace Opc.Ua.Server
                             : null;
                     // Each callback gets its own context so work it leaves running keeps this callback's flow.
                     using (var callbackContext = new OperationContext(
-                        context, context.HistoryFlow.WithDispatch(historyDispatch)))
+                        context,
+                        SessionContinuationPoints.HistoryFlow.ForRequest(historyRequest).WithDispatch(historyDispatch)))
                     {
                         await nodeManager.HistoryReadAsync(
                             callbackContext,

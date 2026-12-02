@@ -41,19 +41,18 @@ namespace Opc.Ua.Server
                 : null;
             // Protect both captured-generation resumes and new pages for the full request.
             using IDisposable? historyRequest = sessionContinuationPoints?.BeginHistoryRequest(nodesToRead);
-            // A request-local context keeps overlapping reads on the same context apart.
-            using var requestContext = new OperationContext(
-                context, SessionContinuationPoints.HistoryFlow.ForRequest(historyRequest));
+            // The history flow of the request is derived from historyRequest at each manager callback, never read
+            // from the caller's context, so overlapping reads on one context stay apart without a request copy.
             try
             {
                 return await HistoryReadCoreAsync(
-                    requestContext, historyReadDetails, timestampsToReturn, releaseContinuationPoints, nodesToRead,
+                    context, historyReadDetails, timestampsToReturn, releaseContinuationPoints, nodesToRead,
                     clientTokens, historyRequest, results, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
                 List<Exception>? cleanupFailures = ReleaseUnreturnedHistoryContinuationPoints(
-                    requestContext, sessionContinuationPoints, historyRequest, clientTokens, results);
+                    context, sessionContinuationPoints, historyRequest, clientTokens, results);
                 if (cleanupFailures is not null)
                 {
                     cleanupFailures.Insert(0, failure);
@@ -164,7 +163,8 @@ namespace Opc.Ua.Server
                         ? ServiceResult.Good
                         : StatusCodes.BadContinuationPointInvalid);
             }
-            SessionContinuationPoints.HistoryFlow requestFlow = context.HistoryFlow;
+            SessionContinuationPoints.HistoryFlow requestFlow =
+                SessionContinuationPoints.HistoryFlow.ForRequest(historyRequest);
             using SessionContinuationPoints.HistoryReadScope use = await holder.RestoreHistoryReadAsync(
                 node.ContinuationPoint, requestFlow, cancellationToken).ConfigureAwait(false);
             var result = new HistoryReadResult();
