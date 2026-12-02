@@ -89,8 +89,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WotResource source = await AddAsync("unsupported-binding").ConfigureAwait(false);
             WotRegistryMutationResult versioned = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = source.GroupId, ResourceId = source.ResourceId, VersionId = "selected-v2",
-                Kind = source.Kind, SetAsDefault = false,
+                GroupId = source.GroupId,
+                ResourceId = source.ResourceId,
+                VersionId = "selected-v2",
+                Kind = source.Kind,
+                SetAsDefault = false,
                 Content = ByteString.From(Encoding.UTF8.GetBytes("""
                     {"@context":"https://www.w3.org/2022/wot/td/v1.1","@type":"uav:object",
                      "id":"urn:unsupported-binding","title":"Selected unsupported binding",
@@ -178,8 +181,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await m_coordinator.RefreshAsync(HandoffRequest("serving-converter-context")).ConfigureAwait(false);
             WotRegistryMutationResult rejected = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
-                GroupId = resource.GroupId, ResourceId = resource.ResourceId,
-                VersionId = "rejected-v2", Kind = resource.Kind, SetAsDefault = false,
+                GroupId = resource.GroupId,
+                ResourceId = resource.ResourceId,
+                VersionId = "rejected-v2",
+                Kind = resource.Kind,
+                SetAsDefault = false,
                 Content = ByteString.From(TestMaterialization.Td("urn:converter-context", "2"))
             }).ConfigureAwait(false);
             Assert.That(rejected.Changed, Is.True, rejected.Message);

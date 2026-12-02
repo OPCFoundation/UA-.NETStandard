@@ -48,7 +48,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .ResolveUnresolvedSourcesAsync(manager.Object, nodes, CancellationToken.None)
                     .ConfigureAwait(false);
 
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(manager.Object);
                 Assert.That(item.NodeManager, Is.SameAs(manager.Object));
                 Assert.That(binding.IsSourceUnavailable, Is.False);
                 Assert.That(binding.SourceRevision, Is.EqualTo(revision + 1));
@@ -88,7 +88,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [manager.Object]);
                 IDynamicNodeManagerHost host = master;
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(manager.Object);
 
                 await host.ResolveUnresolvedSourcesAsync(manager.Object, null, CancellationToken.None)
                     .ConfigureAwait(false);
@@ -247,7 +247,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 StoredMonitoredItem stored = CreateStored(queues);
                 using var item = new MonitoredItem(server.Object, original.Object, new object(), stored);
                 ISubscription owner = Claim(item);
-                NodeManagerSlot slot = NodeManagerGenerationRegistry.GetOrCreate(original.Object).Slot;
+                NodeManagerSlot slot =
+                    NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(original.Object).Slot;
                 Mock<IAsyncNodeManager> replacement = CreateManager(item.NodeId, out var source);
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [original.Object, replacement.Object]);
@@ -362,7 +363,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(binding.IsTerminal, Is.False);
                     Assert.That(item.SubscriptionCallback, Is.SameAs(owner));
                     Assert.That(item.ItemsInQueue, Is.EqualTo(1));
-                    NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(winner.Object);
+                    NodeManagerGeneration generation = master.Generations.GetOrCreate(winner.Object);
                     Assert.That(generation.MonitoredItems.TryGetValue(item, out ISubscription? enrolled), Is.True);
                     Assert.That(enrolled, Is.SameAs(owner));
                     staleSource.Verify(value => value.ReleaseSourceAsync(

@@ -412,7 +412,7 @@ namespace Opc.Ua.Server
             await AuthorizePushMutationAsync(context, false, cancellationToken).ConfigureAwait(false);
             ArrayOf<NodeId> types = [];
             ArrayOf<ByteString> certificates = [];
-            ServiceResult result = GetCertificates(context, method, objectId, groupId, ref types, ref certificates);
+            ServiceResult result = m_certificatePush.GetCertificates(context, method, objectId, groupId, ref types, ref certificates);
             return new GetCertificatesMethodStateResult
             {
                 ServiceResult = result,
@@ -432,7 +432,7 @@ namespace Opc.Ua.Server
             var certificates = new List<ByteString>();
             if (m_rejectedStore != null)
             {
-                using CertificateCollection rejected = await GetRejectedStore().EnumerateAsync(cancellationToken)
+                using CertificateCollection rejected = await m_certificatePush.GetRejectedStore().EnumerateAsync(cancellationToken)
                     .ConfigureAwait(false);
                 foreach (Certificate certificate in rejected)
                 {

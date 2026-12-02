@@ -231,7 +231,7 @@ namespace SiteComposition
             // to register its own subtree - otherwise it browses from nowhere and a
             // connector reports that the server publishes no representation at all.
             SystemContext.AssignInstanceChildNodeIds(site);
-            await AddPredefinedNodeAsync(SystemContext, site, cancellationToken)
+            await AddPredefinedNodeAsync(site, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -315,7 +315,7 @@ namespace SiteComposition
                 UsdAssetDelivery.AttachStageAssets(SystemContext, m_siteStage, ns, served, "site");
 
                 SystemContext.AssignInstanceChildNodeIds(root);
-                await AddPredefinedNodeAsync(SystemContext, root, cancellationToken)
+                await AddPredefinedNodeAsync(root, cancellationToken)
                     .ConfigureAwait(false);
                 m_openUsdRoot = root;
             }

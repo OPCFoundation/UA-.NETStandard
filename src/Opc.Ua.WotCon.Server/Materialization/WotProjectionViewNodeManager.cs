@@ -118,7 +118,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             HashSet<NodeId> unresolved = await CollectUnresolvedMembersAsync(
                 request.Plan, omissions, cancellationToken).ConfigureAwait(false);
             ViewState view = BuildView(request, unresolved);
-            await AddPredefinedNodeAsync(SystemContext, view, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(view, cancellationToken).ConfigureAwait(false);
 
             // The View is browsable from the standard Views folder; that folder is
             // owned by the core NodeManager, so the forward Organizes edge is added

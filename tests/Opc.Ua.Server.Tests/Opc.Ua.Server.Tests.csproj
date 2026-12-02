@@ -50,6 +50,9 @@
     <Compile Include="..\Common\NodeStateMemoryEvidence.cs" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="NodeManager\NativeLifecycleAmbientScopes.csv">
+      <LogicalName>Opc.Ua.Server.Tests.NodeManager.NativeLifecycleAmbientScopes.csv</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="ComplexTypes\ServerComplexTypesTestModel.NodeSet2.xml">
       <LogicalName>Opc.Ua.Server.Tests.ComplexTypes.ServerComplexTypesTestModel.NodeSet2.xml</LogicalName>
     </EmbeddedResource>

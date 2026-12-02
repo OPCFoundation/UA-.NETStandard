@@ -2196,10 +2196,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             protected override ValueTask AddPredefinedNodeAsync(
                 ISystemContext context,
                 NodeState node,
+                PredefinedNodeRegistration registration,
                 CancellationToken cancellationToken = default)
             {
                 BeforeRegistration?.Invoke(node);
-                return base.AddPredefinedNodeAsync(context, node, cancellationToken);
+                return base.AddPredefinedNodeAsync(context, node, registration, cancellationToken);
             }
 
             public void AddPredefinedNodeSynchronouslyPublic(NodeState node)

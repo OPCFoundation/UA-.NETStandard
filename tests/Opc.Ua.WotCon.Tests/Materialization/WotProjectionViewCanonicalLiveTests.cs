@@ -15,9 +15,9 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Server;
 using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
-using Opc.Ua.Server;
 using Opc.Ua.Wot;
 using Opc.Ua.WotCon.Server;
 using Opc.Ua.WotCon.Server.Materialization;
@@ -2382,7 +2382,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         AccessLevel = AccessLevels.CurrentRead,
                         UserAccessLevel = AccessLevels.CurrentRead
                     };
-                    await AddPredefinedNodeAsync(SystemContext, node, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 }
             }
 

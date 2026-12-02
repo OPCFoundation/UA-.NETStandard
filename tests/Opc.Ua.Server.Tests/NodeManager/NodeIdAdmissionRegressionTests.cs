@@ -52,6 +52,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 detachable.Invalidate(terminal: false);
                 var master = new Mock<IMasterNodeManager>();
                 Mock<IDynamicNodeManagerHost> recovery = master.As<IDynamicNodeManagerHost>();
+                NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager).Slot.BindHost(recovery.Object);
                 master.SetupGet(value => value.ConfigurationNodeManager)
                     .Returns(server.Object.NodeManager.ConfigurationNodeManager);
                 master.SetupGet(value => value.CoreNodeManager).Returns(server.Object.CoreNodeManager);
@@ -179,6 +180,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 var master = new Mock<IMasterNodeManager>();
                 Mock<IDynamicNodeManagerHost> recovery = master.As<IDynamicNodeManagerHost>();
+                NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager).Slot.BindHost(recovery.Object);
                 server.Setup(value => value.NodeManager).Returns(master.Object);
                 bool fail = true;
                 Exception Failure()

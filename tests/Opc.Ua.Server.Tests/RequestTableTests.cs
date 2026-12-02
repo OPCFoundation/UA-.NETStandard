@@ -180,6 +180,7 @@ namespace Opc.Ua.Server.Tests
 
             private int m_tableSlot = RequestTable<TestEntry>.kNoSlot;
         }
+
         /// <summary>
         /// Concurrent completions remove only their own requests, including requests with reused handles.
         /// </summary>

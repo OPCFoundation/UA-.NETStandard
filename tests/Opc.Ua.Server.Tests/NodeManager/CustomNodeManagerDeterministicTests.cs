@@ -105,6 +105,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IMasterNodeManager previous = h.MockServer.Object.NodeManager;
             var master = new Mock<IMasterNodeManager>();
             Mock<IDynamicNodeManagerHost> recovery = master.As<IDynamicNodeManagerHost>();
+            NodeManagerGenerationRegistry.Of(h.MockServer.Object)
+                .GetOrCreate(h.Manager.ToAsyncNodeManager()).Slot.BindHost(recovery.Object);
             master.SetupGet(value => value.ConfigurationNodeManager).Returns(previous.ConfigurationNodeManager);
             master.SetupGet(value => value.CoreNodeManager).Returns(previous.CoreNodeManager);
             h.MockServer.SetupGet(value => value.NodeManager).Returns(master.Object);

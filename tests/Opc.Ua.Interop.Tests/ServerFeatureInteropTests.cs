@@ -62,6 +62,25 @@ namespace Opc.Ua.Interop.Tests
             m_endpoints = await m_clientFixture.GetEndpointsAsync(m_serverUrl).ConfigureAwait(false);
             m_session = await ConnectAsync(null!).ConfigureAwait(false);
             m_ns = m_session.NamespaceUris.GetIndexOrAppend(kInteropNamespace);
+
+            // Keep one idle subscription on the shared session for the whole
+            // fixture. async-opcua 0.19 drops a session's subscription cache
+            // once it is empty, and its periodic tick decides that under a
+            // read lock but removes the entry later under a write lock. A
+            // CreateSubscription that lands in between is lost with the
+            // cache, and the next call fails with BadNoSubscription. Tests
+            // delete their subscriptions when they finish, so without the
+            // anchor every test that creates one right after another races
+            // with that tick.
+            var anchor = new Subscription(m_session.DefaultSubscription)
+            {
+                DisplayName = "fixture anchor",
+                PublishingInterval = 1000,
+                KeepAliveCount = 30,
+                LifetimeCount = 300
+            };
+            m_session.AddSubscription(anchor);
+            await anchor.CreateAsync().ConfigureAwait(false);
         }
 
         [OneTimeTearDown]

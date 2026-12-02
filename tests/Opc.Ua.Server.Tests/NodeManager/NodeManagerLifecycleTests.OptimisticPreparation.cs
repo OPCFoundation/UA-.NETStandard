@@ -399,7 +399,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
                         .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
                         {
-                            candidateGenerations.Add(NodeManagerGenerationRegistry.GetOrCreate(candidate.Object));
+                            candidateGenerations.Add(Generations.GetOrCreate(candidate.Object));
                             references.Add(source,
                                 [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]);
                         })
@@ -482,7 +482,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 [LifecycleChange.Add(CreateTrackingNodeManagementFactory(
                     kGeneration1Value, created => manager = created))], timeout.Token).ConfigureAwait(false);
             TrackingLifecycleNodeManager candidate = RequireLifecycleValue(manager);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(candidate);
+            NodeManagerGeneration generation = Generations.GetOrCreate(candidate);
             Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
             bool admitted = generation.Gate.TryEnter(out int stripe);
             if (admitted)
@@ -989,7 +989,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 [LifecycleChange.Add(factory.Object)], timeout.Token).ConfigureAwait(false);
             Assert.That(host.RoutingRevision, Is.SameAs(snapshot));
             Assert.That(lifecycle.Revision, Is.EqualTo(initialRevision));
-            NodeManagerGeneration candidateGeneration = NodeManagerGenerationRegistry.GetOrCreate(candidate.Object);
+            NodeManagerGeneration candidateGeneration = Generations.GetOrCreate(candidate.Object);
             Assert.That(candidateGeneration.Gate.State,
                 Is.EqualTo(NodeManagerGenerationState.Prepared));
 
@@ -1122,7 +1122,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .ReturnsAsync(candidate.Object);
             await using IPreparedChanges outer = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory.Object)], timeout.Token).ConfigureAwait(false);
-            NodeManagerGeneration candidateGeneration = NodeManagerGenerationRegistry.GetOrCreate(candidate.Object);
+            NodeManagerGeneration candidateGeneration = Generations.GetOrCreate(candidate.Object);
             Assert.That(host.RoutingRevision, Is.SameAs(snapshot));
 
             int decisions = 0;

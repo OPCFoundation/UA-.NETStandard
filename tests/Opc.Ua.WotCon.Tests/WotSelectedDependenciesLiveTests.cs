@@ -630,7 +630,9 @@ namespace Opc.Ua.WotCon.Tests
                 return await Client.Proxy.RefreshAsync(
                     selection, new WoTRefreshOptionsDataType
                     {
-                        Atomicity = WoTAtomicityEnum.PerClosure, Force = force, DryRun = dryRun
+                        Atomicity = WoTAtomicityEnum.PerClosure,
+                        Force = force,
+                        DryRun = dryRun
                     }, 0, requestId);
             }
 
@@ -839,7 +841,9 @@ namespace Opc.Ua.WotCon.Tests
                 m_root = Path.Combine(Path.GetTempPath(), "wot-b2-native", Guid.NewGuid().ToString("N"));
                 m_serverFixture = new ServerFixture<ReferenceServer>(context => new ReferenceServer(context))
                 {
-                    UriScheme = Utils.UriSchemeOpcTcp, SecurityNone = true, AutoAccept = true
+                    UriScheme = Utils.UriSchemeOpcTcp,
+                    SecurityNone = true,
+                    AutoAccept = true
                 };
                 await WotTestPki.SeedAsync(m_root).ConfigureAwait(false);
                 ReferenceServer server = await m_serverFixture.StartAsync(m_root);

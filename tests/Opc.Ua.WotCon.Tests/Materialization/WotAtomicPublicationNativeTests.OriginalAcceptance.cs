@@ -115,7 +115,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That((await BrowseStockAsync(ResourceId(child), HasProjectionId()).ConfigureAwait(false))
                 .Select(reference => reference.NodeId), Is.EqualTo(new[] { new ExpandedNodeId(StockView("child")) }));
             Assert.That(probe.DecisionCount, Is.EqualTo(1));
-            Assert.That(probe.RuntimeCreatedCount - probe.RuntimeDisposedCount, Is.EqualTo(1));
+            await AssertSingleLiveRuntimeAsync(probe).ConfigureAwait(false);
             Assert.That(m_events.Any(change => change.Kind == WotMaterializationEventKind.Resource &&
                 change.LoadState == WoTLoadStateEnum.Active), Is.False);
             await AddStockViewAsync("child", false).ConfigureAwait(false);

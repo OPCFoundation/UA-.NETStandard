@@ -30,6 +30,16 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Visits this node once within one nested event publication on behalf of a receiver that is
+        /// not part of the notifier graph (the server's audit event sink), so an occurrence that
+        /// reaches the server through several root notifiers is delivered to it once.
+        /// </summary>
+        internal bool TryBeginEventDelivery(IFilterTarget e, out IDisposable scope)
+        {
+            return TryBeginEventReport(e, out scope);
+        }
+
+        /// <summary>
         /// Owns only the temporary visited set of one publication, never a process-wide event history.
         /// </summary>
         private sealed class EventPropagationFrame
@@ -141,6 +151,8 @@ namespace Opc.Ua
             }
         }
 
+        // Ambient (keep): shares one visited set across the public virtual ReportEvent recursion, which overrides
+        // re-enter.
         private static readonly AsyncLocal<EventPropagationFrame?> s_eventPropagation = new();
     }
 }

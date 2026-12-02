@@ -3,6 +3,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Server
@@ -38,10 +40,33 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
+    /// An <see cref="IAuditEventSink"/> that can also receive an audit event asynchronously.
+    /// </summary>
+    /// <remarks>
+    /// The server uses it for the events it reports through
+    /// <c>IServerInternal.ReportEventAsync</c>, so a sink that may wait (for example the address
+    /// space, when a monitored item's event channel is full) does not block the reporting
+    /// thread and observes the caller's cancellation token.
+    /// </remarks>
+    public interface IAsyncAuditEventSink : IAuditEventSink
+    {
+        /// <summary>
+        /// Receives one audit event asynchronously.
+        /// </summary>
+        /// <param name="context">The context the event was raised in.</param>
+        /// <param name="e">The audit event. Do not change it.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        ValueTask ReportAuditEventAsync(
+            ISystemContext context,
+            AuditEventState e,
+            CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>
     /// The default <see cref="IAuditEventSink"/>: publishes the audit event in the address space
     /// of the server, so subscribed clients receive it.
     /// </summary>
-    public sealed class AddressSpaceAuditEventSink : IAuditEventSink
+    public sealed class AddressSpaceAuditEventSink : IAsyncAuditEventSink
     {
         /// <summary>
         /// Creates the sink for <paramref name="server"/>.
@@ -59,14 +84,24 @@ namespace Opc.Ua.Server
             m_server.PublishAuditEvent(context, e);
         }
 
+        /// <inheritdoc/>
+        public ValueTask ReportAuditEventAsync(
+            ISystemContext context,
+            AuditEventState e,
+            CancellationToken cancellationToken = default)
+        {
+            return m_server.PublishAuditEventAsync(context, e, cancellationToken);
+        }
+
         private readonly ServerInternalData m_server;
     }
 
     /// <summary>
     /// Forwards each audit event to several sinks in order. A sink that throws is logged and
-    /// does not stop the sinks after it.
+    /// does not stop the sinks after it. Asynchronously, it awaits each
+    /// <see cref="IAsyncAuditEventSink"/> and stops when the report is cancelled.
     /// </summary>
-    public sealed class CompositeAuditEventSink : IAuditEventSink
+    public sealed class CompositeAuditEventSink : IAsyncAuditEventSink
     {
         /// <summary>
         /// Creates the composite sink.
@@ -133,7 +168,38 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception ex)
                 {
-                    m_logger?.LogError(ex, "Audit event sink {Sink} failed.", sink.GetType().Name);
+                    m_logger?.AuditEventSinkFailed(ex, sink.GetType().Name);
+                }
+            }
+        }
+
+        /// <inheritdoc/>
+        public async ValueTask ReportAuditEventAsync(
+            ISystemContext context,
+            AuditEventState e,
+            CancellationToken cancellationToken = default)
+        {
+            foreach (IAuditEventSink sink in m_sinks)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    if (sink is IAsyncAuditEventSink asyncSink)
+                    {
+                        await asyncSink.ReportAuditEventAsync(context, e, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        sink.ReportAuditEvent(context, e);
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    m_logger?.AuditEventSinkFailed(ex, sink.GetType().Name);
                 }
             }
         }

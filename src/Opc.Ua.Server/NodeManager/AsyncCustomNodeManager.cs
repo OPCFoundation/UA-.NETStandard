@@ -28,6 +28,7 @@ namespace Opc.Ua.Server
     /// </remarks>
     public partial class AsyncCustomNodeManager :
         IAsyncNodeManager,
+        IAllEventsSubscriptionAsyncNodeManager,
         IDisposable,
         IAsyncDisposable,
         ILocalAddressSpaceSource,
@@ -936,8 +937,8 @@ namespace Opc.Ua.Server
             var addressSpace = new PredefinedNodesAddressSpace(
                 SystemContext,
                 PredefinedNodes,
-                (node, cancellationToken) => AddPredefinedNodeAsync(SystemContext, node, cancellationToken),
-                (nodeId, cancellationToken) => DeleteNodeAsync(SystemContext, nodeId, cancellationToken));
+                (node, cancellationToken) => AddPredefinedNodeAsync(SystemContext, node, PredefinedNodeRegistration.FromAddressSpace, cancellationToken),
+                DeleteNodeFromLocalAddressSpaceAsync);
             return Interlocked.CompareExchange(ref m_localAddressSpace, addressSpace, null) ?? addressSpace;
         }
 
@@ -1882,7 +1883,7 @@ namespace Opc.Ua.Server
             }
 
             instance.Create(contextToUse, default, browseName, default, true);
-            await AddPredefinedNodeAsync(contextToUse, instance, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(contextToUse, instance, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
 
             // Refresh the parent's cached component view so a Browse issued
             // after this runtime add reflects the new child.
@@ -1941,7 +1942,7 @@ namespace Opc.Ua.Server
             instance.AssignNodeIds(context, mappingTable);
             instance.UpdateReferenceTargets(context, mappingTable);
 
-            await AddPredefinedNodeAsync(contextToUse, instance, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(contextToUse, instance, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
 
             // Refresh the parent's cached component view so a Browse issued
             // after this runtime add reflects the new child.
@@ -2002,7 +2003,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(node));
             }
 
-            return AddPredefinedNodeAsync(SystemContext, node, cancellationToken);
+            return AddPredefinedNodeAsync(SystemContext, node, PredefinedNodeRegistration.TopLevel, cancellationToken);
         }
 
         /// <summary>
@@ -2205,7 +2206,7 @@ namespace Opc.Ua.Server
 
             parent?.AddChild(newInstance);
 
-            await AddPredefinedNodeAsync(context, newInstance, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(context, newInstance, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
 
             onReplaced?.Invoke(newInstance);
 
@@ -2334,7 +2335,24 @@ namespace Opc.Ua.Server
                 nodeId,
                 deleteTargetReferences: true,
                 emitModelChange,
-                () => DeleteNodeCoreAsync(context, nodeId, cancellationToken));
+                () => DeleteNodeCoreAsync(context, nodeId, notifyAddressSpace: true, cancellationToken));
+        }
+
+        /// <summary>
+        /// Deletes a subtree for the local address space, which announces the removal itself.
+        /// </summary>
+        /// <param name="nodeId">The root to remove.</param>
+        /// <param name="cancellationToken">Cancels deletion.</param>
+        /// <returns>Whether the node existed and was removed.</returns>
+        private ValueTask<bool> DeleteNodeFromLocalAddressSpaceAsync(NodeId nodeId, CancellationToken cancellationToken)
+        {
+            ServerSystemContext context = SystemContext;
+            return CompleteNodeDeletionAsync(
+                SystemContext.Copy(context),
+                nodeId,
+                deleteTargetReferences: true,
+                emitModelChange: true,
+                () => DeleteNodeCoreAsync(context, nodeId, notifyAddressSpace: false, cancellationToken));
         }
 
         private async ValueTask<T> CompleteNodeDeletionAsync<T>(
@@ -2371,11 +2389,14 @@ namespace Opc.Ua.Server
         private async ValueTask<bool> DeleteNodeCoreAsync(
             ServerSystemContext context,
             NodeId nodeId,
+            bool notifyAddressSpace,
             CancellationToken cancellationToken)
         {
             ServerSystemContext contextToUse = SystemContext.Copy(context);
 
-            var referencesToRemove = new List<LocalReference>();
+            List<LocalReference> referencesToRemove = notifyAddressSpace
+                ? new List<LocalReference>()
+                : new UnannouncedRemovalReferences();
 
             if (!PredefinedNodes.TryGetValue(nodeId, out NodeState? node))
             {
@@ -2640,10 +2661,11 @@ namespace Opc.Ua.Server
                     instance.AddReference(item.ReferenceTypeId, true, parentNodeId);
                 }
 
-                using (new NodeManagerAmbientScope<NodeId>(m_addNodesNodeId, newNodeId))
-                {
-                    await AddPredefinedNodeAsync(systemContext, instance, cancellationToken).ConfigureAwait(false);
-                }
+                await AddPredefinedNodeAsync(
+                    systemContext,
+                    instance,
+                    PredefinedNodeRegistration.ForAddNodes(newNodeId),
+                    cancellationToken).ConfigureAwait(false);
 
                 // Remote parents need an explicit reference added through their owning manager.
                 if (parentNode == null)
@@ -3892,7 +3914,7 @@ namespace Opc.Ua.Server
             // add the predefined nodes to the node manager.
             for (int ii = 0; ii < predefinedNodes.Count; ii++)
             {
-                await AddPredefinedNodeAsync(context, predefinedNodes[ii], cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(context, predefinedNodes[ii], PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
             }
 
             // ensure the reverse references exist.
@@ -3922,7 +3944,7 @@ namespace Opc.Ua.Server
             // add the predefined nodes to the node manager.
             for (int ii = 0; ii < predefinedNodes.Count; ii++)
             {
-                await AddPredefinedNodeAsync(context, predefinedNodes[ii], cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(context, predefinedNodes[ii], PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
             }
 
             // ensure the reverse references exist.
@@ -3944,18 +3966,115 @@ namespace Opc.Ua.Server
         /// Recursively indexes the node and its children.
         /// </summary>
         /// <remarks>
-        /// Calls <see cref="OnPredefinedNodeAdded"/> for every node of the subtree once it
-        /// and its children are indexed.
+        /// <para>
+        /// This overload carries none of the state of the registration it is part of.
+        /// When a derived class overrides it, the framework still calls the override once
+        /// for every node, but the base implementation registers the node as a new
+        /// subtree: the node and every child announce themselves to the local address
+        /// space, and a subtree created by AddNodes may replace a node that took one of
+        /// its identifiers after they were reserved.
+        /// </para>
+        /// <para>
+        /// When no derived class overrides it, the call is the start of a new
+        /// registration with <see cref="PredefinedNodeRegistration.TopLevel"/>.
+        /// </para>
         /// </remarks>
-        protected virtual async ValueTask AddPredefinedNodeAsync(ISystemContext context, NodeState node, CancellationToken cancellationToken = default)
+        [Obsolete("Override or call the overload that takes a PredefinedNodeRegistration. Overrides of this " +
+            "overload are still called for every node, but without the registration state: every node is " +
+            "announced to the local address space and AddNodes subtrees lose their NodeId reservation.")]
+        protected virtual ValueTask AddPredefinedNodeAsync(ISystemContext context, NodeState node, CancellationToken cancellationToken = default)
         {
-            bool nested = NodeManagerAmbientScope<bool>.GetValue(m_registrationScope);
-            NodeState active;
-            using (new NodeManagerAmbientScope<bool>(m_registrationScope, true))
+            if (OverridesObsoleteAddPredefinedNode())
             {
-                active = await AddPredefinedNodeCoreAsync(context, node, cancellationToken).ConfigureAwait(false);
+                // reached from the override's base call, which the registration
+                // overload already dispatched to.
+                return AddPredefinedNodeCoreAsync(context, node, PredefinedNodeRegistration.TopLevel, cancellationToken);
             }
-            if (!nested)
+            return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel, cancellationToken);
+        }
+
+        /// <summary>
+        /// Recursively indexes the node and its children.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Calls <see cref="OnPredefinedNodeAdded"/> for every node of the subtree once it
+        /// and its children are indexed. The children are registered through this method
+        /// with <see cref="PredefinedNodeRegistration.ForChild"/>.
+        /// </para>
+        /// <para>
+        /// An override passes <paramref name="registration"/> on to the base implementation
+        /// unchanged. Code that starts a new registration passes
+        /// <see cref="PredefinedNodeRegistration.TopLevel"/>.
+        /// </para>
+        /// </remarks>
+        /// <param name="context">The system context of the registration.</param>
+        /// <param name="node">The node subtree to register.</param>
+        /// <param name="registration">The registration the node is part of.</param>
+        /// <param name="cancellationToken">Cancels the registration.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="registration"/> is null.
+        /// </exception>
+        protected virtual ValueTask AddPredefinedNodeAsync(
+            ISystemContext context,
+            NodeState node,
+            PredefinedNodeRegistration registration,
+            CancellationToken cancellationToken = default)
+        {
+            if (registration == null)
+            {
+                throw new ArgumentNullException(nameof(registration));
+            }
+            if (OverridesObsoleteAddPredefinedNode())
+            {
+#pragma warning disable CS0618 // Type or member is obsolete
+                return AddPredefinedNodeAsync(context, node, cancellationToken);
+#pragma warning restore CS0618 // Type or member is obsolete
+            }
+            return AddPredefinedNodeCoreAsync(context, node, registration, cancellationToken);
+        }
+
+        /// <summary>
+        /// Whether the runtime type overrides the obsolete overload of
+        /// <c>AddPredefinedNodeAsync</c> that takes no registration. A delegate to the
+        /// virtual method binds the most derived override. When the method cannot be
+        /// inspected, the overload is treated as not overridden.
+        /// </summary>
+        private bool OverridesObsoleteAddPredefinedNode()
+        {
+            int state = Volatile.Read(ref m_obsoleteAddPredefinedNodeOverride);
+            if (state == 0)
+            {
+                bool overridden;
+                try
+                {
+#pragma warning disable CS0618 // Type or member is obsolete
+                    Func<ISystemContext, NodeState, CancellationToken, ValueTask> add = AddPredefinedNodeAsync;
+#pragma warning restore CS0618 // Type or member is obsolete
+                    overridden = add.Method.DeclaringType != typeof(AsyncCustomNodeManager);
+                }
+                catch (Exception)
+                {
+                    overridden = false;
+                }
+                state = overridden ? 2 : 1;
+                Volatile.Write(ref m_obsoleteAddPredefinedNodeOverride, state);
+            }
+            return state == 2;
+        }
+
+        private async ValueTask AddPredefinedNodeCoreAsync(
+            ISystemContext context,
+            NodeState node,
+            PredefinedNodeRegistration registration,
+            CancellationToken cancellationToken)
+        {
+            NodeState active = await RegisterPredefinedNodeAsync(
+                context,
+                node,
+                registration,
+                cancellationToken).ConfigureAwait(false);
+            if (registration.NotifiesAddressSpace)
             {
                 m_localAddressSpace?.NotifyAdded(active);
             }
@@ -3968,7 +4087,7 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// <para>
         /// Runs once per node of a registered subtree, children before their parent, on
-        /// both registration paths: <see cref="AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)"/>
+        /// both registration paths: <see cref="AddPredefinedNodeAsync(ISystemContext, NodeState, PredefinedNodeRegistration, CancellationToken)"/>
         /// and the synchronous <see cref="IAsyncNodeManager.AddNode"/>. Override it for work
         /// that must follow every registration, such as raising per-node lifecycle
         /// notifications; an override of <c>AddPredefinedNodeAsync</c> does not run for
@@ -3985,9 +4104,10 @@ namespace Opc.Ua.Server
         {
         }
 
-        private async ValueTask<NodeState> AddPredefinedNodeCoreAsync(
+        private async ValueTask<NodeState> RegisterPredefinedNodeAsync(
             ISystemContext context,
             NodeState node,
+            PredefinedNodeRegistration registration,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -4010,10 +4130,11 @@ namespace Opc.Ua.Server
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            IndexPredefinedNode(activeNode);
+            IndexPredefinedNode(activeNode, registration.ReservedNodeId);
 
             var children = new List<BaseInstanceState>();
             activeNode.GetChildren(context, children);
+            PredefinedNodeRegistration childRegistration = registration.ForChild();
 
             for (int ii = 0; ii < children.Count; ii++)
             {
@@ -4023,10 +4144,10 @@ namespace Opc.Ua.Server
                     children[ii].IsPartOfTypeHierarchy = true;
                 }
 
-                await AddPredefinedNodeAsync(context, children[ii], cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(context, children[ii], childRegistration, cancellationToken).ConfigureAwait(false);
             }
 
-            if (Server.NodeManager is IDynamicNodeManagerHost recovery)
+            if (NodeManagerGenerationRegistry.Of(Server).GetHost(this, out _) is { } recovery)
             {
                 await recovery.ResolveUnresolvedSourcesAsync(
                     this,
@@ -4046,7 +4167,11 @@ namespace Opc.Ua.Server
             IDictionary<NodeId, IList<IReference>> externalReferences,
             CancellationToken cancellationToken = default)
         {
-            await AddPredefinedNodeAsync(context, node, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(
+                context,
+                node,
+                PredefinedNodeRegistration.TopLevel,
+                cancellationToken).ConfigureAwait(false);
             AddExternalParentReferenceIfNeeded(context, node, externalReferences);
         }
 
@@ -4214,7 +4339,7 @@ namespace Opc.Ua.Server
         /// configuration callbacks after the predefined-node tree has
         /// already been registered, and by <see cref="IAsyncNodeManager.AddNode"/>.
         /// Like
-        /// <see cref="AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)"/>
+        /// <see cref="AddPredefinedNodeAsync(ISystemContext, NodeState, PredefinedNodeRegistration, CancellationToken)"/>
         /// it assigns instance NodeIds that are missing or collide with a
         /// declaration, completes the create lifecycle before indexing and
         /// calls <see cref="OnPredefinedNodeAdded"/> for every node.
@@ -4250,7 +4375,7 @@ namespace Opc.Ua.Server
                 node,
                 m_logger,
                 CancellationToken.None);
-            IndexPredefinedNode(node);
+            IndexPredefinedNode(node, NodeId.Null);
 
             var children = new List<BaseInstanceState>();
             node.GetChildren(context, children);
@@ -4275,8 +4400,13 @@ namespace Opc.Ua.Server
         /// root-notifier set. Shared by the asynchronous and synchronous
         /// registration paths.
         /// </summary>
+        /// <param name="activeNode">The node to index.</param>
+        /// <param name="reservedNodeId">
+        /// The NodeId an AddNodes request reserved for the subtree, or null when indexing may
+        /// replace an existing node.
+        /// </param>
         /// <exception cref="ServiceResultException"></exception>
-        private void IndexPredefinedNode(NodeState activeNode)
+        private void IndexPredefinedNode(NodeState activeNode, NodeId reservedNodeId)
         {
             if (Server is INodeIdFactoryProvider { NodeIdFactory: INodeIdFactoryPolicy policy })
             {
@@ -4295,7 +4425,6 @@ namespace Opc.Ua.Server
                     Server.TypeTree);
             }
 
-            NodeId reservedNodeId = NodeManagerAmbientScope<NodeId>.GetValue(m_addNodesNodeId);
             if (Server.NodeManager is MasterNodeManager master)
             {
                 master.IndexManagedNode(this, SystemContext.NamespaceUris, PredefinedNodes, activeNode, reservedNodeId);
@@ -4428,10 +4557,14 @@ namespace Opc.Ua.Server
 
                 referencesToRemove.Add(referenceToRemove);
             }
-            m_localAddressSpace?.NotifyRemoved(node.NodeId);
-            if (retainedParent != null && PredefinedNodes.ContainsKey(retainedParent.NodeId))
+            // the local address space announces a removal it drives itself.
+            if (referencesToRemove is not UnannouncedRemovalReferences)
             {
-                m_localAddressSpace?.NotifyAdded(retainedParent);
+                m_localAddressSpace?.NotifyRemoved(node.NodeId);
+                if (retainedParent != null && PredefinedNodes.ContainsKey(retainedParent.NodeId))
+                {
+                    m_localAddressSpace?.NotifyAdded(retainedParent);
+                }
             }
         }
 
@@ -4466,7 +4599,7 @@ namespace Opc.Ua.Server
             }
             if (Server.NodeManager is MasterNodeManager master)
             {
-                await master.RemoveManagedNodeReferencesAsync(this, references, cancellationToken)
+                await master.RemoveManagedNodeReferencesAsync(this, references, null, cancellationToken)
                     .ConfigureAwait(false);
                 return;
             }
@@ -7113,8 +7246,9 @@ namespace Opc.Ua.Server
         /// <returns>The provider to use, or null if the node has no historian.</returns>
         private IHistorianProvider? ResolveHistoryReadProvider(ServerSystemContext context, NodeState node)
         {
-            return (context.OperationContext?.Session?.ContinuationPoints as SessionContinuationPoints)?
-                .GetRestoredHistoryProvider(node.NodeId) ?? ResolveHistorianProvider(node);
+            OperationContext? operation = context.OperationContext;
+            return (operation?.Session?.ContinuationPoints as SessionContinuationPoints)?
+                .GetRestoredHistoryProvider(node.NodeId, operation!.HistoryFlow) ?? ResolveHistorianProvider(node);
         }
 
         /// <summary>
@@ -8772,7 +8906,9 @@ namespace Opc.Ua.Server
             }
 
             // subscribe to events.
-            return await SubscribeToEventsAsync(systemContext, source, monitoredItem, unsubscribe, cancellationToken).ConfigureAwait(false);
+            return await SubscribeToEventsAsync(
+                systemContext, source, monitoredItem, unsubscribe, rootChange: null, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         /// <summary>
@@ -8781,18 +8917,71 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// This method is called when a event subscription is created or deleted. The node
         /// manager must start/stop reporting events for all objects that it manages.
+        /// This overload has no binding: every call of one monitored item shares one logical owner.
+        /// When a derived type overrides the overload with a binding, this implementation forwards to it.
         /// </remarks>
-        public virtual async ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+        [Obsolete(EventSubscriptionDeprecation.AllEventsWithoutBinding)]
+        public virtual ValueTask<ServiceResult> SubscribeToAllEventsAsync(
             OperationContext context,
             uint subscriptionId,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,
             CancellationToken cancellationToken = default)
         {
+            if ((GetLegacyEventOverrides() & kAllEventsOverride) != 0)
+            {
+                return SubscribeToAllEventsAsync(
+                    context, subscriptionId, monitoredItem, unsubscribe, binding: null, cancellationToken);
+            }
+            return SubscribeToAllEventsCoreAsync(
+                context, monitoredItem, unsubscribe, binding: null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Subscribes or unsubscribes to events produced by all event sources for one logical binding.
+        /// </summary>
+        /// <remarks>
+        /// This method is called when a event subscription is created or deleted. The node
+        /// manager must start/stop reporting events for all objects that it manages.
+        /// When a derived type overrides only the obsolete overload without a binding, this
+        /// implementation forwards to that override and the binding is not used.
+        /// </remarks>
+        /// <param name="context">The operation context.</param>
+        /// <param name="subscriptionId">The subscription that owns the monitored item.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="unsubscribe">Whether to stop reporting the events.</param>
+        /// <param name="binding">The logical owner of the change, or <c>null</c> for a direct call.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>Any error.</returns>
+        public virtual ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+            OperationContext context,
+            uint subscriptionId,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsBinding? binding,
+            CancellationToken cancellationToken = default)
+        {
+            if ((GetLegacyEventOverrides() & kLegacyAllEventsOverride) != 0)
+            {
+#pragma warning disable CS0618 // Keeps an override of the obsolete overload in the call path.
+                return SubscribeToAllEventsAsync(
+                    context, subscriptionId, monitoredItem, unsubscribe, cancellationToken);
+#pragma warning restore CS0618
+            }
+            return SubscribeToAllEventsCoreAsync(context, monitoredItem, unsubscribe, binding, cancellationToken);
+        }
+
+        private async ValueTask<ServiceResult> SubscribeToAllEventsCoreAsync(
+            OperationContext context,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsBinding? binding,
+            CancellationToken cancellationToken)
+        {
             using NodeManagerOperation operation = BeginNodeManagerOperation();
             ServerSystemContext systemContext = GetOperationSystemContext(context);
             (AllEventsSubscription subscription, AllEventsOwner owner, NodeState[] sources) =
-                await PrepareAllEventsChangeAsync(monitoredItem, unsubscribe, cancellationToken)
+                await PrepareAllEventsChangeAsync(monitoredItem, unsubscribe, binding, cancellationToken)
                     .ConfigureAwait(false);
             ServiceResult firstError = ServiceResult.Good;
 
@@ -9105,6 +9294,7 @@ namespace Opc.Ua.Server
                                 new LocalReference(
                                     ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, notifier.NodeId)
                             ],
+                            null,
                             cancellationToken).ConfigureAwait(false);
                     }
                     else if (Server.ServerObject is { } serverObject &&
@@ -9184,15 +9374,73 @@ namespace Opc.Ua.Server
         /// <param name="unsubscribe">if set to <c>true</c> [unsubscribe].</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>Any error code.</returns>
-        protected virtual async ValueTask<ServiceResult> SubscribeToEventsAsync(
+        /// <remarks>
+        /// This overload has no root change: an all-events release through it detaches the root even when
+        /// another owner of the monitored item still needs it.
+        /// When a derived type overrides the overload with a root change, this implementation forwards to it.
+        /// </remarks>
+        [Obsolete(EventSubscriptionDeprecation.RootHookWithoutChange)]
+        protected virtual ValueTask<ServiceResult> SubscribeToEventsAsync(
             ServerSystemContext context,
             NodeState source,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,
             CancellationToken cancellationToken = default)
         {
+            if ((GetLegacyEventOverrides() & kRootHookOverride) != 0)
+            {
+                return SubscribeToEventsAsync(
+                    context, source, monitoredItem, unsubscribe, rootChange: null, cancellationToken);
+            }
+            return SubscribeToEventsCoreAsync(context, source, monitoredItem, unsubscribe, null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Subscribes to events of one source.
+        /// </summary>
+        /// <param name="context">The context.</param>
+        /// <param name="source">The source.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="unsubscribe">if set to <c>true</c> [unsubscribe].</param>
+        /// <param name="rootChange">
+        /// The all-events root change this call applies, or <c>null</c> when the call subscribes the source
+        /// directly. An override passes it unchanged to the base implementation.
+        /// </param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>Any error code.</returns>
+        /// <remarks>
+        /// When a derived type overrides only the obsolete overload without a root change, this
+        /// implementation forwards to that override and the root change is not used.
+        /// </remarks>
+        protected virtual ValueTask<ServiceResult> SubscribeToEventsAsync(
+            ServerSystemContext context,
+            NodeState source,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsRootChange? rootChange,
+            CancellationToken cancellationToken = default)
+        {
+            if ((GetLegacyEventOverrides() & kLegacyRootHookOverride) != 0)
+            {
+#pragma warning disable CS0618 // Keeps an override of the obsolete overload in the call path.
+                return SubscribeToEventsAsync(context, source, monitoredItem, unsubscribe, cancellationToken);
+#pragma warning restore CS0618
+            }
+            return SubscribeToEventsCoreAsync(context, source, monitoredItem, unsubscribe, rootChange, cancellationToken);
+        }
+
+        private async ValueTask<ServiceResult> SubscribeToEventsCoreAsync(
+            ServerSystemContext context,
+            NodeState source,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsRootChange? rootChange,
+            CancellationToken cancellationToken)
+        {
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
-            AllEventsRootChange? change = GetAllEventsRootChange(source, monitoredItem, unsubscribe);
+            AllEventsRootChange? change = rootChange?.Matches(source, monitoredItem, unsubscribe) == true
+                ? rootChange
+                : null;
             if (unsubscribe && change is not null)
             {
                 return await ReleaseAllEventsRootAsync(context, source, monitoredItem, change, cancellationToken)
@@ -12734,6 +12982,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Supplies the resolved namespace defaults only during the current synchronous attribute read.
         /// </summary>
+        // Ambient (keep): crosses the public NodeState.OnReadRolePermissions delegate, which only receives the system
+        // context.
         private static readonly AsyncLocal<PermissionReadSnapshot?> s_permissionReadSnapshot = new();
 
         /// <summary>
@@ -12820,6 +13070,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Identifies execution flowing through the subclass's asynchronous teardown callback.
         /// </summary>
+        // Ambient (keep): admits calls a DisposeAsyncCore override makes through the public, context-free manager
+        // API.
         private readonly AsyncLocal<bool> m_disposeAsyncCoreContext = new();
 
         /// <summary>
@@ -12843,6 +13095,8 @@ namespace Opc.Ua.Server
         private const int kLockedOperationSlot = -1;
 
         /// <summary>The admitted operation inherited by nested callbacks.</summary>
+        // Ambient (keep): re-entrant calls from overrides and NodeState callbacks join the admitted operation; the
+        // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();
         /// <summary>
         /// the sync NodeManager adapter
@@ -12872,12 +13126,19 @@ namespace Opc.Ua.Server
         /// </summary>
         private IRebasableNodeIdFactory m_nodeIdFactory;
         private PredefinedNodesAddressSpace? m_localAddressSpace;
-        private readonly AsyncLocal<NodeManagerAmbientScope<bool>?> m_registrationScope = new();
+
+        // 0 = not determined, 1 = not overridden, 2 = the obsolete AddPredefinedNodeAsync overload is overridden.
+        private int m_obsoleteAddPredefinedNodeOverride;
 
         /// <summary>
-        /// Carries the NodeId reserved for the current asynchronous AddNodes operation.
+        /// The references collected by a removal the local address space drives. The list
+        /// travels through <see cref="RemovePredefinedNodeAsync"/> to every node of the
+        /// subtree and tells it not to announce the removal, which the address space
+        /// announces once for the root.
         /// </summary>
-        private readonly AsyncLocal<NodeManagerAmbientScope<NodeId>?> m_addNodesNodeId = new();
+        private sealed class UnannouncedRemovalReferences : List<LocalReference>
+        {
+        }
 
         /// <summary>
         /// Retains AddNodes identifiers until asynchronous registration and reference publication have finished.

@@ -52,8 +52,20 @@ namespace Opc.Ua.Server
         event ImpersonateEventHandler ImpersonateUser;
 
         /// <summary>
-        /// Raised to validate a session-less request.
+        /// Raised to validate a session-less request that the identity
+        /// registry does not decide.
         /// </summary>
+        /// <remarks>
+        /// As for ActivateSession, the <see cref="Identity.IUserTokenAuthenticator"/>s
+        /// of the identity registry decide an Access Token first; a handler
+        /// only decides what no authenticator handles, and cannot override
+        /// a rejection.
+        /// </remarks>
+        [Obsolete(
+            "Replaced by IUserTokenAuthenticator + IServerIdentityRegistry, which Session-less requests " +
+            "ask first, as ActivateSession does; this event only decides what no authenticator handles. " +
+            "Register authenticators via services.AddIdentityAuthenticator<T>() or " +
+            "server.CurrentInstance.IdentityRegistry.Register(...). See docs/SessionlessInvocation.md.")]
         event EventHandler<ValidateSessionLessRequestEventArgs> ValidateSessionLessRequest;
 
         /// <summary>

@@ -16,10 +16,11 @@ namespace Opc.Ua.Server
     /// <summary>
     /// The Server Configuration Node Manager: the diagnostics manager extended with the OPC UA
     /// Part 12 ServerConfiguration surface. This file holds construction, address-space setup,
-    /// access control, transaction diagnostics and the shared state; the Push method handlers,
-    /// certificate-slot bookkeeping, ApplyChanges/reset, trust-material propagation,
-    /// certificate alarms and namespace metadata live in the sibling
-    /// <c>ConfigurationNodeManager.*.cs</c> files.
+    /// access control, transaction diagnostics and the shared state. The certificate push
+    /// methods and their certificate-slot bookkeeping are a composed component
+    /// (<c>ServerCertificatePush</c>, in <c>ServerCertificatePush*.cs</c>); KeyCredential
+    /// push binding, ApplyChanges/reset, trust-material propagation, certificate alarms and
+    /// namespace metadata live in the sibling <c>ConfigurationNodeManager.*.cs</c> files.
     /// </summary>
     public partial class ConfigurationNodeManager :
         DiagnosticsNodeManager,
@@ -209,6 +210,7 @@ namespace Opc.Ua.Server
             m_certificateGroups = [];
             m_configuration = configuration;
             m_namespaceMetadata = new NamespaceMetadataRegistry(this, m_logger);
+            m_certificatePush = new ServerCertificatePush(this);
             m_alarmScheduler = new CertificateAlarmScheduler(
                 m_timeProvider, m_logger, () => m_configuration.CertificateManager);
             // TODO: configure cert groups in configuration
@@ -747,24 +749,24 @@ namespace Opc.Ua.Server
 
             configNode.UpdateCertificate!.OnCallAsync
                 = new UpdateCertificateMethodStateMethodAsyncCallHandler(
-                UpdateCertificateAsync);
+                m_certificatePush.UpdateCertificateAsync);
             configNode.CreateSigningRequest!.OnCallAsync =
-                new CreateSigningRequestMethodStateMethodAsyncCallHandler(CreateSigningRequestAsync);
+                new CreateSigningRequestMethodStateMethodAsyncCallHandler(m_certificatePush.CreateSigningRequestAsync);
             configNode.CreateSelfSignedCertificate?.OnCallAsync =
                     new CreateSelfSignedCertificateMethodStateMethodAsyncCallHandler(
-                        CreateSelfSignedCertificateAsync);
+                        m_certificatePush.CreateSelfSignedCertificateAsync);
             configNode.DeleteCertificate?.OnCallAsync =
-                new DeleteCertificateMethodStateMethodAsyncCallHandler(DeleteCertificateAsync);
+                new DeleteCertificateMethodStateMethodAsyncCallHandler(m_certificatePush.DeleteCertificateAsync);
             configNode.ApplyChanges!.OnCallMethod2Async
                 = new GenericMethodCalledEventHandler2Async(ApplyChangesAsync);
             configNode.CancelChanges?.OnCallMethod2Async
                 = new GenericMethodCalledEventHandler2Async(CancelChangesAsync);
             configNode.GetRejectedList!.OnCall
                 = new GetRejectedListMethodStateMethodCallHandler(
-                GetRejectedList);
+                m_certificatePush.GetRejectedList);
             configNode.GetCertificates!.OnCall
                 = new GetCertificatesMethodStateMethodCallHandler(
-                GetCertificates);
+                m_certificatePush.GetCertificates);
             configNode.SupportsTransactions?.Value = true;
         }
 
@@ -1261,6 +1263,18 @@ namespace Opc.Ua.Server
         private readonly CertificateStoreIdentifier? m_rejectedStore;
         private ICertificateStore? m_rejectedStoreInstance;
         private readonly CertificateAlarmScheduler m_alarmScheduler;
+
+        /// <summary>
+        /// The certificate push methods (OPC 10000-12 §7.10.5-§7.10.10) bound to the
+        /// ServerConfiguration method nodes.
+        /// </summary>
+        private readonly ServerCertificatePush m_certificatePush;
+
+        /// <summary>
+        /// The certificate push methods composed by this node manager.
+        /// </summary>
+        internal ServerCertificatePush CertificatePush => m_certificatePush;
+
         private readonly NamespaceMetadataRegistry m_namespaceMetadata;
         private readonly Lock m_pendingApplyChangesLock = new();
         private Task m_pendingApplyChangesTask = Task.CompletedTask;
@@ -1272,6 +1286,8 @@ namespace Opc.Ua.Server
         private readonly BackgroundTaskScope m_backgroundWork =
             new(nameof(ConfigurationNodeManager), AmbientMessageContext.Telemetry);
         /// <summary>The revocable rotation collector for the current apply callback.</summary>
+        // Ambient (keep): staged push commit closures run inside ApplyChanges through the public, pluggable
+        // IPushConfigurationTransactionCoordinator, whose commit delegate takes no collector.
         private readonly AsyncLocal<NodeManagerAmbientScope<RotationCollector>?> m_activeRotationCollector = new();
 
         private static readonly ICertificateFactory s_certificateFactory = DefaultCertificateFactory.Instance;

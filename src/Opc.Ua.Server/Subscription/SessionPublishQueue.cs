@@ -749,6 +749,41 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <summary>
+        /// Claims the expiry of the exact queue entry captured by a publish timer pass
+        /// and removes it, without the subscription manager semaphore.
+        /// </summary>
+        /// <remarks>
+        /// Lock order is queue lock, then subscription lock, the same as
+        /// <see cref="TryClaimForTransfer"/>. The entry is only claimed while it is
+        /// still queued here, so a closed queue or a transfer claim of the entry
+        /// rejects the expiry, and the subscription's own claim rejects a transfer
+        /// that has not reserved it yet.
+        /// </remarks>
+        internal bool TryClaimForExpiration(
+            QueuedSubscription queuedSubscription,
+            ISession ownerSession)
+        {
+            ISubscriptionPublishPipeline subscription = queuedSubscription.Subscription;
+            lock (m_lock)
+            {
+                if (!IsCurrentSubscriptionNoLock(queuedSubscription) ||
+                    m_transferClaims.ContainsKey(subscription.Id) ||
+                    !subscription.TryClaimExpiration(ownerSession))
+                {
+                    return false;
+                }
+
+                if (TryRemoveExact(queuedSubscription))
+                {
+                    return true;
+                }
+
+                subscription.ReleaseExpirationClaim();
+                return false;
+            }
+        }
+
         private bool IsCurrentSubscription(QueuedSubscription queuedSubscription)
         {
             return IsCurrentSubscriptionNoLock(queuedSubscription);

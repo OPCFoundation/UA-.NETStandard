@@ -233,11 +233,11 @@ namespace Opc.Ua.Server.Tests
             {
                 ambientDuringQueue = NodeManager.DeterministicServerMock.HasImplicitEventSource(
                     m_server, monitored.NodeManager);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(monitored.NodeManager);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(monitored.NodeManager);
                 generation.Gate.Retire();
                 if (rebind)
                 {
-                    NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+                    NodeManagerGeneration replacement = master.Generations.CreateReplacement(
                         generation, new Mock<IAsyncNodeManager>().Object);
                     ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
                 }
@@ -253,7 +253,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(ambientDuringQueue, Is.False);
                 Assert.That(item.Queued, Is.EqualTo(1));
                 Assert.That(Publish(item), Has.Count.EqualTo(rebind ? 0 : 1));
-                Assert.That(NodeManagerGenerationRegistry.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
+                Assert.That(master.Generations.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
             });
         }
 
@@ -280,7 +280,7 @@ namespace Opc.Ua.Server.Tests
                 EventNotifier = EventNotifiers.SubscribeToEvents
             };
             await source.AddRootNotifierPublicAsync(root).ConfigureAwait(false);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(source);
+            NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
             var authorizing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseAuthorization = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Mock.Get(monitored.NodeManager).Setup(manager => manager.ValidateEventRolePermissionsAsync(
@@ -339,7 +339,7 @@ namespace Opc.Ua.Server.Tests
                 this, 1, CreateFilter(SelectA(), 500), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(source.Object);
+            NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
             IEventMonitoredItem? escaped = null;
             bool ambient = false;
             source.Setup(manager => manager.ConditionRefreshAsync(
@@ -397,7 +397,7 @@ namespace Opc.Ua.Server.Tests
             var item = new CountingMonitoredItem(this, 1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(source.Object);
+            NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
             IEventMonitoredItem? escaped = null;
             source.Setup(manager => manager.ConditionRefreshAsync(
                     It.IsAny<OperationContext>(), It.IsAny<IList<IEventMonitoredItem>>(),
@@ -471,7 +471,7 @@ namespace Opc.Ua.Server.Tests
                         callbacks++;
                         if (retire)
                         {
-                            NodeManagerGenerationRegistry.GetOrCreate(manager.Object).Gate.Retire();
+                            master.Generations.GetOrCreate(manager.Object).Gate.Retire();
                         }
                         items.Single(target => target.Id == item.Id).QueueEvent(CreateEvent(EventSeverity.High));
                         items.Single(target => target.Id == item.Id).QueueEvent(
@@ -495,8 +495,8 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(concrete!.Queued, Is.EqualTo(2));
                 Assert.That(Publish(concrete), Has.Count.EqualTo(2));
             }
-            Assert.That(NodeManagerGenerationRegistry.GetOrCreate(owner.Object).Gate.ActiveCount, Is.Zero);
-            Assert.That(NodeManagerGenerationRegistry.GetOrCreate(foreign.Object).Gate.ActiveCount, Is.Zero);
+            Assert.That(master.Generations.GetOrCreate(owner.Object).Gate.ActiveCount, Is.Zero);
+            Assert.That(master.Generations.GetOrCreate(foreign.Object).Gate.ActiveCount, Is.Zero);
         }
 
         /// <summary>
@@ -548,7 +548,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(attempted, Is.True);
                 Assert.That(item.Queued, Is.EqualTo(1));
                 Assert.That(Publish(item), Has.Count.EqualTo(1));
-                Assert.That(NodeManagerGenerationRegistry.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
+                Assert.That(master.Generations.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
             });
         }
 
@@ -586,8 +586,8 @@ namespace Opc.Ua.Server.Tests
                 m_server, source.Object, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
             using (admission)
             {
-                NodeManagerGenerationRegistry.GetOrCreate(source.Object).Gate.Retire();
-                NodeManagerGenerationRegistry.GetOrCreate(unrelatedSource.Object).Gate.Retire();
+                master.Generations.GetOrCreate(source.Object).Gate.Retire();
+                master.Generations.GetOrCreate(unrelatedSource.Object).Gate.Retire();
 
                 parent.QueueSharedEvent(snapshot, parent.GetSharedEventFilterKey()!,
                     new MonitoredItem.SharedEventEvaluation(), admission?.Generation);
@@ -632,7 +632,7 @@ namespace Opc.Ua.Server.Tests
                     m_server, source.Object, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
                 using (admission)
                 {
-                    NodeManagerGenerationRegistry.GetOrCreate(source.Object).Gate.Retire();
+                    master.Generations.GetOrCreate(source.Object).Gate.Retire();
                     item.QueueSharedEvent(snapshot, item.GetSharedEventFilterKey()!,
                         new MonitoredItem.SharedEventEvaluation(), admission?.Generation);
                 }

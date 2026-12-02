@@ -866,7 +866,7 @@ namespace Opc.Ua.Server.Fluent
             }
 
             return builder.RegisterAuthoredNodesAsync(
-                (node, ct) => AddPredefinedNodeAsync(SystemContext, node, ct),
+                (node, ct) => AddPredefinedNodeAsync(node, ct),
                 cancellationToken);
         }
 
@@ -890,7 +890,7 @@ namespace Opc.Ua.Server.Fluent
                 throw new ArgumentNullException(nameof(builder));
             }
             return builder.ResumeAuthoredNodesRegistrationAsync(
-                (node, ct) => AddPredefinedNodeAsync(SystemContext, node, ct),
+                (node, ct) => AddPredefinedNodeAsync(node, ct),
                 cancellationToken);
         }
 

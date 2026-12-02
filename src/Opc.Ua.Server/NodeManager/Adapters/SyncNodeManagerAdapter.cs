@@ -40,7 +40,8 @@ namespace Opc.Ua.Server
     public class SyncNodeManagerAdapter :
         INodeManager3,
         INodeManagerReadinessNotification,
-        INodeManagementAsyncNodeManager
+        INodeManagementAsyncNodeManager,
+        IAllEventsSubscriptionAsyncNodeManager
     {
         /// <summary>
         /// Initializes a new instance of the <see cref="SyncNodeManagerAdapter"/> class.
@@ -225,7 +226,22 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public ServiceResult SubscribeToAllEvents(OperationContext context, uint subscriptionId, IEventMonitoredItem monitoredItem, bool unsubscribe)
         {
-            return m_nodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe).AsTask().GetAwaiter().GetResult();
+            return AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                m_nodeManager, context, subscriptionId, monitoredItem, unsubscribe, binding: null, default)
+                .AsTask().GetAwaiter().GetResult();
+        }
+
+        /// <inheritdoc/>
+        public ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+            OperationContext context,
+            uint subscriptionId,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsBinding? binding,
+            CancellationToken cancellationToken = default)
+        {
+            return AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                m_nodeManager, context, subscriptionId, monitoredItem, unsubscribe, binding, cancellationToken);
         }
 
         /// <inheritdoc/>

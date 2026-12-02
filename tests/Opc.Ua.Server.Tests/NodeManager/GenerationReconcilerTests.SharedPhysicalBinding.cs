@@ -66,6 +66,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NullLogger.Instance,
                 DeterministicServerMock.TestNamespaceUri))
             {
+                // The native item and the routed generations share one server registry.
+                var routing = new NodeManagerRoutingTable();
+                NodeManagerGenerationRegistry.Bind(server.Object, routing.Generations);
                 server.SetupGet(value => value.ResourceManager).Returns(resources);
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var sessions = new Mock<ISessionManager>();
@@ -117,18 +120,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var binding = (IMonitoredItemGenerationBinding)native;
                 binding.BindSubscription(subscription.Object);
                 var facade = new Mock<IAsyncNodeManager>();
+                Mock<IAllEventsSubscriptionAsyncNodeManager> facadeEvents =
+                    facade.As<IAllEventsSubscriptionAsyncNodeManager>();
                 bool failFacade = facadeFirst && failFirstRelease;
                 int replacedContexts = 0;
                 facade.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
                 facade.SetupGet(value => value.SyncNodeManager).Returns(raw.SyncNodeManager);
-                facade.Setup(value => value.SubscribeToAllEventsAsync(
+                facadeEvents.Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<uint>(),
                         It.IsAny<IEventMonitoredItem>(),
                         It.IsAny<bool>(),
+                        It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(async (OperationContext operation, uint subscriptionId, IEventMonitoredItem target,
-                        bool unsubscribe, CancellationToken token) =>
+                        bool unsubscribe, AllEventsBinding? allEventsBinding, CancellationToken token) =>
                     {
                         using var forwardedContext = replaceOperationContext
                             ? new OperationContext(session.Object, operation.DiagnosticsMask)
@@ -141,7 +147,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             replacedContexts++;
                         }
                         ServiceResult result = await raw.SubscribeToAllEventsAsync(
-                            forwardedContext ?? operation, subscriptionId, target, unsubscribe, token)
+                            forwardedContext ?? operation, subscriptionId, target, unsubscribe, allEventsBinding,
+                            token)
                             .ConfigureAwait(false);
                         if (unsubscribe && failFacade)
                         {
@@ -150,7 +157,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         }
                         return result;
                     });
-                var routing = new NodeManagerRoutingTable();
                 routing.Add(raw, [raw.NamespaceIndex]);
                 NodeManagerGeneration original = routing.Revision.GetGeneration(raw);
                 var reconciler = new GenerationReconciler(server.Object);
@@ -230,8 +236,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         await AssertPhysicallyDeliveredAsync("added root after first release", addedRoot)
                             .ConfigureAwait(false);
                     }
-                    facade.Verify(value => value.SubscribeToAllEventsAsync(
-                        It.IsAny<OperationContext>(), item.SubscriptionId, item, true,
+                    facadeEvents.Verify(value => value.SubscribeToAllEventsAsync(
+                        It.IsAny<OperationContext>(), item.SubscriptionId, item, true, It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()),
                         Times.Exactly(facadeFirst ? (failFirstRelease ? 2 : 1) : 0));
 
@@ -246,11 +252,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(raw.MonitoredNodes.ContainsKey(addedRoot.NodeId), Is.False);
                         Assert.That(addedRoot.AreEventsMonitored, Is.False);
                     }
-                    facade.Verify(value => value.SubscribeToAllEventsAsync(
-                        It.IsAny<OperationContext>(), item.SubscriptionId, item, false,
+                    facadeEvents.Verify(value => value.SubscribeToAllEventsAsync(
+                        It.IsAny<OperationContext>(), item.SubscriptionId, item, false, It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()), Times.Once);
-                    facade.Verify(value => value.SubscribeToAllEventsAsync(
-                        It.IsAny<OperationContext>(), item.SubscriptionId, item, true,
+                    facadeEvents.Verify(value => value.SubscribeToAllEventsAsync(
+                        It.IsAny<OperationContext>(), item.SubscriptionId, item, true, It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()),
                         Times.Exactly(facadeFirst && failFirstRelease ? 2 : 1));
                     Assert.That(releaseAttempts, Is.EqualTo((dynamicRoot ? 2 : 1) * (failFirstRelease ? 3 : 2)));
@@ -333,6 +339,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NullLogger.Instance,
                 DeterministicServerMock.TestNamespaceUri))
             {
+                // The raw manager's items and the published facade share one server registry.
+                var routing = new NodeManagerRoutingTable();
+                NodeManagerGenerationRegistry.Bind(server.Object, routing.Generations);
                 server.SetupGet(value => value.ResourceManager).Returns(resources);
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var sessions = new Mock<ISessionManager>();
@@ -373,21 +382,25 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return default;
                 };
                 var facade = new Mock<IAsyncNodeManager>();
+                Mock<IAllEventsSubscriptionAsyncNodeManager> facadeEvents =
+                    facade.As<IAllEventsSubscriptionAsyncNodeManager>();
                 facade.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
                 facade.SetupGet(value => value.SyncNodeManager).Returns(raw.SyncNodeManager);
-                facade.Setup(value => value.SubscribeToAllEventsAsync(
+                facadeEvents.Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<uint>(),
                         It.IsAny<IEventMonitoredItem>(),
                         It.IsAny<bool>(),
+                        It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(async (OperationContext operation, uint subscriptionId, IEventMonitoredItem target,
-                        bool unsubscribe, CancellationToken token) =>
+                        bool unsubscribe, AllEventsBinding? allEventsBinding, CancellationToken token) =>
                     {
                         try
                         {
                             ServiceResult result = await raw.SubscribeToAllEventsAsync(
-                                operation, subscriptionId, target, unsubscribe, token).ConfigureAwait(false);
+                                operation, subscriptionId, target, unsubscribe, allEventsBinding,
+                                token).ConfigureAwait(false);
                             if (!unsubscribe && ServiceResult.IsGood(result))
                             {
                                 observedRoots = CountLinkedRoots();
@@ -403,8 +416,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             throw;
                         }
                     });
-                NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(raw);
-                var routing = new NodeManagerRoutingTable();
+                NodeManagerGeneration original = routing.Generations.GetOrCreate(raw);
                 routing.Add(facade.Object, [1]);
                 NodeManagerGeneration generation = routing.Revision.GetGeneration(facade.Object);
                 Assert.That(generation, Is.Not.SameAs(original));
@@ -421,8 +433,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             item, out GenerationEventBindingRecord? retained), Is.True);
                         Assert.That(retained!.State, Is.EqualTo(GenerationEventBindingState.Bound));
                         Assert.That(CountLinkedRoots(), Is.EqualTo(2));
-                        facade.Verify(value => value.SubscribeToAllEventsAsync(
-                            It.IsAny<OperationContext>(), item.SubscriptionId, item, true,
+                        facadeEvents.Verify(value => value.SubscribeToAllEventsAsync(
+                            It.IsAny<OperationContext>(), item.SubscriptionId, item, true, It.IsAny<AllEventsBinding?>(),
                             It.IsAny<CancellationToken>()), Times.Never);
                     }
                     else
@@ -433,8 +445,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             Throws.TypeOf<ServiceResultException>()
                                 .With.Property(nameof(ServiceResultException.StatusCode))
                                 .EqualTo(StatusCodes.BadServerNotConnected)).ConfigureAwait(false);
-                        facade.Verify(value => value.SubscribeToAllEventsAsync(
-                            It.IsAny<OperationContext>(), item.SubscriptionId, item, true,
+                        facadeEvents.Verify(value => value.SubscribeToAllEventsAsync(
+                            It.IsAny<OperationContext>(), item.SubscriptionId, item, true, It.IsAny<AllEventsBinding?>(),
                             It.IsAny<CancellationToken>()), Times.Once);
                         Assert.That(CountLinkedRoots(), Is.Zero);
                         Assert.That(raw.MonitoredItems.ContainsKey(item.Id), Is.False);
@@ -447,11 +459,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         .ConfigureAwait(false);
                     await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None)
                         .ConfigureAwait(false);
-                    facade.Verify(value => value.SubscribeToAllEventsAsync(
-                        It.IsAny<OperationContext>(), item.SubscriptionId, item, false,
+                    facadeEvents.Verify(value => value.SubscribeToAllEventsAsync(
+                        It.IsAny<OperationContext>(), item.SubscriptionId, item, false, It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()), Times.Once);
-                    facade.Verify(value => value.SubscribeToAllEventsAsync(
-                        It.IsAny<OperationContext>(), item.SubscriptionId, item, true,
+                    facadeEvents.Verify(value => value.SubscribeToAllEventsAsync(
+                        It.IsAny<OperationContext>(), item.SubscriptionId, item, true, It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()), Times.Once);
                     Assert.That(releases, Is.EqualTo(2));
                     Assert.That(CountLinkedRoots(), Is.Zero);

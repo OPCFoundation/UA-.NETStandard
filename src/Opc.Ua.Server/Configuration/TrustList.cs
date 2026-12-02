@@ -158,6 +158,17 @@ namespace Opc.Ua.Server
             m_effectiveMaxTrustListSize = ComputeEffectiveMaxTrustListSize(
                 maxTrustListSize,
                 maxTrustListSizeSafetyCeiling);
+            m_handles = new FileTypeHandleTable<TrustListHandleState>(
+                m_lock,
+                new FileTypeHandleTableOptions
+                {
+                    ActivityScope = FileTypeActivityScope.PerHandle,
+                    ActivityTimeout = () => ActivityTimeout
+                })
+            {
+                ExpiringNoLock = OnHandlesExpiringNoLock,
+                Expired = OnHandlesExpired
+            };
 
             // Register both sync and async handlers per MethodState. The async path is
             // preferred (and is what the in-tree containers — ConfigurationNodeManager
@@ -313,7 +324,7 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    return m_handles.Count != 0;
+                    return m_handles.CountNoLock != 0;
                 }
             }
         }
@@ -337,10 +348,7 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    foreach (OpenHandle handle in m_handles.Values.ToList())
-                    {
-                        RemoveHandleNoLock(handle);
-                    }
+                    DisposeRemovedNoLock(m_handles.RemoveAllNoLock());
                 }
                 Interlocked.Exchange(ref m_trustedStoreInstance, null)?.Dispose();
                 Interlocked.Exchange(ref m_issuerStoreInstance, null)?.Dispose();
@@ -507,15 +515,10 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void NotifySessionClosing(NodeId sessionId)
         {
-            bool closedWriter = false;
+            bool closedWriter;
             lock (m_lock)
             {
-                foreach (OpenHandle handle in m_handles.Values
-                    .Where(handle => Utils.IsEqual(handle.SessionId, sessionId))
-                    .ToList())
-                {
-                    closedWriter |= RemoveHandleNoLock(handle);
-                }
+                closedWriter = DisposeRemovedNoLock(m_handles.RemoveSessionNoLock(sessionId));
             }
 
             if (closedWriter)
@@ -541,7 +544,7 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 ownerSessionIds = [];
-                foreach (OpenHandle handle in m_handles.Values)
+                foreach (FileTypeHandle<TrustListHandleState> handle in m_handles.HandlesNoLock)
                 {
                     if (!handle.SessionId.IsNull &&
                         !Utils.IsEqual(handle.SessionId, callerSessionId) &&
@@ -596,17 +599,31 @@ namespace Opc.Ua.Server
         /// Closes <paramref name="handle"/> and returns whether it was open
         /// for writing. The caller holds <see cref="m_lock"/>.
         /// </summary>
-        private bool RemoveHandleNoLock(OpenHandle handle)
+        private bool RemoveHandleNoLock(FileTypeHandle<TrustListHandleState> handle)
         {
-            if (!m_handles.Remove(handle.Id))
+            if (!m_handles.RemoveNoLock(handle))
             {
                 return false;
             }
 
-            StopActivityTimerNoLock(handle);
-            handle.Stream.Dispose();
-            m_node.OpenCount!.Value = (ushort)Math.Min(m_handles.Count, ushort.MaxValue);
-            return handle.ForWrite;
+            return DisposeRemovedNoLock([handle]);
+        }
+
+        /// <summary>
+        /// Disposes the content of handles the table already removed, updates
+        /// the OpenCount and returns whether one of them was open for writing.
+        /// The caller holds <see cref="m_lock"/>.
+        /// </summary>
+        private bool DisposeRemovedNoLock(IReadOnlyList<FileTypeHandle<TrustListHandleState>> removed)
+        {
+            bool closedWriter = false;
+            foreach (FileTypeHandle<TrustListHandleState> handle in removed)
+            {
+                handle.State?.Stream.Dispose();
+                closedWriter |= handle.ForWrite;
+            }
+            m_node.OpenCount!.Value = m_handles.OpenCountValueNoLock;
+            return closedWriter;
         }
 
         /// <summary>
@@ -618,8 +635,8 @@ namespace Opc.Ua.Server
             bool closedWriter;
             lock (m_lock)
             {
-                if (!m_handles.TryGetValue(fileHandle, out OpenHandle? handle) ||
-                    !ReferenceEquals(handle.Stream, strm))
+                FileTypeHandle<TrustListHandleState>? handle = m_handles.FindNoLock(fileHandle);
+                if (handle == null || !ReferenceEquals(handle.State?.Stream, strm))
                 {
                     return;
                 }
@@ -654,83 +671,55 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void ExpireForInactivity(uint fileHandle)
         {
-            long generation;
+            FileTypeHandle<TrustListHandleState>? handle;
             lock (m_lock)
             {
-                if (!m_handles.TryGetValue(fileHandle, out OpenHandle? handle))
-                {
-                    return;
-                }
-                generation = handle.ActivityGeneration;
+                handle = m_handles.FindNoLock(fileHandle);
             }
 
-            OnActivityTimerExpired(fileHandle, generation);
-        }
-
-        /// <summary>
-        /// Re-arms the <c>ActivityTimeout</c> timer of <paramref name="handle"/>
-        /// (OPC 10000-12 §7.8.2.1: the time since the last Method call on the
-        /// handle). The caller holds <see cref="m_lock"/>.
-        /// </summary>
-        private void RestartActivityTimerNoLock(OpenHandle handle, ISystemContext context)
-        {
-            StopActivityTimerNoLock(handle);
-
-            TimeProvider timeProvider = context is ServerSystemContext serverContext &&
-                serverContext.Server is ITimeProviderProvider provider
-                    ? provider.TimeProvider
-                    : TimeProvider.System;
-            long generation = handle.ActivityGeneration;
-            handle.ActivityTimer = timeProvider.CreateTimer(
-                static state =>
-                {
-                    var activityState = (ActivityTimerState)state!;
-                    activityState.Owner.OnActivityTimerExpired(
-                        activityState.FileHandle,
-                        activityState.Generation);
-                },
-                new ActivityTimerState(this, handle.Id, generation),
-                TimeSpan.FromMilliseconds(ActivityTimeout),
-                Timeout.InfiniteTimeSpan);
-        }
-
-        /// <summary>
-        /// Stops the <c>ActivityTimeout</c> timer of <paramref name="handle"/>
-        /// and supersedes a callback that is already queued. The caller holds
-        /// <see cref="m_lock"/>.
-        /// </summary>
-        private static void StopActivityTimerNoLock(OpenHandle handle)
-        {
-            handle.ActivityGeneration++;
-            handle.ActivityTimer?.Dispose();
-            handle.ActivityTimer = null;
+            if (handle != null)
+            {
+                m_handles.ExpireForInactivity(handle);
+            }
         }
 
         /// <summary>
         /// OPC 10000-12 §7.8.2.1: when the <c>ActivityTimeout</c> elapses the
         /// TrustList is closed by the Server and any changes are discarded.
-        /// Ignored when the handle was closed or used since the timer was armed.
+        /// The handle table already removed the handle; the caller holds
+        /// <see cref="m_lock"/>.
         /// </summary>
-        private void OnActivityTimerExpired(uint fileHandle, long generation)
+        private void OnHandlesExpiringNoLock(IReadOnlyList<FileTypeHandle<TrustListHandleState>> expired)
         {
-            bool closedWriter;
-            lock (m_lock)
+            DisposeRemovedNoLock(expired);
+        }
+
+        /// <summary>
+        /// Releases the write reservation of an expired write handle and logs
+        /// the expiry, outside <see cref="m_lock"/>.
+        /// </summary>
+        private void OnHandlesExpired(IReadOnlyList<FileTypeHandle<TrustListHandleState>> expired)
+        {
+            foreach (FileTypeHandle<TrustListHandleState> handle in expired)
             {
-                if (!m_handles.TryGetValue(fileHandle, out OpenHandle? handle) ||
-                    handle.ActivityGeneration != generation)
+                if (handle.ForWrite)
                 {
-                    return;
+                    m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
                 }
 
-                closedWriter = RemoveHandleNoLock(handle);
+                m_logger.TrustListHandleClosedAfterInactivity(handle.Id, ActivityTimeout);
             }
+        }
 
-            if (closedWriter)
-            {
-                m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
-            }
-
-            m_logger.TrustListHandleClosedAfterInactivity(fileHandle, ActivityTimeout);
+        /// <summary>
+        /// The time provider of the server that owns <paramref name="context"/>.
+        /// </summary>
+        private static TimeProvider GetTimeProvider(ISystemContext context)
+        {
+            return context is ServerSystemContext serverContext &&
+                serverContext.Server is ITimeProviderProvider provider
+                    ? provider.TimeProvider
+                    : TimeProvider.System;
         }
 
         /// <summary>
@@ -745,12 +734,12 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                if (m_handles.Count == 0)
+                if (m_handles.CountNoLock == 0)
                 {
                     return ServiceResult.Good;
                 }
 
-                return HasWriteHandleNoLock()
+                return m_handles.HasWriterNoLock
                     ? ServiceResult.Create(
                         StatusCodes.BadInvalidState,
                         "The TrustList is open for writing.")
@@ -758,22 +747,6 @@ namespace Opc.Ua.Server
                         StatusCodes.BadNotWritable,
                         "The TrustList is open for reading.");
             }
-        }
-
-        /// <summary>
-        /// Whether a handle is open for writing. The caller holds
-        /// <see cref="m_lock"/>.
-        /// </summary>
-        private bool HasWriteHandleNoLock()
-        {
-            foreach (OpenHandle handle in m_handles.Values)
-            {
-                if (handle.ForWrite)
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         /// <summary>
@@ -987,38 +960,31 @@ namespace Opc.Ua.Server
                 }
 
                 NodeId sessionId = GetSessionId(context);
+                TimeProvider timeProvider = GetTimeProvider(context);
                 lock (m_lock)
                 {
-                    // OPC 10000-20 §4.2.2: Clients can open the file several
-                    // times for reading, but a file that is open for writing
-                    // cannot be opened again (Bad_NotReadable for a read,
-                    // Bad_NotWritable for a write), and a file that is open at
-                    // all cannot be opened for writing (Bad_NotWritable). This
-                    // also applies to the Session that holds the open handle;
-                    // no handle is ever evicted by a new open. Handles of
-                    // Sessions that no longer exist were released above.
-                    if (HasWriteHandleNoLock() || (isWriteMode && m_handles.Count > 0))
+                    // The handle table applies OPC 10000-20 §4.2.2 (many
+                    // readers or one writer; no handle is ever evicted by a
+                    // new open). Handles of Sessions that no longer exist
+                    // were released above.
+                    ServiceResult openResult = m_handles.TryOpenNoLock(
+                        sessionId,
+                        isWriteMode,
+                        new TrustListHandleState(strm),
+                        timeProvider,
+                        out FileTypeHandle<TrustListHandleState>? handle);
+                    if (ServiceResult.IsBad(openResult))
                     {
                         strm.Dispose();
                         return new OpenMethodStateResult
                         {
-                            ServiceResult = isWriteMode
-                                ? StatusCodes.BadNotWritable
-                                : StatusCodes.BadNotReadable,
+                            ServiceResult = openResult,
                             FileHandle = 0
                         };
                     }
 
-                    do
-                    {
-                        fileHandle = ++m_fileHandle;
-                    }
-                    while (fileHandle == 0 || m_handles.ContainsKey(fileHandle));
-
-                    var handle = new OpenHandle(fileHandle, sessionId, strm, isWriteMode);
-                    m_handles.Add(fileHandle, handle);
-                    RestartActivityTimerNoLock(handle, context);
-                    m_node.OpenCount!.Value = (ushort)Math.Min(m_handles.Count, ushort.MaxValue);
+                    fileHandle = handle!.Id;
+                    m_node.OpenCount!.Value = m_handles.OpenCountValueNoLock;
                 }
 
                 if (isWriteMode)
@@ -1072,10 +1038,15 @@ namespace Opc.Ua.Server
             await HasSecureReadAccessAsync(context, cancellationToken).ConfigureAwait(false);
 
             ByteString data;
+            TimeProvider timeProvider = GetTimeProvider(context);
 
             lock (m_lock)
             {
-                ServiceResult handleResult = ValidateFileHandle(context, fileHandle, out OpenHandle? handle);
+                ServiceResult handleResult = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    forWrite: false,
+                    out FileTypeHandle<TrustListHandleState>? handle);
                 if (ServiceResult.IsBad(handleResult))
                 {
                     return new ReadMethodStateResult
@@ -1085,27 +1056,20 @@ namespace Opc.Ua.Server
                     };
                 }
 
-                // Reject a negative requested length before any allocation
-                // (a client-supplied value flows straight into the buffer
-                // size below).
-                if (length < 0)
+                // Reject a non-positive requested length before any allocation
+                // (a client-supplied value flows straight into the buffer size
+                // below) and bound it by what one Read response can carry.
+                ServiceResult lengthResult = FileTypeTransferLimits.ResolveReadCount(
+                    context,
+                    length,
+                    m_node.MaxByteStringLength?.Value ?? 0,
+                    0,
+                    out int count);
+                if (ServiceResult.IsBad(lengthResult))
                 {
                     return new ReadMethodStateResult
                     {
-                        ServiceResult = ServiceResult.Create(
-                            StatusCodes.BadInvalidArgument,
-                            "Invalid length"),
-                        Data = default
-                    };
-                }
-
-                if (handle!.ForWrite)
-                {
-                    return new ReadMethodStateResult
-                    {
-                        ServiceResult = ServiceResult.Create(
-                            StatusCodes.BadInvalidState,
-                            "The TrustList was not opened for reading."),
+                        ServiceResult = lengthResult,
                         Data = default
                     };
                 }
@@ -1113,18 +1077,17 @@ namespace Opc.Ua.Server
                 // OPC 10000-20 §4.2.4: when the end of the file is reached all
                 // remaining data is returned, so the requested length is only
                 // an upper bound. Clamp it to the bytes left in the already
-                // encoded stream before allocating; the stream was produced by
-                // the server itself, so there is no size limit to enforce here.
-                MemoryStream strm = handle.Stream;
-                length = (int)Math.Min(length, strm.Length - strm.Position);
+                // encoded stream before allocating.
+                MemoryStream strm = handle!.State!.Stream;
+                count = (int)Math.Min(count, strm.Length - strm.Position);
 
-                byte[] buffer = new byte[length];
-                int bytesRead = strm.Read(buffer, 0, length);
+                byte[] buffer = new byte[count];
+                int bytesRead = strm.Read(buffer, 0, count);
                 Debug.Assert(bytesRead >= 0);
                 data = ByteString.From(buffer)[..bytesRead];
 
-                handle.TotalBytesProcessed += bytesRead;
-                RestartActivityTimerNoLock(handle, context);
+                handle.State.TotalBytesProcessed += bytesRead;
+                m_handles.TouchNoLock(handle, timeProvider);
             }
 
             return new ReadMethodStateResult
@@ -1163,10 +1126,17 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             await HasSecureWriteAccessAsync(context, cancellationToken).ConfigureAwait(false);
+            TimeProvider timeProvider = GetTimeProvider(context);
 
             lock (m_lock)
             {
-                ServiceResult handleResult = ValidateFileHandle(context, fileHandle, out OpenHandle? handle);
+                // OPC 10000-20 §4.2.5: Bad_InvalidState when the file was not
+                // opened for writing.
+                ServiceResult handleResult = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    forWrite: true,
+                    out FileTypeHandle<TrustListHandleState>? openHandle);
                 if (ServiceResult.IsBad(handleResult))
                 {
                     return new WriteMethodStateResult
@@ -1175,17 +1145,7 @@ namespace Opc.Ua.Server
                     };
                 }
 
-                // OPC 10000-20 §4.2.5: Bad_InvalidState when the file was not
-                // opened for writing.
-                if (!handle!.ForWrite)
-                {
-                    return new WriteMethodStateResult
-                    {
-                        ServiceResult = ServiceResult.Create(
-                            StatusCodes.BadInvalidState,
-                            "The TrustList was not opened for writing.")
-                    };
-                }
+                TrustListHandleState handle = openHandle!.State!;
 
                 // Overflow-safe cumulative bound: TotalBytesProcessed is a
                 // long, so promoting the int data.Length keeps the addition in
@@ -1205,33 +1165,13 @@ namespace Opc.Ua.Server
 
                 handle.Stream.Write(data.ToArray(), 0, data.Length);
                 handle.TotalBytesProcessed += data.Length;
-                RestartActivityTimerNoLock(handle, context);
+                m_handles.TouchNoLock(openHandle, timeProvider);
             }
 
             return new WriteMethodStateResult
             {
                 ServiceResult = ServiceResult.Good
             };
-        }
-
-        /// <summary>
-        /// Checks that the TrustList stream is open and the handle belongs to the requesting session.
-        /// </summary>
-        private ServiceResult ValidateFileHandle(
-            ISystemContext context,
-            uint fileHandle,
-            out OpenHandle? handle)
-        {
-            if (!m_handles.TryGetValue(fileHandle, out handle))
-            {
-                return ServiceResult.Create(StatusCodes.BadInvalidArgument, "Invalid file handle");
-            }
-            if (context is ISessionSystemContext session && !handle.SessionId.Equals(session.SessionId))
-            {
-                handle = null;
-                return ServiceResult.Create(StatusCodes.BadUserAccessDenied, "Session not authorized");
-            }
-            return ServiceResult.Good;
         }
 
         private ServiceResult Close(
@@ -1264,7 +1204,10 @@ namespace Opc.Ua.Server
             bool closedWriter;
             lock (m_lock)
             {
-                ServiceResult handleResult = ValidateFileHandle(context, fileHandle, out OpenHandle? handle);
+                ServiceResult handleResult = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    out FileTypeHandle<TrustListHandleState>? handle);
                 if (ServiceResult.IsBad(handleResult))
                 {
                     return new CloseMethodStateResult
@@ -1351,7 +1294,13 @@ namespace Opc.Ua.Server
             MemoryStream? strm;
             lock (m_lock)
             {
-                ServiceResult handleResult = ValidateFileHandle(context, fileHandle, out OpenHandle? handle);
+                // OPC 10000-12 §7.8.2.5: CloseAndUpdate can only be called
+                // if the TrustList was opened for writing.
+                ServiceResult handleResult = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    forWrite: true,
+                    out FileTypeHandle<TrustListHandleState>? handle);
                 if (ServiceResult.IsBad(handleResult))
                 {
                     return new CloseAndUpdateMethodStateResult
@@ -1361,23 +1310,10 @@ namespace Opc.Ua.Server
                     };
                 }
 
-                // OPC 10000-12 §7.8.2.5: CloseAndUpdate can only be called
-                // if the TrustList was opened for writing.
-                if (!handle!.ForWrite)
-                {
-                    return new CloseAndUpdateMethodStateResult
-                    {
-                        ServiceResult = ServiceResult.Create(
-                            StatusCodes.BadInvalidState,
-                            "The TrustList was not opened for writing."),
-                        ApplyChangesRequired = false
-                    };
-                }
-
                 // The update now runs to completion; the ActivityTimeout must
                 // not close the handle while its content is being applied.
-                StopActivityTimerNoLock(handle);
-                strm = handle.Stream;
+                m_handles.SuspendNoLock(handle);
+                strm = handle!.State!.Stream;
             }
 
             ServiceResult result = StatusCodes.Good;
@@ -2868,8 +2804,7 @@ namespace Opc.Ua.Server
         private Func<ISystemContext, CertificateStoreIdentifier, CancellationToken, ValueTask>? m_authorizeWriteAsync;
 
         private readonly SecureAccess m_writeAccess;
-        private readonly Dictionary<uint, OpenHandle> m_handles = [];
-        private uint m_fileHandle;
+        private readonly FileTypeHandleTable<TrustListHandleState> m_handles;
         private readonly CertificateStoreIdentifier m_trustedStore;
         private readonly CertificateStoreIdentifier m_issuerStore;
         private ICertificateStore? m_trustedStoreInstance;
@@ -2886,56 +2821,20 @@ namespace Opc.Ua.Server
         private TrustListIdentifier? m_changeNotifierScope;
 
         /// <summary>
-        /// An open TrustList file handle (OPC 10000-20 §4.2.2): several read
-        /// handles may be open at once, a write handle is exclusive.
+        /// The content of an open TrustList file handle. The handle table
+        /// (<see cref="FileTypeHandleTable{TState}"/>) owns the handle value,
+        /// its Session, its mode and its ActivityTimeout.
         /// </summary>
-        private sealed class OpenHandle
+        private sealed class TrustListHandleState
         {
-            public OpenHandle(uint id, NodeId sessionId, MemoryStream stream, bool forWrite)
+            public TrustListHandleState(MemoryStream stream)
             {
-                Id = id;
-                SessionId = sessionId;
                 Stream = stream;
-                ForWrite = forWrite;
             }
-
-            public uint Id { get; }
-
-            public NodeId SessionId { get; }
 
             public MemoryStream Stream { get; }
 
-            public bool ForWrite { get; }
-
             public long TotalBytesProcessed { get; set; }
-
-            /// <summary>
-            /// The ActivityTimeout timer; re-armed by every Method call on
-            /// the handle.
-            /// </summary>
-            public ITimer? ActivityTimer { get; set; }
-
-            /// <summary>
-            /// Incremented whenever the timer is re-armed or stopped, so a
-            /// callback of a superseded timer is ignored.
-            /// </summary>
-            public long ActivityGeneration { get; set; }
-        }
-
-        private sealed class ActivityTimerState
-        {
-            public ActivityTimerState(TrustList owner, uint fileHandle, long generation)
-            {
-                Owner = owner;
-                FileHandle = fileHandle;
-                Generation = generation;
-            }
-
-            public TrustList Owner { get; }
-
-            public uint FileHandle { get; }
-
-            public long Generation { get; }
         }
     }
 

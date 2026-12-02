@@ -287,8 +287,7 @@ namespace Opc.Ua.Server.FileSystem
             {
                 return handle.Close(sessionId, fileHandle)
                     ? ServiceResult.Good
-                    : ServiceResult.Create(StatusCodes.BadInvalidState,
-                        "File handle is invalid, belongs to another Session, or is already closed.");
+                    : Rejected(handle, sessionId, fileHandle, 0);
             }
             finally
             {
@@ -342,8 +341,7 @@ namespace Opc.Ua.Server.FileSystem
             using FileHandle.Operation? operation = handle.Acquire(sessionId, fileHandle, 0);
             if (operation == null)
             {
-                return ServiceResult.Create(StatusCodes.BadInvalidState,
-                    "File handle not open.");
+                return Rejected(handle, sessionId, fileHandle, 0);
             }
             operation.Stream.Position = (long)Math.Min(position, (ulong)operation.Stream.Length);
             return ServiceResult.Good;
@@ -366,8 +364,7 @@ namespace Opc.Ua.Server.FileSystem
             using FileHandle.Operation? operation = handle.Acquire(sessionId, fileHandle, 0);
             if (operation == null)
             {
-                return ServiceResult.Create(StatusCodes.BadInvalidState,
-                    "File handle not open.");
+                return Rejected(handle, sessionId, fileHandle, 0);
             }
             position = (ulong)operation.Stream.Position;
             return ServiceResult.Good;
@@ -388,7 +385,7 @@ namespace Opc.Ua.Server.FileSystem
             using FileHandle.Operation? operation = handle!.Acquire(session, fileHandle, 1);
             if (operation == null)
             {
-                return StatusCodes.BadInvalidState;
+                return Rejected(handle, session, fileHandle, 1);
             }
             count = ClampToRemaining(operation.Stream, count);
             byte[] buffer = new byte[count];
@@ -418,7 +415,7 @@ namespace Opc.Ua.Server.FileSystem
                 session, fileHandle, 1, cancellationToken).ConfigureAwait(false);
             if (operation == null)
             {
-                return new ReadMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
+                return new ReadMethodStateResult { ServiceResult = Rejected(handle, session, fileHandle, 1) };
             }
             count = ClampToRemaining(operation.Stream, count);
             byte[] buffer = new byte[count];
@@ -462,26 +459,14 @@ namespace Opc.Ua.Server.FileSystem
             }
             if (handle.GetStream(sessionId, fileHandle, 1) == null)
             {
-                return StatusCodes.BadInvalidState;
+                return Rejected(handle, sessionId, fileHandle, 1);
             }
-            if (length <= 0)
-            {
-                return ServiceResult.Create(StatusCodes.BadInvalidArgument,
-                    "File Read length must be positive.");
-            }
-            int limit = GetServerReadLimit(context);
-            uint fileLimit = MaxByteStringLength?.Value ?? 0;
-            if (fileLimit > 0)
-            {
-                limit = (int)Math.Min(limit, fileLimit);
-            }
-            if (limit <= 0)
-            {
-                return ServiceResult.Create(StatusCodes.BadEncodingLimitsExceeded,
-                    "MaxMessageSize cannot hold a File Read response.");
-            }
-            count = Math.Min(length, limit);
-            return ServiceResult.Good;
+            return FileTypeTransferLimits.ResolveReadCount(
+                context,
+                length,
+                MaxByteStringLength?.Value ?? 0,
+                0,
+                out count);
         }
 
         /// <summary>
@@ -503,20 +488,7 @@ namespace Opc.Ua.Server.FileSystem
         /// </summary>
         internal static int GetServerReadLimit(ISystemContext context)
         {
-            IServiceMessageContext? messageContext = (context as ServerSystemContext)?.Server.MessageContext;
-            int limit = messageContext?.MaxByteStringLength ?? DefaultEncodingLimits.MaxByteStringLength;
-            if (limit <= 0)
-            {
-                limit = DefaultEncodingLimits.MaxByteStringLength;
-            }
-            int messageLimit = messageContext?.MaxMessageSize ?? DefaultEncodingLimits.MaxMessageSize;
-            if (messageLimit > 0)
-            {
-                // Binary CallResponse with one ByteString result and empty diagnostics.
-                const int responseOverhead = 57;
-                limit = Math.Min(limit, Math.Max(0, messageLimit - responseOverhead));
-            }
-            return limit;
+            return FileTypeTransferLimits.ServerReadLimit(context);
         }
 
         /// <summary>
@@ -539,8 +511,7 @@ namespace Opc.Ua.Server.FileSystem
             using FileHandle.Operation? operation = handle.Acquire(sessionId, fileHandle, 2);
             if (operation == null)
             {
-                return ServiceResult.Create(StatusCodes.BadInvalidState,
-                    "File handle not open.");
+                return Rejected(handle, sessionId, fileHandle, 2);
             }
             byte[] bytes = data.ToArray();
             operation.Stream.Write(bytes, 0, bytes.Length);
@@ -564,7 +535,7 @@ namespace Opc.Ua.Server.FileSystem
                 bool closed = await handle.CloseAsync(session, fileHandle).ConfigureAwait(false);
                 return new CloseMethodStateResult
                 {
-                    ServiceResult = closed ? ServiceResult.Good : StatusCodes.BadInvalidState
+                    ServiceResult = closed ? ServiceResult.Good : Rejected(handle, session, fileHandle, 0)
                 };
             }
             finally
@@ -589,7 +560,7 @@ namespace Opc.Ua.Server.FileSystem
                 await handle.AcquireAsync(session, fileHandle, 2, ct).ConfigureAwait(false);
             if (operation == null)
             {
-                return new WriteMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
+                return new WriteMethodStateResult { ServiceResult = Rejected(handle, session, fileHandle, 2) };
             }
             byte[] buffer = data.ToArray();
 #if NET5_0_OR_GREATER
@@ -615,7 +586,7 @@ namespace Opc.Ua.Server.FileSystem
             using FileHandle.Operation? operation =
                 await handle.AcquireAsync(session, fileHandle, 0, ct).ConfigureAwait(false);
             return operation == null
-                ? new GetPositionMethodStateResult { ServiceResult = StatusCodes.BadInvalidState }
+                ? new GetPositionMethodStateResult { ServiceResult = Rejected(handle, session, fileHandle, 0) }
                 : new GetPositionMethodStateResult
                 {
                     ServiceResult = ServiceResult.Good,
@@ -639,7 +610,7 @@ namespace Opc.Ua.Server.FileSystem
                 await handle.AcquireAsync(session, fileHandle, 0, ct).ConfigureAwait(false);
             if (operation == null)
             {
-                return new SetPositionMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
+                return new SetPositionMethodStateResult { ServiceResult = Rejected(handle, session, fileHandle, 0) };
             }
             Stream stream = operation.Stream;
             stream.Position = (long)Math.Min(position, (ulong)stream.Length);
@@ -687,13 +658,28 @@ namespace Opc.Ua.Server.FileSystem
             handle = create ? host.GetOrCreateHandle(NodeId, ProviderPath) : host.FindHandle(ProviderPath);
             if (handle == null)
             {
-                result = ServiceResult.Create(
-                    StatusCodes.BadInvalidState,
-                    "File handle unavailable.");
+                // Without a handle bag the file has no open handle: any
+                // handle value is invalid (OPC 10000-20 §4.2).
+                result = create
+                    ? ServiceResult.Create(StatusCodes.BadInvalidState, "File handle unavailable.")
+                    : ServiceResult.Create(StatusCodes.BadInvalidArgument, "Invalid file handle.");
                 return false;
             }
             result = ServiceResult.Good;
             return true;
+        }
+
+        /// <summary>
+        /// The status for a handle the handle bag refused: why the calling
+        /// Session cannot use it (unknown, foreign or wrong mode), or an
+        /// invalid handle when it closed in the meantime.
+        /// </summary>
+        private static ServiceResult Rejected(FileHandle handle, NodeId sessionId, uint fileHandle, byte mode)
+        {
+            ServiceResult result = handle.Validate(sessionId, fileHandle, mode);
+            return ServiceResult.IsBad(result)
+                ? result
+                : ServiceResult.Create(StatusCodes.BadInvalidArgument, "Invalid file handle.");
         }
 
         /// <summary>

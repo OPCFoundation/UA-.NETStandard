@@ -54,8 +54,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var reclaimer = new GenerationReclaimer(new FakeTimeProvider());
             var context = new ReclamationContext();
             NodeManagerGeneration registered = context.CreateRetirement().Generation;
+            // Same registry, different generation: the registry's association must reject it.
             var isolated = new NodeManagerGeneration(
-                registered.Slot, registered.Number, registered.NodeManager, NodeManagerGenerationState.Retiring);
+                registered.Slot, registered.Number, registered.NodeManager, NodeManagerGenerationState.Retiring,
+                registry: registered.Registry);
             var rejected = new GenerationReclaimer.RetiredGeneration(
                 context.Server.Object, context.Host.Object, isolated, [], needsDetachment: false);
             Assert.That(registered.Gate.TryEnter(out GenerationGate.Lease? admission), Is.True);
@@ -66,7 +68,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 InvalidOperationException? observed = await Assert.ThrowsAsync<InvalidOperationException>(
                     async () => await reclaimer.ReclaimReadyAsync().ConfigureAwait(false)).ConfigureAwait(false);
                 Assert.That(observed!.Message, Is.EqualTo("The cleanup association has changed."));
-                Assert.That(NodeManagerGenerationRegistry.GetOrCreate(registered.NodeManager), Is.SameAs(registered));
+                Assert.That(registered.Registry!.GetOrCreate(registered.NodeManager), Is.SameAs(registered));
                 Assert.That(registered.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
                 Assert.That(registered.Gate.ActiveCount, Is.EqualTo(1));
                 Assert.That(isolated.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
@@ -313,7 +315,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var context = new ReclamationContext();
             var manager = new Mock<IAsyncNodeManager>();
             var replacement = new Mock<IAsyncNodeManager>();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+            NodeManagerGeneration generation =
+                NodeManagerGenerationRegistry.Of(context.Server.Object).GetOrCreate(manager.Object);
             var node = new BaseObjectState(null) { NodeId = new NodeId(42, 1) };
             var monitored = new DisposalProbeMonitoredNode(manager.Object, context.Server.Object, node);
             NodeManagerGenerationReference? reference = monitored.Generation;
@@ -376,7 +379,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var context = new ReclamationContext();
             var manager = new Mock<IAsyncNodeManager>();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+            NodeManagerGeneration generation =
+                NodeManagerGenerationRegistry.Of(context.Server.Object).GetOrCreate(manager.Object);
             var node = new BaseObjectState(null) { NodeId = new NodeId(43, 1) };
             var monitored = new DisposalProbeMonitoredNode(manager.Object, context.Server.Object, node);
             Assert.That(generation.Gate.TryEnter(out int admission), Is.True);
@@ -698,7 +702,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         ? new ArrayOf<NodeManagerCleanupFailure>([failure])
                         : ArrayOf<NodeManagerCleanupFailure>.Empty;
                 });
-            NodeManagerGeneration generation = CreateLiveGeneration(manager.Object);
+            NodeManagerGeneration generation = CreateLiveGeneration(context.Server.Object, manager.Object);
             var retired = new GenerationReclaimer.RetiredGeneration(
                 context.Server.Object, context.Host.Object, generation, [], needsDetachment: true);
             Assert.That(generation.Gate.TryEnter(out int admission), Is.True);
@@ -758,7 +762,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         ? ArrayOf<NodeManagerCleanupFailure>.Empty
                         : new ArrayOf<NodeManagerCleanupFailure>([descriptor]);
                 });
-            NodeManagerGeneration generation = CreateLiveGeneration(manager.Object);
+            NodeManagerGeneration generation = CreateLiveGeneration(context.Server.Object, manager.Object);
             var retired = new GenerationReclaimer.RetiredGeneration(
                 context.Server.Object, context.Host.Object, generation, [], needsDetachment: true);
             generation.Gate.Retire();
@@ -829,7 +833,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         ? ArrayOf<NodeManagerCleanupFailure>.Empty
                         : new ArrayOf<NodeManagerCleanupFailure>([retainedFailure]);
                 });
-            NodeManagerGeneration generation = CreateLiveGeneration(manager.Object);
+            NodeManagerGeneration generation = CreateLiveGeneration(context.Server.Object, manager.Object);
             var retired = new GenerationReclaimer.RetiredGeneration(
                 context.Server.Object, context.Host.Object, generation, [], needsDetachment: true);
             var master = Mock.Get(context.Server.Object.NodeManager);
@@ -990,7 +994,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 return default;
             });
-            NodeManagerGeneration generation = CreateLiveGeneration(manager.Object);
+            NodeManagerGeneration generation = CreateLiveGeneration(context.Server.Object, manager.Object);
             var retired = new GenerationReclaimer.RetiredGeneration(
                 context.Server.Object, context.Host.Object, generation, [], needsDetachment: true);
             generation.Gate.Retire();
@@ -1087,7 +1091,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         throw new TimeoutException("The test did not release the retirement logger.");
                     }
                 }));
-            NodeManagerGeneration generation = CreateLiveGeneration(manager.Object);
+            NodeManagerGeneration generation = CreateLiveGeneration(context.Server.Object, manager.Object);
             var retired = new GenerationReclaimer.RetiredGeneration(
                 context.Server.Object, context.Host.Object, generation, [], needsDetachment: true);
             generation.Gate.Retire();
@@ -1154,7 +1158,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var manager = new Mock<IAsyncNodeManager>();
             Mock<INodeManagerShutdown> shutdown = manager.As<INodeManagerShutdown>();
             Mock<IAsyncDisposable> disposal = manager.As<IAsyncDisposable>();
-            NodeManagerGeneration generation = CreateLiveGeneration(manager.Object);
+            NodeManagerGeneration generation = CreateLiveGeneration(context.Server.Object, manager.Object);
             var retired = new GenerationReclaimer.RetiredGeneration(
                 context.Server.Object, context.Host.Object, generation, [], needsDetachment: true);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1242,7 +1246,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var manager = new Mock<IAsyncNodeManager>();
             Mock<INodeManagerShutdown> shutdown = manager.As<INodeManagerShutdown>();
             Mock<IAsyncDisposable> disposal = manager.As<IAsyncDisposable>();
-            NodeManagerGeneration generation = CreateLiveGeneration(manager.Object);
+            NodeManagerGeneration generation = CreateLiveGeneration(context.Server.Object, manager.Object);
             var retired = new GenerationReclaimer.RetiredGeneration(
                 context.Server.Object, context.Host.Object, generation, [], needsDetachment: true);
             var prepared = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2093,11 +2097,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Creates the authoritative live generation without publishing a serving slot in server-free fixtures.
         /// </summary>
-        private static NodeManagerGeneration CreateLiveGeneration(IAsyncNodeManager manager)
+        private static NodeManagerGeneration CreateLiveGeneration(IServerInternal server, IAsyncNodeManager manager)
         {
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.CreateAddition(manager);
+            NodeManagerGenerationRegistry registry = NodeManagerGenerationRegistry.Of(server);
+            NodeManagerGeneration generation = registry.CreateAddition(manager);
             generation.Gate.Activate();
-            Assert.That(NodeManagerGenerationRegistry.TryGet(manager, out NodeManagerGeneration? associated), Is.True);
+            Assert.That(registry.TryGet(manager, out NodeManagerGeneration? associated), Is.True);
             Assert.That(associated, Is.SameAs(generation));
             Assert.That(generation.Slot.Current, Is.Null);
             return generation;
@@ -2156,7 +2161,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 var manager = new Mock<IAsyncNodeManager>();
                 manager.As<IAsyncDisposable>();
-                NodeManagerGeneration generation = CreateLiveGeneration(manager.Object);
+                NodeManagerGeneration generation = CreateLiveGeneration(m_server.Object, manager.Object);
                 return new GenerationReclaimer.RetiredGeneration(
                     m_server.Object, Host.Object, generation, [], needsDetachment: true);
             }

@@ -253,11 +253,12 @@ namespace Opc.Ua.Machinery.Server
         protected override async ValueTask AddPredefinedNodeAsync(
             ISystemContext context,
             NodeState node,
+            PredefinedNodeRegistration registration,
             CancellationToken cancellationToken = default)
         {
             try
             {
-                await base.AddPredefinedNodeAsync(context, node, cancellationToken)
+                await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken)
                     .ConfigureAwait(false);
             }
             finally

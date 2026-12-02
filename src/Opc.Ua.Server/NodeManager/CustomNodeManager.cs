@@ -409,7 +409,7 @@ namespace Opc.Ua.Server
             NodeState node,
             CancellationToken cancellationToken)
         {
-            if (Server.NodeManager is IDynamicNodeManagerHost recovery)
+            if (NodeManagerGenerationRegistry.Of(Server).GetHost(m_asyncNodeManager, out _) is { } recovery)
             {
                 var nodeIds = new HashSet<NodeId>(NodeIdComparer.Default);
                 var pending = new Stack<NodeState>();
@@ -7204,6 +7204,8 @@ namespace Opc.Ua.Server
         private readonly TaskCompletionSource<bool> m_disposalCompleted =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int m_operationCount;
+        // Ambient (keep): re-entrant calls from overrides and NodeState callbacks join the admitted operation; the
+        // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();
         private bool m_disposed;
     }

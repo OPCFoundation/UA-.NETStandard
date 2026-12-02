@@ -191,7 +191,7 @@ namespace Opc.Ua.Server
                     }
                     else
                     {
-                        generation = NodeManagerGenerationRegistry.GetOrCreate(m_nodeManager);
+                        generation = NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(m_nodeManager);
                     }
                     reference = generation!.Reference;
                     Volatile.Write(ref m_generation, reference);
@@ -348,17 +348,10 @@ namespace Opc.Ua.Server
                 {
                     throw new ObjectDisposedException(nameof(MonitoredNode2));
                 }
-                bool wasEmpty = !HasMonitoredItems;
                 m_dataChangeMonitoredItems.TryAdd(datachangeItem.Id, datachangeItem);
                 m_dataChangeItems = null;
 
                 Node.OnStateChangedAsync = OnMonitoredNodeChangedAsync;
-
-                // Subscribe to namespace default permission changes when the first item is added.
-                if (wasEmpty && m_server.ConfigurationNodeManager != null)
-                {
-                    m_server.ConfigurationNodeManager.DefaultPermissionsChanged += OnDefaultPermissionsChanged;
-                }
             }
         }
 
@@ -380,12 +373,6 @@ namespace Opc.Ua.Server
                 if (m_dataChangeMonitoredItems.IsEmpty)
                 {
                     Node.OnStateChangedAsync = null;
-
-                    // Unsubscribe from namespace default permission changes when the last item is removed.
-                    if (m_eventMonitoredItems.IsEmpty)
-                    {
-                        m_server.ConfigurationNodeManager?.DefaultPermissionsChanged -= OnDefaultPermissionsChanged;
-                    }
                 }
             }
         }
@@ -440,15 +427,10 @@ namespace Opc.Ua.Server
                 {
                     throw new ObjectDisposedException(nameof(MonitoredNode2));
                 }
-                bool wasEmpty = !HasMonitoredItems;
                 m_eventMonitoredItems.TryAdd(eventItem.Id, eventItem);
                 m_eventItems = null;
 
                 Node.OnReportEventAsync = OnReportEventAsync;
-                if (wasEmpty && m_server.ConfigurationNodeManager != null)
-                {
-                    m_server.ConfigurationNodeManager.DefaultPermissionsChanged += OnDefaultPermissionsChanged;
-                }
             }
         }
 
@@ -470,10 +452,6 @@ namespace Opc.Ua.Server
                 if (m_eventMonitoredItems.IsEmpty)
                 {
                     Node.OnReportEventAsync = null;
-                    if (m_dataChangeMonitoredItems.IsEmpty)
-                    {
-                        m_server.ConfigurationNodeManager?.DefaultPermissionsChanged -= OnDefaultPermissionsChanged;
-                    }
                 }
             }
         }
@@ -1838,7 +1816,7 @@ namespace Opc.Ua.Server
             EndpointDescription? endpoint = MonitoredReadAuthorization.GetEndpoint(context.Session);
             if (!TryGetEventRestrictionVerdict(
                     endpoint,
-                    Volatile.Read(ref m_permissionGeneration),
+                    PermissionGeneration,
                     NamespaceDefaultPermissionReader.Generation,
                     Node.AccessRestrictions,
                     out _,
@@ -1990,7 +1968,7 @@ namespace Opc.Ua.Server
         {
             ISession? session = monitoredItem.Session;
             EndpointDescription? endpoint = MonitoredReadAuthorization.GetEndpoint(session);
-            long generation = Volatile.Read(ref m_permissionGeneration);
+            long generation = PermissionGeneration;
             long defaultsGeneration = NamespaceDefaultPermissionReader.Generation;
             AccessRestrictionType? restrictions = Node.AccessRestrictions;
             if (TryGetEventRestrictionVerdict(
@@ -2010,7 +1988,7 @@ namespace Opc.Ua.Server
             if (slot != null &&
                 ServiceResult.IsGood(result) &&
                 ReferenceEquals(context.ChannelContext?.EndpointDescription, endpoint) &&
-                generation == Volatile.Read(ref m_permissionGeneration) &&
+                generation == PermissionGeneration &&
                 defaultsGeneration == NamespaceDefaultPermissionReader.Generation &&
                 restrictions == Node.AccessRestrictions &&
                 NamespaceDefaultPermissionReader.AreDefaultsStatic(defaults))
@@ -2048,9 +2026,19 @@ namespace Opc.Ua.Server
             EventRestrictionVerdict? verdict = Volatile.Read(ref slot.Current);
             return verdict != null &&
                 verdict.Matches(generation, defaultsGeneration, defaults, endpoint, restrictions) &&
-                generation == Volatile.Read(ref m_permissionGeneration) &&
+                generation == PermissionGeneration &&
                 defaultsGeneration == NamespaceDefaultPermissionReader.Generation &&
                 restrictions == Node.AccessRestrictions;
+        }
+
+        /// <summary>
+        /// Resolves the host that routes this node through the manager's own slot, without type-testing
+        /// the server's master NodeManager. The cached generation avoids the registry lookup once bound.
+        /// </summary>
+        private IDynamicNodeManagerBatchHost? GetRoutingHost()
+        {
+            return Volatile.Read(ref m_generation)?.Host ??
+                NodeManagerGenerationRegistry.Of(m_server).GetHost(m_nodeManager, out _);
         }
 
         /// <summary>
@@ -2060,11 +2048,11 @@ namespace Opc.Ua.Server
         {
             ISession? session = monitoredItem.Session;
             return new MonitoredItemPermissionContext(
-                Volatile.Read(ref m_permissionGeneration),
+                PermissionGeneration,
                 NodeState.RolePermissionsVersion,
                 Node,
                 Node.PermissionVersion,
-                (m_server.NodeManager as IDynamicNodeManagerBatchHost)?.RoutingRevision,
+                GetRoutingHost()?.RoutingRevision,
                 session,
                 session?.EffectiveIdentity ?? monitoredItem.EffectiveIdentity,
                 session?.CaptureIdentityRefreshSnapshot().Generation ?? 0);
@@ -2674,14 +2662,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Called when the namespace default permissions (<c>DefaultRolePermissions</c> or
-        /// <c>DefaultUserRolePermissions</c>) change. Invalidates the entire permission cache
-        /// so that all entries are re-validated on the next value change.
+        /// The stamp of every cached permission verdict of the node. It moves when the node
+        /// invalidates its caches and when the namespace default permissions
+        /// (<c>DefaultRolePermissions</c>, <c>DefaultUserRolePermissions</c> or
+        /// <c>DefaultAccessRestrictions</c>) change, so every verdict is validated again on its
+        /// next use. The defaults are observed through one server-wide counter instead of a
+        /// subscription per node, which keeps adding and removing items O(1).
         /// </summary>
-        private void OnDefaultPermissionsChanged(object? sender, EventArgs e)
-        {
-            InvalidatePermissionCaches();
-        }
+        private long PermissionGeneration =>
+            Volatile.Read(ref m_permissionGeneration) +
+            (DefaultPermissionsVersion.Get(m_server, ref m_defaultPermissionsVersion)?.Value ?? 0);
 
         /// <summary>
         /// Invalidates an item only while the deleted source still owns its binding.
@@ -2816,6 +2806,7 @@ namespace Opc.Ua.Server
             m_eventRestrictionVerdicts;
 
         private long m_permissionGeneration;
+        private DefaultPermissionsVersion? m_defaultPermissionsVersion;
 
 
         /// <summary>
@@ -3149,7 +3140,6 @@ namespace Opc.Ua.Server
                 m_draining = true;
                 if (disposing)
                 {
-                    m_server.ConfigurationNodeManager?.DefaultPermissionsChanged -= OnDefaultPermissionsChanged;
                     if (Node.OnStateChangedAsync == OnMonitoredNodeChangedAsync)
                     {
                         Node.OnStateChangedAsync = null;

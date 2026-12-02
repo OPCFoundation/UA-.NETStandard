@@ -1101,7 +1101,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
                     m_manager, It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
 
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(m_manager);
+            NodeManagerGeneration generation =
+                NodeManagerGenerationRegistry.Of(m_server.Object).GetOrCreate(m_manager);
             var retired = new GenerationReclaimer.RetiredGeneration(
                 m_server.Object,
                 host.Object,
@@ -1328,7 +1329,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Assert.That(results[0].ContinuationPoint.IsEmpty, Is.False);
                 int cursorPosition = entries.MoveNextCount;
 
-                NodeManagerGenerationRegistry.GetOrCreate(m_manager).Gate.Retire();
+                master.Generations.GetOrCreate(m_manager).Gate.Retire();
 
                 (ArrayOf<BrowseResult> stale, _) = await master.BrowseNextAsync(
                     context, false, [results[0].ContinuationPoint]).ConfigureAwait(false);
@@ -1472,7 +1473,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
                     m_manager, It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
 
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(m_manager);
+            NodeManagerGeneration generation =
+                NodeManagerGenerationRegistry.Of(m_server.Object).GetOrCreate(m_manager);
             var retired = new GenerationReclaimer.RetiredGeneration(
                 m_server.Object,
                 host.Object,

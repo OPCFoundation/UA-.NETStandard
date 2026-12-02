@@ -69,7 +69,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(value, Is.EqualTo(84));
             Assert.That((await ReadNodeClassAsync(StockNode("Source")).ConfigureAwait(false)).StatusCode,
                 Is.EqualTo(StatusCodes.BadNodeIdUnknown));
-            Assert.That(probe.RuntimeCreatedCount - probe.RuntimeDisposedCount, Is.EqualTo(1));
+            await AssertSingleLiveRuntimeAsync(probe).ConfigureAwait(false);
             await m_registry.SetEnabledAsync(source.GroupId, source.ResourceId, false).ConfigureAwait(false);
             await AwaitStockRegistryProjectionAsync().ConfigureAwait(false);
 

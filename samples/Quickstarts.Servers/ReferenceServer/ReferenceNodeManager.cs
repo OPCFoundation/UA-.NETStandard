@@ -766,9 +766,7 @@ namespace Quickstarts.ReferenceServer
                                 (AccessLevels.HistoryRead |
                                     AccessLevels.HistoryWrite));
                         }
-                        await AddPredefinedNodeAsync(
-                            SystemContext,
-                            annotations,
+                        await AddPredefinedNodeAsync(annotations,
                             cancellationToken).ConfigureAwait(false);
                     }
 
@@ -785,9 +783,7 @@ namespace Quickstarts.ReferenceServer
                             variable,
                             m_historian,
                             cancellationToken).ConfigureAwait(false);
-                    await AddPredefinedNodeAsync(
-                        SystemContext,
-                        config,
+                    await AddPredefinedNodeAsync(config,
                         cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -847,9 +843,7 @@ namespace Quickstarts.ReferenceServer
                 throw new ServiceResultException(
                     StatusCodes.BadConfigurationError,
                     "The historical event configuration was not installed.");
-            await AddPredefinedNodeAsync(
-                SystemContext,
-                configuration,
+            await AddPredefinedNodeAsync(configuration,
                 cancellationToken).ConfigureAwait(false);
 
             DateTimeUtc eventTime = DateTime.UtcNow.AddMinutes(-15);
@@ -941,9 +935,7 @@ namespace Quickstarts.ReferenceServer
                     StartOfArchive = startOfArchive,
                     StartOfOnlineArchive = startOfArchive
                 });
-            await AddPredefinedNodeAsync(
-                SystemContext,
-                variable,
+            await AddPredefinedNodeAsync(variable,
                 cancellationToken).ConfigureAwait(false);
             HistoricalDataConfigurationState configuration =
                 await HistoricalDataConfigurationInstaller
@@ -953,9 +945,7 @@ namespace Quickstarts.ReferenceServer
                         m_historian,
                         cancellationToken)
                     .ConfigureAwait(false);
-            await AddPredefinedNodeAsync(
-                SystemContext,
-                configuration,
+            await AddPredefinedNodeAsync(configuration,
                 cancellationToken).ConfigureAwait(false);
 
             DateTimeUtc captureTime = DateTime.UtcNow.AddMinutes(-10);
