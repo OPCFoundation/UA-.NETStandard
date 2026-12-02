@@ -1463,7 +1463,10 @@ namespace Opc.Ua.Server
                 if (!singleOwner)
                 {
                     // TransferSubscriptions moved items to another owner without regrouping them:
-                    // read and validate each owner's items with its own context.
+                    // read and validate each owner's items with its own context. That path keeps
+                    // no verdicts and may fail, so the cached ones can be older than their
+                    // revalidation period once one owner remains: validate them all again then.
+                    Array.Clear(m_verdicts, 0, m_verdicts.Length);
                     var enabled = new List<ISampledDataChangeMonitoredItem>(items.Length);
                     for (int ii = 0; ii < items.Length; ii++)
                     {

@@ -256,36 +256,141 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
             }
 
-            static ISession CreateSession(uint id)
-            {
-                var session = new Mock<ISession>();
-                session.SetupGet(s => s.Id).Returns(new NodeId(id));
-                session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
-                session.SetupGet(s => s.PreferredLocales).Returns([]);
-                return session.Object;
-            }
+            static ISession CreateSession(uint id) => SamplingGroupPermissionCacheTests.CreateSession(id);
 
             static Mock<ISampledDataChangeMonitoredItem> CreateItem(
                 uint id,
                 ISession session,
                 TaskCompletionSource<bool> queued)
             {
-                var item = new Mock<ISampledDataChangeMonitoredItem>();
-                item.SetupGet(m => m.Id).Returns(id);
-                item.SetupGet(m => m.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
-                item.SetupGet(m => m.MonitoringMode).Returns(MonitoringMode.Reporting);
-                item.SetupGet(m => m.SamplingInterval).Returns(kInterval);
-                item.SetupGet(m => m.ManagerHandle).Returns(new object());
-                item.SetupGet(m => m.Session).Returns(session);
-                item.Setup(m => m.GetReadValueId()).Returns(() => new ReadValueId
-                {
-                    NodeId = new NodeId(id, 1),
-                    AttributeId = Attributes.Value
-                });
+                Mock<ISampledDataChangeMonitoredItem> item = CreateSessionItem(id, () => session);
                 item.Setup(m => m.QueueValue(in It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult?>()))
                     .Callback(() => queued.TrySetResult(true));
                 return item;
             }
+        }
+
+        /// <summary>
+        /// Items that were sampled with mixed owners for a while, after TransferSubscriptions
+        /// moved one of them and back, are validated again in the first cycle with one owner:
+        /// their cached verdicts were not kept up to date meanwhile.
+        /// </summary>
+        [Test]
+        [NonParallelizable]
+        public async Task ReturnToOneOwnerRevalidatesAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(
+                out MonitoredItemQueueFactory queueFactory);
+            using (queueFactory)
+            {
+                ISession first = CreateSession(1);
+                ISession second = CreateSession(2);
+                ISession secondItemSession = first;
+                int validations = 0;
+                var validationsBeforeRead = new List<int>();
+                var recordLock = new Lock();
+                var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.Setup(m => m.ReadAsync(
+                        It.IsAny<OperationContext>(),
+                        It.IsAny<double>(),
+                        It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<IList<DataValue>>(),
+                        It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
+                        IList<ServiceResult>, CancellationToken>(
+                        (_, _, nodesToRead, values, _, _) =>
+                        {
+                            int read;
+                            lock (recordLock)
+                            {
+                                read = validationsBeforeRead.Count;
+                                validationsBeforeRead.Add(Volatile.Read(ref validations));
+                            }
+
+                            // cycles 4 and 5 have mixed owners, cycle 6 one owner again.
+                            if (read == 3)
+                            {
+                                Volatile.Write(ref secondItemSession, second);
+                            }
+                            else if (read == 5)
+                            {
+                                Volatile.Write(ref secondItemSession, first);
+                            }
+                            else if (read == 7)
+                            {
+                                done.TrySetResult(true);
+                            }
+
+                            for (int ii = 0; ii < nodesToRead.Count; ii++)
+                            {
+                                nodesToRead[ii].Processed = true;
+                                values[ii] = new DataValue(new Variant(ii));
+                            }
+                            return default;
+                        });
+                nodeManager.Setup(m => m.ValidateRolePermissionsAsync(
+                        It.IsAny<OperationContext>(),
+                        It.IsAny<NodeId>(),
+                        It.IsAny<PermissionType>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        Interlocked.Increment(ref validations);
+                        return new ValueTask<ServiceResult>(ServiceResult.Good);
+                    });
+
+                using var context = new OperationContext(
+                    new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, first);
+                using var group = new SamplingGroup(
+                    server.Object,
+                    nodeManager.Object,
+                    [new SamplingRateGroup((int)kInterval, (int)kInterval, 4)],
+                    context,
+                    kInterval);
+                Mock<ISampledDataChangeMonitoredItem> firstItem = CreateSessionItem(1, () => first);
+                Mock<ISampledDataChangeMonitoredItem> secondItem =
+                    CreateSessionItem(2, () => Volatile.Read(ref secondItemSession));
+
+                Assert.That(group.StartMonitoring(context, firstItem.Object, null, initialValueQueued: true), Is.True);
+                Assert.That(group.StartMonitoring(context, secondItem.Object, null, initialValueQueued: true), Is.True);
+                Assert.That(group.ApplyChanges(), Is.False);
+                await done.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+                lock (recordLock)
+                {
+                    Assert.That(validationsBeforeRead[3] - validationsBeforeRead[2], Is.Zero, "cycle 2 reused");
+                    Assert.That(validationsBeforeRead[7] - validationsBeforeRead[6], Is.EqualTo(2),
+                        "cycle 6 validated both items again");
+                }
+            }
+        }
+
+        private static ISession CreateSession(uint id)
+        {
+            var session = new Mock<ISession>();
+            session.SetupGet(s => s.Id).Returns(new NodeId(id));
+            session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
+            session.SetupGet(s => s.PreferredLocales).Returns([]);
+            return session.Object;
+        }
+
+        private static Mock<ISampledDataChangeMonitoredItem> CreateSessionItem(uint id, Func<ISession> session)
+        {
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
+            item.SetupGet(m => m.Id).Returns(id);
+            item.SetupGet(m => m.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
+            item.SetupGet(m => m.MonitoringMode).Returns(MonitoringMode.Reporting);
+            item.SetupGet(m => m.SamplingInterval).Returns(kInterval);
+            item.SetupGet(m => m.ManagerHandle).Returns(new object());
+            item.SetupGet(m => m.Session).Returns(session);
+            item.Setup(m => m.GetReadValueId()).Returns(() => new ReadValueId
+            {
+                NodeId = new NodeId(id, 1),
+                AttributeId = Attributes.Value
+            });
+            return item;
         }
 
         /// <summary>
