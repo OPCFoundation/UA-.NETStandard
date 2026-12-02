@@ -86,6 +86,40 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The locking entry point that the subscription calls discards values queued before
+        /// the grants changed.
+        /// </summary>
+        [Test]
+        public void SubscriptionCheckDiscardsValuesQueuedBeforeGrantsChange()
+        {
+            using var harness = new Harness();
+            harness.Item.QueueValue(new DataValue(1), ServiceResult.Good);
+
+            harness.SetOperator(true);
+            harness.Item.EnsureNotificationAuthorization();
+
+            // the grants are unchanged since that check, so Publish itself discards nothing.
+            Assert.That(harness.Publish(), Is.Empty);
+            harness.Item.QueueValue(new DataValue(2), ServiceResult.Good);
+            Assert.That(harness.Publish(), Is.EqualTo(new[] { new Variant(2) }));
+        }
+
+        /// <summary>
+        /// An item without a subscription has no session to check and keeps its queued values.
+        /// </summary>
+        [Test]
+        public void ItemWithoutSubscriptionKeepsQueuedValues()
+        {
+            using var harness = new Harness();
+            harness.Item.SubscriptionCallback = null!;
+            harness.Item.QueueValue(new DataValue(1), ServiceResult.Good);
+
+            harness.SetOperator(true);
+
+            Assert.That(harness.Publish(), Is.EqualTo(new[] { new Variant(1) }));
+        }
+
+        /// <summary>
         /// Grants that change while values are queued and published concurrently never let a
         /// value queued before a change through a publish that starts after that change.
         /// </summary>
