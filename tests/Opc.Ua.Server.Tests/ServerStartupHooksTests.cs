@@ -476,20 +476,20 @@ namespace Opc.Ua.Server.Tests
 
             public bool LoadedOwnCertificateManager { get; private set; }
 
-            protected override async ValueTask OnUpdateConfigurationAsync(
+            protected override ValueTask OnUpdateConfigurationAsync(
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                // Records the reload without re-applying the stores of the running test server,
-                // and releases the certificate manager the load created for the new configuration.
+                // Records the reload without re-applying the stores of the running test server;
+                // the default reload releases the certificate manager the load created.
                 Interlocked.Increment(ref m_updateCalls);
                 if (configuration.CertificateManager is CertificateManager loaded &&
                     !ReferenceEquals(loaded, CertificateManager) &&
                     !ReferenceEquals(loaded, Configuration?.CertificateManager))
                 {
                     LoadedOwnCertificateManager = true;
-                    await loaded.DisposeAsync().ConfigureAwait(false);
                 }
+                return default;
             }
         }
 

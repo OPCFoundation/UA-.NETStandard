@@ -202,9 +202,10 @@ namespace Opc.Ua.Server
             public async Task ReloadAsync(ConfigurationWatcherEventArgs args, CancellationToken cancellationToken)
             {
                 StandardServer server = m_server;
+                ApplicationConfiguration? configuration = null;
                 try
                 {
-                    ApplicationConfiguration configuration = await ApplicationConfiguration
+                    configuration = await ApplicationConfiguration
                         .LoadAsync(
                             new FileInfo(args.FilePath),
                             server.Configuration!.ApplicationType,
@@ -223,6 +224,43 @@ namespace Opc.Ua.Server
                 catch (Exception e)
                 {
                     server.m_logger.NotLoadUpdatedConfigurationFileFromFilePath(e, args.FilePath);
+                }
+                finally
+                {
+                    if (configuration != null)
+                    {
+                        await ReleaseLoadedConfigurationAsync(configuration).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Releases the certificate managers that loading created for a reloaded
+            /// configuration once its settings were applied to the running configuration.
+            /// </summary>
+            /// <remarks>
+            /// Only the trust-list store identifiers are copied onto the running configuration,
+            /// so the loaded configuration and the managers its validation created are discarded.
+            /// The running server's manager, and managers that an application or container holds,
+            /// are left alone; an update hook that swapped the running manager into the loaded
+            /// configuration still gets the manager the load created released.
+            /// </remarks>
+            /// <param name="configuration">The loaded configuration.</param>
+            private async ValueTask ReleaseLoadedConfigurationAsync(ApplicationConfiguration configuration)
+            {
+                StandardServer server = m_server;
+                if (ReferenceEquals(configuration, server.Configuration))
+                {
+                    return;
+                }
+                try
+                {
+                    await configuration.ReleaseValidationCertificateManagersAsync(server.CertificateManager)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    server.m_logger.FailedToUpdateConfiguration(e);
                 }
             }
 
