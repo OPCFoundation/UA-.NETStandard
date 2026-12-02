@@ -1144,6 +1144,7 @@ namespace Opc.Ua.Server
                         m_group,
                         m_loopCts,
                         m_revalidationStride,
+                        start,
                         count == 1 ? items : items.AsSpan(start, end - start).ToArray(),
                         readValueIds?.AsSpan(start, end - start).ToArray(),
                         verdicts?.AsSpan(start, end - start).ToArray());
@@ -1235,6 +1236,7 @@ namespace Opc.Ua.Server
                 SamplingGroup group,
                 CancellationTokenSource loopCts,
                 int revalidationStride,
+                int offset,
                 ISampledDataChangeMonitoredItem[] items,
                 ReadValueId[]? readValueIds = null,
                 PermissionVerdict[]? verdicts = null)
@@ -1242,6 +1244,9 @@ namespace Opc.Ua.Server
                 m_group = group;
                 m_loopCts = loopCts;
                 m_revalidationStride = revalidationStride;
+                // revalidation slots follow the group-wide index of an item, so that a split
+                // or merge does not move an item to a later slot.
+                m_slotOffset = offset % revalidationStride;
                 m_items = items;
                 if (readValueIds == null)
                 {
@@ -1405,7 +1410,8 @@ namespace Opc.Ua.Server
                     context, 0, m_readValueIds, m_values, m_errors, cancellationToken).ConfigureAwait(false);
 
                 long epoch = m_group.PermissionEpoch;
-                int slice = (int)(cycle % m_revalidationStride);
+                // local index ii is due when (offset + ii) % stride == cycle % stride.
+                int slice = (int)(((cycle % m_revalidationStride) - m_slotOffset + m_revalidationStride) % m_revalidationStride);
                 long identityGeneration = context.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
                 ServerSystemContext? systemContext = null;
 
@@ -1553,6 +1559,7 @@ namespace Opc.Ua.Server
             private readonly SamplingGroup m_group;
             private readonly CancellationTokenSource m_loopCts;
             private readonly int m_revalidationStride;
+            private readonly int m_slotOffset;
             private readonly Func<Task> m_run;
             private readonly ISampledDataChangeMonitoredItem[] m_items;
             private readonly ReadValueId[] m_readValueIds;

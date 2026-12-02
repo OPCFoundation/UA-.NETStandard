@@ -134,7 +134,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 await allInFlight.Task.ConfigureAwait(false);
                 Interlocked.Decrement(ref inFlight);
-                if (Interlocked.Increment(ref reads) >= kPartitions * kCycles)
+                // the first read of the next cycle: every partition has queued the last one.
+                if (Interlocked.Increment(ref reads) > kPartitions * kCycles)
                 {
                     done.TrySetResult(true);
                 }
