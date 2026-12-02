@@ -1403,6 +1403,11 @@ namespace Opc.Ua.Server
                 catch (Exception e)
                 {
                     m_group.m_logger.ServerUnexpectedErrorSamplingValues(e);
+
+                    // a failed cycle may have skipped the scheduled revalidation of its items:
+                    // validate all of them again in the next cycle, so that repeated failures
+                    // cannot keep a cached verdict alive past its revalidation period.
+                    Array.Clear(m_verdicts, 0, m_verdicts.Length);
                 }
                 finally
                 {

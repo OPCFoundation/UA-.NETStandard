@@ -164,6 +164,25 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A failed cycle may have skipped the scheduled revalidation of its items, so the next
+        /// cycle validates them again instead of reusing the cached verdict.
+        /// </summary>
+        [Test]
+        [NonParallelizable]
+        public async Task FailedReadRevalidatesInTheNextCycleAsync()
+        {
+            using var harness = new Harness();
+            harness.OnRead(3, () => throw new InvalidOperationException("read failed"));
+            await harness.StartAsync().ConfigureAwait(false);
+            await harness.WaitForReadAsync(6).ConfigureAwait(false);
+
+            Assert.That(harness.ValidationsBeforeRead(3), Is.EqualTo(harness.ValidationsBeforeRead(2)), "cycle 2 reused");
+            Assert.That(harness.ValidationsBeforeRead(5), Is.GreaterThan(harness.ValidationsBeforeRead(4)), "cycle 4 revalidated");
+            Assert.That(harness.ValidationsBeforeRead(6), Is.EqualTo(harness.ValidationsBeforeRead(5)), "cycle 5 reused again");
+            Assert.That(harness.QueuedStatus(4), Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
         /// Items of one group that TransferSubscriptions moved to different Sessions are read and
         /// permission-checked with the context of their own Session in every cycle.
         /// </summary>
