@@ -176,7 +176,7 @@ namespace Opc.Ua.Server.Tests
             }, ct);
 
             bool operatorRole = false;
-            for (int i = 0; i < changes; i++)
+            for (int i = 0; i < changes && !ct.IsCancellationRequested; i++)
             {
                 int boundary;
                 lock (gate)
@@ -187,14 +187,23 @@ namespace Opc.Ua.Server.Tests
                     Volatile.Write(ref boundaries[i], boundary);
                     Volatile.Write(ref completedChanges, i + 1);
                 }
-                // let the item observe these grants before the next change.
-                while (Volatile.Read(ref lastQueued) <= boundary)
+                // let the item observe these grants before the next change. The writer stops
+                // on cancellation, so the wait must stop then too.
+                while (Volatile.Read(ref lastQueued) <= boundary && !ct.IsCancellationRequested)
                 {
                     await Task.Yield();
                 }
             }
             stop.Cancel();
-            await Task.WhenAll(writer, publisher).ConfigureAwait(false);
+            try
+            {
+                await Task.WhenAll(writer, publisher).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // a worker that never started; the timeout is reported below.
+            }
+            ct.ThrowIfCancellationRequested();
 
             Assert.That(violations, Is.Empty);
             Assert.That(published, Is.Not.Empty);
