@@ -1190,7 +1190,8 @@ namespace Opc.Ua.Server
         /// <see cref="kTargetUtilization"/> of the interval per partition. The work of a cycle
         /// is the time all its partitions took, summed up; it includes the overhead of running
         /// in parallel, so a split is only undone when fewer partitions fit again with that
-        /// overhead.
+        /// overhead. A shrink also keeps the slowest partition, scaled to the new count, at the
+        /// target, so a group whose cost is uneven over its items does not flap.
         /// </para>
         /// <para>
         /// Between the two thresholds the count stays, which keeps a group from flapping
@@ -1220,6 +1221,15 @@ namespace Opc.Ua.Server
             {
                 // too slow: at least one more partition, even when the work underestimates it.
                 return Math.Min(Math.Max(desired, current + 1), maxPartitions);
+            }
+
+            if (desired < current)
+            {
+                // the summed work hides an uneven split: the slowest partition sets the wall
+                // time. Merging n into m partitions gives each about n / m of the old ones, so
+                // shrink only as far as the slowest one is predicted to stay at the target.
+                double predicted = Math.Ceiling(averageWall * current / (intervalTicks * kTargetUtilization));
+                desired = (int)Math.Min(Math.Max(predicted, desired), current);
             }
 
             return Math.Min(desired, Math.Min(current, maxPartitions));

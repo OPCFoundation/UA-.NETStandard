@@ -91,6 +91,67 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A split whose cost is uneven over its items is not shrunk while its slowest partition
+        /// would overrun with fewer partitions, although the summed work would fit: shrinking
+        /// would only split it again in the next window.
+        /// </summary>
+        /// <remarks>
+        /// 1,024 items at 100 ms: the first 256 take 65 ms, each other quarter 20 ms. Three
+        /// partitions would take about 72 ms, over the split threshold.
+        /// </remarks>
+        [TestCase(4, 65.0, 125.0, 4)]
+        [TestCase(4, 35.0, 80.0, 3)]
+        [TestCase(8, 20.0, 60.0, 4)]
+        public void UnevenSplitDoesNotShrinkIntoAnOverrun(int current, double wall, double work, int expected)
+        {
+            Assert.That(SamplingGroup.GetAdaptedPartitionCount(current, wall, work, 100, 24), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The uneven split of <see cref="UnevenSplitDoesNotShrinkIntoAnOverrun"/> settles: the
+        /// count it keeps is kept in every following window.
+        /// </summary>
+        [Test]
+        public void UnevenSplitSettles()
+        {
+            // per-quarter costs of the items in ms; a partition costs the items it covers.
+            double[] quarters = [65, 20, 20, 20];
+            int count = 1;
+            var counts = new List<int>();
+            for (int window = 0; window < 10; window++)
+            {
+                double wall = 0;
+                double work = 0;
+                for (int ii = 0; ii < count; ii++)
+                {
+                    double cost = Cost(quarters, (double)ii / count, (double)(ii + 1) / count);
+                    wall = Math.Max(wall, cost);
+                    work += cost;
+                }
+
+                count = SamplingGroup.GetAdaptedPartitionCount(count, wall, work, 100, 24);
+                counts.Add(count);
+            }
+
+            Assert.That(counts.Skip(3), Has.All.EqualTo(counts[^1]), string.Join(",", counts));
+
+            static double Cost(double[] quarters, double from, double to)
+            {
+                double cost = 0;
+                for (int ii = 0; ii < quarters.Length; ii++)
+                {
+                    double start = Math.Max(from, (double)ii / quarters.Length);
+                    double end = Math.Min(to, (double)(ii + 1) / quarters.Length);
+                    if (end > start)
+                    {
+                        cost += quarters[ii] * (end - start) * quarters.Length;
+                    }
+                }
+                return cost;
+            }
+        }
+
+        /// <summary>
         /// The partitions of a large group read concurrently, each item is read in exactly one
         /// partition, and the values queued on every item arrive in the order they were read.
         /// </summary>
