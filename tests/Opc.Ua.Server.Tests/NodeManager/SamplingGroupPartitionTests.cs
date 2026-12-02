@@ -108,47 +108,78 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// The uneven split of <see cref="UnevenSplitDoesNotShrinkIntoAnOverrun"/> settles: the
-        /// count it keeps is kept in every following window.
+        /// A group whose item costs are uneven settles on one partition count instead of
+        /// shrinking and splitting again every window, also when its cost concentrates where
+        /// the boundaries of fewer partitions cut it badly.
         /// </summary>
-        [Test]
-        public void UnevenSplitSettles()
+        /// <param name="shape">The distribution of the costs over 1,024 items at 100 ms.</param>
+        [TestCase("FirstQuarterHeavy")]
+        [TestCase("MiddleBoundaryHeavy")]
+        public void UnevenSplitSettles(string shape)
         {
-            // per-quarter costs of the items in ms; a partition costs the items it covers.
-            double[] quarters = [65, 20, 20, 20];
+            const int kItemCount = 1024;
+            double[] costs = new double[kItemCount];
+            switch (shape)
+            {
+                case "FirstQuarterHeavy":
+                    // the first 256 items take 65 ms, each other quarter 20 ms.
+                    for (int ii = 0; ii < kItemCount; ii++)
+                    {
+                        costs[ii] = (ii < 256 ? 65.0 : 20.0) / 256;
+                    }
+                    break;
+                case "MiddleBoundaryHeavy":
+                    // each outer quarter takes 30 ms and items 511 and 512 37 ms each.
+                    for (int ii = 0; ii < kItemCount; ii++)
+                    {
+                        costs[ii] = ii < 256 || ii >= 768 ? 30.0 / 256 : 0;
+                    }
+                    costs[511] = 37;
+                    costs[512] = 37;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(shape), shape, null);
+            }
+
+            var adapter = new SamplingGroup.PartitionCountAdapter();
             int count = 1;
             var counts = new List<int>();
-            for (int window = 0; window < 10; window++)
+            for (int window = 0; window < 12; window++)
             {
                 double wall = 0;
                 double work = 0;
                 for (int ii = 0; ii < count; ii++)
                 {
-                    double cost = Cost(quarters, (double)ii / count, (double)(ii + 1) / count);
+                    // the same contiguous slices as the sampling loop.
+                    int start = (int)((long)kItemCount * ii / count);
+                    int end = (int)((long)kItemCount * (ii + 1) / count);
+                    double cost = 0;
+                    for (int jj = start; jj < end; jj++)
+                    {
+                        cost += costs[jj];
+                    }
                     wall = Math.Max(wall, cost);
                     work += cost;
                 }
 
-                count = SamplingGroup.GetAdaptedPartitionCount(count, wall, work, 100, 24);
+                count = adapter.Next(count, wall, work, 100, 24);
                 counts.Add(count);
             }
 
-            Assert.That(counts.Skip(3), Has.All.EqualTo(counts[^1]), string.Join(",", counts));
+            Assert.That(counts.Skip(5), Has.All.EqualTo(counts[^1]), string.Join(",", counts));
+        }
 
-            static double Cost(double[] quarters, double from, double to)
-            {
-                double cost = 0;
-                for (int ii = 0; ii < quarters.Length; ii++)
-                {
-                    double start = Math.Max(from, (double)ii / quarters.Length);
-                    double end = Math.Min(to, (double)(ii + 1) / quarters.Length);
-                    if (end > start)
-                    {
-                        cost += quarters[ii] * (end - start) * quarters.Length;
-                    }
-                }
-                return cost;
-            }
+        /// <summary>
+        /// A shrink that overran is tried again once the work of the group dropped.
+        /// </summary>
+        [Test]
+        public void OverrunShrinkIsRetriedAfterTheLoadDrops()
+        {
+            var adapter = new SamplingGroup.PartitionCountAdapter();
+            Assert.That(adapter.Next(4, 37, 134, 100, 24), Is.EqualTo(3), "the shrink is tried");
+            Assert.That(adapter.Next(3, 74, 134, 100, 24), Is.EqualTo(4), "it overran");
+            Assert.That(adapter.Next(4, 37, 134, 100, 24), Is.EqualTo(4), "it is not tried again");
+            Assert.That(adapter.Next(4, 20, 80, 100, 24), Is.EqualTo(2), "the load dropped");
         }
 
         /// <summary>

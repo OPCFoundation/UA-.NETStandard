@@ -1088,7 +1088,7 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                int count = GetAdaptedPartitionCount(
+                int count = m_adapter.Next(
                     m_partitionCount,
                     averageWall,
                     averageWork,
@@ -1112,6 +1112,7 @@ namespace Opc.Ua.Server
                 int count = m_group.FixedPartitions ??
                     Math.Min(m_partitionCount, GetMaxPartitions(items.Length, m_group.MinPartitionSize, m_group.MaxPartitions));
                 m_partitionCount = Math.Max(Math.Min(count, Math.Max(items.Length, 1)), 1);
+                m_adapter.Reset();
                 Split(items, previous: null, m_partitionCount);
             }
 
@@ -1160,6 +1161,7 @@ namespace Opc.Ua.Server
             private readonly double m_intervalTicks;
             private readonly int m_window;
             private long m_cycle;
+            private readonly PartitionCountAdapter m_adapter = new();
             private int m_partitionCount;
             private int m_windowCycles;
             private long m_windowWall;
@@ -1234,6 +1236,79 @@ namespace Opc.Ua.Server
 
             return Math.Min(desired, Math.Min(current, maxPartitions));
         }
+
+        /// <summary>
+        /// Adapts the number of partitions of a sampling loop window by window and remembers a
+        /// shrink that had to be undone.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="GetAdaptedPartitionCount"/> predicts the slowest partition after a shrink,
+        /// but the cost of the items can concentrate where the new boundaries cut it badly. A
+        /// shrink that the next window splits again therefore sets a floor: the group is not
+        /// shrunk below the count it shrank from until its work drops by
+        /// <see cref="kShrinkRetryWorkDrop"/>, so an uneven load settles after one attempt.
+        /// </remarks>
+        internal sealed class PartitionCountAdapter
+        {
+            /// <summary>
+            /// Decides the number of partitions for the next window.
+            /// </summary>
+            /// <param name="current">The current number of partitions.</param>
+            /// <param name="averageWall">The average ticks from start to end of a cycle.</param>
+            /// <param name="averageWork">The average ticks of all partitions of a cycle, summed up.</param>
+            /// <param name="intervalTicks">The sampling interval in ticks.</param>
+            /// <param name="maxPartitions">The most partitions the group may have.</param>
+            public int Next(int current, double averageWall, double averageWork, double intervalTicks, int maxPartitions)
+            {
+                if (m_floor > 0 && averageWork < m_floorWork * (1 - kShrinkRetryWorkDrop))
+                {
+                    // the load dropped: a shrink may fit now.
+                    m_floor = 0;
+                }
+
+                int count = GetAdaptedPartitionCount(current, averageWall, averageWork, intervalTicks, maxPartitions);
+                if (m_shrunkFrom > 0 && count > current)
+                {
+                    // the last shrink overran: do not try it again at this load.
+                    m_floor = Math.Min(m_shrunkFrom, maxPartitions);
+                    m_floorWork = m_shrunkWork;
+                }
+
+                m_shrunkFrom = 0;
+                if (count < current && m_floor > 0)
+                {
+                    count = Math.Min(Math.Max(count, m_floor), current);
+                }
+
+                if (count < current)
+                {
+                    m_shrunkFrom = current;
+                    m_shrunkWork = averageWork;
+                }
+
+                return count;
+            }
+
+            /// <summary>
+            /// Forgets the history after the items of the group changed.
+            /// </summary>
+            public void Reset()
+            {
+                m_floor = 0;
+                m_shrunkFrom = 0;
+            }
+
+            private int m_floor;
+            private double m_floorWork;
+            private int m_shrunkFrom;
+            private double m_shrunkWork;
+        }
+
+        /// <summary>
+        /// The share by which the work of a group must drop before a shrink that overran is
+        /// tried again.
+        /// </summary>
+        private const double kShrinkRetryWorkDrop = 0.25;
 
         /// <summary>
         /// A contiguous slice of the items of a sampling loop with the state it keeps between
