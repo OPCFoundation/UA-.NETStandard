@@ -10,25 +10,65 @@ using Opc.Ua.Security.Certificates;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Commit/rollback surface of <see cref="ConfigurationNodeManager"/>: <c>ApplyChanges</c> and
+    /// Commit/rollback component of the push surface: <c>ApplyChanges</c> and
     /// <c>CancelChanges</c> (OPC 10000-12 §7.10.9), the deferred grace-period apply and channel cut,
-    /// <c>ResetToServerDefaults</c>, and the shutdown drains. Code in this file owns
-    /// <c>m_pendingApplyChangesTask</c>, <c>m_pendingResetTask</c> and <c>m_pendingApplyChangesLock</c>,
-    /// schedules work on <c>m_backgroundWork</c> under <c>m_shutdownCts</c>, and disposes
-    /// <see cref="PendingCertificateRotation"/> payloads.
+    /// and <c>ResetToServerDefaults</c> (§7.10.13). It owns the pending apply and reset tasks and the
+    /// rotation collector, schedules work through <see cref="IServerPushContext.RunBackground"/>,
+    /// and disposes <see cref="PendingCertificateRotation"/> payloads.
     /// </summary>
-    public partial class ConfigurationNodeManager
+    internal sealed class PushConfigurationApplyChanges
     {
-        /// <inheritdoc/>
+        /// <summary>
+        /// Creates the commit component over <paramref name="context"/>.
+        /// </summary>
+        /// <param name="context">The shared push state.</param>
+        /// <param name="trustMaterial">Builds and applies the §7.10.9 TrustList effects.</param>
+        /// <param name="applications">
+        /// The managed application's effects, or <see langword="null"/> for the hosting server.
+        /// </param>
+        public PushConfigurationApplyChanges(
+            IServerPushContext context,
+            PushConfigurationTrustMaterial trustMaterial,
+            ManagedApplicationPush? applications)
+        {
+            m_context = context ?? throw new ArgumentNullException(nameof(context));
+            m_trustMaterial = trustMaterial ?? throw new ArgumentNullException(nameof(trustMaterial));
+            m_applications = applications;
+        }
+
+        /// <summary>
+        /// The delay between the ApplyChanges response and its channel and session effects.
+        /// </summary>
+        public TimeSpan GracePeriod { get; set; } = TimeSpan.FromMilliseconds(250);
+
+        /// <summary>
+        /// The deferred apply chain, completed when the last scheduled apply has run.
+        /// </summary>
+        internal Task PendingApplyChangesTask
+        {
+            get
+            {
+                lock (m_context.PendingApplyChangesLock)
+                {
+                    return m_pendingApplyChangesTask;
+                }
+            }
+            set
+            {
+                // Settable for tests that inject a completed or faulted chain.
+                lock (m_context.PendingApplyChangesLock)
+                {
+                    m_pendingApplyChangesTask = value;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Waits for the deferred effects of previously committed changes.
+        /// </summary>
         public Task DrainPendingApplyChangesAsync(CancellationToken cancellationToken = default)
         {
-            Task pending;
-            lock (m_pendingApplyChangesLock)
-            {
-                pending = m_pendingApplyChangesTask ?? Task.CompletedTask;
-            }
-
-            return pending.WaitAsync(cancellationToken);
+            return PendingApplyChangesTask.WaitAsync(cancellationToken);
         }
 
         /// <summary>
@@ -40,7 +80,7 @@ namespace Opc.Ua.Server
         internal Task DrainPendingResetAsync(CancellationToken cancellationToken = default)
         {
             Task pending;
-            lock (m_pendingApplyChangesLock)
+            lock (m_context.PendingApplyChangesLock)
             {
                 pending = m_pendingResetTask;
             }
@@ -61,7 +101,7 @@ namespace Opc.Ua.Server
         /// Client can receive this response, and then invokes the injected
         /// <see cref="IServerConfigurationResetProvider"/>.
         /// </summary>
-        private async ValueTask<ServiceResult> ResetToServerDefaultsAsync(
+        internal async ValueTask<ServiceResult> ResetToServerDefaultsAsync(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -70,27 +110,27 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             // §7.10.13: authenticated SecureChannel + SecurityAdmin Role.
-            await AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
+            await m_context.AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
                 .ConfigureAwait(false);
 
-            if (m_serverConfigurationOptions.ResetProvider == null)
+            if (m_context.Options.ResetProvider == null)
             {
                 return StatusCodes.BadNotSupported;
             }
 
             // A reset invalidates the whole configuration, so it must not race
             // an in-flight PushManagement transaction owned by another Session.
-            NodeId sessionId = GetSessionId(context);
+            NodeId sessionId = ServerPushConfiguration.GetSessionId(context);
             try
             {
-                m_coordinator.ValidateSessionCanParticipate(sessionId);
+                m_context.Coordinator.ValidateSessionCanParticipate(sessionId);
             }
             catch (ServiceResultException ex)
             {
                 return ex.StatusCode;
             }
 
-            m_logger.ResetToServerDefaultsRequested(sessionId);
+            m_context.Logger.ResetToServerDefaultsRequested(sessionId);
 
             ScheduleDeferredReset();
 
@@ -108,28 +148,18 @@ namespace Opc.Ua.Server
         /// </summary>
         private void ScheduleDeferredReset()
         {
-            IServerConfigurationResetProvider? resetProvider = m_serverConfigurationOptions.ResetProvider;
+            IServerConfigurationResetProvider? resetProvider = m_context.Options.ResetProvider;
             if (resetProvider == null)
             {
                 return;
             }
 
-            CancellationToken shutdownToken;
-            try
-            {
-                shutdownToken = m_shutdownCts.Token;
-            }
-            catch (ObjectDisposedException)
+            if (!m_context.TryGetShutdownToken(out CancellationToken shutdownToken))
             {
                 return;
             }
 
-            if (shutdownToken.IsCancellationRequested)
-            {
-                return;
-            }
-
-            TimeSpan delay = m_serverConfigurationOptions.ResetShutdownDelay;
+            TimeSpan delay = m_context.Options.ResetShutdownDelay;
             if (delay < TimeSpan.Zero)
             {
                 delay = TimeSpan.Zero;
@@ -137,7 +167,7 @@ namespace Opc.Ua.Server
 
             var completion = new TaskCompletionSource<object?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-            lock (m_pendingApplyChangesLock)
+            lock (m_context.PendingApplyChangesLock)
             {
                 if (!m_pendingResetTask.IsCompleted)
                 {
@@ -146,7 +176,7 @@ namespace Opc.Ua.Server
                 m_pendingResetTask = completion.Task;
             }
 
-            m_backgroundWork.Run("DeferredResetToServerDefaults", async _ =>
+            m_context.RunBackground("DeferredResetToServerDefaults", async _ =>
             {
                 ServerStatusDataType? previousStatus = null;
                 Exception? failure = null;
@@ -158,7 +188,7 @@ namespace Opc.Ua.Server
                 {
                     shutdownToken.ThrowIfCancellationRequested();
                     previousStatus = AdvertisePendingShutdown(delay, reason);
-                    await m_timeProvider.Delay(delay, shutdownToken).ConfigureAwait(false);
+                    await m_context.TimeProvider.Delay(delay, shutdownToken).ConfigureAwait(false);
                     shutdownToken.ThrowIfCancellationRequested();
                     await resetProvider.ResetToServerDefaultsAsync(shutdownToken).ConfigureAwait(false);
                 }
@@ -166,12 +196,12 @@ namespace Opc.Ua.Server
                 {
                     if (!shutdownToken.IsCancellationRequested)
                     {
-                        m_logger.ResetToServerDefaultsFailed(ex);
+                        m_context.Logger.ResetToServerDefaultsFailed(ex);
                     }
                 }
                 catch (Exception ex)
                 {
-                    m_logger.ResetToServerDefaultsFailed(ex);
+                    m_context.Logger.ResetToServerDefaultsFailed(ex);
                     failure = ex;
                 }
                 finally
@@ -180,7 +210,7 @@ namespace Opc.Ua.Server
                     {
                         if (previousStatus != null)
                         {
-                            Server.UpdateServerStatus(status =>
+                            m_context.Server.UpdateServerStatus(status =>
                             {
                                 if (!shutdownToken.IsCancellationRequested &&
                                     status.Value.State == ServerState.Shutdown &&
@@ -194,7 +224,7 @@ namespace Opc.Ua.Server
                     }
                     catch (Exception ex)
                     {
-                        m_logger.ResetToServerDefaultsFailed(ex);
+                        m_context.Logger.ResetToServerDefaultsFailed(ex);
                         failure = failure == null ? ex : new AggregateException(failure, ex);
                     }
 
@@ -223,7 +253,7 @@ namespace Opc.Ua.Server
             {
                 uint secondsTillShutdown = (uint)Math.Ceiling(Math.Max(0, delay.TotalSeconds));
 
-                Server.UpdateServerStatus(status =>
+                m_context.Server.UpdateServerStatus(status =>
                 {
                     previousStatus = new ServerStatusDataType
                     {
@@ -236,7 +266,7 @@ namespace Opc.Ua.Server
             }
             catch (Exception ex)
             {
-                m_logger.FailedToAdvertisePendingShutdown(ex);
+                m_context.Logger.FailedToAdvertisePendingShutdown(ex);
             }
             return previousStatus;
         }
@@ -257,7 +287,7 @@ namespace Opc.Ua.Server
                 variable.State?.Value = state;
                 variable.ShutdownReason?.Value = reason;
                 variable.SecondsTillShutdown?.Value = secondsTillShutdown;
-                variable.ClearChangeMasks(Server.DefaultSystemContext, true);
+                variable.ClearChangeMasks(m_context.Server.DefaultSystemContext, true);
             }
         }
 
@@ -269,7 +299,7 @@ namespace Opc.Ua.Server
         /// succeeds — schedules the post-response SecureChannel
         /// renegotiation for every rotated certificate (§7.10.9).
         /// </summary>
-        private async ValueTask<ServiceResult> ApplyChangesAsync(
+        internal async ValueTask<ServiceResult> ApplyChangesAsync(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -278,10 +308,10 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             // §7.10.9: ApplyChanges requires an authenticated SecureChannel.
-            await AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
+            await m_context.AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
                 .ConfigureAwait(false);
 
-            NodeId sessionId = GetSessionId(context);
+            NodeId sessionId = ServerPushConfiguration.GetSessionId(context);
 
             // A fresh collector for this call alone, flowed to
             // RegisterPendingRotation via the ambient async call chain
@@ -308,9 +338,9 @@ namespace Opc.Ua.Server
                 m_activeRotationCollector, new RotationCollector(rotations));
             try
             {
-                if (m_serverConfigurationOptions.PushAuthorization is IPushConfigurationCompletion completion)
+                if (m_context.Options.PushAuthorization is IPushConfigurationCompletion completion)
                 {
-                    if (m_coordinator is not IPushConfigurationTransactionCompletion transactionalCompletion)
+                    if (m_context.Coordinator is not IPushConfigurationTransactionCompletion transactionalCompletion)
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadNotSupported,
@@ -327,14 +357,15 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    result = await m_coordinator.ApplyChangesAsync(sessionId, committedEffects, cancellationToken)
+                    result = await m_context.Coordinator
+                        .ApplyChangesAsync(sessionId, committedEffects, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 keepRotations = ServiceResult.IsGood(result);
             }
             finally
             {
-                lock (m_pendingApplyChangesLock)
+                lock (m_context.PendingApplyChangesLock)
                 {
                     rotationScope.Dispose();
                 }
@@ -344,7 +375,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            UpdateTransactionDiagnostics(context);
+            m_context.UpdateTransactionDiagnostics(context);
 
             if (!keepRotations)
             {
@@ -360,10 +391,10 @@ namespace Opc.Ua.Server
             // represent another Session's active transaction - so unaffected
             // channels/Sessions are never disturbed.
             List<TrustListChangeEffect> trustListEffects =
-                BuildTrustListEffects(committedEffects.TrustLists);
+                m_trustMaterial.BuildTrustListEffects(committedEffects.TrustLists);
 
             if (rotations.Count > 0 || trustListEffects.Count > 0 ||
-                (m_applicationPushTarget != null && committedEffects.CertificateGroups.Count > 0))
+                (m_applications != null && committedEffects.CertificateGroups.Count > 0))
             {
                 // Schedule the deferred apply: wait a short grace period for
                 // the method response to be flushed, then re-sync the
@@ -385,11 +416,12 @@ namespace Opc.Ua.Server
             // once the deferred reload has completed.
             try
             {
-                m_alarmScheduler.UpdateAndEvaluate(context, emitEvents: m_alarmScheduler.IsActive);
+                CertificateAlarmScheduler alarms = m_context.AlarmScheduler;
+                alarms.UpdateAndEvaluate(context, emitEvents: alarms.IsActive);
             }
             catch (Exception alarmEx)
             {
-                m_logger.CertificateAlarmReevaluationAfterCommitFailed(alarmEx);
+                m_context.Logger.CertificateAlarmReevaluationAfterCommitFailed(alarmEx);
             }
 
             return StatusCodes.Good;
@@ -400,7 +432,7 @@ namespace Opc.Ua.Server
         /// transaction owned by the calling Session (OPC UA Part 12
         /// §7.10.2/§7.10.11).
         /// </summary>
-        private async ValueTask<ServiceResult> CancelChangesAsync(
+        internal async ValueTask<ServiceResult> CancelChangesAsync(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -410,13 +442,46 @@ namespace Opc.Ua.Server
         {
             // §7.10.2/§7.10.11: CancelChanges requires an authenticated
             // SecureChannel.
-            await AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
+            await m_context.AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
                 .ConfigureAwait(false);
 
-            NodeId sessionId = GetSessionId(context);
-            ServiceResult result = m_coordinator.CancelChanges(sessionId);
-            UpdateTransactionDiagnostics(context);
+            NodeId sessionId = ServerPushConfiguration.GetSessionId(context);
+            ServiceResult result = m_context.Coordinator.CancelChanges(sessionId);
+            m_context.UpdateTransactionDiagnostics(context);
             return result;
+        }
+
+        /// <summary>
+        /// Records that <paramref name="oldCertificateWithKey"/> was replaced or removed by a
+        /// just-committed operation, in the collector flowed by the running ApplyChanges call.
+        /// </summary>
+        /// <remarks>
+        /// This is deliberately NOT a single shared/global collection: a
+        /// concurrent or duplicate <c>ApplyChanges</c> call that finds no
+        /// active transaction (and so short-circuits with
+        /// <see cref="StatusCodes.BadNothingToDo"/> without running any
+        /// commit) never sees, and can therefore never drain or dispose,
+        /// the rotations produced by another call's still-running
+        /// successful commit.
+        /// </remarks>
+        internal void RegisterPendingRotation(NodeId certificateType, Certificate oldCertificateWithKey)
+        {
+            lock (m_context.PendingApplyChangesLock)
+            {
+                List<PendingCertificateRotation>? collector =
+                    NodeManagerAmbientScope<RotationCollector>.GetValue(m_activeRotationCollector).Rotations;
+                if (collector == null)
+                {
+                    return;
+                }
+
+                using var rotationCopy = Certificate.FromRawData(oldCertificateWithKey.RawData);
+                collector.Add(new PendingCertificateRotation
+                {
+                    OldCertificate = rotationCopy.AddRef(),
+                    CertificateType = certificateType
+                });
+            }
         }
 
         /// <summary>
@@ -431,24 +496,12 @@ namespace Opc.Ua.Server
             List<TrustListChangeEffect> trustListEffects,
             ArrayOf<NodeId> certificateGroups)
         {
-            CancellationToken shutdownToken;
-            try
+            if (!m_context.TryGetShutdownToken(out CancellationToken shutdownToken))
             {
-                shutdownToken = m_shutdownCts.Token;
-            }
-            catch (ObjectDisposedException)
-            {
-                // The manager is being disposed; do not schedule new deferred
-                // work. Release the captured rotations so nothing leaks.
-                DisposeRotations(rotations);
-                return;
-            }
-
-            if (shutdownToken.IsCancellationRequested)
-            {
-                // Shutdown already signalled: skip the post-response effects
-                // entirely (they would only run against listeners/managers
-                // being torn down) and release the captured rotations.
+                // Shutdown already signalled or the surface is being disposed:
+                // skip the post-response effects entirely (they would only run
+                // against listeners/managers being torn down) and release the
+                // captured rotations so nothing leaks.
                 DisposeRotations(rotations);
                 return;
             }
@@ -457,13 +510,13 @@ namespace Opc.Ua.Server
                 TaskCreationOptions.RunContinuationsAsynchronously);
 
             Task previous;
-            lock (m_pendingApplyChangesLock)
+            lock (m_context.PendingApplyChangesLock)
             {
                 previous = m_pendingApplyChangesTask;
                 m_pendingApplyChangesTask = completion.Task;
             }
 
-            m_backgroundWork.Run("DeferredApplyChanges", async _ =>
+            m_context.RunBackground("DeferredApplyChanges", async _ =>
             {
                 try
                 {
@@ -482,13 +535,13 @@ namespace Opc.Ua.Server
                         }
                     }
 
-                    TimeSpan gracePeriod = ApplyChangesGracePeriod;
+                    TimeSpan gracePeriod = GracePeriod;
                     if (gracePeriod < TimeSpan.Zero)
                     {
                         gracePeriod = TimeSpan.Zero;
                     }
 
-                    m_logger.ApplyChangesScheduled(gracePeriod.TotalMilliseconds);
+                    m_context.Logger.ApplyChangesScheduled(gracePeriod.TotalMilliseconds);
 
                     // Give the client a chance to receive the
                     // ApplyChanges response before cutting its channel.
@@ -503,7 +556,7 @@ namespace Opc.Ua.Server
                     // deterministic without relying on a fixed delay.
                     try
                     {
-                        await m_timeProvider.Delay(gracePeriod, shutdownToken)
+                        await m_context.TimeProvider.Delay(gracePeriod, shutdownToken)
                             .ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
@@ -522,16 +575,18 @@ namespace Opc.Ua.Server
                         return;
                     }
 
-                    m_logger.ApplyChangesRunning();
+                    m_context.Logger.ApplyChangesRunning();
 
-                    if (m_applicationPushTarget != null)
+                    if (m_applications != null)
                     {
-                        await ApplyManagedApplicationChangesAsync(rotations, certificateGroups, trustListEffects)
+                        await m_applications.ApplyChangesAsync(rotations, certificateGroups, trustListEffects)
                             .ConfigureAwait(false);
-                        m_logger.ApplyChangesCompleted(0);
+                        m_context.Logger.ApplyChangesCompleted(0);
                         completion.TrySetResult(null);
                         return;
                     }
+
+                    ApplicationConfiguration configuration = m_context.Configuration;
 
                     // Reload the certificate manager only when a server
                     // application certificate actually rotated. A TrustList-
@@ -540,14 +595,14 @@ namespace Opc.Ua.Server
                     // trust stores refresh themselves, so an app-cert reload
                     // here would be needless work.
                     if (rotations.Count > 0 &&
-                        m_configuration.CertificateManager != null)
+                        configuration.CertificateManager != null)
                     {
                         // Deliberately not cancellable: a rotation that has begun
                         // must finish updating the configuration, otherwise the
                         // server is left advertising a certificate it no longer has.
-                        await m_configuration.CertificateManager.UpdateAsync(
-                                m_configuration.SecurityConfiguration,
-                                m_configuration.ApplicationUri,
+                        await configuration.CertificateManager.UpdateAsync(
+                                configuration.SecurityConfiguration,
+                                configuration.ApplicationUri,
                                 CancellationToken.None)
                             .ConfigureAwait(false);
                     }
@@ -556,7 +611,7 @@ namespace Opc.Ua.Server
                     // transport listener that opted into
                     // ITransportListenerCertificateRotation.
                     IReadOnlyList<ITransportListener> listeners =
-                        (Server as ITransportListenerRegistryProvider)?.TransportListeners ?? [];
+                        (m_context.Server as ITransportListenerRegistryProvider)?.TransportListeners ?? [];
 
                     int totalCut = 0;
                     foreach (PendingCertificateRotation rotation in rotations)
@@ -584,7 +639,7 @@ namespace Opc.Ua.Server
                             }
                             catch (Exception ex)
                             {
-                                m_logger.ListenerFailedToCloseChannels(
+                                m_context.Logger.ListenerFailedToCloseChannels(
                                     ex,
                                     listener.ListenerId,
                                     rotation.CertificateType);
@@ -592,7 +647,7 @@ namespace Opc.Ua.Server
                         }
                     }
 
-                    m_logger.ApplyChangesCompleted(totalCut);
+                    m_context.Logger.ApplyChangesCompleted(totalCut);
 
                     // §7.10.9 TrustList effects: force channels whose peer
                     // certificate is no longer trusted to renegotiate and
@@ -611,12 +666,12 @@ namespace Opc.Ua.Server
                         // The staged operations do not record whether
                         // certificates or CRLs changed, so both flags are
                         // raised conservatively.
-                        NotifyTrustMaterialChanged(trustListEffects);
+                        m_trustMaterial.NotifyTrustMaterialChanged(trustListEffects);
 
                         // Deliberately not cancellable: the committed change's
                         // post-response effects must run to completion once
                         // started (shutdown is handled by the checks above).
-                        await ApplyTrustListEffectsAsync(
+                        await m_trustMaterial.ApplyTrustListEffectsAsync(
                                 trustListEffects,
                                 listeners,
                                 CancellationToken.None)
@@ -633,7 +688,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception ex)
                 {
-                    m_logger.ApplyChangesUpdateFailed(ex);
+                    m_context.Logger.ApplyChangesUpdateFailed(ex);
                     completion.TrySetException(ex);
                 }
                 finally
@@ -646,15 +701,16 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Updates certificate and trust alarms after the managed registry and runtime effects complete.
         /// </summary>
-        private void ReevaluateCertificateAlarms()
+        internal void ReevaluateCertificateAlarms()
         {
             try
             {
-                m_alarmScheduler.UpdateAndEvaluate(SystemContext, emitEvents: m_alarmScheduler.IsActive);
+                CertificateAlarmScheduler alarms = m_context.AlarmScheduler;
+                alarms.UpdateAndEvaluate(m_context.SystemContext, emitEvents: alarms.IsActive);
             }
             catch (Exception alarmEx)
             {
-                m_logger.CertificateAlarmReevaluationFailed(alarmEx);
+                m_context.Logger.CertificateAlarmReevaluationFailed(alarmEx);
             }
         }
 
@@ -671,22 +727,33 @@ namespace Opc.Ua.Server
             rotations.Clear();
         }
 
+        private readonly IServerPushContext m_context;
+        private readonly PushConfigurationTrustMaterial m_trustMaterial;
+        private readonly ManagedApplicationPush? m_applications;
+        private Task m_pendingApplyChangesTask = Task.CompletedTask;
+        private Task m_pendingResetTask = Task.CompletedTask;
+
+        /// <summary>The revocable rotation collector for the current apply callback.</summary>
+        // Ambient (keep): staged push commit closures run inside ApplyChanges through the public, pluggable
+        // IPushConfigurationTransactionCoordinator, whose commit delegate takes no collector.
+        private readonly AsyncLocal<NodeManagerAmbientScope<RotationCollector>?> m_activeRotationCollector = new();
+
         /// <summary>
         /// Carries the certificate references collected by an active apply callback.
         /// </summary>
         /// <param name="Rotations">The callback's collection, or null when no scope is active.</param>
         private readonly record struct RotationCollector(List<PendingCertificateRotation>? Rotations);
+    }
 
-        /// <summary>
-        /// Captured payload for a single certificate-group rotation
-        /// scheduled by <see cref="ApplyChangesAsync"/>. The deferred apply
-        /// task owns the contained <see cref="Certificate"/> reference
-        /// and disposes it once the channel-cut completes.
-        /// </summary>
-        private sealed class PendingCertificateRotation
-        {
-            public Certificate? OldCertificate { get; set; }
-            public NodeId CertificateType { get; set; }
-        }
+    /// <summary>
+    /// Captured payload for a single certificate-group rotation
+    /// scheduled by <see cref="PushConfigurationApplyChanges.ApplyChangesAsync"/>. The deferred apply
+    /// task owns the contained <see cref="Certificate"/> reference
+    /// and disposes it once the channel-cut completes.
+    /// </summary>
+    internal sealed class PendingCertificateRotation
+    {
+        public Certificate? OldCertificate { get; set; }
+        public NodeId CertificateType { get; set; }
     }
 }
