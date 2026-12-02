@@ -2184,6 +2184,99 @@ namespace Opc.Ua.Server
         private const int kMaxRebaseAttempts = 8;
 
         /// <summary>
+        /// The attempt from which a rebased batch holds the rebase priority, so that other commits cannot keep
+        /// moving the view under its discovery.
+        /// </summary>
+        private const int kRebasePriorityAttempt = 2;
+
+        /// <summary>
+        /// Gets whether a rebased batch currently holds the rebase priority.
+        /// </summary>
+        internal bool IsRebasePriorityHeld => Volatile.Read(ref m_rebasePriority) is not null;
+
+        /// <summary>
+        /// Gets whether the current flow runs inside the reference discovery of a batch that holds the rebase
+        /// priority of any lifecycle. A commit there may be awaited by that holder, directly or through a holder
+        /// on another server, so it never waits for a priority: such a wait could close a cycle of holders that
+        /// await each other. It takes a priority only when that is free.
+        /// </summary>
+        private static bool RunsInsideRebasePriorityDiscovery()
+        {
+            return NodeManagerAmbientScope<bool>.GetValue(s_insideRebasePriorityDiscovery);
+        }
+
+        /// <summary>
+        /// Gets whether a batch is prepared from inside a manager callback. Such a batch can run inside the
+        /// discovery of the batch that holds the rebase priority, so it never waits for the priority; it takes the
+        /// priority only when that is free.
+        /// </summary>
+        private static bool IsNestedInCallback(NodeManagerCallbackPermit? permit)
+        {
+            for (; permit is not null; permit = permit.Previous)
+            {
+                if (permit.IsActive)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Takes the rebase priority when no batch holds it, without waiting.
+        /// </summary>
+        /// <returns>The priority, released with <see cref="ReleaseRebasePriority"/>, or null when it is held.</returns>
+        private TaskCompletionSource<bool>? TryAcquireRebasePriority()
+        {
+            var priority = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            return Interlocked.CompareExchange(ref m_rebasePriority, priority, null) is null ? priority : null;
+        }
+
+        /// <summary>
+        /// Takes the rebase priority. The caller holds neither the writer nor a host admission.
+        /// </summary>
+        /// <param name="cancellationToken">The token used to cancel the wait.</param>
+        /// <returns>The priority, released with <see cref="ReleaseRebasePriority"/>.</returns>
+        private async ValueTask<TaskCompletionSource<bool>> AcquireRebasePriorityAsync(
+            CancellationToken cancellationToken)
+        {
+            var priority = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            while (true)
+            {
+                TaskCompletionSource<bool>? holder =
+                    Interlocked.CompareExchange(ref m_rebasePriority, priority, null);
+                if (holder is null)
+                {
+                    return priority;
+                }
+                await holder.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Waits until no rebased batch holds the rebase priority. The caller holds neither the writer nor a host
+        /// admission.
+        /// </summary>
+        /// <param name="cancellationToken">The token used to cancel the wait.</param>
+        private async ValueTask WaitForRebasePriorityAsync(CancellationToken cancellationToken)
+        {
+            while (Volatile.Read(ref m_rebasePriority) is { } holder)
+            {
+                await holder.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Releases the rebase priority and resumes the commits that waited for it.
+        /// </summary>
+        /// <param name="priority">The priority returned by <see cref="AcquireRebasePriorityAsync"/>.</param>
+        private void ReleaseRebasePriority(TaskCompletionSource<bool> priority)
+        {
+            Interlocked.CompareExchange(ref m_rebasePriority, null, priority);
+            priority.TrySetResult(true);
+        }
+
+        /// <summary>
         /// Gets whether a batch may move onto a newer serving view. Explicit captures
         /// (<see cref="ILifecycleCapture"/>) and startup or shutdown publications require their exact view.
         /// </summary>
@@ -2451,58 +2544,110 @@ namespace Opc.Ua.Server
                 // view meanwhile. The batch is then rebased and discovery repeated against the newer view, which is the
                 // serial outcome. Only a change of the batch's own inputs is a conflict: its registrations, its namespace
                 // indexes, or an exact-revision capture.
+                // Every rebase is caused by another publication, so the server as a whole progresses, but a batch
+                // whose discovery keeps losing to other commits would exhaust its attempts. A batch that was rebased
+                // takes the rebase priority: later commits wait before discovery until it published.
                 ArrayOf<INodeManagerReadImage> readImages;
                 PreparedAddressSpaceReferences? preparedReferences = null;
                 INodeManagerBatchAdmission? acquiredAdmission = null;
-                for (int attempt = 1; ; attempt++)
+                TaskCompletionSource<bool>? rebasePriority = null;
+                try
                 {
-                    try
+                    for (int attempt = 1; ; attempt++)
                     {
-                        readImages = PrepareConformanceReadImages(batch, stagedConformance);
-                        preparedReferences = await batch.Host.PrepareReferencesAsync(
-                            candidates,
-                            removed,
-                            batch.RoutingRevision,
-                            cancellationToken,
-                            batch.CallbackPermit).ConfigureAwait(false);
-                        acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
-                            batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
-                        mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
-                        EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
-                        if (ReferenceEquals(batch.Host.RoutingRevision, batch.RoutingRevision))
+                        if (rebasePriority is null)
                         {
-                            break;
+                            // Evaluated per attempt: a commit detached from a holder's discovery, or from a callback,
+                            // waits like any other once that discovery or callback has ended.
+                            bool joinsRebasePriority =
+                                !IsNestedInCallback(batch.CallbackPermit) && !RunsInsideRebasePriorityDiscovery();
+                            if (attempt < kRebasePriorityAttempt)
+                            {
+                                if (joinsRebasePriority)
+                                {
+                                    await WaitForRebasePriorityAsync(cancellationToken).ConfigureAwait(false);
+                                }
+                            }
+                            else if (joinsRebasePriority)
+                            {
+                                rebasePriority = await AcquireRebasePriorityAsync(cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                // Never waits: the holder may be the caller, or await it.
+                                rebasePriority = TryAcquireRebasePriority();
+                            }
                         }
-                        if (attempt >= kMaxRebaseAttempts)
+                        try
                         {
-                            throw new NodeManagerRoutingConflictException(
-                                "The address space changed while transitions were prepared.", batch.RoutingRevision);
+                            readImages = PrepareConformanceReadImages(batch, stagedConformance);
+                            // Owner lookups during discovery may await a commit of their own: it must not wait
+                            // for the priority this batch holds, nor for one whose holder may await this batch.
+                            NodeManagerAmbientScope<bool>? discoveryScope = rebasePriority is not null
+                                ? new NodeManagerAmbientScope<bool>(s_insideRebasePriorityDiscovery, true)
+                                : null;
+                            try
+                            {
+                                preparedReferences = await batch.Host.PrepareReferencesAsync(
+                                    candidates,
+                                    removed,
+                                    batch.RoutingRevision,
+                                    cancellationToken,
+                                    batch.CallbackPermit).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                discoveryScope?.Dispose();
+                            }
+                            acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
+                                batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
+                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
+                            if (ReferenceEquals(batch.Host.RoutingRevision, batch.RoutingRevision))
+                            {
+                                break;
+                            }
+                            if (attempt >= kMaxRebaseAttempts)
+                            {
+                                throw new NodeManagerRoutingConflictException(
+                                    "The address space changed while transitions were prepared.", batch.RoutingRevision);
+                            }
+                            RebaseOrReject(batch, "The address space changed while transitions were prepared.");
                         }
-                        RebaseOrReject(batch, "The address space changed while transitions were prepared.");
-                    }
-                    catch (NodeManagerRoutingConflictException stale) when (
-                        stale.StaleDiscovery && acquiredAdmission is null)
-                    {
-                        // The host's own discovery observed a newer view (never a nested batch's conflict raised
-                        // inside an owner callback). Rebase under the writer and discover again.
-                        if (attempt >= kMaxRebaseAttempts || !CanRebase(batch))
+                        catch (NodeManagerRoutingConflictException stale) when (
+                            stale.StaleDiscovery && acquiredAdmission is null)
                         {
-                            throw new NodeManagerRoutingConflictException(stale.Message, batch.RoutingRevision);
+                            // The host's own discovery observed a newer view (never a nested batch's conflict raised
+                            // inside an owner callback). Rebase under the writer and discover again.
+                            if (attempt >= kMaxRebaseAttempts || !CanRebase(batch))
+                            {
+                                throw new NodeManagerRoutingConflictException(stale.Message, batch.RoutingRevision);
+                            }
+                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            RebaseOrReject(batch, stale.Message);
                         }
-                        mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
-                        RebaseOrReject(batch, stale.Message);
-                    }
-                    catch
-                    {
+                        catch
+                        {
+                            preparedReferences?.Dispose();
+                            acquiredAdmission?.Dispose();
+                            throw;
+                        }
+                        mutation.Dispose();
                         preparedReferences?.Dispose();
+                        preparedReferences = null;
                         acquiredAdmission?.Dispose();
-                        throw;
+                        acquiredAdmission = null;
                     }
-                    mutation.Dispose();
-                    preparedReferences?.Dispose();
-                    preparedReferences = null;
-                    acquiredAdmission?.Dispose();
-                    acquiredAdmission = null;
+                }
+                finally
+                {
+                    // On success the writer is held from here through publication, so no other commit can move the
+                    // view before this batch publishes.
+                    if (rebasePriority is not null)
+                    {
+                        ReleaseRebasePriority(rebasePriority);
+                    }
                 }
                 using PreparedAddressSpaceReferences references = preparedReferences!;
                 using INodeManagerBatchAdmission admission = acquiredAdmission!;
@@ -4604,6 +4749,21 @@ namespace Opc.Ua.Server
         private readonly TimeProvider m_timeProvider;
 
         private readonly LifecycleWriter m_writer;
+        private TaskCompletionSource<bool>? m_rebasePriority;
+
+        /// <summary>
+        /// Whether this asynchronous flow runs inside the reference discovery of a batch that holds the rebase
+        /// priority of any lifecycle. Owner lookups run without a callback permit, so a commit they await is
+        /// recognized through this flow instead. The scope is revoked when that discovery ends, also in tasks and
+        /// execution contexts captured during it, so resumed work waits for later holders again; an enclosing
+        /// discovery that is still active stays visible.
+        /// </summary>
+        private static readonly AsyncLocal<NodeManagerAmbientScope<bool>?> s_insideRebasePriorityDiscovery = new();
+
+        /// <summary>
+        /// Gets whether the current flow runs inside the reference discovery of a rebase priority holder.
+        /// </summary>
+        internal static bool IsInsideRebasePriorityDiscovery => RunsInsideRebasePriorityDiscovery();
         private readonly Lock m_registrationLock = new();
         private Dictionary<Guid, RegistrationState> m_registrations = [];
 
