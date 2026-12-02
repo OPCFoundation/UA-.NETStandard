@@ -141,6 +141,7 @@ namespace Opc.Ua.Server.Tests
             int completedChanges = 0;
             int[] boundaries = new int[changes];
             var published = new List<int>();
+            int publishedCount = 0;
             var violations = new List<string>();
 
             Task writer = Task.Run(() =>
@@ -166,6 +167,7 @@ namespace Opc.Ua.Server.Tests
                     {
                         int value = (int)variant;
                         published.Add(value);
+                        Interlocked.Increment(ref publishedCount);
                         if (value <= boundary)
                         {
                             violations.Add(
@@ -193,6 +195,11 @@ namespace Opc.Ua.Server.Tests
                 {
                     await Task.Yield();
                 }
+            }
+            // the grants no longer change, so the publisher gets the writer's next values.
+            while (Volatile.Read(ref publishedCount) == 0 && !ct.IsCancellationRequested)
+            {
+                await Task.Yield();
             }
             stop.Cancel();
             try
