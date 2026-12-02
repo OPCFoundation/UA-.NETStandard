@@ -4307,6 +4307,16 @@ namespace Opc.Ua.Server
             return false;
         }
 
+        /// <summary>
+        /// Whether this manager indexes <paramref name="nodeId"/> as a node of its type
+        /// hierarchy, such as an instance declaration of one of its types.
+        /// </summary>
+        internal bool IsTypeHierarchyNode(NodeId nodeId)
+        {
+            return PredefinedNodes.TryGetValue(nodeId, out NodeState? node) &&
+                node.IsPartOfTypeHierarchy;
+        }
+
         private void AddExternalParentReferenceIfNeeded(
             ISystemContext context,
             NodeState node,

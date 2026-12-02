@@ -204,7 +204,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void ConstructorWithoutAdditionalManagersRegistersConfigurationDiagnosticsAndCore()
+        public void ConstructorWithoutAdditionalManagersRegistersDiagnosticsConfigurationAndCore()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
 
@@ -213,6 +213,11 @@ namespace Opc.Ua.Server.Tests
             Assert.That(sut.ConfigurationNodeManager, Is.TypeOf<ConfigurationNodeManager>());
             Assert.That(sut.DiagnosticsNodeManager, Is.Not.Null);
             Assert.That(sut.DiagnosticsNodeManager, Is.Not.SameAs(sut.ConfigurationNodeManager));
+
+            // The diagnostics manager creates its address space first so that it can hand
+            // the configuration subtrees of the OPC UA namespace to the configuration manager.
+            Assert.That(sut.AsyncNodeManagers[0], Is.SameAs(sut.DiagnosticsNodeManager));
+            Assert.That(sut.AsyncNodeManagers[1], Is.SameAs(sut.ConfigurationNodeManager));
         }
 
         [Test]

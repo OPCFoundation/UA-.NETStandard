@@ -212,23 +212,15 @@ namespace Opc.Ua.Server
                 [1] = registeredManagers = []
             };
 
-            // always add the configuration node manager to the start of the list: it owns
-            // the ServerConfiguration, KeyCredentialConfiguration and UserManagement
-            // subtrees of the OPC UA namespace, so it routes ahead of the diagnostics
-            // node manager that hosts the rest of that namespace.
+            // the diagnostics node manager and the configuration node manager start the list.
+            // The configuration node manager owns the ServerConfiguration,
+            // KeyCredentialConfiguration and UserManagement subtrees of the OPC UA namespace;
+            // the diagnostics node manager hosts the rest of it. A factory that returns no
+            // diagnostics node manager either keeps a configuration node manager that also
+            // serves as the diagnostics node manager, or predates the split and gets the
+            // default diagnostics node manager.
             IConfigurationNodeManager configurationManager
                 = server.MainNodeManagerFactory.CreateConfigurationNodeManager();
-
-            RegisterNodeManager(
-                configurationManager,
-                registeredManagers,
-                namespaceManagers);
-            m_configurationSlot =
-                Generations.GetOrCreate(configurationManager).Slot;
-
-            // the diagnostics node manager follows. A factory that returns none either keeps
-            // a configuration node manager that also serves as the diagnostics node manager,
-            // or predates the split and gets the default diagnostics node manager.
             IDiagnosticsNodeManager? diagnosticsManager =
                 server.MainNodeManagerFactory.CreateDiagnosticsNodeManager();
             if (diagnosticsManager == null &&
@@ -239,19 +231,30 @@ namespace Opc.Ua.Server
                 diagnosticsManager = new DiagnosticsNodeManager(server, configuration);
 #pragma warning restore CA2000
             }
-            if (diagnosticsManager != null && !ReferenceEquals(diagnosticsManager, configurationManager))
+
+            // the diagnostics node manager creates its address space first: it loads the
+            // OPC UA namespace once and hands the configuration subtrees to the
+            // configuration node manager, which also resolves the type declarations of its
+            // runtime instances against it.
+            bool separateDiagnostics = diagnosticsManager != null &&
+                !ReferenceEquals(diagnosticsManager, configurationManager);
+            if (separateDiagnostics)
             {
                 RegisterNodeManager(
-                    diagnosticsManager,
+                    diagnosticsManager!,
                     registeredManagers,
                     namespaceManagers);
-                m_diagnosticsSlot =
-                    Generations.GetOrCreate(diagnosticsManager).Slot;
             }
-            else
-            {
-                m_diagnosticsSlot = m_configurationSlot;
-            }
+
+            RegisterNodeManager(
+                configurationManager,
+                registeredManagers,
+                namespaceManagers);
+            m_configurationSlot =
+                Generations.GetOrCreate(configurationManager).Slot;
+            m_diagnosticsSlot = separateDiagnostics
+                ? Generations.GetOrCreate(diagnosticsManager!).Slot
+                : m_configurationSlot;
 
             // add the core node manager second because the diagnostics node manager takes priority.
             // always add the core node manager to the second of the list.
@@ -3075,7 +3078,7 @@ namespace Opc.Ua.Server
         ArrayOf<NodeManagerSlot> IDynamicNodeManagerHost.SystemSlots =>
             ReferenceEquals(m_diagnosticsSlot, m_configurationSlot)
                 ? [m_configurationSlot, m_coreSlot]
-                : [m_configurationSlot, m_diagnosticsSlot, m_coreSlot];
+                : [m_diagnosticsSlot, m_configurationSlot, m_coreSlot];
 
         /// <inheritdoc/>
         void IDynamicNodeManagerHost.SetLifetimeOwner(

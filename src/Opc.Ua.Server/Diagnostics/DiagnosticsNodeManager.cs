@@ -252,6 +252,17 @@ namespace Opc.Ua.Server
         /// </summary>
         internal Func<CancellationToken, ValueTask>? ServerNamespacesChanged { get; set; }
 
+        /// <summary>
+        /// Hands over the <c>ServerConfiguration</c>, <c>KeyCredentialConfiguration</c> and
+        /// <c>UserManagement</c> subtrees that the last load of the OPC UA namespace set
+        /// aside for the configuration node manager, or <see langword="null"/> when they
+        /// were already taken or not loaded yet.
+        /// </summary>
+        internal NodeStateCollection? TakeConfigurationRoots()
+        {
+            return Interlocked.Exchange(ref m_configurationRoots, null);
+        }
+
         /// <inheritdoc/>
         public override async ValueTask AddReferencesAsync(
             IDictionary<NodeId, IList<IReference>> references,
@@ -439,8 +450,19 @@ namespace Opc.Ua.Server
             NodeStateCollection nodes = new NodeStateCollection().AddOpcUa(context);
 
             // The ServerConfiguration, KeyCredentialConfiguration and UserManagement
-            // subtrees are owned by the configuration node manager.
-            nodes.RemoveAll(static node => ConfigurationNodeManager.IsConfigurationRoot(node.NodeId));
+            // subtrees are owned by the configuration node manager. Keep them for it, so
+            // the OPC UA namespace is generated once.
+            var configurationRoots = new NodeStateCollection();
+            nodes.RemoveAll(node =>
+            {
+                if (!ConfigurationNodeManager.IsConfigurationRoot(node.NodeId))
+                {
+                    return false;
+                }
+                configurationRoots.Add(node);
+                return true;
+            });
+            Volatile.Write(ref m_configurationRoots, configurationRoots);
 
             AddSdkImplementedOptionalChildren(context, nodes);
 
@@ -2962,6 +2984,7 @@ namespace Opc.Ua.Server
         private readonly double m_minimumSamplingInterval;
         private HistoryServerCapabilitiesState? m_historyCapabilities;
         private List<string>? m_declaredServerProfiles;
+        private NodeStateCollection? m_configurationRoots;
 
         /// <summary>
         /// Aggregates the per-node capabilities advertised by every

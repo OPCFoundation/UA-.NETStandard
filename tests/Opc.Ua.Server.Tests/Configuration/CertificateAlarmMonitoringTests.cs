@@ -127,6 +127,28 @@ namespace Opc.Ua.Server.Tests
             });
         }
 
+        [Test]
+        public void ConfigurationSubtreesAreTakenFromTheDiagnosticsLoad()
+        {
+            // The diagnostics node manager generates the OPC UA namespace once and hands the
+            // configuration subtrees to the configuration node manager.
+            var diagnostics = (DiagnosticsNodeManager)m_server.CurrentInstance.DiagnosticsNodeManager;
+            NodeState serverConfiguration =
+                m_configManager.FindPredefinedNode<NodeState>(ObjectIds.ServerConfiguration);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(diagnostics.TakeConfigurationRoots(), Is.Null);
+                Assert.That(serverConfiguration, Is.Not.Null);
+                Assert.That(
+                    diagnostics.FindPredefinedNode<NodeState>(ObjectIds.ServerConfiguration),
+                    Is.Null);
+                Assert.That(
+                    m_server.CurrentInstance.NodeManager.AsyncNodeManagers[0],
+                    Is.SameAs(diagnostics));
+            });
+        }
+
         /// <summary>
         /// Verifies certificate alarm roots support both direct and Server-wide subscriptions without leaking items.
         /// </summary>

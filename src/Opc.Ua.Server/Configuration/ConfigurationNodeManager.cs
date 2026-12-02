@@ -299,6 +299,7 @@ namespace Opc.Ua.Server
                     diagnostics.ServerNamespacesChanged = null;
                 }
                 m_namespaceMetadata.Detach();
+                Volatile.Write(ref m_typeDeclarationOwner, null);
 
                 // m_serverConfigurationNode is owned by the address space, not by this manager
                 m_serverConfigurationNode = null;
@@ -333,10 +334,26 @@ namespace Opc.Ua.Server
         /// Loads the <c>ServerConfiguration</c>, <c>KeyCredentialConfiguration</c> and
         /// <c>UserManagement</c> subtrees of the OPC UA namespace.
         /// </summary>
+        /// <remarks>
+        /// The diagnostics node manager creates its address space first. It loads the OPC UA
+        /// namespace and sets these subtrees aside, so they are taken from it instead of
+        /// generating the namespace a second time. The namespace is only loaded here when
+        /// no such diagnostics node manager is present.
+        /// </remarks>
         protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
             ISystemContext context,
             CancellationToken cancellationToken = default)
         {
+            IDiagnosticsNodeManager? diagnostics = Server.DiagnosticsNodeManager;
+            Volatile.Write(
+                ref m_typeDeclarationOwner,
+                ReferenceEquals(diagnostics, this) ? null : diagnostics as AsyncCustomNodeManager);
+            if ((diagnostics as DiagnosticsNodeManager)?.TakeConfigurationRoots() is { } roots)
+            {
+                Volatile.Write(ref m_foreignDeclarations, null);
+                return new ValueTask<NodeStateCollection>(roots);
+            }
+
             NodeStateCollection nodes = new NodeStateCollection().AddOpcUa(context);
 
             // The OPC UA namespace types stay with the diagnostics node manager; remember
@@ -376,9 +393,16 @@ namespace Opc.Ua.Server
         /// </remarks>
         private protected override bool IsForeignTypeDeclarationNodeId(NodeId nodeId)
         {
-            return nodeId.NamespaceIndex == 0 &&
-                Volatile.Read(ref m_foreignDeclarations) is { } declarations &&
-                declarations.Contains(nodeId);
+            if (nodeId.NamespaceIndex != 0)
+            {
+                return false;
+            }
+            if (Volatile.Read(ref m_foreignDeclarations) is { } declarations)
+            {
+                return declarations.Contains(nodeId);
+            }
+            return Volatile.Read(ref m_typeDeclarationOwner) is { } owner &&
+                owner.IsTypeHierarchyNode(nodeId);
         }
 
         /// <summary>
@@ -663,6 +687,7 @@ namespace Opc.Ua.Server
         /// diagnostics node manager indexes.
         /// </summary>
         private HashSet<NodeId>? m_foreignDeclarations;
+        private AsyncCustomNodeManager? m_typeDeclarationOwner;
 
         /// <summary>
         /// The push configuration engine bound to the ServerConfiguration nodes.
