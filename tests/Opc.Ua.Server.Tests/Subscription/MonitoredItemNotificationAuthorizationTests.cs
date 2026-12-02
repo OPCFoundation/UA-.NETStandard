@@ -87,52 +87,87 @@ namespace Opc.Ua.Server.Tests
 
         /// <summary>
         /// Grants that change while values are queued and published concurrently never let a
-        /// value queued before the last change through.
+        /// value queued before a change through a publish that starts after that change.
         /// </summary>
+        /// <remarks>
+        /// The writer queues increasing values under a gate. Each grant change takes the gate,
+        /// so it records the last value queued under the old grants as its boundary. A publish
+        /// that starts after change k may only return values above boundary k.
+        /// </remarks>
         [Test]
         [CancelAfter(30_000)]
         public async Task GrantChangesDuringConcurrentQueueAndPublishDiscardOlderValuesAsync(
             CancellationToken ct)
         {
+            const int changes = 200;
             using var harness = new Harness();
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            int queued = 0;
-            int published = 0;
+            object gate = new();
+            int lastQueued = 0;
+            int completedChanges = 0;
+            int[] boundaries = new int[changes];
+            var published = new List<int>();
+            var violations = new List<string>();
+
             Task writer = Task.Run(() =>
             {
                 int next = 0;
                 while (!stop.IsCancellationRequested)
                 {
-                    harness.Item.QueueValue(new DataValue(++next), ServiceResult.Good);
-                    Interlocked.Increment(ref queued);
+                    lock (gate)
+                    {
+                        harness.Item.QueueValue(new DataValue(++next), ServiceResult.Good);
+                        Volatile.Write(ref lastQueued, next);
+                    }
                 }
             }, ct);
             Task publisher = Task.Run(() =>
             {
                 while (!stop.IsCancellationRequested)
                 {
-                    Interlocked.Add(ref published, harness.Publish().Count);
+                    // read before Publish starts: every change counted here completed before it.
+                    int completed = Volatile.Read(ref completedChanges);
+                    int boundary = completed == 0 ? 0 : Volatile.Read(ref boundaries[completed - 1]);
+                    foreach (Variant variant in harness.Publish())
+                    {
+                        int value = (int)variant;
+                        published.Add(value);
+                        if (value <= boundary)
+                        {
+                            violations.Add(
+                                $"value {value} queued before change {completed} (boundary {boundary})");
+                        }
+                    }
                 }
             }, ct);
 
             bool operatorRole = false;
-            for (int i = 0; i < 200; i++)
+            for (int i = 0; i < changes; i++)
             {
-                operatorRole = !operatorRole;
-                harness.SetOperator(operatorRole);
-                await Task.Yield();
-            }
-            while (Volatile.Read(ref published) == 0)
-            {
-                await Task.Delay(1, ct).ConfigureAwait(false);
+                int boundary;
+                lock (gate)
+                {
+                    boundary = Volatile.Read(ref lastQueued);
+                    operatorRole = !operatorRole;
+                    harness.SetOperator(operatorRole);
+                    Volatile.Write(ref boundaries[i], boundary);
+                    Volatile.Write(ref completedChanges, i + 1);
+                }
+                // let the item observe these grants before the next change.
+                while (Volatile.Read(ref lastQueued) <= boundary)
+                {
+                    await Task.Yield();
+                }
             }
             stop.Cancel();
             await Task.WhenAll(writer, publisher).ConfigureAwait(false);
 
+            Assert.That(violations, Is.Empty);
+            Assert.That(published, Is.Not.Empty);
+
             // the writer has stopped, so everything still queued predates this change.
             harness.SetOperator(!operatorRole);
             Assert.That(harness.Publish(), Is.Empty);
-            Assert.That(queued, Is.GreaterThan(0));
         }
 
         private sealed class Harness : IDisposable
