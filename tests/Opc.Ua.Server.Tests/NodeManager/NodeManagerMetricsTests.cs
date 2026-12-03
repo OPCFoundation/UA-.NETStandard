@@ -1,0 +1,120 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics.Metrics;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using Opc.Ua.Tests;
+
+namespace Opc.Ua.Server.Tests.NodeManager
+{
+    /// <summary>
+    /// Verifies the node manager instruments: verdict counters and lifecycle mutation timings.
+    /// </summary>
+    [TestFixture]
+    [Parallelizable(ParallelScope.All)]
+    public sealed class NodeManagerMetricsTests
+    {
+        /// <summary>
+        /// Reused and validated verdicts are counted per path tag.
+        /// </summary>
+        [Test]
+        public void VerdictCountersCountPerPath()
+        {
+            // a tag value of this test alone: other tests' servers report the real paths concurrently
+            string path = "test-" + Guid.NewGuid().ToString("N");
+            var metrics = new NodeManagerMetrics(NUnitTelemetryContext.Create());
+            var counts = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
+            using MeterListener listener = Listen<long>((name, value, tag) =>
+            {
+                if (tag == path)
+                {
+                    counts.AddOrUpdate(name, value, (_, current) => current + value);
+                }
+            }, "opcua.path");
+
+            metrics.VerdictReused(path);
+            metrics.VerdictReused(path);
+            metrics.VerdictValidated(path);
+
+            Assert.That(counts.GetValueOrDefault("opcua.server.monitored_item.read_verdict.reused"), Is.EqualTo(2));
+            Assert.That(counts.GetValueOrDefault("opcua.server.monitored_item.read_verdict.validated"), Is.EqualTo(1));
+            metrics.Close();
+        }
+
+        /// <summary>
+        /// A timed mutation records its wait when acquired and its hold when released, once.
+        /// </summary>
+        [Test]
+        public async Task MutationRecordsWaitAndHoldOnceAsync()
+        {
+            string operation = "test-" + Guid.NewGuid().ToString("N");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var metrics = new NodeManagerMetrics(NUnitTelemetryContext.Create());
+            var recorded = new ConcurrentQueue<(string Name, double Seconds)>();
+            using MeterListener listener = Listen<double>((name, value, tag) =>
+            {
+                if (tag == operation)
+                {
+                    recorded.Enqueue((name, value));
+                }
+            }, "opcua.operation");
+            using var writer = new LifecycleWriter();
+            using LifecycleWriter.OperationLifetime lifetime = writer.EnterOperation();
+
+            LifecycleWriter.Mutation mutation = await writer.BeginMutationAsync(metrics, operation, timeout.Token)
+                .ConfigureAwait(false);
+            Assert.That(recorded, Has.Count.EqualTo(1));
+            Assert.That(recorded.TryPeek(out (string Name, double Seconds) wait), Is.True);
+            Assert.That(wait.Name, Is.EqualTo("opcua.server.lifecycle.mutation.wait"));
+
+            mutation.Dispose();
+            mutation.Dispose();
+            Assert.That(recorded, Has.Count.EqualTo(2));
+            (string Name, double Seconds) hold = recorded.ToArray()[1];
+            Assert.That(hold.Name, Is.EqualTo("opcua.server.lifecycle.mutation.hold"));
+            Assert.That(hold.Seconds, Is.GreaterThanOrEqualTo(0));
+
+            // an untimed mutation records nothing
+            using (await writer.BeginMutationAsync(timeout.Token).ConfigureAwait(false))
+            {
+            }
+            Assert.That(recorded, Has.Count.EqualTo(2));
+            metrics.Close();
+        }
+
+        private static MeterListener Listen<T>(Action<string, T, string?> onMeasurement, string tagName)
+            where T : struct
+        {
+            var listener = new MeterListener
+            {
+                InstrumentPublished = (instrument, l) =>
+                {
+                    if (instrument.Name.StartsWith("opcua.server.monitored_item.read_verdict.", StringComparison.Ordinal) ||
+                        instrument.Name.StartsWith("opcua.server.lifecycle.mutation.", StringComparison.Ordinal))
+                    {
+                        l.EnableMeasurementEvents(instrument);
+                    }
+                }
+            };
+            listener.SetMeasurementEventCallback<T>((instrument, value, tags, state) =>
+            {
+                string? tag = null;
+                foreach (KeyValuePair<string, object?> item in tags)
+                {
+                    if (item.Key == tagName)
+                    {
+                        tag = item.Value as string;
+                    }
+                }
+                onMeasurement(instrument.Name, value, tag);
+            });
+            listener.Start();
+            return listener;
+        }
+    }
+}

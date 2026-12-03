@@ -376,6 +376,8 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 server.RateLimitOptions.ConnectionBurst = 2 * rate;
             }
             server.TransportBindings = TestTransportBindings.WithAllSchemes();
+            // --meters 1: listen to the server's node manager instruments (verdict cache, lifecycle mutation)
+            using ServerMeters? meters = ArgInt("meters", 0) != 0 ? new ServerMeters() : null;
             await application.StartAsync(server).ConfigureAwait(false);
             authenticator?.Register(server.CurrentInstance);
             // lifecycle-reload: runtime NodeSet managers added before ready, churned on command
@@ -446,6 +448,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                         (server as CounterServer)?.Counters.Mark();
                         events.Mark();
                         lifecycle.Mark();
+                        meters?.Mark();
                         authenticator?.Mark();
                         Console.WriteLine("MARKED");
                         break;
@@ -453,6 +456,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                         string counterReport = (server as CounterServer)?.Counters.Report(sampling) ?? string.Empty;
                         Console.WriteLine("REPORT " + ProcessStats.Capture().Delta(mark) + " " + counterReport + " " + events.Report() +
                             " " + lifecycle.Report() +
+                            (meters == null ? string.Empty : " " + meters.Report()) +
                             (authenticator == null ? string.Empty : " " + authenticator.Report()));
                         break;
                     case "quit":
@@ -537,7 +541,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 FormattableString.Invariant(
                     $"--lc-managers {(lifecycleScenario ? ArgInt("lc-managers", 8) : 0)} --lc-vars {Arg("lc-vars", "10")} ") +
                 FormattableString.Invariant(
-                    $"--lc-polled {(lifecycleScenario ? ArgInt("lc-polled", 0) : 0)} ") +
+                    $"--lc-polled {(lifecycleScenario ? ArgInt("lc-polled", 0) : 0)} --meters {ArgInt("meters", 0)} ") +
                 FormattableString.Invariant(
                     $"--counters {counterCount} --sampling {Arg("sampling", "10")} --queue {Arg("queue", "2000")} --isolation {Arg("isolation", "default")} ") +
                 FormattableString.Invariant($"--owner-share {Arg("owner-share", "1")} ") +
@@ -719,7 +723,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                             ArgInt("nodes", 100),
                             ArgInt("subs", 5),
                             ArgInt("pub", 100),
-                            ArgInt("write-interval", 100),
+                            // 150 ms, not the 100 ms of sub: two writes in one 100 ms publishing cycle
+                            // of a queue-size-1 item leave one notification, so equal periods alias by
+                            // phase and delivery splits into 68-72 % and 100 % runs
+                            ArgInt("write-interval", 150),
                             false,
                             ArgInt("write-nodes", 0),
                             false,
