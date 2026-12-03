@@ -221,6 +221,23 @@ namespace Opc.Ua.Core.Encoders.Tests
         }
 
         [Test]
+        public void ThreadDecoderRejectsASegmentWithoutArray()
+        {
+            ServiceMessageContext context = CreateContext();
+            ReadRequest request = CreateReadRequest(1);
+            byte[] bytes = Encode(context, e => e.EncodeMessage(request, request.TypeId));
+
+            // prime the decoder of the thread, so the next message reuses it.
+            BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(new ArraySegment<byte>(bytes), context);
+            Assert.Throws<ArgumentNullException>(() =>
+                BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(default, context));
+
+            ReadRequest decoded = BinaryDecoder.DecodeMessageWithThreadDecoder<ReadRequest>(
+                new ArraySegment<byte>(bytes), context);
+            Assert.That(decoded.NodesToRead.Count, Is.EqualTo(1));
+        }
+
+        [Test]
         public void ThreadDecoderAppliesTheLimitsOfEachContext()
         {
             ServiceMessageContext lenient = CreateContext();

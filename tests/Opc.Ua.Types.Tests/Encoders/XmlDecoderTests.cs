@@ -1987,6 +1987,16 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         [Test]
+        public void StreamConstructorWithoutOptionsUsesDefaultOptions()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes("<Root xmlns=\"urn:test\"/>"));
+            using var decoder = new XmlDecoder(stream, messageContext);
+
+            Assert.That(decoder.Options, Is.SameAs(XmlDecoderOptions.Default));
+        }
+
+        [Test]
         public void ConstructorRejectsNullOptions()
         {
             ServiceMessageContext messageContext = CreateMockContext();
