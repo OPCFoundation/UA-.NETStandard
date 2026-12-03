@@ -145,6 +145,8 @@ namespace Opc.Ua
             PushNamespace(ns);
             BeginField(name, false);
             m_startPosition = CaptureReaderPosition();
+            // the start element read above is part of construction, not decoding.
+            m_startedReading = false;
         }
 
         /// <summary>
@@ -366,7 +368,9 @@ namespace Opc.Ua
                 {
                     return;
                 }
-                if (m_reader == null || CaptureReaderPosition() != m_startPosition)
+                if (m_reader == null ||
+                    m_startedReading ||
+                    CaptureReaderPosition() != m_startPosition)
                 {
                     throw new InvalidOperationException(
                         "The decoder options cannot change once the decoder started reading.");
@@ -3308,6 +3312,7 @@ namespace Opc.Ua
             out string? whitespace)
         {
             whitespace = null;
+            m_startedReading = true;
             try
             {
                 isNil = false;
@@ -3431,6 +3436,7 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         private void EndField(string? fieldName)
         {
+            m_startedReading = true;
             if (!string.IsNullOrEmpty(fieldName))
             {
                 try
@@ -3644,5 +3650,12 @@ namespace Opc.Ua
         private ushort[]? m_serverMappings;
         private uint m_nestingLevel;
         private readonly (ReadState State, XmlNodeType NodeType, int Depth, string Name, string Namespace, int Line, int Column) m_startPosition;
+
+        /// <summary>
+        /// Set once the decoder reads or ends a field. Unlike the position
+        /// snapshot it cannot go back, so a reader without line information
+        /// that ends up on a sibling with the same name still counts as moved.
+        /// </summary>
+        private bool m_startedReading;
     }
 }

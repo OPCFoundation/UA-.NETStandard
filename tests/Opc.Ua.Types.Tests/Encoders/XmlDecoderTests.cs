@@ -2099,6 +2099,33 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(decoder.Options, Is.SameAs(XmlDecoderOptions.Default));
             Assert.That(decoder.ReadString("B"), Is.EqualTo(" "));
         }
+
+        [Test]
+        public void ObsoleteWhitespacePropertyCannotChangeOnSameNameSiblingWithoutLineInfo()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            var document = new XmlDocument();
+            document.PreserveWhitespace = true;
+            using (var source = XmlReader.Create(
+                new StringReader("<Root xmlns=\"urn:test\"><A> </A><A> </A></Root>"),
+                CoreUtils.DefaultXmlReaderSettings()))
+            {
+                document.Load(source);
+            }
+            // XmlNodeReader has no line information, and after the first <A> it
+            // stands on a sibling with the same name, depth and node type.
+            using var reader = new XmlNodeReader(document);
+            reader.MoveToContent();
+            reader.Read();
+            Assert.That(reader.LocalName, Is.EqualTo("A"));
+            using var decoder = new XmlDecoder(reader, messageContext);
+            decoder.PushNamespace("urn:test");
+            Assert.That(decoder.ReadString("A"), Is.EqualTo(" "));
+            Assert.That(reader.LocalName, Is.EqualTo("A"));
+
+            Assert.Throws<InvalidOperationException>(() => decoder.TreatWhitespaceOnlyStringsAsEmpty = true);
+            Assert.That(decoder.ReadString("A"), Is.EqualTo(" "));
+        }
 #pragma warning restore CS0618 // Type or member is obsolete
 
         [Test]
