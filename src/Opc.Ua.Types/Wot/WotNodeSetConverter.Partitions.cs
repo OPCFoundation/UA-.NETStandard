@@ -52,33 +52,80 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Compares source content with a reconstructed document set without treating
-        /// converter-owned JSON residue as authored NodeSet content.
+        /// Compares source content while ignoring only additional reconstructed JSON residue.
         /// </summary>
         internal static NodeSetComparisonResult ComparePreservedDocumentSet(
             UANodeSet source,
             UANodeSet reconstructed,
             WotNodeSetConverterOptions? options = null)
         {
-            UANodeSet preservedSource = WithoutJsonResidue(source);
-            UANodeSet preservedReconstructed = WithoutJsonResidue(reconstructed);
+            UANodeSet preservedReconstructed = WithoutAdditionalJsonResidue(source, reconstructed);
             if (source.Extensions is null &&
                 reconstructed.Extensions is { Length: > 0 } &&
                 preservedReconstructed.Extensions is { Length: 0 })
             {
                 preservedReconstructed.Extensions = null;
             }
-            return CompareDocumentSet(preservedSource, preservedReconstructed, options);
+            return CompareDocumentSet(source, preservedReconstructed, options);
         }
 
-        private static UANodeSet WithoutJsonResidue(UANodeSet source)
+        /// <summary>
+        /// Retains matching source residue and removes other reconstructed residue for comparison.
+        /// </summary>
+        private static UANodeSet WithoutAdditionalJsonResidue(UANodeSet source, UANodeSet reconstructed)
         {
-            UANodeSet result = CopyDocumentSetHeader(source);
-            result.Extensions = source.Extensions?
-                .Where(extension => !WotJsonResidue.IsResidue(extension))
-                .ToArray();
-            result.Items = source.Items;
+            UANodeSet result = CopyDocumentSetHeader(reconstructed);
+            var sourceResidue = (source.Extensions ?? [])
+                .Where(WotJsonResidue.IsResidue)
+                .ToList();
+            if (reconstructed.Extensions is { } extensions)
+            {
+                var retained = new List<System.Xml.XmlElement>();
+                foreach (System.Xml.XmlElement extension in extensions)
+                {
+                    if (!WotJsonResidue.IsResidue(extension))
+                    {
+                        retained.Add(extension);
+                        continue;
+                    }
+                    int match = sourceResidue.FindIndex(
+                        original => string.Equals(original.OuterXml, extension.OuterXml, StringComparison.Ordinal));
+                    if (match >= 0)
+                    {
+                        retained.Add(extension);
+                        sourceResidue.RemoveAt(match);
+                    }
+                }
+                result.Extensions = [.. retained];
+            }
+            result.Items = reconstructed.Items;
             return result;
+        }
+
+        /// <summary>
+        /// Compares native facts after the source residue has been applied to the emitted documents.
+        /// </summary>
+        private static NodeSetComparisonResult CompareDocumentSetAfterApplyingResidue(
+            UANodeSet source,
+            UANodeSet reconstructed,
+            WotNodeSetConverterOptions options)
+        {
+            UANodeSet empty = new();
+            UANodeSet nativeSource = WithoutAdditionalJsonResidue(empty, source);
+            UANodeSet nativeReconstructed = WithoutAdditionalJsonResidue(empty, reconstructed);
+            if (source.Extensions is null &&
+                reconstructed.Extensions is { Length: > 0 } &&
+                nativeReconstructed.Extensions is { Length: 0 })
+            {
+                nativeReconstructed.Extensions = null;
+            }
+            else if (source.Extensions is { Length: > 0 } &&
+                nativeSource.Extensions is { Length: 0 } &&
+                reconstructed.Extensions is null)
+            {
+                nativeReconstructed.Extensions = [];
+            }
+            return CompareDocumentSet(nativeSource, nativeReconstructed, options);
         }
 
         /// <summary>
@@ -416,8 +463,10 @@ namespace Opc.Ua.Wot
                 }
                 preserved = new WotDocumentSet(readable.RootHref, entries.ToArrayOf());
                 entries.Clear();
+                // Apply above validates source residue against each partition's emitted JSON.
                 string? difference = await DocumentSetDifferenceAsync(
-                    source, preserved, options, nodeResolver, cancellationToken).ConfigureAwait(false);
+                    source, preserved, options, nodeResolver, sourceResidueApplied: true, cancellationToken)
+                    .ConfigureAwait(false);
                 if (difference is not null)
                 {
                     diagnostics.Add(new WotDiagnostic(

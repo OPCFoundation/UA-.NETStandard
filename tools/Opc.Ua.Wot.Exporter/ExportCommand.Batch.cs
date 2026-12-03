@@ -66,6 +66,32 @@ namespace Opc.Ua.Wot.Exporter
                 }
             }
 
+            var claims = new RegistryModelClaims();
+            var globalReferences = new RegistryModelReferences(registryBaseUrl, groupId, claims: claims);
+            foreach (ExportGroup group in groups)
+            {
+                for (int index = 0; index < group.Targets.Count; index++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string path = group.Targets[index];
+                    if (!staging.Contains(path))
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        using WotDocumentSet documents = await staging.ReadAsync(
+                            path, options, cancellationToken).ConfigureAwait(false);
+                        globalReferences.Add(sources[path], documents, CreateModelIds(
+                            sources[path], documents, cancellationToken));
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+                    {
+                        await ReportFailureAsync(path, ex).ConfigureAwait(false);
+                    }
+                }
+            }
+
             int written = 0;
             foreach (ExportGroup group in groups)
             {
@@ -73,7 +99,7 @@ namespace Opc.Ua.Wot.Exporter
                 var mapping = new ExportModelMapping(
                     group.Sources.ToList().Where(sources.ContainsKey).Select(path => sources[path]),
                     metadata, identifierSafeKeys);
-                var references = new RegistryModelReferences(registryBaseUrl, groupId, mapping);
+                var references = new RegistryModelReferences(registryBaseUrl, groupId, mapping, claims);
                 var registered = new HashSet<string>(s_pathComparer);
                 for (int index = 0; index < group.Sources.Count; index++)
                 {
@@ -100,7 +126,7 @@ namespace Opc.Ua.Wot.Exporter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     string path = group.Targets[index];
-                    if (!registered.Contains(path))
+                    if (!registered.Contains(path) || failures.Contains(path))
                     {
                         continue;
                     }

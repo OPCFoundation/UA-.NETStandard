@@ -88,6 +88,61 @@ namespace Opc.Ua.Types.Tests.Wot
             reconstructed.Extensions = [residue, authored];
             var authoredComparison = WotNodeSetConverter.ComparePreservedDocumentSet(new UANodeSet(), reconstructed);
             Assert.That(authoredComparison.AreEquivalent, Is.False);
+
+            residue.SetAttribute("Version", "1.0");
+            System.Xml.XmlElement retained = extensionDocument.CreateElement(
+                "uav", "Member", vocabularyNamespace);
+            retained.SetAttribute("Pointer", "/pump:note");
+            residue.AppendChild(retained);
+            var sourceWithResidue = new UANodeSet { Extensions = [residue] };
+            System.Xml.XmlElement generated = extensionDocument.CreateElement(
+                "uav", "WoTJsonResidue", vocabularyNamespace);
+            generated.SetAttribute("Version", "1.0");
+            reconstructed.Extensions = [residue, generated];
+            Assert.That(
+                WotNodeSetConverter.ComparePreservedDocumentSet(sourceWithResidue, reconstructed).AreEquivalent,
+                Is.True);
+
+            reconstructed.Extensions = [generated];
+            Assert.That(
+                WotNodeSetConverter.ComparePreservedDocumentSet(sourceWithResidue, reconstructed).AreEquivalent,
+                Is.False);
+        }
+
+        /// <summary>
+        /// Retains WoT metadata and single-argument constraints through verified document-set conversion.
+        /// </summary>
+        [Test]
+        public async Task DocumentSetPreservesSourceResidueForSingleArgumentActionAsync()
+        {
+            const string json = """
+                {
+                  "@context":["https://www.w3.org/2022/wot/td/v1.1",
+                    {"uav":"http://opcfoundation.org/UA/WoT-Binding/","pump":"urn:test:pump"}],
+                  "@type":["Thing","uav:object"],
+                  "title":"Pump","uav:browseName":"pump:Pump","uav:id":"nsu=urn:test:pump;i=5001",
+                  "security":"nosec_sc","securityDefinitions":{"nosec_sc":{"scheme":"nosec"}},
+                  "pump:note":"retained",
+                  "actions":{"Reset":{"@type":"uav:method","uav:browseName":"pump:Reset",
+                    "input":{"type":"number","uav:argumentLayout":"single","uav:mapToType":"i=11",
+                      "minimum":3}}}
+                }
+                """;
+            using var input = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            WotConversionResult<UANodeSet> imported =
+                await WotNodeSetConverter.ToNodeSetResultAsync(input).ConfigureAwait(false);
+            Assert.That(imported.Success, Is.True, Describe(imported));
+            Assert.That(imported.Value!.Extensions, Is.Not.Empty);
+
+            WotConversionResult<WotDocumentSet> exported =
+                await WotNodeSetConverter.FromNodeSetDocumentsAsync(imported.Value, "model").ConfigureAwait(false);
+
+            Assert.That(exported.Success, Is.True, Describe(exported));
+            using WotDocumentSet documents = exported.Value!;
+            JsonElement root = documents.Entries[0].Document.RootElement;
+            Assert.That(root.GetProperty("pump:note").GetString(), Is.EqualTo("retained"));
+            Assert.That(root.GetProperty("actions").GetProperty("Reset").GetProperty("input")
+                .GetProperty("minimum").GetInt32(), Is.EqualTo(3));
         }
 
         /// <summary>

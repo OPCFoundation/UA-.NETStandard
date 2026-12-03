@@ -115,6 +115,34 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
+        /// Rejects registry resource collisions across separate batch contexts before writing files.
+        /// </summary>
+        [Test]
+        public async Task BatchRejectsDuplicateResourceClaimsAcrossGroupsAsync()
+        {
+            string input = Path.Combine(m_folder, "input");
+            string output = Path.Combine(m_folder, "out");
+            string plan = Path.Combine(m_folder, "batch.json");
+            Directory.CreateDirectory(input);
+            string second = k_nodeSet.Replace("NodeId=\"ns=1;i=1\"", "NodeId=\"ns=1;i=3\"", StringComparison.Ordinal)
+                .Replace("NodeId=\"ns=1;i=2\"", "NodeId=\"ns=1;i=4\"", StringComparison.Ordinal);
+            await File.WriteAllTextAsync(Path.Combine(input, "First.NodeSet2.xml"), k_nodeSet).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(input, "Second.NodeSet2.xml"), second).ConfigureAwait(false);
+            await File.WriteAllTextAsync(plan, /*lang=json,strict*/ """
+                {"groups":[
+                  {"sources":["First.NodeSet2.xml"],"targets":["First.NodeSet2.xml"]},
+                  {"sources":["Second.NodeSet2.xml"],"targets":["Second.NodeSet2.xml"]}
+                ]}
+                """).ConfigureAwait(false);
+
+            int result = await m_command.RunAsync([input, output, "--batch-plan", plan]).ConfigureAwait(false);
+
+            Assert.That(result, Is.EqualTo(1));
+            Assert.That(m_error.ToString(), Does.Contain("ambiguous"));
+            Assert.That(Directory.Exists(output), Is.False);
+        }
+
+        /// <summary>
         /// Rejects incomplete, repeated, or escaping assignments before writing outputs.
         /// </summary>
         [TestCase(/*lang=json,strict*/ """{"groups":[]}""")]
