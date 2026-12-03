@@ -54,21 +54,14 @@ namespace Opc.Ua.Gds.Fdo
         }
 
         /// <inheritdoc/>
-        async ValueTask IFdoDeviceEnrollmentHandler.ValidateCertificateAsync(
+        ValueTask IFdoDeviceEnrollmentHandler.ValidateCertificateAsync(
             FdoDeviceEnrollment enrollment, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(enrollment);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!MatchesRequest(enrollment) || Interlocked.CompareExchange(ref m_state, 1, 0) != 0)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadSecurityChecksFailed, "Unexpected enrollment evidence.");
-            }
-            ByteString certificate = ByteString.From(enrollment.Certificate.Span);
-            await m_validate(enrollment.RunId, certificate, cancellationToken).ConfigureAwait(false);
-            m_certificate = certificate;
-            m_runId = enrollment.RunId;
-            Volatile.Write(ref m_state, 2);
+            RequireInitialEnrollment(enrollment);
+            return ValidateAsync(enrollment.RunId, ByteString.From(enrollment.DeviceGuid.Span),
+                ByteString.From(enrollment.CertificateSigningRequest.Span),
+                ByteString.From(enrollment.Certificate.Span), cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -76,23 +69,61 @@ namespace Opc.Ua.Gds.Fdo
             FdoDeviceEnrollment enrollment, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(enrollment);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!MatchesRequest(enrollment) || Volatile.Read(ref m_state) != 2 || m_runId != enrollment.RunId ||
-                !enrollment.Certificate.Span.SequenceEqual(m_certificate.Span) ||
+            RequireInitialEnrollment(enrollment);
+            return InstallAsync(enrollment.RunId, ByteString.From(enrollment.DeviceGuid.Span),
+                ByteString.From(enrollment.CertificateSigningRequest.Span),
+                ByteString.From(enrollment.Certificate.Span), cancellationToken);
+        }
+
+        /// <summary>
+        /// Validates one exact Device enrollment obtained from an authenticated exchange.
+        /// </summary>
+        internal async ValueTask ValidateAsync(
+            Guid runId, ByteString deviceGuid, ByteString csr, ByteString leaf, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!MatchesRequest(runId, deviceGuid, csr, leaf) || Interlocked.CompareExchange(ref m_state, 1, 0) != 0)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadSecurityChecksFailed, "Unexpected enrollment evidence.");
+            }
+            ByteString certificate = ByteString.From(leaf.Span);
+            await m_validate(runId, certificate, ct).ConfigureAwait(false);
+            m_certificate = certificate;
+            m_runId = runId;
+            Volatile.Write(ref m_state, 2);
+        }
+
+        /// <summary>
+        /// Installs the previously validated leaf after authenticated protocol completion.
+        /// </summary>
+        internal ValueTask InstallAsync(
+            Guid runId, ByteString deviceGuid, ByteString csr, ByteString leaf, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!MatchesRequest(runId, deviceGuid, csr, leaf) || Volatile.Read(ref m_state) != 2 || m_runId != runId ||
+                !leaf.Span.SequenceEqual(m_certificate.Span) ||
                 Interlocked.CompareExchange(ref m_state, 3, 2) != 2)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "No matching validated enrollment.");
             }
-            return m_install(ByteString.From(m_certificate.Span), cancellationToken);
+            return m_install(ByteString.From(m_certificate.Span), ct);
         }
 
-        private bool MatchesRequest(FdoDeviceEnrollment enrollment)
+        private bool MatchesRequest(Guid runId, ByteString deviceGuid, ByteString csr, ByteString leaf)
         {
-            return enrollment.RunId != Guid.Empty && !enrollment.IsReenrollment && !enrollment.IsServerKeyGeneration &&
-                !enrollment.Certificate.IsEmpty &&
-                enrollment.DeviceGuid.Span.SequenceEqual(m_deviceGuid.Span) &&
-                enrollment.CertificateSigningRequest.Span.SequenceEqual(m_csr.Span);
+            return runId != Guid.Empty && !leaf.IsEmpty &&
+                deviceGuid.Span.SequenceEqual(m_deviceGuid.Span) && csr.Span.SequenceEqual(m_csr.Span);
+        }
+
+        private static void RequireInitialEnrollment(FdoDeviceEnrollment enrollment)
+        {
+            if (enrollment.IsReenrollment || enrollment.IsServerKeyGeneration)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadSecurityChecksFailed, "Only initial client-key enrollment is supported.");
+            }
         }
 
         private readonly ByteString m_deviceGuid;

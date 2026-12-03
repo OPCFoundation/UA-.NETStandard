@@ -601,8 +601,9 @@ without requesting tickets from an externally authenticated device. The
 it does not run an external authentication service or install its DCA credential.
 The existing onboarding commands do not run the FDO exchange. The separate
 [FDO onboarding demo](FdoOnboarding/README.md) runs initialization, voucher
-transfer, TO0/TO1/TO2, and `fdo.csr` enrollment before connecting to the
-registrar. It uses the FDO preview package and does not establish FDO
+transfer, TO0/TO1/TO2, and certificate enrollment before connecting to the
+registrar. It uses FDO 2.0 `fdo.csr` by default, or a paired `opcua.dca`
+module when explicitly run with FDO 1.1. It does not establish FDO
 interoperability. See [the handoff contract](../../docs/Onboarding.md#external-authentication-certificate-handoff)
 for provider registration and recovery.
 
@@ -627,12 +628,14 @@ peer trust.
 
 ### Enroll a provisioned FDO device
 
-The device-only mode runs TO1 and TO2 against a running FDO Rendezvous and
+The device-only mode runs FDO 2.0 TO1 and TO2 against a running FDO Rendezvous and
 Owner. It installs the new DCA certificate after authenticated `DoneAck20`,
 then connects to the OPC UA registrar using the external-authentication pull
 flow. It does not manufacture a device, start FDO roles, or replace its FDO
 credential. Build with `EnableFdoOnboarding=true`; the normal client build
 does not reference `Fdo`.
+Use the [loopback demo](FdoOnboarding/README.md) for FDO 1.1 or for the
+local package restore instructions when NuGet.org is unavailable.
 
 Provision the device and register its voucher with the Owner and Rendezvous.
 Use the paired ECDH P-256/AES-128-GCM profile with credential reuse enabled.

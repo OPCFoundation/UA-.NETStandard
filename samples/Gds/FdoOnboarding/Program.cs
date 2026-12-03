@@ -30,12 +30,14 @@ using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server.Hosting;
 using UaObjectTypeIds = Opc.Ua.ObjectTypeIds;
 
-if ((args.Length != 2 && !(args.Length == 3 && args[2] == "--replace")) ||
+if (args.Length < 2 ||
     !Path.IsPathFullyQualified(args[0]) ||
     !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out int port) ||
-    port is < 1024 or > 65535)
+    port is < 1024 or > 65535 ||
+    !TryReadMode(args.AsSpan(2), out ushort version, out bool replace))
 {
-    Console.Error.WriteLine("Usage: FdoOnboarding <new absolute state directory> <loopback OPC UA port> [--replace]");
+    Console.Error.WriteLine(
+        "Usage: FdoOnboarding <new absolute state directory> <port> [--fdoVersion 1.1|2.0] [--replace (2.0 only)]");
     return 2;
 }
 
@@ -48,7 +50,7 @@ try
     }
     Directory.CreateDirectory(root);
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-    await RunAsync(root, port, args.Length == 3, timeout.Token).ConfigureAwait(false);
+    await RunAsync(root, port, version, replace, timeout.Token).ConfigureAwait(false);
     return 0;
 }
 catch (Exception error)
@@ -57,7 +59,36 @@ catch (Exception error)
     return 1;
 }
 
-static async Task RunAsync(string root, int port, bool replace, CancellationToken ct)
+static bool TryReadMode(ReadOnlySpan<string> arguments, out ushort version, out bool replace)
+{
+    version = 200;
+    replace = false;
+    bool selectedVersion = false;
+    for (int i = 0; i < arguments.Length; i++)
+    {
+        if (arguments[i] == "--replace" && !replace)
+        {
+            replace = true;
+        }
+        else if (arguments[i] == "--fdoVersion" && !selectedVersion && i + 1 < arguments.Length)
+        {
+            selectedVersion = true;
+            version = arguments[++i] switch
+            {
+                "1.1" => 101,
+                "2.0" => 200,
+                _ => 0
+            };
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return version == 200 || (version == 101 && !replace);
+}
+
+static async Task RunAsync(string root, int port, ushort version, bool replace, CancellationToken ct)
 {
     const string product = "urn:opcua:fdo-demo:product";
     const string applicationUri = "urn:opcua:fdo-demo:dca";
@@ -69,7 +100,7 @@ static async Task RunAsync(string root, int port, bool replace, CancellationToke
     LoopbackFdoHost http = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct)
         .ConfigureAwait(false);
     await using var httpLifetime = http.ConfigureAwait(false);
-    using var bootstrap = new FdoBootstrap(http.Address);
+    using var bootstrap = new FdoBootstrap(http.Address, version);
     BootstrappedDevice initialized = await bootstrap.RunAsync(http, ct).ConfigureAwait(false);
     using ECDsa? owner2 = replace ? ECDsa.Create(ECCurve.NamedCurves.nistP256) : null;
     using var replacement = owner2 == null ? null : new ReplacementDemo(root, initialized.Credential, owner2);
@@ -144,7 +175,9 @@ static async Task RunAsync(string root, int port, bool replace, CancellationToke
         serverBuilder.Services.AddSingleton<IDeviceRegistrarPushScheduler>(pullPolicy);
         serverBuilder.Services.AddSingleton<IDeviceRegistrarManagerProvider>(pullPolicy);
         serverBuilder.Services.AddSingleton<IFdoEnrollmentReceiptStore>(_ =>
-            replace
+            version == 101
+                ? new FileFdoEnrollmentReceiptStore(Path.Combine(root, "receipts"))
+                : replace
                 ? new FdoSampleReceiptStore(Path.Combine(root, "receipts"), product, applicationUri)
                 : new InMemoryFdoEnrollmentReceiptStore());
         serverBuilder.Services.AddSingleton<ITicketStore>(_ => new MemoryTicketStore());
@@ -187,19 +220,29 @@ static async Task RunAsync(string root, int port, bool replace, CancellationToke
         {
             var policy = (FdoRegistrarEnrollmentPolicy)server.Services
                 .GetRequiredService<IDeviceRegistrarExternalAuthenticationPolicy>();
-            FdoDeviceEnrollmentHandler deviceHandler = FdoDeviceEnrollmentSetup.CreateHandler(
-                credentials, key.Certificate, authority, guid, csr, () => replacement?.RequireActivated());
+            using var deviceStore = version == 101
+                ? new FileFdoEnrollmentReceiptStore(Path.Combine(root, "device-journal"))
+                : null;
+            var journal = deviceStore == null ? null : new FdoDeviceEnrollmentJournal(deviceStore);
+            FdoDeviceEnrollmentHandler deviceHandler = await FdoDeviceEnrollmentSetup.CreateHandlerAsync(
+                credentials, key.Certificate, authority, guid, csr, () => replacement?.RequireActivated(),
+                journal, ct).ConfigureAwait(false);
             using TrustListData previousPeers = await deviceCertificates
                 .ReadTrustListAsync(TrustListIdentifier.Peers, TrustListMasks.All, ct).ConfigureAwait(false);
-            FdoDeviceEnrollment enrolled = await RunEnrollmentAsync(
-                http, bootstrap, initialized, policy, deviceHandler, csr, replacement, ct).ConfigureAwait(false);
+            ByteString enrolled = version == 101
+                ? await RunFdo11Async(http, bootstrap, initialized, policy, deviceHandler, csr, ct)
+                    .ConfigureAwait(false)
+                : await RunEnrollmentAsync(http, bootstrap, initialized, policy, deviceHandler, csr, replacement, ct)
+                    .ConfigureAwait(false);
             using TrustListData currentPeers = await deviceCertificates
                 .ReadTrustListAsync(TrustListIdentifier.Peers, TrustListMasks.All, ct).ConfigureAwait(false);
             RequireSamePeerTrust(previousPeers, currentPeers);
             using CertificateEntry? installed = deviceCertificates.AcquireApplicationCertificateByType(
                 UaObjectTypeIds.RsaSha256ApplicationCertificateType);
             if (installed?.Certificate is not { HasPrivateKey: true } installedLeaf ||
-                !installedLeaf.RawData.AsSpan().SequenceEqual(enrolled.Certificate.Span))
+                !installedLeaf.RawData.AsSpan().SequenceEqual(enrolled.Span) ||
+                (journal != null && !await journal.MatchesCompletedInstallationAsync(csr, enrolled, ct)
+                    .ConfigureAwait(false)))
             {
                 throw new InvalidOperationException("The enrolled DCA leaf is not active with its private key.");
             }
@@ -220,13 +263,13 @@ static async Task RunAsync(string root, int port, bool replace, CancellationToke
             IDeviceRegistrarIdentityLifecycle lifecycle =
                 server.Services.GetRequiredService<IDeviceRegistrarIdentityLifecycle>();
             DeviceRegistrarIdentityCandidate? admitted = await lifecycle.FindCandidateByCertificateAsync(
-                ByteString.From(enrolled.Certificate.Span), ct).ConfigureAwait(false);
+                enrolled, ct).ConfigureAwait(false);
             if (admitted?.ProductInstanceUri != product)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadUserAccessDenied, "The authenticated registrar did not admit the enrolled Device.");
             }
-            Console.WriteLine($"FDO_ONBOARDING_COMPLETE managers={result.Managers.Count}");
+            Console.WriteLine($"FDO_ONBOARDING_COMPLETE managers={result.Managers.Count} protver={version}");
         }
         finally
         {
@@ -239,7 +282,25 @@ static async Task RunAsync(string root, int port, bool replace, CancellationToke
     }
 }
 
-static async Task<FdoDeviceEnrollment> RunEnrollmentAsync(
+static async Task<ByteString> RunFdo11Async(
+    LoopbackFdoHost http,
+    FdoBootstrap bootstrap,
+    BootstrappedDevice initialized,
+    FdoRegistrarEnrollmentPolicy policy,
+    FdoDeviceEnrollmentHandler deviceHandler,
+    ByteString csr,
+    CancellationToken ct)
+{
+    using var owner = new Fdo11OwnerEnrollment(
+        ByteString.From(initialized.Voucher.EncodedVoucher.Span), bootstrap.OwnerKey,
+        ByteString.From(bootstrap.ManufacturerTrust.Span), ByteString.From(bootstrap.AttestationRoot.Span),
+        X509RevocationMode.NoCheck, policy, FdoBootstrap.MaxMessageSize);
+    var device = new Fdo11DeviceEnrollment(initialized.Credential, initialized.Redirect, bootstrap.DeviceKey,
+        new FdoDeviceMetadata("demo", "demo", "1", "opcua-dca", ":", "demo"), csr, deviceHandler);
+    return await http.RunAsync(owner, token => device.RunAsync(http.Address, ct: token), ct).ConfigureAwait(false);
+}
+
+static async Task<ByteString> RunEnrollmentAsync(
     LoopbackFdoHost http,
     FdoBootstrap bootstrap,
     BootstrappedDevice initialized,
@@ -307,7 +368,7 @@ static async Task<FdoDeviceEnrollment> RunEnrollmentAsync(
             .ConfigureAwait(false);
         Console.WriteLine("FDO_REPLACEMENT_ACTIVATED after=DoneAck20 ownerVoucher=verified dca=installed");
     }
-    return result;
+    return ByteString.From(result.Certificate.Span);
 }
 
 static void RequireSamePeerTrust(TrustListData before, TrustListData after)

@@ -1,4 +1,4 @@
-// Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -29,9 +29,10 @@ namespace FdoOnboarding
         /// <summary>
         /// Creates per-run manufacturing, Owner and attestation keys. None are shared with the UA issuer.
         /// </summary>
-        public FdoBootstrap(Uri address)
+        public FdoBootstrap(Uri address, ushort protocolVersion)
         {
             m_address = address;
+            m_protocolVersion = protocolVersion;
             using ECDsa rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var ca = new CertificateRequest("CN=Demo Attestation CA", rootKey, HashAlgorithmName.SHA256);
             ca.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
@@ -72,12 +73,14 @@ namespace FdoOnboarding
         {
             using var di = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
             {
+                ProtocolVersion = m_protocolVersion,
                 Handler = this,
                 MaxMessageSize = MaxMessageSize,
                 UseVoucherHeaderHmac = true
             });
             var device = new FdoDeviceInitializeSession(new FdoDeviceInitializeOptions
             {
+                ProtocolVersion = m_protocolVersion,
                 AttestationKey = DeviceKey,
                 Handler = this,
                 MaxMessageSize = MaxMessageSize,
@@ -91,19 +94,21 @@ namespace FdoOnboarding
                 "The Device did not complete initialization.");
 
             using ECDsa ownerPublic = ECDsa.Create(OwnerKey.ExportParameters(false));
-            FdoTransferredOwnershipVoucher voucher = FdoOwnershipVoucherTransfer.Extend(
-                (m_voucher ?? throw new InvalidOperationException("The manufacturer did not retain the voucher."))
-                    .EncodedVoucher, m_manufacturerKey, ownerPublic);
-            IReadOnlyList<FdoRendezvousServerCandidate> ownerTargets = FdoRendezvousInfo.ParseVoucherHeader(
-                voucher.EncodedVoucherHeaderTag, FdoRendezvousProtocol.OwnerRegistration);
-            Require(ownerTargets.Count == 1 && ownerTargets[0].BaseAddress.AbsoluteUri == "https://rvserver.local/",
+            ReadOnlyMemory<byte> manufactured = (m_voucher ??
+                throw new InvalidOperationException("The manufacturer did not retain the voucher.")).EncodedVoucher;
+            FdoTransferredOwnershipVoucher voucher = m_protocolVersion == 101
+                ? FdoOwnershipVoucherTransfer.ExtendFdo11(manufactured, m_manufacturerKey, ownerPublic)
+                : FdoOwnershipVoucherTransfer.Extend(manufactured, m_manufacturerKey, ownerPublic);
+            FdoRendezvousServerCandidate[] ownerTargets =
+                ReadTargets(credential, FdoRendezvousProtocol.OwnerRegistration).ToArray();
+            Require(ownerTargets.Length == 1 && ownerTargets[0].BaseAddress.AbsoluteUri == "https://rvserver.local/",
                 "Unexpected Owner Rendezvous configuration.");
-            Uri deviceTarget = FdoRendezvousInfo.Parse(
-                    credential.EncodedRendezvousInfo, FdoRendezvousProtocol.DeviceLookup)
+            Uri deviceTarget = ReadTargets(credential, FdoRendezvousProtocol.DeviceLookup)
                 .Single(candidate => candidate.BaseAddress == m_address).BaseAddress;
 
             var registeringOwner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
             {
+                ProtocolVersion = m_protocolVersion,
                 EncodedVoucherHeaderTag = voucher.EncodedVoucherHeaderTag,
                 EncodedVoucherHeaderHmac = voucher.EncodedVoucherHeaderHmac,
                 EncodedVoucherEntries = voucher.EncodedVoucherEntries,
@@ -116,7 +121,7 @@ namespace FdoOnboarding
                     (ushort)m_address.Port, FdoRendezvousTransportProtocol.Http),
                 WaitSeconds = 120,
                 MaxMessageSize = MaxMessageSize,
-                UseProvisionalPairedProfile = true
+                UseProvisionalPairedProfile = m_protocolVersion == 200
             });
             using var registrationRole = CreateRendezvous(FdoRendezvousProtocol.OwnerRegistration);
             using var registration = FdoHttpServerSession.ForRendezvous(registrationRole, MaxMessageSize);
@@ -128,10 +133,11 @@ namespace FdoOnboarding
 
             var lookingUpDevice = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
             {
+                ProtocolVersion = m_protocolVersion,
                 DeviceGuid = credential.DeviceGuid,
                 AttestationKey = DeviceKey,
                 MaxMessageSize = MaxMessageSize,
-                UseProvisionalPairedProfile = true
+                UseProvisionalPairedProfile = m_protocolVersion == 200
             });
             using var lookupRole = CreateRendezvous(FdoRendezvousProtocol.DeviceLookup);
             using var lookup = FdoHttpServerSession.ForRendezvous(lookupRole, MaxMessageSize);
@@ -144,6 +150,15 @@ namespace FdoOnboarding
                 redirect.SignedRedirect.Span.SequenceEqual(m_registration!.SignedRedirect.Span),
                 "TO1 did not return the registered loopback Owner.");
             return new BootstrappedDevice(credential, voucher, redirect);
+        }
+
+        private IEnumerable<FdoRendezvousServerCandidate> ReadTargets(
+            FdoDeviceInitializeCredential credential, FdoRendezvousProtocol protocol)
+        {
+            return m_protocolVersion == 101
+                ? FdoRendezvousInfo.ParseFdo11Directives(credential.EncodedRendezvousInfo, protocol).Directives
+                    .SelectMany(directive => directive.Candidates)
+                : FdoRendezvousInfo.Parse(credential.EncodedRendezvousInfo, protocol);
         }
 
         /// <inheritdoc/>
@@ -184,8 +199,12 @@ namespace FdoOnboarding
             cancellationToken.ThrowIfCancellationRequested();
             Require(!m_proposed, "The manufacturer has already authorized its single Device.");
             m_proposed = true;
-            return ValueTask.FromResult(FdoManufacturerInitializeProposal.Create(
-                DeviceInfo, m_manufacturerKey, [Attestation, m_rootDer], EncodeRendezvousConfiguration()));
+            byte[] rendezvous = EncodeRendezvousConfiguration();
+            return ValueTask.FromResult(m_protocolVersion == 101
+                ? FdoManufacturerInitializeProposal.CreateFdo11(
+                    DeviceInfo, m_manufacturerKey, [Attestation, m_rootDer], rendezvous)
+                : FdoManufacturerInitializeProposal.Create(
+                    DeviceInfo, m_manufacturerKey, [Attestation, m_rootDer], rendezvous));
         }
 
         /// <inheritdoc/>
@@ -243,13 +262,14 @@ namespace FdoOnboarding
         {
             return new FdoRendezvousServerSession(new FdoRendezvousServerOptions
             {
+                ProtocolVersion = m_protocolVersion,
                 TrustedManufacturerKey = ManufacturerTrust,
                 DeviceTrustAnchor = m_rootDer,
                 DeviceRevocationMode = X509RevocationMode.NoCheck,
                 RegistrationStore = this,
                 MaxWaitSeconds = 120,
                 MaxMessageSize = MaxMessageSize,
-                UseProvisionalPairedProfile = true
+                UseProvisionalPairedProfile = m_protocolVersion == 200
             }, protocol);
         }
 
@@ -302,6 +322,7 @@ namespace FdoOnboarding
         private const uint RendezvousDirectiveHttp = 1;
         /// <summary>The sole permitted loopback endpoint for this run.</summary>
         private readonly Uri m_address;
+        private readonly ushort m_protocolVersion;
         /// <summary>The retained public attestation root certificate.</summary>
         private readonly byte[] m_rootDer;
         /// <summary>The manufacturing voucher signing key.</summary>

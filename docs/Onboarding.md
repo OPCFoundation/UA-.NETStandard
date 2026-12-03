@@ -1472,12 +1472,42 @@ must reconcile uncertain installation before starting a new session.
 
 The adapters support initial client-key enrollment only. The
 [loopback sample](../samples/Gds/FdoOnboarding/README.md) shows a local
-deployment with demo PKI, in-memory receipts for credential reuse and
-single-writer durable storage for credential replacement. Do not use the
-sample's storage or approval defaults as a distributed deployment policy.
+deployment with demo PKI, in-memory receipts for FDO 2.0 credential reuse and
+single-writer durable storage for FDO 2.0 replacement and FDO 1.1 enrollment.
+Do not use the sample's storage or approval defaults as a distributed
+deployment policy.
 The sample does not establish interoperability with another FDO implementation.
 For device-only enrollment against running FDO roles, see the
 [OnboardingClient FDO mode](../samples/Gds/README.md#enroll-a-provisioned-fdo-device).
+
+#### Select the FDO protocol
+
+The opt-in adapter uses `Fdo` `0.2.0-preview`. FDO 2.0 (wire version 200)
+remains the default and uses the paired `fdo.csr` exchange described above.
+To use FDO 1.1 (wire version 101), provision a complete 1.1 Device credential
+and voucher and configure each FDO role for version 101. Do not retry under a
+different version when a role rejects a request. Keep 1.1 and 2.0 Rendezvous
+records separate.
+
+For version 101, pair `Fdo11DeviceEnrollment` with `Fdo11OwnerEnrollment`
+over HTTP(S). Both peers must support the `opcua.dca` ServiceInfo module.
+It is a paired extension that uses the certificate handoff described in
+[OPC 10000-21 §7.4.2](https://reference.opcfoundation.org/specs/OPC-10000-21/7.4.2),
+not the `fdo.csr` module named by that clause. It supports initial
+certificate-backed enrollment with credential reuse and accepts a DER CSR
+and leaf of at most 1200 bytes each. The Owner takes the Device GUID and
+attestation leaf from the same voucher the FDO role authenticates, not
+from ServiceInfo. The Device validates the issued leaf against its retained
+key and enrollment CA before confirming it. The Owner commits the exact
+receipt after authenticating `Done`, before returning `Done2` to the HTTP
+host. The Device installs the leaf only after authenticating `Done2`.
+
+The standalone sample client still uses version 200. Its GUID, manufacturer
+key hash and voucher secret inputs are not a complete version-101 Device
+credential. The 1.1 adapter takes the credential returned by Device
+Initialize or supported host-authorized credential recovery; it does not
+import initial credentials from those CLI fields. The 1.1 mode does not
+support credential replacement, EPID, or peers without `opcua.dca`.
 
 #### Configure a single-host deployment
 

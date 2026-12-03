@@ -61,8 +61,9 @@ namespace OnboardingClientSample
             using TrustListData authority = await certificates
                 .ReadTrustListAsync(s_enrollmentTrust, TrustListMasks.All, ct).ConfigureAwait(false);
             OnboardingDeviceCredentials credentials = services.GetRequiredService<OnboardingDeviceCredentials>();
-            FdoDeviceEnrollmentHandler handler = FdoDeviceEnrollmentSetup.CreateHandler(
-                credentials, dcaKey.Certificate, authority, ByteString.From(deviceGuid), csr);
+            FdoDeviceEnrollmentHandler handler = await FdoDeviceEnrollmentSetup.CreateHandlerAsync(
+                credentials, dcaKey.Certificate, authority, ByteString.From(deviceGuid), csr, ct: ct)
+                .ConfigureAwait(false);
 
             byte[] secret = Convert.FromBase64String(Environment.GetEnvironmentVariable("ONBOARDING_FDO_VOUCHER_SECRET")
                 ?? throw new InvalidOperationException("Set ONBOARDING_FDO_VOUCHER_SECRET in the process environment."));

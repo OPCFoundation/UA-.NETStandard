@@ -124,8 +124,8 @@ namespace Opc.Ua.Gds.Fdo
         }
 
         /// <summary>
-        /// Makes only the previously issued receipt eligible for admission after the role authenticates Done20.
-        /// A repeat of the same commit is idempotent and does not attest to DoneAck20 delivery.
+        /// Makes only the previously issued receipt eligible for admission after authenticated TO2 completion
+        /// at the Owner. A repeat is idempotent and does not attest to delivery of the final response.
         /// </summary>
         internal async ValueTask CommitAsync(
             Guid runId,

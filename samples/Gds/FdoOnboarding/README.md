@@ -34,13 +34,28 @@ each run. It holds the sample's certificates and private keys, so keep it
 private and delete it when you're done. The sample does not modify the
 operating system certificate stores.
 
-Success is `FDO_ONBOARDING_COMPLETE managers=0`. Zero is expected: the sample
-checks registrar admission without configuring any software update or managed
-application managers.
+Use `-p:CustomTestTarget=net11.0` instead to build and run with .NET 11.
+
+Success is `FDO_ONBOARDING_COMPLETE managers=0 protver=200`. Zero managers
+is expected: the sample checks registrar admission without configuring any
+software update or managed application managers.
 
 Run the demo project directly because it is a standalone walkthrough, not
 part of the standard `UA.slnx` build. The reusable `Opc.Ua.Gds.Fdo` module
 is in the solution and does not require the demo executable.
+
+Pass `--fdoVersion 1.1` after the port to run FDO 1.1 (`protver=101`).
+Use a new state directory for each run. Omit the option or pass
+`--fdoVersion 2.0` to use FDO 2.0. The sample never retries with a different
+version. `--replace` is available only in the 2.0 mode.
+
+If NuGet.org is inaccessible, put the verified `Fdo.0.2.0-preview.nupkg`
+from the [GitHub release](https://github.com/marcschier/fdo/releases/tag/v0.2.0-preview)
+in a private local folder. Compare its SHA-256 with the release asset
+digest before restoring. Pass `-p:RestoreAdditionalProjectSources="$feed"`
+on the `dotnet run` or `dotnet build` command, where `$feed` is that folder.
+This MSBuild option applies to the whole project graph, including the
+projects that consume `Fdo` transitively.
 
 ## What happens during enrollment
 
@@ -57,6 +72,11 @@ is in the solution and does not require the demo executable.
 4. The device uses that certificate to connect to the registrar. The registrar
    checks its own trust configuration and the committed receipt before allowing
    `GetManagers`. Enrollment does not replace the device's OPC UA peer trust.
+
+In 1.1 mode, both roles instead use a paired `opcua.dca` ServiceInfo module
+and the authenticated `Done` and `Done2` messages. The demo uses separate
+on-disk Owner receipts and Device journal records. It does not claim
+interoperability with a 1.1 peer that does not implement that module.
 
 ## Try replacing the FDO credential
 

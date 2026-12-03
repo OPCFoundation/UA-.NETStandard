@@ -1,4 +1,4 @@
-// Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
 using System;
@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Gds.Fdo;
 
 namespace FdoOnboarding
 {
@@ -67,11 +68,26 @@ namespace FdoOnboarding
         /// <summary>
         /// Exposes one role binding until both the client and the server finish the exchange.
         /// </summary>
-        public async Task<T> RunAsync<T>(
-            FdoHttpServerSession binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)
+        public Task<T> RunAsync<T>(
+            FdoHttpServerSession binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct) =>
+            RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+
+        /// <summary>
+        /// Exposes the version-101 enrollment Owner, including its durable completion gate.
+        /// </summary>
+        public Task<T> RunAsync<T>(
+            Fdo11OwnerEnrollment binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct) =>
+            RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+
+        /// <summary>
+        /// Exposes a binding's request processing and response handoff as one serialized phase.
+        /// </summary>
+        internal async Task<T> RunAsync<T>(
+            Func<FdoHttpServerRequest, CancellationToken, ValueTask<FdoHttpServerResponse>> process,
+            Action confirm, Func<bool> isComplete, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var phase = new Phase(binding, timeout.Token);
+            var phase = new Phase(process, confirm, isComplete, timeout.Token);
             if (Interlocked.CompareExchange(ref m_phase, phase, null) != null)
             {
                 throw new InvalidOperationException("Another FDO role is active.");
@@ -112,7 +128,7 @@ namespace FdoOnboarding
             try
             {
                 Phase? phase = Volatile.Read(ref m_phase);
-                if (phase == null || phase.Binding.IsComplete)
+                if (phase == null || phase.IsComplete())
                 {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return;
@@ -121,7 +137,7 @@ namespace FdoOnboarding
                     context.RequestAborted, phase.CancellationToken);
                 try
                 {
-                    FdoHttpServerResponse response = await phase.Binding.ProcessAsync(
+                    FdoHttpServerResponse response = await phase.Process(
                         new FdoHttpServerRequest
                         {
                             Method = context.Request.Method,
@@ -149,8 +165,8 @@ namespace FdoOnboarding
                     {
                         return;
                     }
-                    phase.Binding.ConfirmResponseSent();
-                    if (phase.Binding.IsComplete)
+                    phase.Confirm();
+                    if (phase.IsComplete())
                     {
                         phase.Completed.TrySetResult();
                     }
@@ -170,7 +186,11 @@ namespace FdoOnboarding
         /// <summary>
         /// The single in-flight HTTP exchange, including the final response handoff.
         /// </summary>
-        private sealed record Phase(FdoHttpServerSession Binding, CancellationToken CancellationToken)
+        private sealed record Phase(
+            Func<FdoHttpServerRequest, CancellationToken, ValueTask<FdoHttpServerResponse>> Process,
+            Action Confirm,
+            Func<bool> IsComplete,
+            CancellationToken CancellationToken)
         {
             /// <summary>
             /// Gets the signal for the final response handoff or terminal processing failure.
