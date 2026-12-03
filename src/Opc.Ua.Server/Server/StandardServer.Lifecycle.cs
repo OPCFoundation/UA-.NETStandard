@@ -68,8 +68,11 @@ namespace Opc.Ua.Server
                     m_server.m_nodeManagerLifecycle.BeginStartup();
                     m_server.m_logger.ServerStartApplicationApplicationName(configuration.ApplicationName);
 
-                    // Setup the minimum nonce length
-                    Nonce.SetMinNonceValue((uint)configuration.SecurityConfiguration.NonceLength);
+                    // The nonce length is per server: SessionManager takes the
+                    // length of the Session nonces it issues, and CreateSession the
+                    // minimum client nonce length, from this configuration. The
+                    // process wide Nonce.SetMinNonceValue is not called, so a
+                    // second server in the process cannot change this one's.
 
                     // create the datastore for the instance; its host is bound with its master below.
                     Volatile.Write(ref m_server.m_nodeManagerHost, null);
