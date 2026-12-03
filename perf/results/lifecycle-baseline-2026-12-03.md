@@ -153,7 +153,8 @@ measured window. 1–2 rounds each; the counts are exact, not sampled.
   30 times per item per 15 s (150,000 validations of 5,000 items). Without the probe it never
   revalidates. Readers and the lifecycle monitor make no difference. The cached verdicts are keyed
   on the global `NodeState` role-permissions version, so something on the session-create path bumps
-  it. The exact call site is not pinned down here. This is a follow-up, not fixed in this change.
+  it. The source is the generated SessionDiagnosticsObjectType prototype setting RolePermissions;
+  #5251 fixes it.
 
 ### Lifecycle mutation (F3)
 
@@ -228,7 +229,8 @@ N6 was fixed by #5182; the `MonitoredNode2.Remove` multicast by #5211.
 ## Open follow-ups
 
 - Session connects invalidate every cached reported read verdict (70 % hit rate with a probe
-  connecting every 500 ms). Find the role-permissions version bump on the session-create path.
+  connecting every 500 ms). The bump comes from the generated session diagnostics prototype;
+  fixed in #5251 (hit rate back to 100 % with the probe).
 - The `sub` scenario still writes and publishes at 100 ms by default, so its delivery figure
   aliases. Its cost figures are fine.
 - N5: per-session reload cost is still linear (PR #5245).
