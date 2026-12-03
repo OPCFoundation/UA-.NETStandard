@@ -304,7 +304,7 @@ await app.StartAsync(gdsServer);
 For embedding GDS into an existing server:
 
 ```csharp
-// In your server's CreateMasterNodeManager:
+// In your server's CreateMasterNodeManagerAsync:
 var gdsConfig = configuration.ParseExtension<GlobalDiscoveryServerConfiguration>();
 var factory = new GdsNodeManagerFactory(gdsConfig);
 additionalNodeManagers.Add(factory.Create(server, configuration));

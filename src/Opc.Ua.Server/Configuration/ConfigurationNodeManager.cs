@@ -14,17 +14,18 @@ using Opc.Ua.Server.AliasNames;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// The Server Configuration Node Manager: the diagnostics manager extended with the OPC UA
-    /// Part 12 ServerConfiguration surface. This file holds construction, address-space setup,
-    /// access control, transaction diagnostics and the shared state; the Push method handlers,
-    /// certificate-slot bookkeeping, ApplyChanges/reset, trust-material propagation,
-    /// certificate alarms and namespace metadata live in the sibling
-    /// <c>ConfigurationNodeManager.*.cs</c> files.
+    /// The Server Configuration Node Manager: the diagnostics manager that also hosts the OPC UA
+    /// Part 12 ServerConfiguration nodes. Push configuration (certificate methods, ApplyChanges,
+    /// TrustList effects, KeyCredential push) is not implemented here: this manager composes one
+    /// <c>ServerPushConfiguration</c> engine and hands it the ServerConfiguration nodes to wire.
+    /// This file holds construction, address-space setup, node hosting and lifecycle; certificate
+    /// alarms and namespace metadata live in the sibling <c>ConfigurationNodeManager.*.cs</c> files.
     /// </summary>
     public partial class ConfigurationNodeManager :
         DiagnosticsNodeManager,
         IConfigurationNodeManager,
-        INodeManagerShutdown
+        INodeManagerShutdown,
+        IKeyCredentialPushHost
     {
         /// <summary>
         /// Initializes the configuration and diagnostics manager.
@@ -185,111 +186,39 @@ namespace Opc.Ua.Server
             AliasNameServerOptions? aliasNameOptions)
             : base(server, configuration, logger, timeProvider)
         {
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
-            m_coordinator = coordinator
-                ?? new PushConfigurationTransactionCoordinator(server.Telemetry, m_timeProvider);
-            m_pendingKeyStore = pendingKeyStore ?? new DirectoryPendingCertificateKeyStore();
-            m_keyGenerator = keyGenerator ?? new AdditionalEntropyCertificateKeyGenerator();
-            m_trustListEffectHandler = trustListEffectHandler
-                ?? new PushConfigurationTrustListEffectHandler(server.Telemetry);
-            m_serverConfigurationOptions = serverConfigurationOptions ?? new ServerConfigurationOptions();
-            m_aliasNameOptions = aliasNameOptions ?? new AliasNameServerOptions();
-            CertificateStoreIdentifier? rejectedStore =
-                configuration.SecurityConfiguration.RejectedCertificateStore;
-            if (!string.IsNullOrEmpty(rejectedStore?.StorePath))
-            {
-                // Preserves a configured custom StoreType, like the group
-                // stores below - the validator writes rejected certificates
-                // through the configured store, so GetRejectedList must read
-                // through the same store implementation.
-                m_rejectedStore = CreateGroupStoreIdentifier(rejectedStore!);
-            }
-            m_certificateGroups = [];
             m_configuration = configuration;
+            m_aliasNameOptions = aliasNameOptions ?? new AliasNameServerOptions();
             m_namespaceMetadata = new NamespaceMetadataRegistry(this, m_logger);
-            m_alarmScheduler = new CertificateAlarmScheduler(
-                m_timeProvider, m_logger, () => m_configuration.CertificateManager);
-            // TODO: configure cert groups in configuration
-            var defaultApplicationGroup = new ServerCertificateGroup
-            {
-                NodeId = ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
-                BrowseName = BrowseNames.DefaultApplicationGroup,
-                CertificateTypes = [],
-                ApplicationCertificates = [],
-                IssuerStore = CreateGroupStoreIdentifier(
-                    configuration.SecurityConfiguration.TrustedIssuerCertificates),
-                TrustedStore = CreateGroupStoreIdentifier(
-                    configuration.SecurityConfiguration.TrustedPeerCertificates)
-            };
-            m_certificateGroups.Add(defaultApplicationGroup);
-
-            if (configuration.SecurityConfiguration.UserIssuerCertificates != null &&
-                configuration.SecurityConfiguration.TrustedUserCertificates != null)
-            {
-                var defaultUserGroup = new ServerCertificateGroup
-                {
-                    NodeId = ObjectIds.ServerConfiguration_CertificateGroups_DefaultUserTokenGroup,
-                    BrowseName = BrowseNames.DefaultUserTokenGroup,
-                    CertificateTypes = [],
-                    ApplicationCertificates = [],
-                    IssuerStore = CreateGroupStoreIdentifier(
-                        configuration.SecurityConfiguration.UserIssuerCertificates),
-                    TrustedStore = CreateGroupStoreIdentifier(
-                        configuration.SecurityConfiguration.TrustedUserCertificates)
-                };
-
-                m_certificateGroups.Add(defaultUserGroup);
-            }
-            ServerCertificateGroup? defaultHttpsGroup = null;
-            if (configuration.SecurityConfiguration.HttpsIssuerCertificates != null &&
-                configuration.SecurityConfiguration.TrustedHttpsCertificates != null)
-            {
-                defaultHttpsGroup = new ServerCertificateGroup
-                {
-                    NodeId = ObjectIds.ServerConfiguration_CertificateGroups_DefaultHttpsGroup,
-                    BrowseName = BrowseNames.DefaultHttpsGroup,
-                    CertificateTypes = [],
-                    ApplicationCertificates = [],
-                    IssuerStore = CreateGroupStoreIdentifier(
-                        configuration.SecurityConfiguration.HttpsIssuerCertificates),
-                    TrustedStore = CreateGroupStoreIdentifier(
-                        configuration.SecurityConfiguration.TrustedHttpsCertificates)
-                };
-
-                m_certificateGroups.Add(defaultHttpsGroup);
-            }
-
-            // Each certificate in ApplicationCertificates belongs to exactly one
-            // CertificateGroup (OPC 10000-12 §7.8.3): an HttpsCertificateType
-            // certificate to DefaultHttpsGroup, every other type to
-            // DefaultApplicationGroup, whose CertificateTypes are
-            // ApplicationCertificateType subtypes. Without a DefaultHttpsGroup
-            // (no Https stores configured) an HttpsCertificateType certificate
-            // stays manageable through DefaultApplicationGroup as before.
-            foreach (CertificateIdentifier cert in configuration.SecurityConfiguration
-                .ApplicationCertificates)
-            {
-                ServerCertificateGroup group =
-                    cert.CertificateType == ObjectTypeIds.HttpsCertificateType && defaultHttpsGroup != null
-                        ? defaultHttpsGroup
-                        : defaultApplicationGroup;
-                if (!group.CertificateTypes.Contains(cert.CertificateType))
-                {
-                    group.CertificateTypes =
-                    [
-                        .. group.CertificateTypes,
-                        .. new NodeId[] { cert.CertificateType }
-                    ];
-                }
-                group.ApplicationCertificates = group.ApplicationCertificates.AddItem(cert);
-            }
+            m_push = new ServerPushConfiguration(
+                server,
+                configuration,
+                m_logger,
+                SystemContext,
+                timeProvider,
+                coordinator,
+                pendingKeyStore,
+                keyGenerator,
+                trustListEffectHandler,
+                serverConfigurationOptions);
+            m_keyCredentialPush = new KeyCredentialPushBinder(this, m_push);
         }
 
         /// <inheritdoc/>
-        public TimeSpan ApplyChangesGracePeriod { get; set; }
-            = TimeSpan.FromMilliseconds(250);
+        public TimeSpan ApplyChangesGracePeriod
+        {
+            get => m_push.ApplyChangesGracePeriod;
+            set => m_push.ApplyChangesGracePeriod = value;
+        }
+
+        /// <summary>
+        /// The composed push configuration engine.
+        /// </summary>
+        internal ServerPushConfiguration PushConfiguration => m_push;
+
+        /// <summary>
+        /// The certificate push methods composed by this node manager.
+        /// </summary>
+        internal ServerCertificatePush CertificatePush => m_push.CertificatePush;
 
         /// <summary>
         /// Replaces the generic node with a node specific to the model.
@@ -330,19 +259,20 @@ namespace Opc.Ua.Server
                             // The remaining Optional members are only exposed
                             // when configured (provider/value supplied); otherwise
                             // the optional child is suppressed.
-                            if (m_serverConfigurationOptions.HasSecureElement.HasValue)
+                            ServerConfigurationOptions options = m_push.Options;
+                            if (options.HasSecureElement.HasValue)
                             {
                                 activeNode.AddHasSecureElement(context);
                             }
-                            if (m_serverConfigurationOptions.InApplicationSetup.HasValue)
+                            if (options.InApplicationSetup.HasValue)
                             {
                                 activeNode.AddInApplicationSetup(context);
                             }
-                            if (m_serverConfigurationOptions.ResetProvider != null)
+                            if (options.ResetProvider != null)
                             {
                                 activeNode.AddResetToServerDefaults(context);
                             }
-                            if (m_serverConfigurationOptions.ConfigurationFileProvider != null)
+                            if (options.ConfigurationFileProvider != null)
                             {
                                 activeNode.AddConfigurationFile(context);
                             }
@@ -364,14 +294,15 @@ namespace Opc.Ua.Server
                             }
 
                             var activeNode = (CertificateGroupFolderState)passiveNode;
+                            IReadOnlyList<ServerCertificateGroup> certificateGroups = m_push.CertificateGroups;
 
                             ServerCertificateGroup? applicationGroup =
-                                m_certificateGroups.FirstOrDefault(m => m.BrowseName == BrowseNames.DefaultApplicationGroup);
+                                certificateGroups.FirstOrDefault(m => m.BrowseName == BrowseNames.DefaultApplicationGroup);
 
                             applicationGroup!.Node = activeNode.DefaultApplicationGroup!;
 
                             ServerCertificateGroup? httpsGroup =
-                                m_certificateGroups.FirstOrDefault(m => m.BrowseName == BrowseNames.DefaultHttpsGroup);
+                                certificateGroups.FirstOrDefault(m => m.BrowseName == BrowseNames.DefaultHttpsGroup);
                             if (httpsGroup != null)
                             {
                                 activeNode.AddDefaultHttpsGroup(context);
@@ -379,7 +310,7 @@ namespace Opc.Ua.Server
                             }
 
                             ServerCertificateGroup? userTokenGroup =
-                                m_certificateGroups.FirstOrDefault(m => m.BrowseName == BrowseNames.DefaultUserTokenGroup);
+                                certificateGroups.FirstOrDefault(m => m.BrowseName == BrowseNames.DefaultUserTokenGroup);
                             if (userTokenGroup != null)
                             {
                                 activeNode.AddDefaultUserTokenGroup(context);
@@ -401,33 +332,9 @@ namespace Opc.Ua.Server
         {
             if (disposing)
             {
-                // Signal any in-flight deferred ApplyChanges and trust-material
-                // enforcement pass to stop FIRST, before any member they use is
-                // torn down below. DeleteAddressSpaceAsync drains those tasks
-                // deterministically during the async server shutdown; Dispose
-                // only signals (it must never block on async work), which also
-                // covers the direct-construction path where
-                // DeleteAddressSpaceAsync is not invoked.
-                CancelPendingApplyChanges();
-
-                // Stop reacting to trust-material changes before the
-                // listeners/session manager are torn down. An enforcement
-                // pass already in flight bails out on the shutdown token
-                // cancelled above.
-                m_trustMaterialPump?.Dispose();
-                m_trustMaterialPump = null;
-
-                // Signal only: Dispose is synchronous. A deferred apply already
-                // running stops at its next await once the token trips.
-                m_backgroundWork.Dispose();
-
-                // Dispose the TrustList handlers and the rejected store
-                // instance held open for reuse across operations.
-                foreach (ServerCertificateGroup certGroup in m_certificateGroups)
-                {
-                    (certGroup.Node?.TrustList?.Handle as IDisposable)?.Dispose();
-                }
-                Interlocked.Exchange(ref m_rejectedStoreInstance, null)?.Dispose();
+                // The engine signals its deferred ApplyChanges and trust-material
+                // work to stop before it tears down the handlers and state they use.
+                m_push.Dispose();
 
                 m_namespaceMetadata.Detach();
 
@@ -435,34 +342,6 @@ namespace Opc.Ua.Server
                 m_serverConfigurationNode = null;
                 m_userManagementBinding?.Dispose();
                 m_userManagementBinding = null;
-
-                // Releases the ConfigurationFile handler (§7.10.20): cancels any
-                // pending confirm/revert timer, disposes the open write stream
-                // and the activity timer.
-                m_configurationFile?.Dispose();
-                m_configurationFile = null;
-
-                // Cancels and disposes any transaction still active
-                // (staged certificate/TrustList operations) so their
-                // captured certificates and streams do not leak. Any
-                // rotations produced by a commit are always drained and
-                // handled (disposed or scheduled) by that same call to
-                // ApplyChangesAsync below before it returns, so there is
-                // no separate global rotation list to clean up here.
-                m_coordinator.Reset();
-
-                // The shutdown source was cancelled at the top of this
-                // method; only the disposal remains.
-                m_shutdownCts.Dispose();
-
-                m_alarmScheduler.Dispose();
-
-                // Disposed LAST: a deferred apply that raced past the
-                // cancellation above may still write the self-notification
-                // flag from its own thread; disposing the ThreadLocal any
-                // earlier would fault that task with ObjectDisposedException
-                // and skip its remaining effect application.
-                m_selfTrustNotification.Dispose();
             }
 
             base.Dispose(disposing);
@@ -529,12 +408,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async ValueTask PrepareForShutdownAsync()
         {
-            StopAlarmMonitoring();
-            CancelPendingApplyChanges();
-            if (m_configurationFile != null)
-            {
-                await m_configurationFile.StopAsync().ConfigureAwait(false);
-            }
+            await m_push.StopAsync().ConfigureAwait(false);
 
             UserManagement.UserManagementBinding? userManagement =
                 Volatile.Read(ref m_userManagementBinding);
@@ -544,52 +418,7 @@ namespace Opc.Ua.Server
                 Interlocked.CompareExchange(ref m_userManagementBinding, null, userManagement);
             }
 
-            Task pending;
-            Task pumpPending;
-            lock (m_pendingApplyChangesLock)
-            {
-                pending = m_pendingApplyChangesTask;
-                pumpPending = m_trustMaterialPumpTask;
-            }
-
-            try
-            {
-                await pending.ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                // A faulted deferred apply is already logged where it runs;
-                // never let it abort the shutdown drain.
-                m_logger.DeferredApplyChangesFaultedDuringShutdown(ex);
-            }
-
-            try
-            {
-                // Drain any in-flight trust-material enforcement pass so it
-                // never runs against listeners/sessions being torn down. The
-                // shutdown token cancelled above makes it bail out promptly.
-                await pumpPending.ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                m_logger.DeferredApplyChangesFaultedDuringShutdown(ex);
-            }
-        }
-
-        /// <summary>
-        /// Signals any in-flight deferred <c>ApplyChanges</c> effects to stop,
-        /// tolerating an already-disposed cancellation source.
-        /// </summary>
-        private void CancelPendingApplyChanges()
-        {
-            try
-            {
-                m_shutdownCts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already disposed via Dispose(bool); nothing to cancel.
-            }
+            await m_push.DrainAsync().ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
@@ -607,20 +436,7 @@ namespace Opc.Ua.Server
             bool deleteSubscriptions,
             CancellationToken cancellationToken = default)
         {
-            m_coordinator.CancelForSessionClose(sessionId);
-            UpdateTransactionDiagnostics(SystemContext);
-
-            foreach (ServerCertificateGroup certificateGroup in m_certificateGroups)
-            {
-                if (certificateGroup.Node?.TrustList?.Handle is TrustList trustList)
-                {
-                    trustList.NotifySessionClosing(sessionId);
-                }
-            }
-
-            // §7.10.20: an abandoned Session must not leave the ConfigurationFile
-            // permanently open for writing (which would block ApplyChanges).
-            m_configurationFile?.NotifySessionClosing(sessionId);
+            m_push.SessionClosing(sessionId);
 
             await base.SessionClosingAsync(context, sessionId, deleteSubscriptions, cancellationToken)
                 .ConfigureAwait(false);
@@ -631,7 +447,7 @@ namespace Opc.Ua.Server
             ServerSystemContext systemContext,
             ApplicationConfiguration configuration)
         {
-            ConfigurePushConfiguration(systemContext, configuration);
+            m_push.ConfigureServerConfiguration(systemContext, m_serverConfigurationNode!, this);
 
             // Namespace metadata and user management belong to the hosting server,
             // not to independently managed ApplicationConfiguration instances.
@@ -665,10 +481,11 @@ namespace Opc.Ua.Server
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
-            ConfigurePushConfiguration(systemContext, configuration);
-            await GrantSecurityAdminCallPermissionsAsync(
+            m_push.ConfigureServerConfiguration(systemContext, m_serverConfigurationNode!, this);
+            await m_push.GrantSecurityAdminCallPermissionsAsync(
                 systemContext,
                 m_serverConfigurationNode!,
+                this,
                 cancellationToken).ConfigureAwait(false);
 
             // Namespace metadata and user management belong to the hosting server,
@@ -693,228 +510,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Wires certificate and trust management without binding host-only configuration services.
-        /// </summary>
-        private void ConfigurePushConfiguration(
-            ServerSystemContext systemContext,
-            ApplicationConfiguration configuration)
-        {
-            ServerConfigurationState configNode = m_serverConfigurationNode!;
-            ConfigurePushMethodNodes(configNode, configuration);
-            ConfigureOptionalServerConfigurationSurface(configNode, configuration);
-            m_configurationFile = ConfigureConfigurationFile(systemContext, configNode);
-            GrantSecurityAdminCallPermissions(systemContext, configNode);
-
-            configNode.ClearChangeMasks(systemContext, true);
-            UpdateTransactionDiagnostics(systemContext);
-            foreach (ServerCertificateGroup certGroup in m_certificateGroups)
-            {
-                ConfigurePushTrustList(systemContext, certGroup, certGroup.Node);
-            }
-
-            SubscribeTrustMaterialEnforcement();
-            m_alarmScheduler.UpdateAndEvaluate(systemContext, emitEvents: false);
-        }
-
-        private void ConfigurePushMethodNodes(
-            ServerConfigurationState configNode,
-            ApplicationConfiguration configuration)
-        {
-            ServerConfiguration serverConfiguration = configuration.ServerConfiguration ?? new ServerConfiguration();
-            configNode.ServerCapabilities!.Value =
-            [
-                .. serverConfiguration.ServerCapabilities
-            ];
-            configNode.ServerCapabilities.ValueRank = ValueRanks.OneDimension;
-            configNode.SupportedPrivateKeyFormats!.Value =
-            [
-                .. serverConfiguration.SupportedPrivateKeyFormats
-            ];
-            configNode.SupportedPrivateKeyFormats.ValueRank = ValueRanks
-                .OneDimension;
-            // OPC 10000-12 §8.4.5: MaxTrustListSize is the maximum TrustList
-            // size, in bytes, a Client may write (0 = unlimited). The server
-            // bounds actual enforcement by a resource-protection safety ceiling,
-            // so advertise the honest effective limit — the value the TrustList
-            // handlers actually enforce — instead of a raw 0 while a hidden cap
-            // is in force.
-            int effectiveMaxTrustListSize = TrustList.ComputeEffectiveMaxTrustListSize(
-                serverConfiguration.MaxTrustListSize,
-                m_serverConfigurationOptions.MaxTrustListSizeSafetyCeiling);
-            configNode.MaxTrustListSize!.Value = (uint)effectiveMaxTrustListSize;
-            configNode.MulticastDnsEnabled!.Value = serverConfiguration
-                .MultiCastDnsEnabled;
-
-            configNode.UpdateCertificate!.OnCallAsync
-                = new UpdateCertificateMethodStateMethodAsyncCallHandler(
-                UpdateCertificateAsync);
-            configNode.CreateSigningRequest!.OnCallAsync =
-                new CreateSigningRequestMethodStateMethodAsyncCallHandler(CreateSigningRequestAsync);
-            configNode.CreateSelfSignedCertificate?.OnCallAsync =
-                    new CreateSelfSignedCertificateMethodStateMethodAsyncCallHandler(
-                        CreateSelfSignedCertificateAsync);
-            configNode.DeleteCertificate?.OnCallAsync =
-                new DeleteCertificateMethodStateMethodAsyncCallHandler(DeleteCertificateAsync);
-            configNode.ApplyChanges!.OnCallMethod2Async
-                = new GenericMethodCalledEventHandler2Async(ApplyChangesAsync);
-            configNode.CancelChanges?.OnCallMethod2Async
-                = new GenericMethodCalledEventHandler2Async(CancelChangesAsync);
-            configNode.GetRejectedList!.OnCall
-                = new GetRejectedListMethodStateMethodCallHandler(
-                GetRejectedList);
-            configNode.GetCertificates!.OnCall
-                = new GetCertificatesMethodStateMethodCallHandler(
-                GetCertificates);
-            configNode.SupportsTransactions?.Value = true;
-        }
-
-        private void ConfigurePushTrustList(
-            ServerSystemContext systemContext,
-            ServerCertificateGroup certGroup,
-            CertificateGroupState groupNode)
-        {
-            groupNode.CertificateTypes!.Value = certGroup.CertificateTypes;
-            TrustList? trustList = null;
-            try
-            {
-                trustList = new TrustList(
-                    groupNode.TrustList!,
-                    certGroup.TrustedStore,
-                    certGroup.IssuerStore,
-                    new TrustList.SecureAccess(TrustList.AuthorizeReadByPolicy),
-                    new TrustList.SecureAccess(TrustList.AuthorizeWriteByPolicy),
-                    Server.Telemetry,
-                    m_coordinator,
-                    m_configuration.ServerConfiguration?.MaxTrustListSize ?? 0,
-                    m_serverConfigurationOptions.MaxTrustListSizeSafetyCeiling,
-                    m_configuration.CertificateManager as ICertificateStoreResolver);
-                if (m_serverConfigurationOptions.PushAuthorization != null)
-                {
-                    trustList.SetWriteAuthorization((context, _, ct) =>
-                        AuthorizePushAsync(context, ServerAuthorizationDecision.TrustListWrite, ct));
-                    if (m_applicationPushTarget != null)
-                    {
-                        trustList.SetReadAuthorization((context, _, ct) =>
-                            AuthorizePushAsync(context, ServerAuthorizationDecision.TrustListRead, ct));
-                    }
-                }
-                if (IsApplicationCertificateGroup(certGroup))
-                {
-                    trustList.SetCertificateValidation(m_configuration.SecurityConfiguration);
-                }
-                trustList.SetAuditEventServer(Server);
-                groupNode.TrustList!.Handle = trustList;
-                trustList = null;
-            }
-            finally
-            {
-                trustList?.Dispose();
-            }
-            groupNode.ClearChangeMasks(systemContext, true);
-        }
-
-        /// <summary>
-        /// Configures the Optional OPC 10000-12 §7.10.3
-        /// <c>ServerConfigurationType</c> surface on the configuration node:
-        /// the identity Properties (always known from the
-        /// <see cref="ApplicationConfiguration"/>), the <c>HasSecureElement</c>
-        /// and <c>InApplicationSetup</c> Properties (when a value is
-        /// configured), the <c>ResetToServerDefaults</c> Method (§7.10.13) and
-        /// the <c>ConfigurationFile</c> Object (§7.10.20) (each when a provider
-        /// is configured). Only members whose address-space nodes were added in
-        /// <see cref="AddBehaviourToPredefinedNodeAsync"/> are seeded/wired, so
-        /// the optional-child suppression is preserved.
-        /// </summary>
-        private void ConfigureOptionalServerConfigurationSurface(
-            ServerConfigurationState configNode,
-            ApplicationConfiguration configuration)
-        {
-            configNode.ApplicationUri?.Value = configuration.ApplicationUri ?? string.Empty;
-            configNode.ProductUri?.Value = configuration.ProductUri ?? string.Empty;
-            configNode.ApplicationType?.Value = configuration.ApplicationType;
-            if (configNode.ApplicationNames != null)
-            {
-                configNode.ApplicationNames.Value = string.IsNullOrEmpty(configuration.ApplicationName)
-                    ? []
-                    : ArrayOf.Wrapped(new LocalizedText(configuration.ApplicationName));
-                configNode.ApplicationNames.ValueRank = ValueRanks.OneDimension;
-            }
-
-            if (configNode.HasSecureElement != null &&
-                m_serverConfigurationOptions.HasSecureElement is bool hasSecureElement)
-            {
-                configNode.HasSecureElement.Value = hasSecureElement;
-            }
-            if (configNode.InApplicationSetup != null &&
-                m_serverConfigurationOptions.InApplicationSetup is bool inApplicationSetup)
-            {
-                configNode.InApplicationSetup.Value = inApplicationSetup;
-            }
-
-            if (configNode.ResetToServerDefaults != null &&
-                m_serverConfigurationOptions.ResetProvider != null)
-            {
-                configNode.ResetToServerDefaults.OnCallMethod2Async
-                    = new GenericMethodCalledEventHandler2Async(ResetToServerDefaultsAsync);
-            }
-
-        }
-
-        /// <summary>
-        /// Instantiates and wires the <see cref="ApplicationConfigurationFile"/>
-        /// handler onto the <c>ConfigurationFile</c> node (§7.10.20) when a
-        /// provider is configured and the optional node was materialised.
-        /// </summary>
-        private ApplicationConfigurationFile? ConfigureConfigurationFile(
-            ServerSystemContext systemContext,
-            ServerConfigurationState configNode,
-            ApplicationConfigurationFileState? previousFile = null)
-        {
-            if (m_serverConfigurationOptions.ConfigurationFileProvider is not { } fileProvider ||
-                configNode.ConfigurationFile is not { } fileNode)
-            {
-                return null;
-            }
-
-            // Read provider state only for the initial attachment. A staged successor
-            // takes its initial values from the predecessor's nodes.
-            uint currentVersion = previousFile == null
-                ? fileProvider.CurrentVersion : previousFile.CurrentVersion!.Value;
-            DateTimeUtc lastUpdateTime = previousFile == null
-                ? new DateTimeUtc(fileProvider.LastUpdateTime) : previousFile.LastUpdateTime!.Value;
-            var file = new ApplicationConfigurationFile(
-                fileNode,
-                fileProvider,
-                new ApplicationConfigurationFile.SecureAccess(
-                    ctx => HasApplicationSecureAdminAccess(ctx, requireEncryptedChannel: true)),
-                new ApplicationConfigurationFile.SecureAccess(
-                    ctx => HasApplicationSecureAdminAccess(ctx, requireEncryptedChannel: false)),
-                Server.Telemetry,
-                m_coordinator,
-                m_timeProvider,
-                m_serverConfigurationOptions.ConfigurationFileActivityTimeout,
-                m_applicationOperations);
-
-            fileNode.ActivityTimeout?.Value = m_serverConfigurationOptions.ConfigurationFileActivityTimeout;
-            fileNode.CurrentVersion?.Value = currentVersion;
-            fileNode.LastUpdateTime?.Value = lastUpdateTime;
-            fileNode.SupportedDataType?.Value = DataTypeIds.ApplicationConfigurationDataType;
-            fileNode.Writable?.Value = true;
-            fileNode.UserWritable?.Value = true;
-            fileNode.OpenCount?.Value = 0;
-
-            fileNode.ClearChangeMasks(systemContext, true);
-            return file;
-        }
-
-        /// <summary>
         /// Recovers a durable ConfigurationFile update after its address-space
         /// handler has been configured and before the server starts serving requests.
         /// </summary>
         /// <param name="cancellationToken">A token used to cancel recovery.</param>
         public ValueTask RecoverConfigurationFileUpdateAsync(CancellationToken cancellationToken = default)
         {
-            return m_configurationFile?.RecoverPendingUpdateAsync(SystemContext, cancellationToken) ?? default;
+            return m_push.RecoverConfigurationFileUpdateAsync(cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -931,317 +533,75 @@ namespace Opc.Ua.Server
             // The generic ServerConfiguration / TrustList (§7.8) access path
             // requires an encrypted SecureChannel. Individual Push methods
             // that do not transfer private-key material relax this to an
-            // authenticated channel by calling the
-            // requireEncryptedChannel overload directly.
-            HasApplicationSecureAdminAccess(context, requireEncryptedChannel: true);
+            // authenticated channel.
+            m_push.AuthorizePush(context, requireEncryptedChannel: true);
+        }
+
+        /// <inheritdoc/>
+        public Task DrainPendingApplyChangesAsync(CancellationToken cancellationToken = default)
+        {
+            return m_push.ApplyChanges.DrainPendingApplyChangesAsync(cancellationToken);
         }
 
         /// <summary>
-        /// Enforces the SecureChannel security and SecurityAdmin Role
-        /// requirements shared by the standard <c>ServerConfiguration</c>
-        /// Push methods (OPC 10000-12 §7.10). The channel requirement is
-        /// evaluated first and, when unmet, reported as
-        /// <see cref="StatusCodes.BadSecurityModeInsufficient"/> as required
-        /// by the §7.10 Method result tables; the Role requirement is
-        /// reported separately as <see cref="StatusCodes.BadUserAccessDenied"/>.
+        /// Awaits completion of any pending deferred <c>ResetToServerDefaults</c> work.
         /// </summary>
-        /// <param name="context">
-        /// The calling context. Non Session-bound (internal/programmatic)
-        /// calls are always permitted.
-        /// </param>
-        /// <param name="requireEncryptedChannel">
-        /// When <see langword="true"/> the SecureChannel must be encrypted
-        /// (<see cref="MessageSecurityMode.SignAndEncrypt"/>), as required by
-        /// <c>UpdateCertificate</c> (§7.10.5) and <c>CreateSigningRequest</c>
-        /// (§7.10.10). When <see langword="false"/> an authenticated channel
-        /// (<see cref="MessageSecurityMode.Sign"/> or
-        /// <see cref="MessageSecurityMode.SignAndEncrypt"/>) is sufficient,
-        /// as required by <c>CreateSelfSignedCertificate</c> (§7.10.6),
-        /// <c>DeleteCertificate</c> (§7.10.7), <c>GetCertificates</c>,
-        /// <c>GetRejectedList</c>, <c>ApplyChanges</c> (§7.10.9) and
-        /// <c>CancelChanges</c>.
-        /// </param>
-        /// <exception cref="ServiceResultException">
-        /// Thrown with <see cref="StatusCodes.BadSecurityModeInsufficient"/>
-        /// when the channel security is insufficient, or with
-        /// <see cref="StatusCodes.BadUserAccessDenied"/> when the caller does
-        /// not hold the SecurityAdmin Role.
-        /// </exception>
-        private void HasApplicationSecureAdminAccess(
-            ISystemContext context,
-            bool requireEncryptedChannel)
+        internal Task DrainPendingResetAsync(CancellationToken cancellationToken = default)
         {
-            ServiceResult result = AuthorizationPolicy.Authorize(context, GetPushDecision(requireEncryptedChannel));
-            if (ServiceResult.IsBad(result))
-            {
-                throw new ServiceResultException(result);
-            }
+            return m_push.ApplyChanges.DrainPendingResetAsync(cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public ValueTask BindKeyCredentialPushAsync(
+            KeyCredentialPushSubject subject,
+            CancellationToken cancellationToken = default)
+        {
+            return m_keyCredentialPush.BindAsync(subject, cancellationToken);
         }
 
         /// <summary>
-        /// Awaits host policy only after the server authorization policy grants the push decision.
+        /// Identifies pending-key ownership without exposing or sharing the host's store.
         /// </summary>
-        private ValueTask AuthorizePushMutationAsync(
-            ISystemContext context,
-            bool requireEncryptedChannel,
-            CancellationToken cancellationToken)
+        internal bool UsesPendingKeyStore(IPendingCertificateKeyStore store)
         {
-            return AuthorizePushAsync(context, GetPushDecision(requireEncryptedChannel), cancellationToken);
+            return ReferenceEquals(m_push.PendingKeyStore, store);
         }
 
         /// <summary>
-        /// Asks the server authorization policy for <paramref name="decision"/>, then the host
-        /// push authorization.
+        /// Excludes the host's provider from independently managed application configuration.
         /// </summary>
-        private async ValueTask AuthorizePushAsync(
-            ISystemContext context,
-            ServerAuthorizationDecision decision,
-            CancellationToken cancellationToken)
+        internal bool UsesConfigurationFileProvider(IApplicationConfigurationFileProvider provider)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ServiceResult result = await AuthorizationPolicy
-                .AuthorizeAsync(context, decision, cancellationToken)
-                .ConfigureAwait(false);
-            if (ServiceResult.IsBad(result))
-            {
-                throw new ServiceResultException(result);
-            }
-            if (m_serverConfigurationOptions.PushAuthorization is { } pushAuthorization)
-            {
-                await pushAuthorization.AuthorizeAsync(context, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        private static ServerAuthorizationDecision GetPushDecision(bool requireEncryptedChannel)
-        {
-            return requireEncryptedChannel
-                ? ServerAuthorizationDecision.CertificatePushEncrypted
-                : ServerAuthorizationDecision.CertificatePush;
+            return ReferenceEquals(m_push.Options.ConfigurationFileProvider, provider);
         }
 
         /// <summary>
-        /// The authorization policy of the owning server.
+        /// Checks against the host engine's actual configuration rather than relying on a caller's descriptor.
         /// </summary>
-        private IServerAuthorizationPolicy AuthorizationPolicy =>
-            ServerAuthorizationPolicy.ResolveServer(Server);
-
-        /// <summary>
-        /// Extracts the owning Session's NodeId from <paramref name="context"/>,
-        /// or <see cref="NodeId.Null"/> when the context is not
-        /// Session-bound (for example, an internal call).
-        /// </summary>
-        private static NodeId GetSessionId(ISystemContext context)
+        internal void ValidateManagedApplicationIsolation(ApplicationConfiguration application)
         {
-            return (context as ISessionSystemContext)?.SessionId ?? NodeId.Null;
+            ApplicationConfigurationPushBinding.ValidateIsolation(application, m_configuration);
         }
 
-        /// <summary>
-        /// Refreshes the <c>TransactionDiagnostics</c> address-space node
-        /// from the coordinator's current snapshot, applying the OPC 10000-12
-        /// §7.10.17 DataValue status semantics. Called after every
-        /// <c>ApplyChanges</c>, <c>CancelChanges</c>, Session-close
-        /// cancellation, and after a staged operation starts/continues a
-        /// transaction so a Client reading the node while a transaction is
-        /// active observes <see cref="StatusCodes.BadInvalidState"/> on
-        /// <c>Result</c>.
-        /// </summary>
-        /// <remarks>
-        /// §7.10.17: when no transaction has ever started, every Variable
-        /// reads with a status of <see cref="StatusCodes.BadOutOfService"/>.
-        /// While a transaction is active, <c>StartTime</c> is Good,
-        /// <c>EndTime</c> is <see cref="DateTime.MinValue"/>, and
-        /// <c>Result</c> reads <see cref="StatusCodes.BadInvalidState"/>. Once
-        /// the transaction completes, <c>Result</c> is Good and carries the
-        /// outcome <see cref="StatusCode"/> (the <c>ApplyChanges</c> result,
-        /// or <see cref="StatusCodes.BadRequestCancelledByClient"/> for
-        /// <c>CancelChanges</c>).
-        /// </remarks>
-        private void UpdateTransactionDiagnostics(ISystemContext context)
+        /// <inheritdoc/>
+        ServerSystemContext IKeyCredentialPushHost.SystemContext => SystemContext;
+
+        /// <inheritdoc/>
+        NodeState? IKeyCredentialPushHost.FindPredefinedNode(NodeId nodeId)
         {
-            UpdateTransactionDiagnostics(context, m_serverConfigurationNode?.TransactionDiagnostics);
-            UpdateApplicationDiagnostics(context);
+            return FindPredefinedNode<NodeState>(nodeId);
         }
 
-        private void UpdateTransactionDiagnostics(
-            ISystemContext context,
-            TransactionDiagnosticsState? diagnosticsNode)
+        /// <inheritdoc/>
+        ValueTask IKeyCredentialPushHost.AddPredefinedNodeAsync(NodeState node, CancellationToken cancellationToken)
         {
-            if (diagnosticsNode == null)
-            {
-                return;
-            }
-
-            PushConfigurationTransactionSnapshot snapshot = m_coordinator.GetSnapshot();
-            DateTime now = m_timeProvider.GetUtcNow().UtcDateTime;
-
-            if (snapshot.State == PushConfigurationTransactionState.None)
-            {
-                // §7.10.17: before any transaction has started every Variable
-                // reads with a status of Bad_OutOfService.
-                SetDiagnosticVariableStatus(diagnosticsNode.StartTime, StatusCodes.BadOutOfService, now);
-                SetDiagnosticVariableStatus(diagnosticsNode.EndTime, StatusCodes.BadOutOfService, now);
-                SetDiagnosticVariableStatus(diagnosticsNode.Result, StatusCodes.BadOutOfService, now);
-                SetDiagnosticVariableStatus(diagnosticsNode.AffectedTrustLists, StatusCodes.BadOutOfService, now);
-                SetDiagnosticVariableStatus(diagnosticsNode.AffectedCertificateGroups, StatusCodes.BadOutOfService, now);
-                SetDiagnosticVariableStatus(diagnosticsNode.Errors, StatusCodes.BadOutOfService, now);
-                diagnosticsNode.ClearChangeMasks(context, true);
-                return;
-            }
-
-            bool active = snapshot.State == PushConfigurationTransactionState.Active;
-
-            if (diagnosticsNode.StartTime != null)
-            {
-                // StartTime is Good once a transaction has started.
-                diagnosticsNode.StartTime.Value = snapshot.StartTime;
-                diagnosticsNode.StartTime.StatusCode = StatusCodes.Good;
-                diagnosticsNode.StartTime.Timestamp = now;
-            }
-
-            if (diagnosticsNode.EndTime != null)
-            {
-                // EndTime keeps the value DateTime.MinValue until the
-                // transaction completes.
-                diagnosticsNode.EndTime.Value = active ? DateTime.MinValue : snapshot.EndTime;
-                diagnosticsNode.EndTime.StatusCode = StatusCodes.Good;
-                diagnosticsNode.EndTime.Timestamp = now;
-            }
-
-            if (diagnosticsNode.Result != null)
-            {
-                // Result status is Bad_InvalidState while a transaction is in
-                // flight; once completed the status is Good and the value is
-                // the ApplyChanges/CancelChanges outcome StatusCode.
-                diagnosticsNode.Result.Value = active ? StatusCodes.Good : snapshot.Result;
-                diagnosticsNode.Result.StatusCode = active ? StatusCodes.BadInvalidState : StatusCodes.Good;
-                diagnosticsNode.Result.Timestamp = now;
-            }
-
-            if (diagnosticsNode.AffectedTrustLists != null)
-            {
-                diagnosticsNode.AffectedTrustLists.Value = snapshot.AffectedTrustLists;
-                diagnosticsNode.AffectedTrustLists.StatusCode = StatusCodes.Good;
-                diagnosticsNode.AffectedTrustLists.Timestamp = now;
-            }
-
-            if (diagnosticsNode.AffectedCertificateGroups != null)
-            {
-                diagnosticsNode.AffectedCertificateGroups.Value = snapshot.AffectedCertificateGroups;
-                diagnosticsNode.AffectedCertificateGroups.StatusCode = StatusCodes.Good;
-                diagnosticsNode.AffectedCertificateGroups.Timestamp = now;
-            }
-
-            if (diagnosticsNode.Errors != null)
-            {
-                diagnosticsNode.Errors.Value = snapshot.Errors;
-                diagnosticsNode.Errors.StatusCode = StatusCodes.Good;
-                diagnosticsNode.Errors.Timestamp = now;
-            }
-
-            diagnosticsNode.ClearChangeMasks(context, true);
+            return AddPredefinedNodeAsync(node, cancellationToken);
         }
 
-        /// <summary>
-        /// Sets the DataValue status (and source timestamp) of a single
-        /// <c>TransactionDiagnostics</c> Variable, tolerating a
-        /// <see langword="null"/> Variable (optional children).
-        /// </summary>
-        private static void SetDiagnosticVariableStatus(
-            BaseVariableState? variable,
-            StatusCode statusCode,
-            DateTime timestamp)
+        /// <inheritdoc/>
+        async ValueTask IKeyCredentialPushHost.DeleteNodeAsync(NodeState node, CancellationToken cancellationToken)
         {
-            if (variable != null)
-            {
-                variable.StatusCode = statusCode;
-                variable.Timestamp = timestamp;
-            }
-        }
-
-        /// <summary>
-        /// Determines whether <paramref name="certificateGroup"/>'s Purpose
-        /// is <c>ApplicationCertificateType</c> per OPC 10000-12 §7.10.5,
-        /// i.e. whether it is the standard <c>DefaultApplicationGroup</c>
-        /// used for the Server's own ApplicationInstance Certificates, as
-        /// opposed to a group used for another purpose (HTTPS, user
-        /// credentials).
-        /// </summary>
-        private static bool IsApplicationCertificateGroup(ServerCertificateGroup certificateGroup)
-        {
-            return certificateGroup.BrowseName == BrowseNames.DefaultApplicationGroup;
-        }
-
-        /// <summary>
-        /// Builds the certificate group's private store identifier from the
-        /// configured trust list, preserving the configured
-        /// <see cref="CertificateStoreIdentifier.StoreType"/>. Re-inferring
-        /// the type from the path alone (the single-argument constructor)
-        /// would silently downgrade a configured custom store type to a
-        /// directory store, making the push path write through a different
-        /// store implementation than the validator reads. The TrustList uses
-        /// the configured manager's optional <see cref="ICertificateStoreResolver"/>
-        /// to resolve this metadata through instance-scoped providers. Without
-        /// that capability, identifier-based built-in store access is retained.
-        /// </summary>
-        private static CertificateStoreIdentifier CreateGroupStoreIdentifier(
-            CertificateStoreIdentifier source)
-        {
-            return string.IsNullOrEmpty(source.StoreType)
-                ? new CertificateStoreIdentifier(source.StorePath!)
-                : new CertificateStoreIdentifier(source.StorePath!, source.StoreType!);
-        }
-
-        /// <summary>
-        /// Opens a group store through the application's scoped resolver when available.
-        /// </summary>
-        private ICertificateStore OpenGroupStore(CertificateStoreIdentifier identifier)
-        {
-            return (m_configuration.CertificateManager is ICertificateStoreResolver resolver
-                ? resolver.OpenCertificateStore(identifier.StorePath!, identifier.StoreType)
-                : identifier.OpenStore(Server.Telemetry)) ??
-                throw ServiceResultException.ConfigurationError("Failed to open certificate group store.");
-        }
-
-        private ServerCertificateGroup VerifyGroupId(NodeId certificateGroupId)
-        {
-            if (certificateGroupId.IsNull)
-            {
-                certificateGroupId = m_certificateGroups
-                    .First(group => group.BrowseName == BrowseNames.DefaultApplicationGroup).NodeId;
-            }
-
-            return m_certificateGroups.FirstOrDefault(
-                group => Utils.IsEqual(group.NodeId, certificateGroupId))
-                ?? throw new ServiceResultException(
-                    StatusCodes.BadInvalidArgument,
-                    "Certificate group invalid.");
-        }
-
-        private ServerCertificateGroup VerifyGroupAndTypeId(
-            NodeId certificateGroupId,
-            NodeId certificateTypeId)
-        {
-            // verify typeid must be set
-            if (certificateTypeId.IsNull)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadInvalidArgument,
-                    "Certificate type not specified.");
-            }
-
-            ServerCertificateGroup certificateGroup = VerifyGroupId(certificateGroupId);
-
-            // verify certificate type
-            bool foundCertType = certificateGroup.CertificateTypes
-                .Any(t => Utils.IsEqual(t, certificateTypeId));
-            if (!foundCertType)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadInvalidArgument,
-                    "Certificate type not valid for certificate group.");
-            }
-
-            return certificateGroup;
+            await DeleteNodeAsync(SystemContext, node.NodeId, cancellationToken).ConfigureAwait(false);
         }
 
 #pragma warning disable CA2213 // m_serverConfigurationNode is owned by the address space, not by this manager.
@@ -1249,36 +609,18 @@ namespace Opc.Ua.Server
         private UserManagement.UserManagementBinding? m_userManagementBinding;
 #pragma warning restore CA2213
         private readonly ApplicationConfiguration m_configuration;
-        private readonly TimeProvider m_timeProvider;
-        private readonly IPushConfigurationTransactionCoordinator m_coordinator;
-        private readonly IPendingCertificateKeyStore m_pendingKeyStore;
-        private readonly IPushCertificateKeyGenerator m_keyGenerator;
-        private readonly IPushConfigurationTrustListEffectHandler m_trustListEffectHandler;
-        private readonly ServerConfigurationOptions m_serverConfigurationOptions;
         private readonly AliasNameServerOptions m_aliasNameOptions;
-        private ApplicationConfigurationFile? m_configurationFile;
-        private readonly List<ServerCertificateGroup> m_certificateGroups;
-        private readonly CertificateStoreIdentifier? m_rejectedStore;
-        private ICertificateStore? m_rejectedStoreInstance;
-        private readonly CertificateAlarmScheduler m_alarmScheduler;
         private readonly NamespaceMetadataRegistry m_namespaceMetadata;
-        private readonly Lock m_pendingApplyChangesLock = new();
-        private Task m_pendingApplyChangesTask = Task.CompletedTask;
-        private Task m_trustMaterialPumpTask = Task.CompletedTask;
-        private Task m_pendingResetTask = Task.CompletedTask;
-        private readonly CancellationTokenSource m_shutdownCts = new();
-        private CertificateChangePump<HashSet<TrustListIdentifier>>? m_trustMaterialPump;
-        private readonly ThreadLocal<bool> m_selfTrustNotification = new();
-        private readonly BackgroundTaskScope m_backgroundWork =
-            new(nameof(ConfigurationNodeManager), AmbientMessageContext.Telemetry);
-        /// <summary>The revocable rotation collector for the current apply callback.</summary>
-        // Ambient (keep): staged push commit closures run inside ApplyChanges through the public, pluggable
-        // IPushConfigurationTransactionCoordinator, whose commit delegate takes no collector.
-        private readonly AsyncLocal<NodeManagerAmbientScope<RotationCollector>?> m_activeRotationCollector = new();
 
-        private static readonly ICertificateFactory s_certificateFactory = DefaultCertificateFactory.Instance;
+        /// <summary>
+        /// The push configuration engine bound to the ServerConfiguration nodes.
+        /// </summary>
+        private readonly ServerPushConfiguration m_push;
 
-        private const int kMinimumRegenerateNonceLength = 32;
+        /// <summary>
+        /// Binds KeyCredential push subjects to this manager's KeyCredentialConfiguration folder.
+        /// </summary>
+        private readonly KeyCredentialPushBinder m_keyCredentialPush;
     }
 
     internal static partial class ConfigurationNodeManagerLog

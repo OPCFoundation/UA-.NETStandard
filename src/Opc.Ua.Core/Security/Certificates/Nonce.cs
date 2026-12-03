@@ -171,6 +171,23 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Generates a Nonce of a given length, optionally without widening it
+        /// to the process wide minimum.
+        /// </summary>
+        /// <param name="length">The length of the nonce data.</param>
+        /// <param name="enforceMinimumLength">
+        /// Whether to widen the request to the minimum set with the obsolete
+        /// <see cref="SetMinNonceValue"/>. A caller that owns a configured
+        /// length, such as a server applying its
+        /// <c>SecurityConfiguration.NonceLength</c>, passes <see langword="false"/>.
+        /// </param>
+        /// <returns>The nonce.</returns>
+        public static Nonce CreateNonce(int length, bool enforceMinimumLength)
+        {
+            return new Nonce { Data = CreateRandomNonceData(length, enforceMinimumLength) };
+        }
+
+        /// <summary>
         /// Creates a nonce for the specified security policy URI and nonce length.
         /// </summary>
         public static Nonce CreateNonce(string securityPolicyUri)
@@ -436,6 +453,14 @@ namespace Opc.Ua
         /// <summary>
         /// Sets the minimum nonce value to be used as default
         /// </summary>
+        /// <remarks>
+        /// The value is process wide, so two applications in one process
+        /// overwrite each other. A server takes the length of its session nonces
+        /// from its own <c>SecurityConfiguration.NonceLength</c> and no longer
+        /// calls this.
+        /// </remarks>
+        [Obsolete("The minimum is process wide. Configure SecurityConfiguration.NonceLength per " +
+            "application instead; a server applies it per instance.")]
         public static void SetMinNonceValue(uint nonceLength)
         {
             s_minNonceLength = nonceLength;

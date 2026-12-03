@@ -119,14 +119,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void RequestManagerIsUnsetUntilTheServerObjectIsCreated()
+        public void RequestManagersAreBoundBeforeTheServerObjectIsCreated()
         {
             using ServerInternalData data = CreateServerInternalData();
+            // the datastore owns, and disposes, what it binds.
+            var resources = new ResourceManager(m_configuration);
+            var requests = new RequestManager(data);
 
             // Request dispatch runs against this datastore from the moment it is published,
-            // which happens before the request manager exists. Callers must therefore treat
-            // the request manager as absent during that startup window.
-            Assert.That(data.RequestManager, Is.Null);
+            // so the startup binds the request and resource managers as soon as they exist,
+            // before any node manager is created and before the server object.
+            data.BindRequestManagers(resources, requests);
+
+            Assert.That(data.RequestManager, Is.SameAs(requests));
+            Assert.That(data.ResourceManager, Is.SameAs(resources));
         }
 
         [Test]
@@ -711,10 +717,11 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void SessionManagerIsNullBeforeSetup()
+        public void SessionManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.SessionManager, Is.Null);
+            Assert.That(() => data.SessionManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundSessionManager, Is.Null);
         }
 
         [Test]
@@ -732,17 +739,19 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void ResourceManagerIsNullBeforeSetup()
+        public void ResourceManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.ResourceManager, Is.Null);
+            Assert.That(() => data.ResourceManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundResourceManager, Is.Null);
         }
 
         [Test]
-        public void RequestManagerIsNullBeforeSetup()
+        public void RequestManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.RequestManager, Is.Null);
+            Assert.That(() => data.RequestManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundRequestManager, Is.Null);
         }
 
         [Test]
@@ -964,7 +973,8 @@ namespace Opc.Ua.Server.Tests
                 await shutdown.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await lateBuilder.DisposeAsync().ConfigureAwait(false);
             }
-            Assert.That(data.RequestManager, Is.Null);
+            Assert.That(data.BoundRequestManager, Is.Null);
+            Assert.That(() => data.RequestManager, Throws.TypeOf<ObjectDisposedException>());
             Assert.That(() => trackedBuilder.UseInMemory(), Throws.TypeOf<ObjectDisposedException>());
             Assert.That(
                 () => registry.RegisterHistorianBuilder(lateBuilder),
@@ -1102,10 +1112,10 @@ namespace Opc.Ua.Server.Tests
                 data.DiagnosticsNodeManager == null,
                 data.ConfigurationNodeManager == null,
                 data.CoreNodeManager == null,
-                data.SessionManager == null,
+                data.BoundSessionManager == null,
                 data.SubscriptionManager == null,
                 data.MonitoredItemQueueFactory == null,
-                data.RequestManager == null
+                data.BoundRequestManager == null
             ];
         }
 

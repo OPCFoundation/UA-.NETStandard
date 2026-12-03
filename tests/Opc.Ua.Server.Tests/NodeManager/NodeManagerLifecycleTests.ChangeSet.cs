@@ -1144,7 +1144,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// completed its work can still hold a target on its stack for a moment, so a single
         /// collection right after the awaited call may find it alive.
         /// </remarks>
-        private static async Task CollectUntilReleasedAsync(Func<bool> released)
+        internal static async Task CollectUntilReleasedAsync(Func<bool> released)
         {
             for (int attempt = 0; attempt < 200; attempt++)
             {
@@ -1193,7 +1193,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(CreateFactory(candidate))]).ConfigureAwait(false);
             NodeManagerRegistrationSnapshot snapshot = prepared.Registrations[0];
-            NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(candidate.Object);
+            NodeManagerGeneration original = harness.Master.Generations.GetOrCreate(candidate.Object);
             Assert.That(ChangePreparer.GetServer(candidate.Object), Is.Not.Null);
             await prepared.DisposeAsync().ConfigureAwait(false);
 
@@ -1228,7 +1228,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(prepared.IsCommitted, Is.False);
                     Assert.That(prepared.Registrations[0], Is.EqualTo(snapshot));
                     Assert.That(original.Gate.State, Is.EqualTo(NodeManagerGenerationState.Aborted));
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(candidate.Object), Is.SameAs(original));
+                    Assert.That(harness.Master.Generations.GetOrCreate(candidate.Object), Is.SameAs(original));
                     Assert.That(ChangePreparer.GetServer(candidate.Object), Is.Null);
                     Assert.That(ChangePreparer.GetServer(reused), Is.Null);
                     Assert.That(recovered!.Slot, Is.SameAs(snapshot.Slot));
@@ -1438,13 +1438,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 release.TrySetResult(true);
                 await disposal.WaitAsync(timeout.Token).ConfigureAwait(false);
                 harness.ReleaseHostRecorderReferences();
-                await Task.Yield();
-                for (int attempt = 0; attempt < 3 && candidate.IsAlive; attempt++)
-                {
-                    GC.Collect();
-                    GC.WaitForPendingFinalizers();
-                    GC.Collect();
-                }
+                await NodeManagerLifecycleTests.CollectUntilReleasedAsync(() => !candidate.IsAlive)
+                    .ConfigureAwait(false);
                 NodeManagerRegistrationSnapshot snapshot = prepared.Registrations[0];
                 using (Assert.EnterMultipleScope())
                 {

@@ -262,15 +262,13 @@ namespace Opc.Ua.Server.Tests
         public async Task CancelledMatchingUploadRestoresOnlyAnUnreplacedPendingKeyAsync(
             [Values] bool replaceDuringUpload)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_pendingKeyStore", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var originalStore = (IPeekablePendingCertificateKeyStore)field!.GetValue(m_manager)!;
+            var originalStore = (IPeekablePendingCertificateKeyStore)m_manager.PushConfiguration.PendingKeyStore;
             using var cancellation = new CancellationTokenSource();
             using Certificate replacement = DefaultCertificateFactory.Instance
                 .CreateCertificate("CN=Newer Pending Signing Request").CreateForRSA();
             var store = new CancelAfterMatchingClaimStore(
                 originalStore!, cancellation, (replaceDuringUpload ? replacement : null)!);
-            field.SetValue(m_manager, store);
+            m_manager.PushConfiguration.PendingKeyStore = store;
             try
             {
                 NodeId group = ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup;
@@ -315,7 +313,7 @@ namespace Opc.Ua.Server.Tests
             }
             finally
             {
-                field.SetValue(m_manager, originalStore);
+                m_manager.PushConfiguration.PendingKeyStore = originalStore;
             }
         }
 
@@ -617,20 +615,17 @@ namespace Opc.Ua.Server.Tests
 
         private IPendingCertificateKeyStore GetPendingStore()
         {
-            return (IPendingCertificateKeyStore)typeof(ConfigurationNodeManager).GetField(
-                "m_pendingKeyStore", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(m_manager)!;
+            return m_manager.PushConfiguration.PendingKeyStore;
         }
 
         private void SetPendingStore(IPendingCertificateKeyStore store)
         {
-            typeof(ConfigurationNodeManager).GetField(
-                "m_pendingKeyStore", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(m_manager, store);
+            m_manager.PushConfiguration.PendingKeyStore = store;
         }
 
         private IPushConfigurationTransactionCoordinator GetCoordinator()
         {
-            return (IPushConfigurationTransactionCoordinator)typeof(ConfigurationNodeManager).GetField(
-                "m_coordinator", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(m_manager)!;
+            return m_manager.PushConfiguration.Coordinator;
         }
 
         private sealed class LegacyPendingKeyStore(IPendingCertificateKeyStore inner) : IPendingCertificateKeyStore

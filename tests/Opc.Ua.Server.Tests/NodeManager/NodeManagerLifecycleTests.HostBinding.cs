@@ -38,7 +38,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Assert.That(registration.Slot.Host, Is.SameAs(host));
                 Assert.That(
-                    NodeManagerGenerationRegistry.GetHost(
+                    ((MasterNodeManager)master).Generations.GetHost(
                         registration.NodeManager, out NodeManagerGeneration? generation),
                     Is.SameAs(host));
                 Assert.That(generation!.Slot, Is.SameAs(registration.Slot));
@@ -63,7 +63,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IDiagnosticsNodeManager diagnostics = m_server.CurrentInstance.DiagnosticsNodeManager;
 
             Assert.That(
-                NodeManagerGenerationRegistry.GetHost(diagnostics, out NodeManagerGeneration? generation),
+                ((MasterNodeManager)master).Generations.GetHost(diagnostics, out NodeManagerGeneration? generation),
                 Is.SameAs(master));
             Assert.That(generation, Is.Not.Null);
             Assert.That(generation!.Reference.Host, Is.SameAs(master));
@@ -99,15 +99,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void UnboundManagerHasNoHost()
         {
             var manager = new Mock<IAsyncNodeManager>();
-            Assert.That(NodeManagerGenerationRegistry.GetHost(manager.Object, out NodeManagerGeneration? none),
-                Is.Null);
+            var registry = new NodeManagerGenerationRegistry();
+            Assert.That(registry.GetHost(manager.Object, out NodeManagerGeneration? none), Is.Null);
             Assert.That(none, Is.Null);
 
-            NodeManagerGeneration addition = NodeManagerGenerationRegistry.CreateAddition(manager.Object);
+            NodeManagerGeneration addition = registry.CreateAddition(manager.Object);
             NodeManagerSlot slot = addition.Slot;
             Assert.That(slot.Host, Is.Null);
             Assert.That(addition.Reference.Host, Is.Null);
-            Assert.That(NodeManagerGenerationRegistry.GetHost(manager.Object, out _), Is.Null);
+            Assert.That(registry.GetHost(manager.Object, out _), Is.Null);
             Assert.That(() => slot.BindHost(null!), Throws.ArgumentNullException);
         }
     }

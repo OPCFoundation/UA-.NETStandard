@@ -109,29 +109,45 @@ namespace Opc.Ua.Server
             TargetReservation reservation = registry.Reserve(
                 configuration, managementConfiguration, pendingKeys, configurationFileProvider,
                 servingServer.ConfigurationNodeManager as ConfigurationNodeManager);
+            PushPermissionOwner? grantOwner = null;
             try
             {
-                m_manager = new ConfigurationNodeManager(
+                // Only the push engine is composed: the managed application needs no
+                // diagnostics or configuration node manager of its own. Without a hosting
+                // node manager, a private owner scopes the SecurityAdmin call grants to
+                // this engine's lifetime.
+                m_engine = new ServerPushConfiguration(
                     server,
                     configuration,
                     server.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                    context,
                     timeProvider: null,
                     coordinator: null,
                     pendingKeyStore: pendingKeys,
                     keyGenerator: keyGenerator,
-                    serverConfigurationOptions: new ServerConfigurationOptions
+                    trustListEffectHandler: null,
+                    options: new ServerConfigurationOptions
                     {
                         PushAuthorization = authorization,
                         ConfigurationFileProvider = configurationFileProvider
-                    });
-                m_shared = new SharedReservation(reservation);
-                m_attachment = m_manager.BindApplicationConfiguration(context, node, target, this);
+                    },
+                    applicationTarget: target);
+                if (permissionOwner == null)
+                {
+#pragma warning disable CA2000 // Owned by the shared reservation and disposed with the engine.
+                    grantOwner = new PushPermissionOwner(server, configuration);
+#pragma warning restore CA2000
+                }
+                m_shared = new SharedReservation(reservation, grantOwner);
+                m_attachment = m_engine.BindApplicationConfiguration(
+                    context, node, this, permissionOwner ?? grantOwner!);
             }
             catch (Exception error)
             {
                 try
                 {
-                    m_manager?.Dispose();
+                    m_engine?.Dispose();
+                    grantOwner?.Dispose();
                 }
                 catch (Exception cleanupError)
                 {
@@ -159,7 +175,7 @@ namespace Opc.Ua.Server
             m_isServing = isServing;
             m_enter = enter;
             m_exit = exit;
-            m_manager = previous.m_manager;
+            m_engine = previous.m_engine;
             m_shared = previous.m_shared;
             lock (previous.m_lifetime)
             {
@@ -171,7 +187,8 @@ namespace Opc.Ua.Server
             }
             try
             {
-                m_attachment = m_manager.AttachApplicationPushNodes(context, node, this, previous.m_attachment);
+                m_attachment = m_engine.Applications!.Attach(
+                    context, node, this, permissionOwner, previous.m_attachment);
             }
             catch
             {
@@ -184,9 +201,9 @@ namespace Opc.Ua.Server
 
         internal bool IsServing => m_isServing?.Invoke() != false;
 
-        internal ConfigurationNodeManager.TrustHandoff PauseTrustEffects()
+        internal PushConfigurationTrustHandoff PauseTrustEffects()
         {
-            return m_manager.PauseTrustEffects();
+            return m_engine.TrustMaterial.PauseTrustEffects();
         }
 
         internal void PrepareIdleSuccessor(ApplicationConfigurationPushBinding successor)
@@ -215,7 +232,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public Task DrainPendingApplyChangesAsync(CancellationToken cancellationToken = default)
         {
-            return m_manager.DrainPendingApplyChangesAsync(cancellationToken);
+            return m_engine.ApplyChanges.DrainPendingApplyChangesAsync(cancellationToken);
         }
 
         /// <summary>
@@ -391,7 +408,7 @@ namespace Opc.Ua.Server
             {
                 if (IsServing || m_shared.IsLast)
                 {
-                    await CompleteAsync(() => new ValueTask(m_manager.DrainPendingApplyChangesAsync()))
+                    await CompleteAsync(() => new ValueTask(m_engine.ApplyChanges.DrainPendingApplyChangesAsync()))
                         .ConfigureAwait(false);
                 }
                 if (m_attachment.File is { } file)
@@ -409,17 +426,29 @@ namespace Opc.Ua.Server
                 last = m_shared.Release();
                 if (last)
                 {
-                    await CompleteAsync(((INodeManagerShutdown)m_manager).PrepareForShutdownAsync)
+                    await CompleteAsync(m_engine.PrepareForShutdownAsync)
                         .ConfigureAwait(false);
-                    await CompleteAsync(() => new ValueTask(m_manager.StopAndDrainTrustMaterialChangesAsync()))
+                    await CompleteAsync(() => new ValueTask(m_engine.TrustMaterial.StopAndDrainAsync()))
                         .ConfigureAwait(false);
                     try
                     {
-                        await m_manager.DisposeAsync().ConfigureAwait(false);
+                        m_engine.Dispose();
                     }
                     catch (Exception error)
                     {
                         errors.Add(error);
+                    }
+                    if (m_shared.GrantOwner is { } grantOwner)
+                    {
+                        // Retires the SecurityAdmin call grants registered for this engine.
+                        try
+                        {
+                            await grantOwner.DisposeAsync().ConfigureAwait(false);
+                        }
+                        catch (Exception error)
+                        {
+                            errors.Add(error);
+                        }
                     }
                 }
             }
@@ -608,18 +637,24 @@ namespace Opc.Ua.Server
         /// <summary>The deployment admission shared by calls and deferred effects.</summary>
         private readonly IApplicationConfigurationPushOperations? m_operations;
 
-        /// <summary>The engine retained by all attachments to this target.</summary>
-        private readonly ConfigurationNodeManager m_manager;
+        /// <summary>The push engine retained by all attachments to this target.</summary>
+        private readonly ServerPushConfiguration m_engine;
 
         private readonly SharedReservation m_shared;
-        private readonly ConfigurationNodeManager.ApplicationPushAttachment m_attachment;
+        private readonly ApplicationPushAttachment m_attachment;
         private readonly Func<bool>? m_isServing;
         private readonly Action? m_enter;
         private readonly Action? m_exit;
 
-        private sealed class SharedReservation(TargetReservation reservation)
+        private sealed class SharedReservation(TargetReservation reservation, PushPermissionOwner? grantOwner)
         {
             public TargetReservation Reservation { get; } = reservation;
+
+            /// <summary>
+            /// The private owner of the SecurityAdmin call grants when no hosting node manager
+            /// was supplied, released with the engine.
+            /// </summary>
+            public PushPermissionOwner? GrantOwner { get; } = grantOwner;
 
             public bool IsLast => Volatile.Read(ref m_count) == 1;
 

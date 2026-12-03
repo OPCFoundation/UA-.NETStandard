@@ -21,7 +21,7 @@ namespace Opc.Ua.Server
             NamespaceTable namespaces = owner.SystemContext.NamespaceUris;
             IAsyncNodeManager? facade = (owner.Server as ChangePreparer.StagingServer)?.RegisteredFacade;
             NodeManagerGeneration generation = facade is not null &&
-                NodeManagerGenerationRegistry.TryGet(facade, out NodeManagerGeneration? staged) &&
+                Generations.TryGet(facade, out NodeManagerGeneration? staged) &&
                 staged is { Gate.State: NodeManagerGenerationState.Prepared }
                     ? staged
                     : GetSourceGeneration(owner.Server, owner);

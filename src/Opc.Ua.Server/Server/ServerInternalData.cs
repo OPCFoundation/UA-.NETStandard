@@ -266,10 +266,10 @@ namespace Opc.Ua.Server
 
             (RoleManager as IDisposable)?.Dispose();
             RoleManager = null!;
-            ResourceManager?.Dispose();
-            ResourceManager = null!;
-            RequestManager?.Dispose();
-            RequestManager = null!;
+            m_resourceManager?.Dispose();
+            m_resourceManager = null;
+            m_requestManager?.Dispose();
+            m_requestManager = null;
             AggregateManager?.Dispose();
             AggregateManager = null!;
             ModellingRulesManager?.Dispose();
@@ -280,8 +280,8 @@ namespace Opc.Ua.Server
             DiagnosticsNodeManager = null!;
             ConfigurationNodeManager = null!;
             CoreNodeManager = null!;
-            SessionManager?.Dispose();
-            SessionManager = null!;
+            m_sessionManager?.Dispose();
+            m_sessionManager = null;
             if (SubscriptionManager is IAsyncDisposable asyncSubscriptionManager)
             {
                 await asyncSubscriptionManager.DisposeAsync().ConfigureAwait(false);
@@ -462,7 +462,21 @@ namespace Opc.Ua.Server
         /// The session manager to use with the server.
         /// </summary>
         /// <value>The session manager.</value>
-        public ISessionManager SessionManager { get; private set; } = null!;
+        /// <remarks>
+        /// Bound while the server starts, before any node manager is created, so node
+        /// manager constructors and startup callbacks see it.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// The server is not bound yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public ISessionManager SessionManager => m_sessionManager ?? throw NotBound(nameof(SessionManager));
+
+        /// <summary>
+        /// The session manager, or <see langword="null"/> before it is bound and after
+        /// the server shut down. For code that may run outside the bound lifetime.
+        /// </summary>
+        internal ISessionManager? BoundSessionManager => m_sessionManager;
 
         /// <inheritdoc/>
         public IRoleManager RoleManager { get; private set; } = new RoleManager();
@@ -535,8 +549,8 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">The cancellation token.</param>
         [MemberNotNull(
             nameof(EventManager),
-            nameof(ResourceManager),
-            nameof(RequestManager),
+            nameof(m_resourceManager),
+            nameof(m_requestManager),
             nameof(ServerObject),
             nameof(NonThreadSafeStatus),
             nameof(ServerDiagnostics))]
@@ -548,8 +562,8 @@ namespace Opc.Ua.Server
         {
             ThrowIfBindPhaseComplete();
             EventManager = eventManager;
-            ResourceManager = resourceManager;
-            RequestManager = requestManager;
+            m_resourceManager = resourceManager;
+            m_requestManager = requestManager;
 
             // create the server object.
             await CreateServerObjectAsync(cancellationToken).ConfigureAwait(false);
@@ -561,24 +575,52 @@ namespace Opc.Ua.Server
         /// <param name="sessionManager">The session manager.</param>
         /// <param name="subscriptionManager">The subscription manager.</param>
         /// <exception cref="ArgumentNullException"><paramref name="sessionManager"/> is <c>null</c>.</exception>
-        [MemberNotNull(nameof(SessionManager), nameof(SubscriptionManager))]
+        [MemberNotNull(nameof(m_sessionManager), nameof(SubscriptionManager))]
         public void SetSessionManager(
             ISessionManager sessionManager,
             ISubscriptionManager subscriptionManager)
         {
             ThrowIfBindPhaseComplete();
-            if (SessionManager != null)
+            BindSessionManagerCore(sessionManager ?? throw new ArgumentNullException(nameof(sessionManager)));
+            SubscriptionManager = subscriptionManager ?? throw new ArgumentNullException(nameof(subscriptionManager));
+            UpdateServerServiceLevel();
+        }
+
+        /// <summary>
+        /// Binds the session manager on its own, before the node managers start.
+        /// </summary>
+        /// <remarks>
+        /// The node managers start before the subscription manager exists, because a
+        /// subscription manager restores durable subscriptions into their address
+        /// space. Their startup callbacks still see the session manager, which has no
+        /// such dependency. <see cref="SetSessionManager"/> later binds the same
+        /// session manager together with the subscription manager.
+        /// </remarks>
+        /// <param name="sessionManager">The started session manager.</param>
+        [MemberNotNull(nameof(m_sessionManager))]
+        internal void BindSessionManager(ISessionManager sessionManager)
+        {
+            ThrowIfBindPhaseComplete();
+            BindSessionManagerCore(sessionManager ?? throw new ArgumentNullException(nameof(sessionManager)));
+        }
+
+        [MemberNotNull(nameof(m_sessionManager))]
+        private void BindSessionManagerCore(ISessionManager sessionManager)
+        {
+            if (ReferenceEquals(m_sessionManager, sessionManager))
             {
-                SessionManager.SessionCreated -= OnSessionCountChanged;
-                SessionManager.SessionClosing -= OnSessionCountChanged;
+                return;
             }
 
-            SessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
-            SubscriptionManager = subscriptionManager ?? throw new ArgumentNullException(nameof(subscriptionManager));
+            if (m_sessionManager != null)
+            {
+                m_sessionManager.SessionCreated -= OnSessionCountChanged;
+                m_sessionManager.SessionClosing -= OnSessionCountChanged;
+            }
 
-            SessionManager.SessionCreated += OnSessionCountChanged;
-            SessionManager.SessionClosing += OnSessionCountChanged;
-            UpdateServerServiceLevel();
+            m_sessionManager = sessionManager;
+            sessionManager.SessionCreated += OnSessionCountChanged;
+            sessionManager.SessionClosing += OnSessionCountChanged;
         }
 
         /// <summary>
@@ -916,13 +958,69 @@ namespace Opc.Ua.Server
         /// A manager for localized resources that components can use to localize text.
         /// </summary>
         /// <value>The resource manager.</value>
-        public ResourceManager ResourceManager { get; private set; } = null!;
+        /// <remarks>
+        /// Bound while the server starts, before any node manager is created.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// The server is not bound yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public ResourceManager ResourceManager => m_resourceManager ?? throw NotBound(nameof(ResourceManager));
+
+        /// <summary>
+        /// The resource manager, or <see langword="null"/> before it is bound and after
+        /// the server shut down.
+        /// </summary>
+        internal ResourceManager? BoundResourceManager => m_resourceManager;
 
         /// <summary>
         /// A manager for outstanding requests that allows components to receive notifications if the timeout or are cancelled.
         /// </summary>
         /// <value>The request manager.</value>
-        public RequestManager RequestManager { get; private set; } = null!;
+        /// <remarks>
+        /// Bound while the server starts, before any node manager is created.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// The server is not bound yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public RequestManager RequestManager => m_requestManager ?? throw NotBound(nameof(RequestManager));
+
+        /// <summary>
+        /// The request manager, or <see langword="null"/> before it is bound and after
+        /// the server shut down.
+        /// </summary>
+        internal RequestManager? BoundRequestManager => m_requestManager;
+
+        /// <summary>
+        /// Binds the resource and request managers as soon as they are created, before
+        /// any node manager is created. <see cref="CreateServerObjectAsync(EventManager, ResourceManager, RequestManager, CancellationToken)"/>
+        /// binds the same instances again.
+        /// </summary>
+        /// <param name="resourceManager">The resource manager.</param>
+        /// <param name="requestManager">The request manager.</param>
+        [MemberNotNull(nameof(m_resourceManager), nameof(m_requestManager))]
+        internal void BindRequestManagers(ResourceManager resourceManager, RequestManager requestManager)
+        {
+            ThrowIfBindPhaseComplete();
+            m_resourceManager = resourceManager ?? throw new ArgumentNullException(nameof(resourceManager));
+            m_requestManager = requestManager ?? throw new ArgumentNullException(nameof(requestManager));
+        }
+
+        /// <summary>
+        /// The failure of a read of a manager outside the lifetime it is bound for.
+        /// </summary>
+        private InvalidOperationException NotBound(string member)
+        {
+            if (Volatile.Read(ref m_disposed) != 0)
+            {
+                return new ObjectDisposedException(
+                    nameof(ServerInternalData),
+                    $"The server has shut down; its {member} is no longer available.");
+            }
+            return new InvalidOperationException(
+                $"The server is not bound yet; its {member} is bound while the server starts.");
+        }
 
         /// <summary>
         /// A manager for aggregate calculators supported by the server.
@@ -1176,7 +1274,7 @@ namespace Opc.Ua.Server
                 // drives this close is the one request that must still complete normally. This
                 // runs inside the try, so a failure here cannot leave the Session marked closing
                 // but still registered.
-                RequestManager?.CancelSessionRequests(
+                m_requestManager?.CancelSessionRequests(
                     sessionId,
                     GetRequestId(context),
                     StatusCodes.BadSessionClosed);
@@ -1246,7 +1344,10 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">The cancellation token</param>
         public async ValueTask DeleteSubscriptionAsync(uint subscriptionId, CancellationToken cancellationToken = default)
         {
-            await SubscriptionManager.DeleteSubscriptionAsync(null!, subscriptionId, cancellationToken).ConfigureAwait(false);
+            // the server deletes it on its own (an expired or abandoned subscription), not
+            // on behalf of the owning Session.
+            using OperationContext context = OperationContext.CreateServerInitiated();
+            await SubscriptionManager.DeleteSubscriptionAsync(context, subscriptionId, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1525,12 +1626,12 @@ namespace Opc.Ua.Server
         /// </summary>
         private void UpdateServerServiceLevel()
         {
-            if (ServerObject?.ServiceLevel == null || SessionManager == null)
+            if (ServerObject?.ServiceLevel == null || m_sessionManager is not { } sessionManager)
             {
                 return;
             }
 
-            int currentSessionCount = SessionManager.GetSessions().Count;
+            int currentSessionCount = sessionManager.GetSessions().Count;
             int maxSessionCount = m_configuration.ServerConfiguration!.MaxSessionCount;
             byte targetServiceLevel = ServerServiceLevelCalculator.CalculateTarget(
                 currentSessionCount,
@@ -2080,6 +2181,9 @@ namespace Opc.Ua.Server
         private volatile IReadOnlyList<ITransportListener>? m_transportListeners;
         private ArrayOf<EndpointDescription> m_serverEndpoints;
         private int m_disposed;
+        private ISessionManager? m_sessionManager;
+        private ResourceManager? m_resourceManager;
+        private RequestManager? m_requestManager;
         private bool m_ownsMonitoredItemQueueFactory;
     }
 }

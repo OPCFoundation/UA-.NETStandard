@@ -161,6 +161,7 @@ namespace Opc.Ua.Server
             GenerationReconciler = new GenerationReconciler(server);
 
             m_nodeManagers = routingTable ?? [];
+            NodeManagerGenerationRegistry.BindHost(server, m_nodeManagers);
             m_maxContinuationPointsPerBrowse = (uint)configuration.ServerConfiguration!
                 .MaxBrowseContinuationPoints;
 
@@ -220,14 +221,14 @@ namespace Opc.Ua.Server
                 registeredManagers,
                 namespaceManagers);
             m_configurationSlot =
-                NodeManagerGenerationRegistry.GetOrCreate(configurationAndDiagnosticsManager).Slot;
+                Generations.GetRegistered(configurationAndDiagnosticsManager).Slot;
 
             // add the core node manager second because the diagnostics node manager takes priority.
             // always add the core node manager to the second of the list.
             ICoreNodeManager coreNodeManager = server.MainNodeManagerFactory.CreateCoreNodeManager((ushort)dynamicNamespaceIndex);
 
             m_nodeManagers.AddInitial(coreNodeManager);
-            m_coreSlot = NodeManagerGenerationRegistry.GetOrCreate(coreNodeManager).Slot;
+            m_coreSlot = Generations.GetRegistered(coreNodeManager).Slot;
 
             // register core node manager for default UA namespace.
             namespaceManagers[0].Add(coreNodeManager);
@@ -821,7 +822,7 @@ namespace Opc.Ua.Server
             {
                 if (nodeManager is INodeManagerShutdown)
                 {
-                    await NodeManagerGenerationRegistry.GetOrCreate(nodeManager).PrepareForShutdownAsync()
+                    await Generations.GetRegistered(nodeManager).PrepareForShutdownAsync()
                         .ConfigureAwait(false);
                 }
             }
@@ -905,10 +906,12 @@ namespace Opc.Ua.Server
 
             await FinalizeRetiredGenerationNotificationsAsync(nodeManager, ct)
                 .ConfigureAwait(false);
-            if (nodeManager is INodeManagerShutdown)
+            if (nodeManager is INodeManagerShutdown shutdown)
             {
-                await NodeManagerGenerationRegistry.GetOrCreate(nodeManager).PrepareForShutdownAsync()
-                    .ConfigureAwait(false);
+                // A manager the server never registered has no generation to share the preparation with.
+                await (Generations.TryGet(nodeManager, out NodeManagerGeneration? generation)
+                    ? generation!.PrepareForShutdownAsync()
+                    : shutdown.PrepareForShutdownAsync().AsTask()).ConfigureAwait(false);
             }
             // The lifecycle owns this detached generation. Its deletion may remove
             // dependent NodeManagers, so it must not serialize against their preparation.
@@ -2420,7 +2423,11 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(nodeManager));
             }
 
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            // A manager the server never registered or prepared has no admissions or event bindings to drain.
+            if (!Generations.TryGet(nodeManager, out NodeManagerGeneration? generation) || generation is null)
+            {
+                return;
+            }
             if (generation.Gate.State == NodeManagerGenerationState.Prepared)
             {
                 generation.Gate.Abort();
@@ -2553,7 +2560,7 @@ namespace Opc.Ua.Server
                 unresolvedOnly: false,
                 generation,
                 cancellationToken).ConfigureAwait(false);
-            if (NodeManagerGenerationRegistry.TryGetOwnerlessSlot(Server, out NodeManagerSlot? ownerless))
+            if (Generations.TryGetOwnerlessSlot(out NodeManagerSlot? ownerless))
             {
                 await ResolveMonitoredItemSourcesAsync(
                     generation.NodeManager,
@@ -3391,6 +3398,12 @@ namespace Opc.Ua.Server
         /// Serializes the AddReferences data-model checks with the reference mutations they guard.
         /// </summary>
         private readonly SemaphoreSlim m_addReferenceSemaphore = new(1, 1);
+
+        /// <summary>
+        /// Gets the generation registry of this server, owned by its routing table.
+        /// </summary>
+        internal NodeManagerGenerationRegistry Generations => m_nodeManagers.Generations;
+
         private readonly NodeManagerRoutingTable m_nodeManagers;
 
         /// <summary>The boundary supplied before the host is bound to the server.</summary>

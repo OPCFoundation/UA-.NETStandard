@@ -1389,6 +1389,97 @@ namespace Opc.Ua.Server.Tests
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
+        /// <summary>
+        /// A lifecycle handoff can release a removed item's source after the dispatcher read the
+        /// owner but before the owner deletes it. The owner no longer finds the item; the delete
+        /// still succeeds because the item left that owner.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task DeleteMonitoredItemsAsyncSourceReleasedDuringDeleteReturnsGoodAsync(bool ownerProcessesItem)
+        {
+            using MasterNodeManager sut = CreateMasterNodeManager();
+            var owner = new Mock<IAsyncNodeManager>();
+            var item = new Mock<IMonitoredItem>();
+            IAsyncNodeManager? currentOwner = owner.Object;
+            item.SetupGet(monitoredItem => monitoredItem.NodeManager).Returns(() => currentOwner);
+            item.As<IMonitoredItemGenerationBinding>().SetupGet(binding => binding.IsRemoved).Returns(true);
+            owner.Setup(manager => manager.DeleteMonitoredItemsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<IList<IMonitoredItem>>(),
+                    It.IsAny<IList<bool>>(),
+                    It.IsAny<IList<ServiceResult>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback((
+                    OperationContext _,
+                    IList<IMonitoredItem> _,
+                    IList<bool> processed,
+                    IList<ServiceResult> results,
+                    CancellationToken _) =>
+                {
+                    // The handoff released the source while the owner waited for its lock.
+                    currentOwner = null;
+                    if (ownerProcessesItem)
+                    {
+                        processed[0] = true;
+                        results[0] = StatusCodes.BadMonitoredItemIdInvalid;
+                    }
+                })
+                .Returns(default(ValueTask));
+            var errors = new List<ServiceResult> { ServiceResult.Good };
+
+            using OperationContext context = CreateContext();
+            await sut.DeleteMonitoredItemsAsync(
+                context,
+                1u,
+                [item.Object],
+                errors,
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// An item that still names its owner but is missing there is reported as invalid.
+        /// </summary>
+        [Test]
+        public async Task DeleteMonitoredItemsAsyncItemMissingAtUnchangedOwnerReturnsBadMonitoredItemIdInvalidAsync()
+        {
+            using MasterNodeManager sut = CreateMasterNodeManager();
+            var owner = new Mock<IAsyncNodeManager>();
+            var item = new Mock<IMonitoredItem>();
+            item.SetupGet(monitoredItem => monitoredItem.NodeManager).Returns(owner.Object);
+            item.As<IMonitoredItemGenerationBinding>().SetupGet(binding => binding.IsRemoved).Returns(true);
+            owner.Setup(manager => manager.DeleteMonitoredItemsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<IList<IMonitoredItem>>(),
+                    It.IsAny<IList<bool>>(),
+                    It.IsAny<IList<ServiceResult>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback((
+                    OperationContext _,
+                    IList<IMonitoredItem> _,
+                    IList<bool> processed,
+                    IList<ServiceResult> results,
+                    CancellationToken _) =>
+                {
+                    processed[0] = true;
+                    results[0] = StatusCodes.BadMonitoredItemIdInvalid;
+                })
+                .Returns(default(ValueTask));
+            var errors = new List<ServiceResult> { ServiceResult.Good };
+
+            using OperationContext context = CreateContext();
+            await sut.DeleteMonitoredItemsAsync(
+                context,
+                1u,
+                [item.Object],
+                errors,
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
+        }
+
         [Test]
         public async Task ModifyMonitoredItemsAsyncDetachedItemUpdatesParametersAndKeepsBadDataAsync()
         {

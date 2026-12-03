@@ -980,7 +980,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var points = new SessionContinuationPoints(() => NodeId.Null, 10, 10, null);
             ServerSystemContext context = CreateSystemContext(points);
             var manager = new Mock<IAsyncNodeManager>();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+            NodeManagerGeneration generation = new NodeManagerGenerationRegistry().GetOrCreate(manager.Object);
             var provider = new Mock<IHistorianProvider>();
             HistorianContinuationState state = CreateRawState(provider.Object, new NodeId("initial-failure", 1));
             state.Ownership.Generation = generation.Reference;

@@ -410,9 +410,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             IServerInternal parentServer = Mock.Of<IServerInternal>();
             IServerInternal innerServer = Mock.Of<IServerInternal>();
-            NodeManagerGeneration parentGeneration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration parentGeneration = NodeManagerGenerationRegistry.Of(parentServer).GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
-            NodeManagerGeneration innerGeneration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration innerGeneration = NodeManagerGenerationRegistry.Of(innerServer).GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             using var parent = new NodeManagerReadinessScope(parentServer, parentGeneration);
             await using var work = new CapturedWork<(

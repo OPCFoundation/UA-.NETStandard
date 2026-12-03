@@ -384,7 +384,7 @@ namespace Opc.Ua.Server
             }
             else
             {
-                m_slot = NodeManagerGenerationRegistry.GetOwnerlessSlot(server);
+                m_slot = NodeManagerGenerationRegistry.Of(server).GetOwnerlessSlot();
             }
             ManagerHandle = Generation is null ? null : managerHandle;
             SubscriptionId = storedMonitoredItem.SubscriptionId;
@@ -1997,24 +1997,41 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                ISession? session = Session;
-                if (session == null)
-                {
-                    return;
-                }
-                NotificationAuthorization? authorization = NotificationAuthorization.Capture(session);
-                bool sameSession = ReferenceEquals(m_notificationSession, session);
-                bool sameAuthorization = ReferenceEquals(m_notificationAuthorization, authorization) ||
-                    (m_notificationAuthorization != null &&
-                        authorization != null &&
-                        m_notificationAuthorization.IsEquivalentTo(authorization, sameSession));
-                if (m_notificationSession != null && !sameAuthorization)
-                {
-                    ClearQueuedNotifications();
-                }
-                m_notificationSession = session;
-                m_notificationAuthorization = authorization;
+                EnsureNotificationAuthorizationLocked();
             }
+        }
+
+        /// <summary>
+        /// <see cref="EnsureNotificationAuthorization"/> for callers that already hold
+        /// <c>m_lock</c>.
+        /// </summary>
+        /// <remarks>
+        /// The queue and publish paths call this once per value and per notification while
+        /// they hold the item lock. Re-entering the lock is a second locked read-modify-write
+        /// that waits for the item's outstanding cache misses, so it is skipped here. The
+        /// body runs under the same held lock as before, so the check and the queue changes
+        /// it makes stay atomic with the caller's work.
+        /// </remarks>
+        private void EnsureNotificationAuthorizationLocked()
+        {
+            System.Diagnostics.Debug.Assert(m_lock.IsHeldByCurrentThread);
+            ISession? session = Session;
+            if (session == null)
+            {
+                return;
+            }
+            NotificationAuthorization? authorization = NotificationAuthorization.Capture(session);
+            bool sameSession = ReferenceEquals(m_notificationSession, session);
+            bool sameAuthorization = ReferenceEquals(m_notificationAuthorization, authorization) ||
+                (m_notificationAuthorization != null &&
+                    authorization != null &&
+                    m_notificationAuthorization.IsEquivalentTo(authorization, sameSession));
+            if (m_notificationSession != null && !sameAuthorization)
+            {
+                ClearQueuedNotifications();
+            }
+            m_notificationSession = session;
+            m_notificationAuthorization = authorization;
         }
 
         /// <summary>
@@ -2191,7 +2208,7 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                EnsureNotificationAuthorization();
+                EnsureNotificationAuthorizationLocked();
 
                 // this method should only be called for variables.
                 if ((MonitoredItemType & MonitoredItemTypeMask.DataChange) == 0)
@@ -2508,9 +2525,9 @@ namespace Opc.Ua.Server
                 {
                     // Translate text values and supported structures without changing the source event.
                     if (ResourceManager.CanTranslateValue(value) &&
-                        m_server.ResourceManager != null)
+                        m_server.TryGetResourceManager() is { } resourceManager)
                     {
-                        value = m_server.ResourceManager.TranslateValue(context.PreferredLocales, value);
+                        value = resourceManager.TranslateValue(context.PreferredLocales, value);
                     }
 
                     eventFieldValues[ii] = value;
@@ -2657,7 +2674,7 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                EnsureNotificationAuthorization();
+                EnsureNotificationAuthorizationLocked();
                 if (!CanUseEventSource(admittedGeneration) ||
                     (!capturedSourceEmission && !CanQueueSourceEmission()))
                 {
@@ -2787,7 +2804,7 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                EnsureNotificationAuthorization();
+                EnsureNotificationAuthorizationLocked();
                 if (!CanUseEventSource(admittedGeneration) ||
                     (!capturedSourceEmission && !CanQueueSourceEmission()))
                 {
@@ -3041,7 +3058,7 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                EnsureNotificationAuthorization();
+                EnsureNotificationAuthorizationLocked();
 
                 // check if the item reports events.
                 if ((MonitoredItemType & MonitoredItemTypeMask.Events) == 0)
@@ -3216,7 +3233,7 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                EnsureNotificationAuthorization();
+                EnsureNotificationAuthorizationLocked();
 
                 // check if the item reports data changes.
                 if ((MonitoredItemType & MonitoredItemTypeMask.DataChange) == 0)
@@ -3354,10 +3371,10 @@ namespace Opc.Ua.Server
             // select the translation the session prefers for a localized text value
             // (Part 4 5.4); the queued value keeps all its translations.
             if (ResourceManager.CanTranslateValue(value.WrappedValue) &&
-                m_server.ResourceManager != null)
+                m_server.TryGetResourceManager() is { } resourceManager)
             {
                 value = value.WithWrappedValue(
-                    m_server.ResourceManager.TranslateValue(context.PreferredLocales, value.WrappedValue));
+                    resourceManager.TranslateValue(context.PreferredLocales, value.WrappedValue));
             }
 
             // apply timestamp filter.
@@ -3414,7 +3431,7 @@ namespace Opc.Ua.Server
                 {
                     // Published for the lock-free Session/EffectiveIdentity reads.
                     Volatile.Write(ref m_subscription, value);
-                    EnsureNotificationAuthorization();
+                    EnsureNotificationAuthorizationLocked();
                 }
             }
         }
@@ -3512,7 +3529,7 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                EnsureNotificationAuthorization();
+                EnsureNotificationAuthorizationLocked();
                 return new StoredMonitoredItem
                 {
                     SamplingInterval = m_samplingInterval,

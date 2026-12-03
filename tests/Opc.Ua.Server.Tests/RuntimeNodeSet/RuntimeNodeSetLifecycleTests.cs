@@ -658,7 +658,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             var host = (IDynamicNodeManagerHost)server.NodeManager;
             PreparedNodeManager prepared = await host
                 .PrepareAsync(replacement,
-                    NodeManagerGenerationRegistry.CreateReplacement(registration.Identity, replacement),
+                    NodeManagerGenerationRegistry.Of(server).CreateReplacement(registration.Identity, replacement),
                     originalManager)
                 .ConfigureAwait(false);
 

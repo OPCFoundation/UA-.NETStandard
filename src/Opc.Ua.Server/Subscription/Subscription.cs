@@ -1296,7 +1296,7 @@ namespace Opc.Ua.Server
             else
             {
                 NodeManagerGeneration? generation = monitoredItem.NodeManager is { } nodeManager
-                    ? NodeManagerGenerationRegistry.GetOrCreate(nodeManager)
+                    ? NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(nodeManager)
                     : null;
                 m_foreignItemGenerations ??= new Dictionary<IMonitoredItem, NodeManagerGeneration?>(
                     MonitoredItemReferenceComparer.Instance);

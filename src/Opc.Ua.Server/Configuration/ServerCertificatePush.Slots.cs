@@ -12,14 +12,14 @@ using Opc.Ua.Security.Certificates;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Certificate-slot bookkeeping of <see cref="ConfigurationNodeManager"/>: resolving and
+    /// Certificate-slot bookkeeping of <see cref="ServerCertificatePush"/>: resolving and
     /// occupancy-checking the application-certificate slots of a certificate group, staging a slot
     /// replacement with rollback, issuer import cleanup, rotation registration and endpoint-reference
     /// guards. Code in this file mutates <see cref="ServerCertificateGroup.ApplicationCertificates"/>
-    /// entries, records rotations via <c>m_activeRotationCollector</c>, and acquires transaction
-    /// ownership through <c>m_coordinator</c>.
+    /// entries, records rotations in the push context's active rotation collector, and
+    /// acquires transaction ownership through its push transaction coordinator.
     /// </summary>
-    public partial class ConfigurationNodeManager
+    internal sealed partial class ServerCertificatePush
     {
         /// <summary>
         /// Finds the configured <see cref="CertificateIdentifier"/> for
@@ -92,7 +92,7 @@ namespace Opc.Ua.Server
         {
             bool occupied;
             string? thumbprint;
-            if (m_configuration.CertificateManager is ICertificateRegistry registry)
+            if (m_context.Configuration.CertificateManager is ICertificateRegistry registry)
             {
                 using CertificateEntry? entry = registry
                     .AcquireApplicationCertificateByType(existingCertIdentifier.CertificateType);
@@ -103,10 +103,10 @@ namespace Opc.Ua.Server
             {
                 Certificate? resolved = await CertificateIdentifierResolver.ResolveAsync(
                     existingCertIdentifier,
-                    registry: m_configuration.CertificateManager,
+                    registry: m_context.Configuration.CertificateManager,
                     needPrivateKey: false,
-                    m_configuration.ApplicationUri,
-                    Server.Telemetry,
+                    m_context.Configuration.ApplicationUri,
+                    m_context.Server.Telemetry,
                     cancellationToken).ConfigureAwait(false);
 
                 if (resolved == null)
@@ -124,7 +124,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            foreach (PushConfigurationOperation staged in m_coordinator.GetStagedOperations())
+            foreach (PushConfigurationOperation staged in m_context.Coordinator.GetStagedOperations())
             {
                 if (staged.AffectedCertificateType.IsNull ||
                     !Utils.IsEqual(staged.AffectedCertificateType, existingCertIdentifier.CertificateType) ||
@@ -161,8 +161,8 @@ namespace Opc.Ua.Server
                 baseStore,
                 certificateGroup.NodeId,
                 existingCertIdentifier.CertificateType,
-                m_configuration.SecurityConfiguration.CertificatePasswordProvider,
-                Server.Telemetry);
+                m_context.Configuration.SecurityConfiguration.CertificatePasswordProvider,
+                m_context.Server.Telemetry);
         }
 
         /// <summary>
@@ -179,7 +179,7 @@ namespace Opc.Ua.Server
             NodeId sessionId,
             CancellationToken cancellationToken)
         {
-            return m_coordinator is IPushConfigurationTransactionOwnershipGate gate
+            return m_context.Coordinator is IPushConfigurationTransactionOwnershipGate gate
                 ? gate.AcquireTransactionOwnershipAsync(sessionId, cancellationToken)
                 : default;
         }
@@ -238,7 +238,7 @@ namespace Opc.Ua.Server
         /// </para>
         /// </remarks>
         /// <exception cref="ServiceResultException"></exception>
-        private async Task<ArrayOf<string>> ApplyCertificateSlotChangeAsync(
+        internal async Task<ArrayOf<string>> ApplyCertificateSlotChangeAsync(
             ServerCertificateGroup certificateGroup,
             CertificateIdentifier existingCertIdentifier,
             string? removeThumbprint,
@@ -249,8 +249,8 @@ namespace Opc.Ua.Server
         {
             bool removedCertificate = false;
             using (ICertificateStore? appStore = CertificateIdentifierResolver
-                .OpenStore(existingCertIdentifier, Server.Telemetry,
-                    m_configuration.CertificateManager as ICertificateStoreResolver))
+                .OpenStore(existingCertIdentifier, m_context.Server.Telemetry,
+                    m_context.Configuration.CertificateManager as ICertificateStoreResolver))
             {
                 if (appStore == null)
                 {
@@ -260,19 +260,19 @@ namespace Opc.Ua.Server
 
                 if (!string.IsNullOrEmpty(removeThumbprint))
                 {
-                    m_logger.DeleteApplicationCertificate(removeThumbprint);
+                    m_context.Logger.DeleteApplicationCertificate(removeThumbprint);
                     await appStore.DeleteAsync(removeThumbprint!, ct).ConfigureAwait(false);
                     removedCertificate = true;
                 }
 
                 if (addCertificateWithKey != null)
                 {
-                    ICertificatePasswordProvider? passwordProvider = m_configuration
+                    ICertificatePasswordProvider? passwordProvider = m_context.Configuration
                         .SecurityConfiguration
                         .CertificatePasswordProvider;
                     try
                     {
-                        m_logger.AddApplicationCertificate(addCertificateWithKey);
+                        m_context.Logger.AddApplicationCertificate(addCertificateWithKey);
                         Debug.Assert(addCertificateWithKey.HasPrivateKey);
                         await appStore.AddAsync(
                             addCertificateWithKey,
@@ -291,12 +291,12 @@ namespace Opc.Ua.Server
                                 removedCertificateBackup,
                                 passwordProvider?.GetPassword(existingCertIdentifier),
                                 CancellationToken.None).ConfigureAwait(false);
-                            m_logger.RestoredPreviousCertificateAfterReplacementFailed(
+                            m_context.Logger.RestoredPreviousCertificateAfterReplacementFailed(
                                 existingCertIdentifier.CertificateType);
                         }
                         catch (Exception restoreException)
                         {
-                            m_logger.FailedToRestorePreviousCertificateAfterReplacementFailed(
+                            m_context.Logger.FailedToRestorePreviousCertificateAfterReplacementFailed(
                                 restoreException,
                                 existingCertIdentifier.CertificateType);
                         }
@@ -311,7 +311,7 @@ namespace Opc.Ua.Server
             {
                 try
                 {
-                    using ICertificateStore issuerStore = OpenGroupStore(certificateGroup.IssuerStore);
+                    using ICertificateStore issuerStore = m_context.OpenGroupStore(certificateGroup.IssuerStore);
                     foreach (Certificate issuer in addIssuerChain)
                     {
                         bool alreadyPresent;
@@ -362,7 +362,7 @@ namespace Opc.Ua.Server
 
             if (addCertificateWithKey != null)
             {
-                if (m_configuration.CertificateManager is ICertificateLifecycle lifecycle)
+                if (m_context.Configuration.CertificateManager is ICertificateLifecycle lifecycle)
                 {
                     await lifecycle.UpdateApplicationCertificateAsync(
                         existingCertIdentifier.CertificateType,
@@ -371,7 +371,7 @@ namespace Opc.Ua.Server
                         ct).ConfigureAwait(false);
                 }
             }
-            else if (m_configuration.CertificateManager != null)
+            else if (m_context.Configuration.CertificateManager != null)
             {
                 // DeleteCertificate / rollback-of-create leaves nothing to
                 // register. ICertificateLifecycle exposes no direct
@@ -379,9 +379,9 @@ namespace Opc.Ua.Server
                 // registry from the security configuration's stores; the
                 // now-missing certificate file naturally drops this
                 // type's entry from the reloaded snapshot.
-                await m_configuration.CertificateManager.UpdateAsync(
-                    m_configuration.SecurityConfiguration,
-                    m_configuration.ApplicationUri,
+                await m_context.Configuration.CertificateManager.UpdateAsync(
+                    m_context.Configuration.SecurityConfiguration,
+                    m_context.Configuration.ApplicationUri,
                     ct).ConfigureAwait(false);
             }
 
@@ -419,28 +419,28 @@ namespace Opc.Ua.Server
             try
             {
                 using ICertificateStore? appStore = CertificateIdentifierResolver
-                    .OpenStore(existingCertIdentifier, Server.Telemetry,
-                        m_configuration.CertificateManager as ICertificateStoreResolver);
+                    .OpenStore(existingCertIdentifier, m_context.Server.Telemetry,
+                        m_context.Configuration.CertificateManager as ICertificateStoreResolver);
                 if (appStore != null)
                 {
                     await appStore.DeleteAsync(
                             committedCertificateWithKey.Thumbprint,
                             CancellationToken.None)
                         .ConfigureAwait(false);
-                    ICertificatePasswordProvider? passwordProvider = m_configuration
+                    ICertificatePasswordProvider? passwordProvider = m_context.Configuration
                         .SecurityConfiguration
                         .CertificatePasswordProvider;
                     await appStore.AddAsync(
                         removedCertificateBackup,
                         passwordProvider?.GetPassword(existingCertIdentifier),
                         CancellationToken.None).ConfigureAwait(false);
-                    m_logger.RestoredPreviousCertificateAfterIssuerImportFailed(
+                    m_context.Logger.RestoredPreviousCertificateAfterIssuerImportFailed(
                         existingCertIdentifier.CertificateType);
                 }
             }
             catch (Exception restoreException)
             {
-                m_logger.FailedToRestorePreviousCertificateAfterIssuerImportFailed(
+                m_context.Logger.FailedToRestorePreviousCertificateAfterIssuerImportFailed(
                     restoreException,
                     existingCertIdentifier.CertificateType);
             }
@@ -472,7 +472,7 @@ namespace Opc.Ua.Server
         /// best-effort cleanup after the more critical application
         /// certificate has already been restored by the caller.
         /// </remarks>
-        private async Task RemoveIssuerCertificatesAsync(
+        internal async Task RemoveIssuerCertificatesAsync(
             ServerCertificateGroup certificateGroup,
             ArrayOf<string> thumbprints,
             CancellationToken ct)
@@ -482,7 +482,7 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            using ICertificateStore issuerStore = OpenGroupStore(certificateGroup.IssuerStore);
+            using ICertificateStore issuerStore = m_context.OpenGroupStore(certificateGroup.IssuerStore);
             // Indexed rather than foreach: ArrayOf<T>'s enumerator is a
             // ReadOnlySpan<T>.Enumerator (a ref struct), which cannot be
             // held across the await below.
@@ -495,7 +495,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception ex)
                 {
-                    m_logger.FailedToRemoveStagedIssuerCertificate(
+                    m_context.Logger.FailedToRemoveStagedIssuerCertificate(
                         ex,
                         thumbprint,
                         certificateGroup.NodeId);
@@ -523,24 +523,9 @@ namespace Opc.Ua.Server
         /// the rotations produced by another call's still-running
         /// successful commit.
         /// </remarks>
-        private void RegisterPendingRotation(NodeId certificateType, Certificate oldCertificateWithKey)
+        internal void RegisterPendingRotation(NodeId certificateType, Certificate oldCertificateWithKey)
         {
-            lock (m_pendingApplyChangesLock)
-            {
-                List<PendingCertificateRotation>? collector =
-                    NodeManagerAmbientScope<RotationCollector>.GetValue(m_activeRotationCollector).Rotations;
-                if (collector == null)
-                {
-                    return;
-                }
-
-                using var rotationCopy = Certificate.FromRawData(oldCertificateWithKey.RawData);
-                collector.Add(new PendingCertificateRotation
-                {
-                    OldCertificate = rotationCopy.AddRef(),
-                    CertificateType = certificateType
-                });
-            }
+            m_context.RegisterPendingRotation(certificateType, oldCertificateWithKey);
         }
 
         /// <summary>
@@ -577,7 +562,7 @@ namespace Opc.Ua.Server
         /// <exception cref="ServiceResultException"></exception>
         private void EnsureCertificateNotSoleEndpointReference(NodeId certificateTypeId)
         {
-            if (m_configuration.CertificateManager is not ICertificateRegistry registry)
+            if (m_context.Configuration.CertificateManager is not ICertificateRegistry registry)
             {
                 return;
             }
@@ -591,7 +576,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            foreach (PushConfigurationOperation staged in m_coordinator.GetStagedOperations())
+            foreach (PushConfigurationOperation staged in m_context.Coordinator.GetStagedOperations())
             {
                 if (staged.AffectedCertificateType.IsNull)
                 {
@@ -644,7 +629,7 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            ArrayOf<EndpointDescription> endpoints = PushEndpoints;
+            ArrayOf<EndpointDescription> endpoints = m_context.PushEndpoints;
 
             // Resolve the certificate each endpoint currently presents from the
             // active certificate registry rather than the EndpointDescription's
@@ -654,11 +639,11 @@ namespace Opc.Ua.Server
             // which certificate/type is presented at this moment. When no
             // registry is available (an external/mocked IServerInternal) the
             // endpoint's own blob is the only source and is used as a fallback.
-            var registry = m_configuration.CertificateManager as ICertificateRegistry;
+            var registry = m_context.Configuration.CertificateManager as ICertificateRegistry;
 
             if (IsCertificateReferencedByEndpoint(
-                deletedThumbprint!, endpoints, registry, Server.Telemetry,
-                PushSecurityPolicies))
+                deletedThumbprint!, endpoints, registry, m_context.Server.Telemetry,
+                m_context.PushSecurityPolicies))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadInvalidState,

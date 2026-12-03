@@ -175,7 +175,7 @@ namespace Opc.Ua.Server
             }
             try
             {
-                NodeManagerGenerationRegistry.ReserveCandidate(manager);
+                NodeManagerGenerationRegistry.Of(server).ReserveCandidate(manager);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
@@ -601,7 +601,7 @@ namespace Opc.Ua.Server
                 IAsyncNodeManager resource = NodeManagerGenerationRegistry.GetIdentity(facade.NodeManager);
                 if (resource is AsyncCustomNodeManager raw &&
                     ReferenceEquals(raw.Server, this) &&
-                    !NodeManagerGenerationRegistry.HasSameGenerationIdentity(facade.NodeManager, raw))
+                    !facade.Represents(raw))
                 {
                     Volatile.Write(ref m_forwardedSource, facade.CreateForwardedSourceView(raw));
                 }

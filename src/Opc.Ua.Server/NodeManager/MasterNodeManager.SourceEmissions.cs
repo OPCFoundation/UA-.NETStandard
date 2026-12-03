@@ -43,7 +43,7 @@ namespace Opc.Ua.Server
             out NodeManagerGeneration? generation)
         {
             if (!m_nodeManagers.Revision.ContainsSourceResource(nodeManager) &&
-                NodeManagerGenerationRegistry.TryGet(nodeManager, out generation) &&
+                Generations.TryGet(nodeManager, out generation) &&
                 generation is not null &&
                 ReferenceEquals(generation.NodeManager, nodeManager) &&
                 ReferenceEquals(generation.Slot.Current, generation))
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server
                 return master.m_nodeManagers.ResolveUnregisteredSource(
                     nodeManager, operationContext?.RoutingSnapshot);
             }
-            return NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            return NodeManagerGenerationRegistry.Of(server).GetOrCreate(nodeManager);
         }
 
         /// <summary>
@@ -114,10 +114,8 @@ namespace Opc.Ua.Server
         /// <returns>Whether the manager is authorized by the bound identity.</returns>
         private static bool IsBoundSource(NodeManagerGeneration generation, IAsyncNodeManager nodeManager)
         {
-            return ReferenceEquals(generation.NodeManager, nodeManager) ||
-                NodeManagerGenerationRegistry.HasSameGenerationIdentity(generation.NodeManager, nodeManager) ||
-                (NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                    nodeManager, NodeManagerGenerationRegistry.GetIdentity(nodeManager)) &&
+            return generation.Represents(nodeManager) ||
+                (NodeManagerGenerationRegistry.IsResourceOwner(nodeManager) &&
                     ReferenceEquals(NodeManagerGenerationRegistry.GetIdentity(generation.NodeManager),
                         NodeManagerGenerationRegistry.GetIdentity(nodeManager)));
         }
@@ -139,8 +137,7 @@ namespace Opc.Ua.Server
             {
                 return true;
             }
-            if (NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                    nodeManager, NodeManagerGenerationRegistry.GetIdentity(nodeManager)) &&
+            if (NodeManagerGenerationRegistry.IsResourceOwner(nodeManager) &&
                 routing.ContainsVisibleGenerationOwner(generation))
             {
                 return true;

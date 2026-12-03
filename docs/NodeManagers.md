@@ -351,7 +351,7 @@ same `ConfigurationNodeManager` through different interfaces.
 
 As a diagnostics manager, it loads the standard diagnostics and server-support nodes generated for the stack, manages session and subscription diagnostics, diagnostics enable/disable state, aggregate functions, event notifier updates, and the well-known OPC UA Part 17 alias-name methods that dispatch through the server-wide alias-name registry. It registers namespace URIs for the OPC UA namespace and the diagnostics namespace.
 
-As a configuration manager, the same instance exposes push certificate-management and server-configuration functionality from OPC UA Part 12. It owns the server-configuration methods and state that interact with trust lists, certificate groups, transaction coordination, pending regenerated keys, endpoint and listener registries, and post-`ApplyChanges` effects. The class is a partial split by concern (`ConfigurationNodeManager.PushMethods.cs`, `.PushValidation.cs`, `.CertificateSlots.cs`, `.ApplyChanges.cs`, `.TrustMaterial.cs`, `.CertificateAlarms.cs`, `.NamespaceMetadata.cs`) over one core file, and delegates namespace-metadata tracking and alarm scheduling to the internal `NamespaceMetadataRegistry` and `CertificateAlarmScheduler` collaborators.
+As a configuration manager, the same instance hosts the OPC UA Part 12 ServerConfiguration nodes, but it does not implement push configuration itself. It composes one internal `ServerPushConfiguration` engine, which owns the push state (certificate groups and stores, transaction coordination, pending regenerated keys, the key generator) and binds the ServerConfiguration methods to its components: `ServerCertificatePush` (the certificate methods and slot bookkeeping), `PushConfigurationApplyChanges` (`ApplyChanges`, `CancelChanges`, `ResetToServerDefaults` and the deferred post-`ApplyChanges` effects), `PushConfigurationTrustMaterial` (the §7.10.9 TrustList effects and the trust-material enforcement pump) and `KeyCredentialPushBinder`. The components reach the shared state through the internal `IServerPushContext`. `ApplicationConfigurationPushBinding` composes its own engine, with `ManagedApplicationPush` for the managed application's effects, instead of a whole configuration node manager. The node manager keeps the certificate alarms (`ConfigurationNodeManager.CertificateAlarms.cs`) and namespace metadata (`.NamespaceMetadata.cs`), and delegates them to the internal `CertificateAlarmScheduler` and `NamespaceMetadataRegistry` collaborators.
 
 ### Managers supplied by server features
 
@@ -881,7 +881,7 @@ The protected system roles participate in the initial batch's binding and awaite
 including when no application factories are registered. They retain their stable slot identities
 but are not included in the public application `Registrations` or `Slots` collections.
 
-A `CreateMasterNodeManager` or `CreateMasterNodeManagerAsync` override composes registered
+A `CreateMasterNodeManagerAsync` override (or the obsolete synchronous `CreateMasterNodeManager`) composes registered
 factories with `GetInitialNodeManagerFactories()` and passes the result to the
 `MasterNodeManager` constructor. Collect factories without invoking them. The server
 owns their creation, publication and readiness; the override must not initialize them again.

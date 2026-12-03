@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -464,18 +463,13 @@ namespace Opc.Ua.Server.Tests.StateMachines
             var node = new Mock<INodeBuilder<FluentFiniteStateMachineState>>();
             node.SetupGet(value => value.Node).Returns(machine);
             node.SetupGet(value => value.Builder).Returns(root);
-            var builder = new Ua.Server.Fluent.StateMachineBuilder<FluentFiniteStateMachineState>(node.Object);
+            var builder = new FluentStateMachineBuilderAdapter<FluentFiniteStateMachineState>(node.Object);
             builder.WithTimedTransition(1, TimeSpan.FromSeconds(1), 100);
             Assert.That(manager.Simulations.HasLoops, Is.True);
             var events = new List<IFilterTarget>();
             machine.SetAreEventsMonitored(context, true, false);
             machine.OnReportEvent = (_, _, value) => events.Add(value);
-            MethodInfo method = builder.GetType().GetMethod("OnSimulationTick", BindingFlags.Instance | BindingFlags.NonPublic)!;
-#if NET5_0_OR_GREATER
-            Action<ISystemContext, TimeSpan> tick = method.CreateDelegate<Action<ISystemContext, TimeSpan>>(builder);
-#else
-            var tick = (Action<ISystemContext, TimeSpan>)method.CreateDelegate(typeof(Action<ISystemContext, TimeSpan>), builder);
-#endif
+            Action<ISystemContext, TimeSpan> tick = builder.TimedCauses!.OnTick;
             tick(context, TimeSpan.Zero);
             clock.Advance(TimeSpan.FromSeconds(2));
             tick(context, TimeSpan.FromSeconds(2));
@@ -558,7 +552,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
                 var node = new Mock<INodeBuilder<FluentFiniteStateMachineState>>();
                 node.SetupGet(value => value.Node).Returns(machine);
                 node.SetupGet(value => value.Builder).Returns(root.Object);
-                var builder = new Ua.Server.Fluent.StateMachineBuilder<FluentFiniteStateMachineState>(node.Object);
+                var builder = new FluentStateMachineBuilderAdapter<FluentFiniteStateMachineState>(node.Object);
                 builder.OnTransition((_, _, from, to) => observe(from, to));
             }
             else

@@ -88,6 +88,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private NodeManagerCleanupRecovery m_fixtureCleanupRecovery = null!;
 
         /// <summary>
+        /// The generation registry of the running server, the one its lifecycle and master resolve through.
+        /// </summary>
+        private NodeManagerGenerationRegistry Generations
+            => NodeManagerGenerationRegistry.Of(m_server.CurrentInstance);
+
+        /// <summary>
         /// Shared by every Session the fixture activates. A subscription transfer between
         /// two anonymous Sessions is only permitted when both report the same client
         /// ApplicationUri (OPC 10000-4 §5.7.3.1).
@@ -821,7 +827,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
             var retiredManager = new Mock<IAsyncNodeManager>();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(retiredManager.Object);
+            NodeManagerGeneration generation =
+                NodeManagerGenerationRegistry.Of(server).GetOrCreate(retiredManager.Object);
             generation.Gate.Retire();
             var retired = new GenerationReclaimer.RetiredGeneration(
                 server, (IDynamicNodeManagerHost)server.NodeManager, generation,
@@ -910,8 +917,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             using var destroyed = new NodeManagementLifecycleNodeManager(
                 server, configuration!, m_logger, kModelNamespaceUri + ":DestroyedReferenceSource");
-            destroyed.GetRemovedExternalReferences().Add(
-                new LocalReference(source, ReferenceTypeIds.HasComponent, false, new NodeId(9903)));
+            destroyed.RetainRemovedExternalReferences(
+                [new LocalReference(source, ReferenceTypeIds.HasComponent, false, new NodeId(9903))]);
 
             await ((IDynamicNodeManagerHost)server.NodeManager).RemoveDestroyedExternalReferencesAsync(
                 destroyed, timeout.Token).ConfigureAwait(false);
@@ -1149,11 +1156,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 MismatchKind.ForeignId => new NodeManagerRegistration(
                     Guid.NewGuid(),
                     1,
-                    new Mock<IAsyncNodeManager>().Object),
+                    master.Generations.GetOrCreate(new Mock<IAsyncNodeManager>().Object)),
                 MismatchKind.SameIdDifferentGeneration => new NodeManagerRegistration(
                     current.Id,
                     1,
-                    new Mock<IAsyncNodeManager>().Object),
+                    master.Generations.GetOrCreate(new Mock<IAsyncNodeManager>().Object)),
                 _ => throw new ArgumentOutOfRangeException(nameof(mismatchKind))
             };
 
@@ -4404,7 +4411,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         "Shutdown teardown must wait for the retained worker dispatch.");
                     Assert.That(retiredManager.DisposeCount, Is.Zero);
                     NodeManagerGeneration replacementGeneration =
-                        NodeManagerGenerationRegistry.GetOrCreate(replacementManager!);
+                        NodeManagerGenerationRegistry.Of(server).GetOrCreate(replacementManager!);
                     // The shutdown closes the idle replacement on its own schedule: it may still be draining
                     // (Retiring) or already reclaimed (Disposed) while the retired generation's dispatch holds
                     // the shutdown open. Wait until it has been closed instead of sampling one of those states.
@@ -7110,7 +7117,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var prepared = new PreparedNodeManager(
                 candidate.Object,
                 [],
-                NodeManagerGenerationRegistry.CreateAddition(candidate.Object));
+                Generations.CreateAddition(candidate.Object));
             prepared.Generation.Gate.Abort();
 
             ArgumentNullException exception =
@@ -7206,6 +7213,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 manager => manager.DeleteAddressSpaceAsync(
                     CancellationToken.None),
                 Times.Once);
+            Assert.That(Generations.TryGet(destroyCandidate.Object, out _), Is.False,
+                "Destroying an unregistered manager must not create a generation for it.");
+
+            Mock<IAsyncNodeManager> destroyShutdown = CreateLifecycleNodeManager(
+                "urn:opcfoundation.org:Tests:NodeManagerLifecycle:DestroyShutdown");
+            Mock<INodeManagerShutdown> shutdownHook = destroyShutdown.As<INodeManagerShutdown>();
+            shutdownHook.Setup(manager => manager.PrepareForShutdownAsync()).Returns(default(ValueTask));
+            await host
+                .DestroyAddressSpaceAsync(destroyShutdown.Object)
+                .ConfigureAwait(false);
+            shutdownHook.Verify(manager => manager.PrepareForShutdownAsync(), Times.Once);
+            Assert.That(Generations.TryGet(destroyShutdown.Object, out _), Is.False);
 
             await host.AbortAsync(prepared).ConfigureAwait(false);
             await host.AbortAsync(prepared).ConfigureAwait(false);
@@ -7219,7 +7238,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             failingCandidate.Setup(manager => manager.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new InvalidOperationException("Private destruction failed."));
             var failedPreparation = new PreparedNodeManager(
-                failingCandidate.Object, [], NodeManagerGenerationRegistry.CreateAddition(failingCandidate.Object));
+                failingCandidate.Object, [], Generations.CreateAddition(failingCandidate.Object));
             await Assert.ThatAsync(() => host.AbortAsync(failedPreparation).AsTask(),
                 Throws.InvalidOperationException.With.Message.EqualTo(
                     "Private destruction failed.")).ConfigureAwait(false);
@@ -7952,11 +7971,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Captures exact generation ownership and independently verifies subscription membership.
         /// </summary>
-        private static IMonitoredItem[] GetOwnedMonitoredItems(
+        private IMonitoredItem[] GetOwnedMonitoredItems(
             ISubscriptionMonitoredItemLifecycle subscription,
             IAsyncNodeManager nodeManager)
         {
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            NodeManagerGeneration generation = Generations.GetOrCreate(nodeManager);
             return [.. generation.MonitoredItems.Keys.Where(subscription.ContainsMonitoredItem)];
         }
 
