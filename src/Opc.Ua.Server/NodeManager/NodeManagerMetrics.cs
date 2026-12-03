@@ -102,7 +102,7 @@ namespace Opc.Ua.Server
         public void RecordMutationWait(string operation, long start, long acquired)
         {
             m_mutationWait.Record(
-                Stopwatch.GetElapsedTime(start, acquired).TotalSeconds,
+                (double)(acquired - start) / Stopwatch.Frequency,
                 new KeyValuePair<string, object?>(kOperationTag, operation));
         }
 
@@ -114,7 +114,7 @@ namespace Opc.Ua.Server
         public void RecordMutationHold(string operation, long acquired)
         {
             m_mutationHold.Record(
-                Stopwatch.GetElapsedTime(acquired).TotalSeconds,
+                (double)(Stopwatch.GetTimestamp() - acquired) / Stopwatch.Frequency,
                 new KeyValuePair<string, object?>(kOperationTag, operation));
         }
 
