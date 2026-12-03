@@ -1987,9 +1987,12 @@ namespace Opc.Ua.Bindings
             foreach (KeyValuePair<uint, WriteOperation> entry in m_requests)
             {
                 WriteOperation operation = entry.Value;
-                if (!operation.TimeOutIfExpired(entry.Key, now) && operation.TimeoutDeadline < next)
+                // read before the id check: a pooled operation renewed later for another
+                // request fails the check, so the deadline used is always this request's.
+                long deadline = operation.TimeoutDeadline;
+                if (!operation.TimeOutIfExpired(entry.Key, now) && deadline < next)
                 {
-                    next = operation.TimeoutDeadline;
+                    next = deadline;
                 }
             }
 
