@@ -21,8 +21,17 @@ namespace Opc.Ua
         /// Initializes the object with default values.
         /// </summary>
         public XmlEncoder(IServiceMessageContext context)
+            : this(context, XmlEncoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with encoder options.
+        /// </summary>
+        public XmlEncoder(IServiceMessageContext context, XmlEncoderOptions options)
         {
             Context = context;
+            Options = options ?? throw new ArgumentNullException(nameof(options));
             m_destination = new StringBuilder();
             m_nestingLevel = 0;
 
@@ -38,7 +47,20 @@ namespace Opc.Ua
         /// Initializes the object with a system type to encode and a XML writer.
         /// </summary>
         public XmlEncoder(Type systemType, XmlWriter writer, IServiceMessageContext context)
-            : this(TypeInfo.GetXmlName(systemType)!, writer, context)
+            : this(TypeInfo.GetXmlName(systemType)!, writer, context, XmlEncoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with a system type to encode, a XML writer and
+        /// encoder options.
+        /// </summary>
+        public XmlEncoder(
+            Type systemType,
+            XmlWriter writer,
+            IServiceMessageContext context,
+            XmlEncoderOptions options)
+            : this(TypeInfo.GetXmlName(systemType)!, writer, context, options)
         {
         }
 
@@ -46,8 +68,22 @@ namespace Opc.Ua
         /// Initializes the object with a system type to encode and a XML writer.
         /// </summary>
         public XmlEncoder(XmlQualifiedName root, XmlWriter writer, IServiceMessageContext context)
+            : this(root, writer, context, XmlEncoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with the root element name, a XML writer and
+        /// encoder options.
+        /// </summary>
+        public XmlEncoder(
+            XmlQualifiedName root,
+            XmlWriter writer,
+            IServiceMessageContext context,
+            XmlEncoderOptions options)
         {
             Context = context;
+            Options = options ?? throw new ArgumentNullException(nameof(options));
             if (writer == null)
             {
                 m_destination = new StringBuilder();
@@ -237,9 +273,9 @@ namespace Opc.Ua
         public bool UseReversibleEncoding => true;
 
         /// <summary>
-        /// Preserves explicit null and whitespace String values during lossless value rewriting.
+        /// The immutable options the encoder was constructed with.
         /// </summary>
-        internal bool PreserveStringValues { get; set; }
+        public XmlEncoderOptions Options { get; }
 
         /// <summary>
         /// Pushes a namespace onto the namespace stack.
@@ -408,7 +444,7 @@ namespace Opc.Ua
 
         private void WriteString(string? fieldName, string? value, bool isArrayElement)
         {
-            if (BeginField(fieldName, value == null, true, isArrayElement || PreserveStringValues))
+            if (BeginField(fieldName, value == null, true, isArrayElement || Options.PreserveStringValues))
             {
                 // check the length.
                 EncodingLimits.CheckStringLength(Context.MaxStringLength, value);

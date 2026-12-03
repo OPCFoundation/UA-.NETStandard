@@ -24,23 +24,27 @@ namespace Opc.Ua.Export
             IServiceMessageContext context,
             bool rebase)
         {
-            using XmlDecoder decoder = CreateDecoder(context, source, preserveRemoteServerIdentity: true);
-            decoder.RequireCompleteValue = true;
-            decoder.AllowOpaqueValues = !rebase;
+            using XmlDecoder decoder = CreateDecoder(
+                context,
+                source,
+                new XmlDecoderOptions { RequireCompleteValue = true, AllowOpaqueValues = !rebase },
+                preserveRemoteServerIdentity: true);
             Variant value = decoder.ReadVariant(null);
             if (!rebase || value.IsNull)
             {
                 return source;
             }
-            using XmlEncoder encoder = target.CreateEncoder(context);
-            encoder.PreserveStringValues = true;
+            using XmlEncoder encoder = target.CreateEncoder(context, s_preserveStringValues);
             encoder.WriteVariantValue(null, value);
             var document = new XmlDocument { XmlResolver = null };
             document.LoadInnerXml(encoder.CloseAndReturnText()!);
             System.Xml.XmlElement result = document.DocumentElement ?? throw new ServiceResultException(
                 StatusCodes.BadEncodingError, "The value codec produced no XML element.");
-            using XmlDecoder verification = target.CreateDecoder(context, result, preserveRemoteServerIdentity: true);
-            verification.RequireCompleteValue = true;
+            using XmlDecoder verification = target.CreateDecoder(
+                context,
+                result,
+                s_requireCompleteValue,
+                preserveRemoteServerIdentity: true);
             if (value != verification.ReadVariant(null))
             {
                 throw new ServiceResultException(
@@ -57,9 +61,9 @@ namespace Opc.Ua.Export
             return new StringTable([string.Empty, .. ServerUris ?? []]);
         }
 
-        private XmlEncoder CreateEncoder(IServiceMessageContext context)
+        private XmlEncoder CreateEncoder(IServiceMessageContext context, XmlEncoderOptions? options = null)
         {
-            var encoder = new XmlEncoder(context);
+            var encoder = new XmlEncoder(context, options ?? XmlEncoderOptions.Default);
             encoder.SetNodeSetMappingTables(
                 new NamespaceTable([Namespaces.OpcUa, .. NamespaceUris ?? []]),
                 CreateServerMappingTable());
@@ -69,14 +73,23 @@ namespace Opc.Ua.Export
         private XmlDecoder CreateDecoder(
             IServiceMessageContext context,
             System.Xml.XmlElement source,
+            XmlDecoderOptions? options = null,
             bool preserveRemoteServerIdentity = false)
         {
-            var decoder = new XmlDecoder(WrapAsVariant(source), context);
+            var decoder = new XmlDecoder(
+                WrapAsVariant(source),
+                context,
+                options ?? XmlDecoderOptions.Default);
             decoder.SetNodeSetMappingTables(
                 new NamespaceTable([Namespaces.OpcUa, .. NamespaceUris ?? []]),
                 CreateServerMappingTable(),
                 preserveRemoteServerIdentity);
             return decoder;
         }
+
+        private static readonly XmlDecoderOptions s_requireCompleteValue =
+            new() { RequireCompleteValue = true };
+        private static readonly XmlEncoderOptions s_preserveStringValues =
+            new() { PreserveStringValues = true };
     }
 }

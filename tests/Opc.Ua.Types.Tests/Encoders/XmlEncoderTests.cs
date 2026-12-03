@@ -42,6 +42,70 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         [Test]
+        public void ConstructorWithoutOptionsUsesDefaultOptions()
+        {
+            ITelemetryContext telemetryContext = NUnitTelemetryContext.Create();
+            var messageContext = ServiceMessageContext.CreateEmpty(telemetryContext);
+
+            using var encoder = new XmlEncoder(messageContext);
+            using var rooted = new XmlEncoder(typeof(ExtensionObject), null!, messageContext);
+
+            Assert.That(encoder.Options, Is.SameAs(XmlEncoderOptions.Default));
+            Assert.That(rooted.Options, Is.SameAs(XmlEncoderOptions.Default));
+            Assert.That(XmlEncoderOptions.Default.PreserveStringValues, Is.False);
+        }
+
+        [Test]
+        public void ConstructorRejectsNullOptions()
+        {
+            ITelemetryContext telemetryContext = NUnitTelemetryContext.Create();
+            var messageContext = ServiceMessageContext.CreateEmpty(telemetryContext);
+
+            Assert.Throws<ArgumentNullException>(() => _ = new XmlEncoder(messageContext, null!));
+            Assert.Throws<ArgumentNullException>(
+                () => _ = new XmlEncoder(typeof(ExtensionObject), null!, messageContext, null!));
+        }
+
+        [Test]
+        public void OptionsArePassedThroughEveryConstructor()
+        {
+            ITelemetryContext telemetryContext = NUnitTelemetryContext.Create();
+            var messageContext = ServiceMessageContext.CreateEmpty(telemetryContext);
+            var options = new XmlEncoderOptions { PreserveStringValues = true };
+
+            using var encoder = new XmlEncoder(messageContext, options);
+            using var typed = new XmlEncoder(typeof(ExtensionObject), null!, messageContext, options);
+            using var named = new XmlEncoder(
+                new XmlQualifiedName("Root", Namespaces.OpcUaXsd), null!, messageContext, options);
+
+            Assert.That(encoder.Options, Is.SameAs(options));
+            Assert.That(typed.Options, Is.SameAs(options));
+            Assert.That(named.Options, Is.SameAs(options));
+        }
+
+        [Test]
+        public void PreserveStringValuesWritesNullStringAsNilElement()
+        {
+            ITelemetryContext telemetryContext = NUnitTelemetryContext.Create();
+            var messageContext = ServiceMessageContext.CreateEmpty(telemetryContext);
+
+            static string Encode(XmlEncoder encoder)
+            {
+                encoder.PushNamespace(Namespaces.OpcUaXsd);
+                encoder.WriteString("Text", null);
+                encoder.PopNamespace();
+                return encoder.CloseAndReturnText()!;
+            }
+
+            using var plain = new XmlEncoder(messageContext);
+            using var preserving = new XmlEncoder(
+                messageContext, new XmlEncoderOptions { PreserveStringValues = true });
+
+            Assert.That(Encode(plain), Does.Not.Contain("Text"));
+            Assert.That(Encode(preserving), Does.Contain("Text").And.Contain("nil=\"true\""));
+        }
+
+        [Test]
         public void ConstructorWithContextInitializesXmlWriter()
         {
             // Arrange

@@ -1590,6 +1590,12 @@ namespace Opc.Ua.Bindings
         /// asynchronously and reports its result via
         /// <see cref="HandleWriteComplete"/>.
         /// </summary>
+        /// <remarks>
+        /// The write takes the buffers over. A collection with a single buffer is
+        /// written as that buffer: the collection is cleared and recycled before this
+        /// method returns, and <see cref="HandleWriteComplete"/> reports the write with
+        /// no buffers. Do not use the collection after the call.
+        /// </remarks>
         protected void BeginWriteMessage(BufferCollection buffers, object? state)
         {
             NoteWriteQueued();
@@ -1611,7 +1617,30 @@ namespace Opc.Ua.Bindings
 
             // Queued rather than started inline, for the reason given in
             // BeginWriteMessage(ArraySegment{byte}, object).
-            QueueWrite(new PendingWrite(transport, buffers, state));
+            QueueWrite(CreateSealedWrite(transport, buffers, state));
+        }
+
+        /// <summary>
+        /// Creates the write of a sealed message. A message in one chunk, which most are,
+        /// is written as that chunk, and its collection is recycled for the chunks of a
+        /// later message.
+        /// </summary>
+        /// <param name="transport">The transport.</param>
+        /// <param name="buffers">The chunks. The write takes them over: the caller
+        /// must not use the collection afterwards.</param>
+        /// <param name="state">The state reported with the completed write.</param>
+        private static PendingWrite CreateSealedWrite(
+            IUaSCByteTransport transport,
+            BufferCollection buffers,
+            object? state)
+        {
+            if (buffers.Count == 1 && buffers[0].Array != null)
+            {
+                var write = new PendingWrite(transport, buffers[0], state);
+                BufferCollection.Recycle(buffers);
+                return write;
+            }
+            return new PendingWrite(transport, buffers, state);
         }
 
         /// <summary>
@@ -1629,7 +1658,7 @@ namespace Opc.Ua.Bindings
                 return false;
             }
             NoteWriteQueued();
-            return TryQueueWrite(new PendingWrite(transport, buffers, state));
+            return TryQueueWrite(CreateSealedWrite(transport, buffers, state));
         }
 
         /// <summary>
@@ -2050,7 +2079,7 @@ namespace Opc.Ua.Bindings
                     {
                         // returns the chunks to the pool when it fails.
                         BufferCollection sealedChunks = SealSymmetricMessage(message, token);
-                        write = new PendingWrite(write.Transport, sealedChunks, write.State);
+                        write = CreateSealedWrite(write.Transport, sealedChunks, write.State);
                     }
                     catch (Exception ex)
                     {
@@ -2621,6 +2650,10 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Called after a write operation completes.
         /// </summary>
+        /// <remarks>
+        /// <paramref name="buffers"/> is null for a write of a single buffer, which
+        /// includes every message sent in one chunk; that buffer was already returned.
+        /// </remarks>
         protected virtual void HandleWriteComplete(
             BufferCollection? buffers,
             object? state,
