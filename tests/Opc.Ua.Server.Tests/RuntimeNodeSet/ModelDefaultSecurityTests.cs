@@ -160,7 +160,7 @@ namespace Opc.Ua.Server.Tests
             namespaceMetadata.As<INamespaceMetadataSnapshot>()
                 .Setup(value => value.TryGetNamespaceMetadataState(It.IsAny<ushort>(), out noMetadata))
                 .Returns(true);
-            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.Setup(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);

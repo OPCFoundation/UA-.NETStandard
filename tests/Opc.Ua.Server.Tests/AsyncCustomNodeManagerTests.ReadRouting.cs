@@ -179,7 +179,7 @@ namespace Opc.Ua.Server.Tests
             var resources = new ResourceManager(m_configuration);
             m_mockServer.Setup(server => server.ResourceManager).Returns(resources);
             manager ??= CreateManager();
-            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.Setup(value => value.NamespaceMetadata)
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
             var factory = new Mock<IMainNodeManagerFactory>();

@@ -44,7 +44,7 @@ namespace Opc.Ua.Server.Tests
 
         private ServerFixture<StandardServer> m_fixture;
         private StandardServer m_server;
-        private DiagnosticsNodeManager m_serverNodeManager;
+        private ServerNodeManager m_serverNodeManager;
         private ServerConfigurationService m_configManager;
         private ServerConfigurationState m_configNode;
 
@@ -55,8 +55,8 @@ namespace Opc.Ua.Server.Tests
             m_server = await m_fixture.StartAsync().ConfigureAwait(false);
 
             IServerInternal serverInternal = m_server.CurrentInstance;
-            m_serverNodeManager = (serverInternal.DiagnosticsNodeManager as DiagnosticsNodeManager)!;
-            Assert.That(m_serverNodeManager, Is.Not.Null, "DiagnosticsNodeManager not found or not of expected type");
+            m_serverNodeManager = (serverInternal.ServerNodeManager as ServerNodeManager)!;
+            Assert.That(m_serverNodeManager, Is.Not.Null, "ServerNodeManager not found or not of expected type");
             m_configManager = m_serverNodeManager.ServerConfiguration!;
             Assert.That(m_configManager, Is.Not.Null, "ServerConfigurationService not hosted by the server node manager");
 
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server.Tests
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
                 ServerConfigurationService? configManager =
-                    (server.CurrentInstance.DiagnosticsNodeManager as DiagnosticsNodeManager)?.ServerConfiguration;
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -529,7 +529,7 @@ namespace Opc.Ua.Server.Tests
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
                 ServerConfigurationService? configManager =
-                    (server.CurrentInstance.DiagnosticsNodeManager as DiagnosticsNodeManager)?.ServerConfiguration;
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -713,7 +713,7 @@ namespace Opc.Ua.Server.Tests
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
                 ServerConfigurationService? configManager =
-                    (server.CurrentInstance.DiagnosticsNodeManager as DiagnosticsNodeManager)?.ServerConfiguration;
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -862,7 +862,7 @@ namespace Opc.Ua.Server.Tests
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
                 ServerConfigurationService? configManager =
-                    (server.CurrentInstance.DiagnosticsNodeManager as DiagnosticsNodeManager)?.ServerConfiguration;
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -1293,7 +1293,7 @@ namespace Opc.Ua.Server.Tests
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
                 ServerConfigurationService? configManager =
-                    (server.CurrentInstance.DiagnosticsNodeManager as DiagnosticsNodeManager)?.ServerConfiguration;
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -1719,7 +1719,7 @@ namespace Opc.Ua.Server.Tests
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
                 ServerConfigurationService? configManager =
-                    (server.CurrentInstance.DiagnosticsNodeManager as DiagnosticsNodeManager)?.ServerConfiguration;
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
                 ISystemContext context = CreateAdminContext();
 
@@ -2283,7 +2283,7 @@ namespace Opc.Ua.Server.Tests
                     }
                 ];
 
-                using var serverNodeManager = new DiagnosticsNodeManager(
+                using var serverNodeManager = new ServerNodeManager(
                     serverInternal,
                     configuration,
                     serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
@@ -2484,12 +2484,12 @@ namespace Opc.Ua.Server.Tests
         /// <see cref="ServerConfigurationService"/> with the given coordinator
         /// (or the service's private default when <see langword="null"/>).
         /// </summary>
-        private static DiagnosticsNodeManager CreateServerNodeManager(
+        private static ServerNodeManager CreateServerNodeManager(
             IServerInternal serverInternal,
             ApplicationConfiguration configuration,
             IPushConfigurationTransactionCoordinator? coordinator)
         {
-            return new DiagnosticsNodeManager(
+            return new ServerNodeManager(
                 serverInternal,
                 configuration,
                 serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
@@ -2506,8 +2506,8 @@ namespace Opc.Ua.Server.Tests
             // two servers built from one DI container) that are not given an
             // injected coordinator must each own a distinct default instance.
             IServerInternal serverInternal = m_server.CurrentInstance;
-            using DiagnosticsNodeManager hostA = CreateServerNodeManager(serverInternal, m_fixture.Config, null);
-            using DiagnosticsNodeManager hostB = CreateServerNodeManager(serverInternal, m_fixture.Config, null);
+            using ServerNodeManager hostA = CreateServerNodeManager(serverInternal, m_fixture.Config, null);
+            using ServerNodeManager hostB = CreateServerNodeManager(serverInternal, m_fixture.Config, null);
 
             IPushConfigurationTransactionCoordinator coordinatorA = GetCoordinatorField(hostA.ServerConfiguration!);
             IPushConfigurationTransactionCoordinator coordinatorB = GetCoordinatorField(hostB.ServerConfiguration!);
@@ -2527,8 +2527,8 @@ namespace Opc.Ua.Server.Tests
             // is used as-is (the direct-construction fallback path).
             IServerInternal serverInternal = m_server.CurrentInstance;
             var shared = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            using DiagnosticsNodeManager hostA = CreateServerNodeManager(serverInternal, m_fixture.Config, shared);
-            using DiagnosticsNodeManager hostB = CreateServerNodeManager(serverInternal, m_fixture.Config, shared);
+            using ServerNodeManager hostA = CreateServerNodeManager(serverInternal, m_fixture.Config, shared);
+            using ServerNodeManager hostB = CreateServerNodeManager(serverInternal, m_fixture.Config, shared);
 
             Assert.That(GetCoordinatorField(hostA.ServerConfiguration!), Is.SameAs(shared));
             Assert.That(GetCoordinatorField(hostB.ServerConfiguration!), Is.SameAs(shared));
@@ -2601,7 +2601,7 @@ namespace Opc.Ua.Server.Tests
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
                 ServerConfigurationService? configManager =
-                    (server.CurrentInstance.DiagnosticsNodeManager as DiagnosticsNodeManager)?.ServerConfiguration;
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -3386,7 +3386,7 @@ namespace Opc.Ua.Server.Tests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            using DiagnosticsNodeManager host = CreateServerNodeManager(serverInternal, m_fixture.Config, coordinator);
+            using ServerNodeManager host = CreateServerNodeManager(serverInternal, m_fixture.Config, coordinator);
             ServerConfigurationService manager = host.ServerConfiguration!;
             var sessionId = new NodeId(Guid.NewGuid(), 1);
             ISystemContext context = CreateAdminContextForSession(sessionId);
@@ -3452,7 +3452,7 @@ namespace Opc.Ua.Server.Tests
             long outstanding = Certificate.InstancesLeaked;
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new Mock<IPushConfigurationTransactionCoordinator>();
-            using (DiagnosticsNodeManager host = CreateServerNodeManager(
+            using (ServerNodeManager host = CreateServerNodeManager(
                 serverInternal, m_fixture.Config, coordinator.Object))
             using (Certificate certificate = CertificateBuilder
                 .Create("CN=FailedRotation " + Guid.NewGuid().ToString("N")[..8])
@@ -3513,7 +3513,7 @@ namespace Opc.Ua.Server.Tests
             // which already proves that path is safe to drain here).
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            using DiagnosticsNodeManager host = CreateServerNodeManager(serverInternal, m_fixture.Config, coordinator);
+            using ServerNodeManager host = CreateServerNodeManager(serverInternal, m_fixture.Config, coordinator);
             ServerConfigurationService manager = host.ServerConfiguration!;
 
             var sessionId = new NodeId(Guid.NewGuid(), 1);

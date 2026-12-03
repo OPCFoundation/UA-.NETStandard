@@ -498,7 +498,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                    .Returns(new Mock<IServerNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var handle = new NodeHandle { NodeId = new NodeId(1, 1) };
                 Metadata = new NodeMetadata(handle, handle.NodeId) { NodeClass = NodeClass.Object };

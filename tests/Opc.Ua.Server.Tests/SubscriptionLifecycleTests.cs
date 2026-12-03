@@ -22,7 +22,7 @@ namespace Opc.Ua.Server.Tests
     {
         private Mock<IServerInternal> m_serverMock;
         private Mock<ISession> m_sessionMock;
-        private Mock<IDiagnosticsNodeManager> m_diagnosticsNodeManagerMock;
+        private Mock<IServerDiagnostics> m_diagnosticsMock;
         private Mock<IMonitoredItemQueueFactory> m_queueFactoryMock;
         private ITelemetryContext m_telemetry;
 
@@ -32,11 +32,14 @@ namespace Opc.Ua.Server.Tests
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
             m_sessionMock = new Mock<ISession>();
-            m_diagnosticsNodeManagerMock = new Mock<IDiagnosticsNodeManager>();
+            m_diagnosticsMock = new Mock<IServerDiagnostics>();
             m_queueFactoryMock = new Mock<IMonitoredItemQueueFactory>();
 
             m_serverMock.Setup(s => s.Telemetry).Returns(m_telemetry);
-            m_serverMock.Setup(s => s.DiagnosticsNodeManager).Returns(m_diagnosticsNodeManagerMock.Object);
+            var serverNodeManagerMock = new Mock<IServerNodeManager>();
+            serverNodeManagerMock.Setup(s => s.Diagnostics).Returns(m_diagnosticsMock.Object);
+            m_serverMock.Setup(s => s.ServerNodeManager).Returns(serverNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.Diagnostics).Returns(m_diagnosticsMock.Object);
             m_serverMock.Setup(s => s.MonitoredItemQueueFactory).Returns(m_queueFactoryMock.Object);
 
             var namespaceUris = new NamespaceTable();
@@ -53,14 +56,14 @@ namespace Opc.Ua.Server.Tests
             m_sessionMock.Setup(s => s.ClientApplicationUri).Returns(
                 "urn:localhost:opcfoundation.org:SubscriptionLifecycleTests");
 
-            m_diagnosticsNodeManagerMock
+            m_diagnosticsMock
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
                     It.IsAny<NodeValueSimpleEventHandler>()))
                 .ReturnsAsync(new NodeId(1));
 
-            m_diagnosticsNodeManagerMock
+            m_diagnosticsMock
                 .Setup(d => d.DeleteSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<NodeId>(),

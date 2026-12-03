@@ -195,7 +195,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var registry = new HistorianProviderRegistry(namespaceTable);
             var mockServer = new Mock<IServerInternal>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockServerNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
             var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
             var mockTelemetry = new Mock<ITelemetryContext>();
 
@@ -207,7 +207,13 @@ namespace Opc.Ua.Server.Tests.Historian
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
             mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
             mockServerNodeManager.Setup(m => m.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
-            mockMasterNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns(mockServerNodeManager.Object);
+            mockMasterNodeManager.Setup(m => m.ServerNodeManager).Returns(mockServerNodeManager.Object);
+            var mockDiagnostics = new Mock<IServerDiagnostics>();
+            var mockCapabilities = new Mock<IServerCapabilitiesRegistry>();
+            mockServerNodeManager.Setup(m => m.Diagnostics).Returns(mockDiagnostics.Object);
+            mockServerNodeManager.Setup(m => m.Capabilities).Returns(mockCapabilities.Object);
+            mockServer.Setup(s => s.Diagnostics).Returns(mockDiagnostics.Object);
+            mockServer.Setup(s => s.Capabilities).Returns(mockCapabilities.Object);
             mockServer.As<IHistorianRegistryProvider>()
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
@@ -251,7 +257,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var registry = new HistorianProviderRegistry(namespaceTable);
             var mockServer = new Mock<IServerInternal>();
             var mockMainFactory = new Mock<IMainNodeManagerFactory>();
-            var mockServerNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
             var mockTelemetry = new Mock<ITelemetryContext>();
 
             mockServer.Setup(s => s.NamespaceUris).Returns(namespaceTable);

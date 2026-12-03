@@ -765,7 +765,13 @@ Audit events are additionally gated by the `ReceiveEvents` permission: the serve
 
 OPC UA Part 5 §6 defines a `Server` object with a rich `ServerStatus`
 and `ServerDiagnostics` sub-tree. The stack populates these nodes
-automatically through `src/Opc.Ua.Server/Diagnostics/DiagnosticsNodeManager.cs`.
+automatically: `ServerNodeManager`
+(`src/Opc.Ua.Server/ServerNodeManager/ServerNodeManager.cs`), the single
+owner of namespace 0, hosts the `IServerDiagnostics` service
+(`src/Opc.Ua.Server/Diagnostics/ServerDiagnosticsService.cs`), which
+maintains the server, session and subscription diagnostics. Server code
+reaches it through `IServerInternal.Diagnostics` (or
+`IServerNodeManager.Diagnostics`).
 
 ### Enabling diagnostics
 
@@ -773,7 +779,9 @@ The runtime cost of maintaining the diagnostics tree (per-session,
 per-subscription counters) is gated by `ServerConfiguration.DiagnosticsEnabled`
 (default **true** in `OpcUaServerOptions`). Toggle it at runtime
 through the `Server.ServerDiagnostics.EnabledFlag` variable —
-writes flow through `DiagnosticsNodeManager.SetDiagnosticsEnabledAsync`,
+writes flow through `IServerDiagnostics.SetDiagnosticsEnabledAsync`
+(server code can call `server.Diagnostics.SetDiagnosticsEnabledAsync`
+directly),
 which atomically pauses or resumes the periodic scan loop.
 
 When disabled, the periodic scan stops and diagnostics-array reads return

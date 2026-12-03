@@ -54,18 +54,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Server-level services such as the conformance catalog reach the host through the diagnostics
+        /// Server-level services such as the conformance catalog reach the host through the server
         /// NodeManager's slot, and monitored nodes through their cached generation token; both must name
         /// the same host as the server's master NodeManager.
         /// </summary>
         [Test]
-        public void DiagnosticsSlotAndGenerationTokenNameServerHost()
+        public void ServerNodeManagerSlotAndGenerationTokenNameServerHost()
         {
             IMasterNodeManager master = m_server.CurrentInstance.NodeManager;
-            IDiagnosticsNodeManager diagnostics = m_server.CurrentInstance.DiagnosticsNodeManager;
+            IServerNodeManager serverNodeManager = m_server.CurrentInstance.ServerNodeManager;
 
             Assert.That(
-                ((MasterNodeManager)master).Generations.GetHost(diagnostics, out NodeManagerGeneration? generation),
+                ((MasterNodeManager)master).Generations.GetHost(serverNodeManager, out NodeManagerGeneration? generation),
                 Is.SameAs(master));
             Assert.That(generation, Is.Not.Null);
             Assert.That(generation!.Reference.Host, Is.SameAs(master));

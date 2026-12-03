@@ -1746,7 +1746,7 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(localSource.ReferenceExists(
                 Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId), Is.False);
 
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState externalSource = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -2559,7 +2559,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -2783,7 +2783,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3141,7 +3141,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3185,7 +3185,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3229,7 +3229,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3266,7 +3266,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3308,7 +3308,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3353,7 +3353,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3401,7 +3401,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3459,7 +3459,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3526,7 +3526,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3619,7 +3619,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3743,7 +3743,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -4653,7 +4653,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IDiagnosticsNodeManager serverNodeManager = m_manager.Server.NodeManager.DiagnosticsNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -5102,7 +5102,8 @@ namespace Opc.Ua.PackML.Tests
             /// Gets or sets a callback observing a failed reference deletion before its failure is returned.
             /// </summary>
             public Func<ExpandedNodeId, InvalidOperationException, CancellationToken, ValueTask>?
-                ReferenceDeleteFailedAsync { get; set; }
+                ReferenceDeleteFailedAsync
+            { get; set; }
 
             /// <summary>
             /// Gets or sets a callback observing a successfully applied reference deletion.

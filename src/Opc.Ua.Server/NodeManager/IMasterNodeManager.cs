@@ -20,9 +20,9 @@ namespace Opc.Ua.Server
 
 
         /// <summary>
-        /// Returns the diagnostics node manager.
+        /// Returns the server node manager, the single owner of namespace 0.
         /// </summary>
-        IDiagnosticsNodeManager? DiagnosticsNodeManager { get; }
+        IServerNodeManager? ServerNodeManager { get; }
 
         /// <summary>
         /// The node managers being managed.

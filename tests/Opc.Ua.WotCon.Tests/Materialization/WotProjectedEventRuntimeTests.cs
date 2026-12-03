@@ -1416,7 +1416,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 server.SetupGet(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
                 server.SetupGet(s => s.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
                 var namespaceMetadata = new Mock<INamespaceMetadataService>();
-                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
                 serverNodeManager.SetupGet(m => m.NamespaceMetadata).Returns(namespaceMetadata.Object);
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(f => f.CreateServerNodeManager()).Returns(serverNodeManager.Object);

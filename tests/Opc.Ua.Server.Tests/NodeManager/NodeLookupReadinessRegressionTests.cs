@@ -38,7 +38,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 generation.ReadinessPending = true;
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
+                    .Returns(server.Object.NodeManager.ServerNodeManager!);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,

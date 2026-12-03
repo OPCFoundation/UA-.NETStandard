@@ -439,7 +439,13 @@ namespace Opc.Ua.Server
 
 
             /// <inheritdoc/>
-            public IDiagnosticsNodeManager DiagnosticsNodeManager => m_server.DiagnosticsNodeManager;
+            public IServerNodeManager ServerNodeManager => m_server.ServerNodeManager;
+
+            /// <inheritdoc/>
+            public IServerDiagnostics Diagnostics => m_server.Diagnostics;
+
+            /// <inheritdoc/>
+            public IServerCapabilitiesRegistry Capabilities => m_server.Capabilities;
 
             /// <inheritdoc/>
             public IServerConfigurationService? ServerConfiguration => m_server.ServerConfiguration;

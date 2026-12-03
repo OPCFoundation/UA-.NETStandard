@@ -27,8 +27,8 @@ namespace Opc.Ua.Server.Tests
             ArrayOf<QualifiedName> publishedUnits = default;
             ArrayOf<string> publishedProfiles = default;
 
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
-            diagnostics
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            capabilities
                 .Setup(d => d.PublishConformanceUnitsAsync(
                     It.IsAny<ArrayOf<QualifiedName>>(),
                     It.IsAny<ArrayOf<string>>(),
@@ -42,7 +42,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns(default(ValueTask));
 
             var server = new Mock<IServerInternal>();
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            SetupCapabilities(server, capabilities);
 
             var manager = new ConformanceUnitsManager(server.Object);
 
@@ -93,8 +93,8 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task PublishWithoutContributorsPublishesEmptyAsync()
         {
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
-            diagnostics
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            capabilities
                 .Setup(d => d.PublishConformanceUnitsAsync(
                     It.IsAny<ArrayOf<QualifiedName>>(),
                     It.IsAny<ArrayOf<string>>(),
@@ -102,12 +102,12 @@ namespace Opc.Ua.Server.Tests
                 .Returns(default(ValueTask));
 
             var server = new Mock<IServerInternal>();
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            SetupCapabilities(server, capabilities);
 
             var manager = new ConformanceUnitsManager(server.Object);
             await manager.PublishAsync(CancellationToken.None).ConfigureAwait(false);
 
-            diagnostics.Verify(
+            capabilities.Verify(
                 d => d.PublishConformanceUnitsAsync(
                     It.Is<ArrayOf<QualifiedName>>(u => u.Count == 0),
                     It.Is<ArrayOf<string>>(p => p.Count == 0),
@@ -163,8 +163,8 @@ namespace Opc.Ua.Server.Tests
         public async Task PublishWithdrawsWhatAContributorNoLongerReportsAsync()
         {
             var published = new List<(ArrayOf<QualifiedName> Units, ArrayOf<string> Profiles)>();
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
-            diagnostics
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            capabilities
                 .Setup(d => d.PublishConformanceUnitsAsync(
                     It.IsAny<ArrayOf<QualifiedName>>(),
                     It.IsAny<ArrayOf<string>>(),
@@ -173,7 +173,7 @@ namespace Opc.Ua.Server.Tests
                     (units, profiles, _) => published.Add((units, profiles)))
                 .Returns(default(ValueTask));
             var server = new Mock<IServerInternal>();
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            SetupCapabilities(server, capabilities);
             using var manager = new ConformanceUnitsManager(server.Object);
 
             var contributor = new MutableContributor
@@ -199,15 +199,15 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task RegisteringAgainReadsTheContributorOnceAsync()
         {
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
-            diagnostics
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            capabilities
                 .Setup(d => d.PublishConformanceUnitsAsync(
                     It.IsAny<ArrayOf<QualifiedName>>(),
                     It.IsAny<ArrayOf<string>>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             var server = new Mock<IServerInternal>();
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            SetupCapabilities(server, capabilities);
             using var manager = new ConformanceUnitsManager(server.Object);
 
             var contributor = new MutableContributor { ConformanceUnits = [new("Unit")] };
@@ -240,8 +240,8 @@ namespace Opc.Ua.Server.Tests
         public async Task UnregisterDuringAPublishIsNotUndoneByTheStaleReadAsync()
         {
             ArrayOf<QualifiedName> publishedUnits = default;
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
-            diagnostics
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            capabilities
                 .Setup(d => d.PublishConformanceUnitsAsync(
                     It.IsAny<ArrayOf<QualifiedName>>(),
                     It.IsAny<ArrayOf<string>>(),
@@ -250,7 +250,7 @@ namespace Opc.Ua.Server.Tests
                     (units, _, _) => publishedUnits = units)
                 .Returns(default(ValueTask));
             var server = new Mock<IServerInternal>();
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            SetupCapabilities(server, capabilities);
             using var manager = new ConformanceUnitsManager(server.Object);
             using var withdrawn = new BlockingContributor([new("Withdrawn Unit")]);
             manager.Register(withdrawn);
@@ -275,8 +275,8 @@ namespace Opc.Ua.Server.Tests
         public async Task UnregisterWithdrawsTheUnitsOfTheContributorAsync()
         {
             ArrayOf<QualifiedName> publishedUnits = default;
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
-            diagnostics
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            capabilities
                 .Setup(d => d.PublishConformanceUnitsAsync(
                     It.IsAny<ArrayOf<QualifiedName>>(),
                     It.IsAny<ArrayOf<string>>(),
@@ -285,7 +285,7 @@ namespace Opc.Ua.Server.Tests
                     (units, _, _) => publishedUnits = units)
                 .Returns(default(ValueTask));
             var server = new Mock<IServerInternal>();
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            SetupCapabilities(server, capabilities);
             using var manager = new ConformanceUnitsManager(server.Object);
 
             var first = new FakeContributor(units: [new("First Unit")], profiles: []);
@@ -311,8 +311,8 @@ namespace Opc.Ua.Server.Tests
         public async Task NodeManagerContributionsFollowRoutingWithoutExplicitOwnershipAsync(bool synchronous)
         {
             ArrayOf<string> profiles = default;
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
-            diagnostics.Setup(value => value.PublishConformanceUnitsAsync(
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            capabilities.Setup(value => value.PublishConformanceUnitsAsync(
                 It.IsAny<ArrayOf<QualifiedName>>(), It.IsAny<ArrayOf<string>>(),
                 It.IsAny<CancellationToken>()))
                 .Callback<ArrayOf<QualifiedName>, ArrayOf<string>, CancellationToken>(
@@ -344,7 +344,7 @@ namespace Opc.Ua.Server.Tests
             master.SetupGet(value => value.AsyncNodeManagers).Returns(() => currentManagers);
             var server = new Mock<IServerInternal>();
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
-            server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            SetupCapabilities(server, capabilities);
             using var manager = new ConformanceUnitsManager(server.Object);
             var host = new FakeContributor([new("Host Unit")], ["urn:profile:host"]);
             manager.Register(host);
@@ -399,13 +399,13 @@ namespace Opc.Ua.Server.Tests
             IReadOnlyList<IAsyncNodeManager> currentManagers = [nodeManager.Object];
             var master = new Mock<IMasterNodeManager>();
             master.SetupGet(value => value.AsyncNodeManagers).Returns(() => currentManagers);
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
-            diagnostics.Setup(value => value.PublishConformanceUnitsAsync(
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            capabilities.Setup(value => value.PublishConformanceUnitsAsync(
                 It.IsAny<ArrayOf<QualifiedName>>(), It.IsAny<ArrayOf<string>>(),
                 It.IsAny<CancellationToken>())).Returns(default(ValueTask));
             var server = new Mock<IServerInternal>();
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
-            server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            SetupCapabilities(server, capabilities);
             using var manager = new ConformanceUnitsManager(server.Object);
             await manager.PublishAsync(timeout.Token).ConfigureAwait(false);
             NodeManagerGeneration generation =
@@ -443,6 +443,16 @@ namespace Opc.Ua.Server.Tests
                     await refresh.WaitAsync(timeout.Token).ConfigureAwait(false);
                 }
             }
+        }
+
+        private static void SetupCapabilities(
+            Mock<IServerInternal> server,
+            Mock<IServerCapabilitiesRegistry> capabilities)
+        {
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
+            server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager.Object);
+            server.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
         }
 
         private static List<string> NamesOf(ArrayOf<QualifiedName> units)

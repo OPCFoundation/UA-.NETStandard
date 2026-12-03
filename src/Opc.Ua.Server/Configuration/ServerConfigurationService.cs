@@ -35,7 +35,7 @@ namespace Opc.Ua.Server
         /// </param>
         /// <param name="dependencies">The replaceable collaborators of the push engine.</param>
         internal ServerConfigurationService(
-            DiagnosticsNodeManager host,
+            ServerNodeManager host,
             ApplicationConfiguration configuration,
             ILogger logger,
             TimeProvider? timeProvider,
@@ -329,7 +329,7 @@ namespace Opc.Ua.Server
 #pragma warning disable CA2213 // m_serverConfigurationNode and m_host are owned by the address space, not by this service.
         private ServerConfigurationState? m_serverConfigurationNode;
         private UserManagement.UserManagementBinding? m_userManagementBinding;
-        private readonly DiagnosticsNodeManager m_host;
+        private readonly ServerNodeManager m_host;
 #pragma warning restore CA2213
         private readonly ApplicationConfiguration m_configuration;
         private readonly ILogger m_logger;

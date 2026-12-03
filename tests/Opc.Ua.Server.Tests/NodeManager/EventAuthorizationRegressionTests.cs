@@ -375,7 +375,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         MaxSessionCount = 10
                     }
                 };
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var diagnostics = new Mock<IServerDiagnostics>();
                 int nextSession = 0;
                 diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
@@ -385,7 +385,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<NodeValueSimpleEventHandler>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(() => new ValueTask<NodeId>(new NodeId((uint)Interlocked.Increment(ref nextSession), 1)));
-                m_server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                m_server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
                 m_sessions = new SessionManager(m_server.Object, configuration);
                 m_server.SetupGet(value => value.SessionManager).Returns(m_sessions);
                 m_nodes = new TestableAsyncCustomNodeManager(

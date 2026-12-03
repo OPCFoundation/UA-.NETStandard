@@ -1482,7 +1482,7 @@ namespace Opc.Ua.Server
             ushort namespaceIndex,
             CancellationToken cancellationToken)
         {
-            if (DiagnosticsNodeManager is not { NamespaceMetadata: not null } serverNodeManager ||
+            if (ServerNodeManager is not { NamespaceMetadata: not null } serverNodeManager ||
                 (context.Session == null && context.UserIdentity == null && context.ChannelContext == null))
             {
                 return StatusCodes.Good;

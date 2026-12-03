@@ -987,7 +987,7 @@ QualifiedName dataEncoding,
                 server.Setup(value => value.Factory).Returns(EncodeableFactory.Create());
                 server.Setup(value => value.TypeTree).Returns(new TypeTable(namespaces));
                 server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-                var serverManager = new Mock<IDiagnosticsNodeManager>();
+                var serverManager = new Mock<IServerNodeManager>();
                 serverManager.Setup(value => value.NamespaceUris).Returns(Array.Empty<string>());
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager()).Returns(serverManager.Object);

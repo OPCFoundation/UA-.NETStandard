@@ -446,7 +446,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 await AssertResourcesBindingAsync(
                     server, requestHeader, secureChannelContext, expectedPresent: false, cancellationToken)
                     .ConfigureAwait(false);
-                NodeState resourcesNode = server.CurrentInstance.DiagnosticsNodeManager
+                NodeState resourcesNode = server.CurrentInstance.ServerNodeManager
                     .FindPredefinedNode<NodeState>(Ua.ObjectIds.Resources) ??
                     throw new AssertionException("The standard Resources node must remain available.");
                 Assert.That(
@@ -724,7 +724,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(removed.CleanupFailure, Is.Null);
                 Assert.That(pinnedCall.IsCompleted, Is.False);
                 Assert.That(removed.Retired.IsCompleted, Is.False);
-                NodeState resources = server.CurrentInstance.DiagnosticsNodeManager
+                NodeState resources = server.CurrentInstance.ServerNodeManager
                     .FindPredefinedNode<NodeState>(Ua.ObjectIds.Resources) ??
                     throw new AssertionException("The standard Resources node must remain available.");
                 Assert.That(resources.ReferenceExists(

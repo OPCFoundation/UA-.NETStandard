@@ -184,7 +184,7 @@ namespace Opc.Ua.Server.Tests
 
         private PropertyState<uint> GetUrisVersion()
         {
-            ServerObjectState serverObject = m_server.CurrentInstance.DiagnosticsNodeManager
+            ServerObjectState serverObject = m_server.CurrentInstance.ServerNodeManager
                 .FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             Assert.That(serverObject?.UrisVersion, Is.Not.Null);
             return serverObject!.UrisVersion!;

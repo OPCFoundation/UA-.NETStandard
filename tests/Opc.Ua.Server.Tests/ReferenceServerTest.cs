@@ -2926,7 +2926,7 @@ namespace Opc.Ua.Server.Tests
             // as ServerState NoConfiguration and through InApplicationSetup.
             Assert.That(server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.NoConfiguration));
             Assert.That(server.CurrentInstance.IsRunning, Is.True, "NoConfiguration still serves requests");
-            IDiagnosticsNodeManager serverNodeManager = server.CurrentInstance.DiagnosticsNodeManager;
+            IServerNodeManager serverNodeManager = server.CurrentInstance.ServerNodeManager;
             ServerConfigurationState configuration = serverNodeManager
                 .FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
             Assert.That(configuration.InApplicationSetup, Is.Not.Null);

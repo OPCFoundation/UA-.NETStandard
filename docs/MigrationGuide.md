@@ -33,6 +33,7 @@ covers cross-cutting changes.
 - [Awaiting custom node-manager cleanup](#awaiting-custom-node-manager-cleanup)
 - [Migrating custom NodeManager interfaces](#migrating-custom-nodemanager-interfaces)
 - [Migrating NodeManager registration and runtime creation](#migrating-nodemanager-registration-and-runtime-creation)
+- [Migrating code that used the core, diagnostics and configuration node managers](#migrating-code-that-used-the-core-diagnostics-and-configuration-node-managers)
 - [Migrating synchronous StandardServer startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks)
 - [Migrating code that called IServerInternal.Set\* mutators](#migrating-code-that-called-iserverinternalset-mutators)
 - [Migrating IServerStartupTask implementations to IServerContext](#migrating-iserverstartuptask-implementations-to-iservercontext)
@@ -681,6 +682,98 @@ method creates and indexes the nodes before recovery, so cancellation or a
 recovery failure can throw after the nodes exist. Check the address space before
 retrying.
 
+## Migrating code that used the core, diagnostics and configuration node managers
+
+The built-in address space is no longer split across three system node
+managers. `CoreNodeManager`, `DiagnosticsNodeManager` and
+`ConfigurationNodeManager` (with `ICoreNodeManager`,
+`IDiagnosticsNodeManager` and `IConfigurationNodeManager`) are removed
+without shims. The `MasterNodeManager` now hosts exactly one system manager,
+`ServerNodeManager` (`IServerNodeManager`), which owns namespace 0 and the
+server's diagnostics namespace. The server features it used to implement
+directly are typed services reached through its properties:
+
+| Service | Interface | Concrete class | Reached through |
+| --- | --- | --- | --- |
+| Server, session and subscription diagnostics | `IServerDiagnostics` | `ServerDiagnosticsService` | `IServerNodeManager.Diagnostics`, `IServerInternal.Diagnostics` |
+| Aggregates, modelling rules, conformance units, history capabilities, Server `EventNotifier` | `IServerCapabilitiesRegistry` | `ServerCapabilitiesService` | `IServerNodeManager.Capabilities`, `IServerInternal.Capabilities` |
+| Part 12 `ServerConfiguration` / push management | `IServerConfigurationService` | `ServerConfigurationService` | `IServerNodeManager.ServerConfiguration`, `IServerInternal.ServerConfiguration` (null without push configuration) |
+| `Server/Namespaces` metadata and default permissions | `INamespaceMetadataService` | `NamespaceMetadataService` | `IServerNodeManager.NamespaceMetadata`, `IServerInternal.NamespaceMetadata` |
+
+The services are not node managers. Replace the old names as follows:
+
+| Was | Now |
+| --- | --- |
+| `CoreNodeManager`, `ICoreNodeManager` | removed; `ServerNodeManager` owns every namespace 0 node |
+| `ICoreNodeManager.ImportNodesAsync` | add references to namespace 0 nodes through `MasterNodeManager.AddReferencesAsync`; add nodes through the owning manager's `AddPredefinedNodeAsync` |
+| `DiagnosticsNodeManager`, `ConfigurationNodeManager` (class, base class of a subclass) | `ServerNodeManager` (same constructors as the former `DiagnosticsNodeManager`) |
+| `IDiagnosticsNodeManager`, `IConfigurationNodeManager` | `IServerNodeManager` |
+| `DiagnosticsEnabled`, `SetDiagnosticsEnabledAsync`, `ForceDiagnosticsScan`, `Create*DiagnosticsAsync`, `Delete*DiagnosticsAsync` | `server.Diagnostics.X` (`IServerDiagnostics`) |
+| `AddAggregateFunctionAsync`, `AddModellingRuleAsync`, `PublishConformanceUnitsAsync`, `GetDefaultHistoryCapabilitiesAsync`, `UpdateServerEventNotifierAsync` | `server.Capabilities.X` (`IServerCapabilitiesRegistry`) |
+| `CreateServerConfigurationAsync`, `RecoverConfigurationFileUpdateAsync`, `BindKeyCredentialPushAsync`, `HasApplicationSecureAdminAccess`, `StartAlarmMonitoring`, `StopAlarmMonitoring`, `ApplyChangesGracePeriod`, `DrainPendingApplyChangesAsync` | `server.ServerConfiguration?.X` (`IServerConfigurationService`); the synchronous `CreateServerConfiguration` is gone |
+| `DefaultPermissionsChanged`, `CreateNamespaceMetadataStateAsync`, `GetNamespaceMetadataStateAsync` | `server.NamespaceMetadata?.X` (`INamespaceMetadataService`) |
+| `IServerInternal.CoreNodeManager` | removed |
+| `IServerInternal.DiagnosticsNodeManager`, `IServerInternal.ConfigurationNodeManager` | `IServerInternal.ServerNodeManager`, or the typed accessors above |
+| `IMasterNodeManager.CoreNodeManager`, `.DiagnosticsNodeManager`, `.ConfigurationNodeManager` | `IMasterNodeManager.ServerNodeManager` (`IServerNodeManager?`) |
+| `IMainNodeManagerFactory.CreateCoreNodeManager(ushort)`, `CreateConfigurationNodeManager()` | `IMainNodeManagerFactory.CreateServerNodeManager()`, returning `IServerNodeManager` |
+| `ConfigurationNodeManager` push collaborators (`coordinator`, `pendingKeyStore`, `keyGenerator`, `trustListEffectHandler`, `ServerConfigurationOptions`) | `PushConfigurationDependencies` (`Coordinator`, `PendingKeyStore`, `KeyGenerator`, `TrustListEffectHandler`, `Options`), passed to `MainNodeManagerFactory(configuration, server, pushConfiguration, aliasNameOptions)` or to the `ServerNodeManager` constructor |
+| `MasterNodeManager(server, configuration, dynamicNamespaceUri, …)` | `MasterNodeManager(server, configuration, …)`; drop the `dynamicNamespaceUri` argument |
+| `ServerEventIds.DiagnosticsNodeManager` | `ServerEventIds.ServerNodeManager` (same number) |
+| logger categories `CoreNodeManager`, `DiagnosticsNodeManager`, `ConfigurationNodeManager` | `ServerNodeManager`; push configuration logs under `ServerConfigurationService` |
+
+**Namespace 1 is no longer served by default.** `CoreNodeManager` used to
+own the server's `ApplicationUri` namespace (index 1). Nothing claims it
+now: a NodeId in namespace 1 resolves to `BadNodeIdUnknown` unless an
+application node manager registers that namespace.
+
+To customize the namespace 0 address space, subclass `ServerNodeManager`
+and return it from an `IMainNodeManagerFactory`:
+
+```csharp
+public sealed class MyServerNodeManager : ServerNodeManager
+{
+    public MyServerNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+        : base(
+              server,
+              configuration,
+              server.Telemetry.CreateLogger<MyServerNodeManager>(),
+              timeProvider: null,
+              aliasNameOptions: null,
+              pushConfiguration: new PushConfigurationDependencies())
+    {
+    }
+}
+
+public sealed class MyMainNodeManagerFactory(ApplicationConfiguration configuration, IServerInternal server)
+    : IMainNodeManagerFactory
+{
+    public IServerNodeManager CreateServerNodeManager()
+    {
+        return new MyServerNodeManager(server, configuration);
+    }
+}
+
+// In the StandardServer subclass
+protected override IMainNodeManagerFactory CreateMainNodeManagerFactory(
+    IServerInternal server,
+    ApplicationConfiguration configuration)
+{
+    return new MyMainNodeManagerFactory(configuration, server);
+}
+```
+
+Pass a non-null `PushConfigurationDependencies` to host the Part 12
+`ServerConfiguration`; without it `ServerConfiguration` is null. The
+diagnostics hooks that a `DiagnosticsNodeManager` subclass could override
+(`OnReadDiagnosticsArray`, `OnBeforeReadDiagnostics`) moved into the sealed
+`ServerDiagnosticsService` and are no longer extension points.
+
+Tests that mock `IServerInternal` must set up `ServerNodeManager`,
+`Diagnostics` and `Capabilities` (and `ServerConfiguration` /
+`NamespaceMetadata` when used): the server's session, subscription,
+aggregate and modelling-rule code now calls the typed accessors, and a loose
+mock returns `null` for them at run time.
+
 ## Migrating synchronous StandardServer startup and reload hooks
 
 The startup of `StandardServer` no longer blocks a thread on asynchronous work:
@@ -826,7 +919,7 @@ its tests, and have been removed. Each has a direct replacement:
 | `CloseSession(OperationContext, NodeId, bool)` | `CloseSessionAsync(…)` |
 | `Status` | `CurrentState` to read, `UpdateServerStatus` to write |
 | `ServerDiagnostics` | `UpdateServerDiagnostics(Action<…>)` |
-| `DiagnosticsEnabled` | `IDiagnosticsNodeManager.DiagnosticsEnabled` |
+| `DiagnosticsEnabled` | `IServerInternal.Diagnostics.DiagnosticsEnabled` (`IServerDiagnostics`) |
 | `ModellingRulesManager`, `ConformanceUnitsManager` | the concrete `ServerInternalData`, which owns them |
 
 `MessageContext`, `DefaultSystemContext`, `CurrentState`, `ServerObject`,

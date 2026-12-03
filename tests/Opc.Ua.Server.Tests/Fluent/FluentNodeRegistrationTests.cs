@@ -154,7 +154,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             var mockServer = new Mock<IServerInternal>();
             var mockLogger = new Mock<ILogger>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockDiagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
 
             var namespaceTable = new NamespaceTable();
             namespaceTable.Append(TestNamespaceUri);
@@ -164,8 +164,8 @@ namespace Opc.Ua.Server.Tests.Fluent
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.DiagnosticsNodeManager)
-                .Returns(mockDiagnosticsNodeManager.Object);
+            mockMasterNodeManager.Setup(m => m.ServerNodeManager)
+                .Returns(mockServerNodeManager.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);

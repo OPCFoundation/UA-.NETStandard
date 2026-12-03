@@ -681,7 +681,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
             var serverConfiguration = new Mock<IServerConfigurationService>();
-            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.Setup(m => m.ServerConfiguration).Returns(serverConfiguration.Object);
 
             server.Setup(s => s.Telemetry).Returns(telemetry);
@@ -700,7 +700,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             {
                 ServerConfiguration = new ServerConfiguration()
             };
-            var manager = new DiagnosticsNodeManager(server.Object, configuration, NullLogger.Instance);
+            var manager = new ServerNodeManager(server.Object, configuration, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             server.Setup(s => s.ServerObject).Returns(serverObject);
@@ -727,8 +727,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     return status.Value.State;
                 }
             });
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(manager);
-            server.Setup(s => s.FindNodeManagers<IDiagnosticsNodeManager>())
+            server.Setup(s => s.ServerNodeManager).Returns(manager);
+            server.Setup(s => s.Diagnostics).Returns(manager.Diagnostics);
+            server.Setup(s => s.Capabilities).Returns(manager.Capabilities);
+            server.Setup(s => s.FindNodeManagers<IServerNodeManager>())
                 .Returns([serverNodeManager.Object]);
             server.Setup(s => s.FindPredefinedNode<RequestServerStateChangeMethodState>(
                 It.IsAny<NodeId>()))
@@ -740,7 +742,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         {
             public LoadedDiagnosticsServer(
                 Mock<IServerInternal> server,
-                DiagnosticsNodeManager manager,
+                ServerNodeManager manager,
                 Mock<IServerConfigurationService> serverConfiguration,
                 ServerStatusValue status)
             {
@@ -756,7 +758,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             public ServerStatusState StatusVariable => Status.Variable;
 
-            public DiagnosticsNodeManager Manager { get; }
+            public ServerNodeManager Manager { get; }
 
             public Mock<IServerConfigurationService> ServerConfiguration { get; }
 

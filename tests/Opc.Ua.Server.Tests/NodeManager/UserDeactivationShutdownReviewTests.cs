@@ -174,7 +174,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// Observes whether session-closing callbacks run before the server address space, which hosts the
         /// server configuration, is removed.
         /// </summary>
-        private sealed class ClosingServerNodeManager : DiagnosticsNodeManager
+        private sealed class ClosingServerNodeManager : ServerNodeManager
         {
             /// <summary>
             /// Creates a server node manager hosting the server configuration for the shutdown reentry scenario.

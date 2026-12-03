@@ -1494,7 +1494,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (DiagnosticsNodeManager) and
+        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (<see cref="ServerNodeManager"/>) and
         /// should have a reference to the root folder node(s) exposed by this node manager.
         /// </remarks>
         public virtual void CreateAddressSpace(

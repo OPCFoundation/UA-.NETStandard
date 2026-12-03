@@ -204,7 +204,7 @@ namespace Opc.Ua.Redundancy.Server
             }
 
             IServerConfigurationService serverConfiguration = m_server?
-                .FindNodeManagers<IDiagnosticsNodeManager>()
+                .FindNodeManagers<IServerNodeManager>()
                 .FirstOrDefault()?
                 .ServerConfiguration ??
                 throw new ServiceResultException(

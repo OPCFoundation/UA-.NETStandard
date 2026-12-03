@@ -89,8 +89,10 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.AggregateManager).Returns(aggregates);
                 if (filter == "aggregate")
                 {
-                    server.SetupGet(value => value.DiagnosticsNodeManager)
-                        .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                    server.SetupGet(value => value.ServerNodeManager)
+                        .Returns(new Mock<IServerNodeManager>().Object);
+                    server.SetupGet(value => value.Capabilities)
+                        .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
                     var calculator = new Mock<IAggregateCalculator>();
                     await aggregates.RegisterFactoryAsync(
                         ObjectIds.AggregateFunction_Average, "Average",
@@ -106,7 +108,7 @@ namespace Opc.Ua.Server.Tests
                 }
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                    .Returns(new Mock<IServerNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,
@@ -2025,7 +2027,7 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.MonitoredItemQueueFactory)
                     .Returns(durableQueueFactory.Object);
 
-                var configurationManager = new Mock<IDiagnosticsNodeManager>();
+                var configurationManager = new Mock<IServerNodeManager>();
                 var mainFactory = new Mock<IMainNodeManagerFactory>();
                 mainFactory.Setup(value => value.CreateServerNodeManager())
                     .Returns(configurationManager.Object);
@@ -5116,7 +5118,7 @@ namespace Opc.Ua.Server.Tests
                 var routing = new NodeManagerRoutingTable();
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
+                    .Returns(server.Object.NodeManager.ServerNodeManager!);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,

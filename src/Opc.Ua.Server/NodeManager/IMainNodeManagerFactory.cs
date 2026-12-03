@@ -14,7 +14,7 @@ namespace Opc.Ua.Server
         /// diagnostics namespace, which hosts the server configuration and namespace metadata.
         /// </summary>
         /// <returns>The server node manager.</returns>
-        IDiagnosticsNodeManager CreateServerNodeManager();
+        IServerNodeManager CreateServerNodeManager();
 
     }
 }

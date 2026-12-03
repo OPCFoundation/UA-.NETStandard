@@ -595,13 +595,19 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             DatasetSecurityOwner owner)
         {
             var namespaceMetadata = new Mock<INamespaceMetadataService>();
-            var configuration = new Mock<IDiagnosticsNodeManager>();
+            var diagnostics = new Mock<IServerDiagnostics>();
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            var configuration = new Mock<IServerNodeManager>();
             configuration.SetupGet(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             configuration.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
+            configuration.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+            configuration.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager()).Returns(configuration.Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-            server.SetupGet(value => value.DiagnosticsNodeManager).Returns(configuration.Object);
+            server.SetupGet(value => value.ServerNodeManager).Returns(configuration.Object);
+            server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+            server.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
             server.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
 #pragma warning disable CS0618 // Standalone fixture; TODO: replace when the compatibility constructor is removed.
             var master = new MasterNodeManager(server.Object,

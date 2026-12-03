@@ -93,7 +93,7 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal serverInternal = server.CurrentInstance;
                 Assert.That(serverInternal.NamespaceMetadata, Is.InstanceOf<NamespaceMetadataService>(),
                     "NamespaceMetadataService not found or not of expected type");
-                using var serverNodeManager = new DiagnosticsNodeManager(serverInternal, fixture.Config);
+                using var serverNodeManager = new ServerNodeManager(serverInternal, fixture.Config);
                 NamespaceMetadataService configManager = serverNodeManager.NamespaceMetadata;
                 Assert.That(configManager, Is.Not.SameAs(serverInternal.NamespaceMetadata));
 
@@ -313,7 +313,7 @@ namespace Opc.Ua.Server.Tests
             {
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
                 IServerInternal serverInternal = server.CurrentInstance;
-                var serverNodeManager = (DiagnosticsNodeManager)serverInternal.NodeManager.DiagnosticsNodeManager!;
+                var serverNodeManager = (ServerNodeManager)serverInternal.NodeManager.ServerNodeManager!;
                 NamespaceMetadataService metadataService = serverNodeManager.NamespaceMetadata;
                 var host = (INamespaceMetadataHost)metadataService;
                 NamespacesState registryNamespaces = host.FindServerNamespacesNode()!;
@@ -446,7 +446,7 @@ namespace Opc.Ua.Server.Tests
         ///     DefaultHttpsGroup / DefaultUserTokenGroup subtrees emitted at
         ///     their well-known NodeIds, and the DefaultApplicationGroup
         ///     CertificateTypes Variable is resolvable (regression guard
-        ///     for the failure described in DiagnosticsNodeManager and
+        ///     for the failure described in ServerNodeManager and
         ///     ServerConfigurationService).
         /// </para>
         /// </summary>
@@ -511,7 +511,7 @@ namespace Opc.Ua.Server.Tests
                     VariableIds.HistoryServerCapabilities_ServerTimestampSupported,
 
                     // Server Optional Variables - re-added by
-                    // DiagnosticsNodeManager.AddServerSdkOptionalChildren
+                    // ServerNodeManager.AddServerSdkOptionalChildren
                     // (no SDK value source but expected by clients that
                     // browse the standard browse paths).
                     VariableIds.Server_UrisVersion,
@@ -519,7 +519,7 @@ namespace Opc.Ua.Server.Tests
                     VariableIds.Server_LocalTime,
 
                     // ServerCapabilities Optional Properties - re-added by
-                    // DiagnosticsNodeManager.AddServerCapabilitiesSdkOptionalChildren
+                    // ServerNodeManager.AddServerCapabilitiesSdkOptionalChildren
                     // (the transitive gate stops the generator from emitting them).
                     VariableIds.Server_ServerCapabilities_MaxArrayLength,
                     VariableIds.Server_ServerCapabilities_MaxStringLength,
@@ -535,7 +535,7 @@ namespace Opc.Ua.Server.Tests
                     VariableIds.Server_ServerCapabilities_ConformanceUnits,
 
                     // OperationLimits Optional Properties - re-added by
-                    // DiagnosticsNodeManager.AddOperationLimitsSdkOptionalChildren.
+                    // ServerNodeManager.AddOperationLimitsSdkOptionalChildren.
                     VariableIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerRead,
                     VariableIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerHistoryReadData,
                     VariableIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerHistoryReadEvents,
@@ -550,7 +550,7 @@ namespace Opc.Ua.Server.Tests
                     VariableIds.Server_ServerCapabilities_OperationLimits_MaxMonitoredItemsPerCall,
 
                     // ServerRedundancy Optional Property - re-added by
-                    // DiagnosticsNodeManager.AddServerRedundancySdkOptionalChildren.
+                    // ServerNodeManager.AddServerRedundancySdkOptionalChildren.
                     VariableIds.Server_ServerRedundancy_RedundantServerArray,
 
                     // ServerConfiguration PushManagement transaction surface
@@ -600,7 +600,7 @@ namespace Opc.Ua.Server.Tests
                     // (Observer, Operator, Engineer, Supervisor,
                     // ConfigureAdmin, SecurityAdmin). The transitive gate
                     // suppresses them at the generator level;
-                    // DiagnosticsNodeManager.AddWellKnownRoleSdkOptionalChildren
+                    // ServerNodeManager.AddWellKnownRoleSdkOptionalChildren
                     // re-adds them so RoleStateBinding finds them and so
                     // standard Role-based access tests pass (one sample per
                     // role child for fast feedback).

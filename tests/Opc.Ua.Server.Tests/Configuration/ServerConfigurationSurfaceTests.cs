@@ -701,7 +701,7 @@ namespace Opc.Ua.Server.Tests
         [TestCase(true)]
         public async Task ReentrantGrantRetirementRejectsPermissionReadAsync(bool dispose)
         {
-            DiagnosticsNodeManager? owner = null;
+            ServerNodeManager? owner = null;
             bool retireDuringRead = false;
             Harness harness = await CreateHarnessAsync(
                 new ServerConfigurationOptions(),
@@ -3445,7 +3445,7 @@ namespace Opc.Ua.Server.Tests
         {
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            var manager = new DiagnosticsNodeManager(
+            var manager = new ServerNodeManager(
                 serverInternal,
                 m_fixture.Config,
                 serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
@@ -3532,11 +3532,11 @@ namespace Opc.Ua.Server.Tests
         }
 
         private sealed class Harness(
-            DiagnosticsNodeManager manager,
+            ServerNodeManager manager,
             ServerConfigurationState node,
             PushConfigurationTransactionCoordinator coordinator)
         {
-            public DiagnosticsNodeManager Manager { get; } = manager;
+            public ServerNodeManager Manager { get; } = manager;
             public ServerConfigurationService Service { get; } = manager.ServerConfiguration!;
             public ServerConfigurationState Node { get; } = node;
             public PushConfigurationTransactionCoordinator Coordinator { get; } = coordinator;

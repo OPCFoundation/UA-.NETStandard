@@ -22,7 +22,7 @@ namespace Opc.Ua.PubSub.Server.Tests
     /// <see cref="PubSubNodeManagerFactory"/>: namespace
     /// registration, address-space initialization, method-handler
     /// binding through a mocked
-    /// <see cref="IDiagnosticsNodeManager"/>, and default
+    /// <see cref="IServerNodeManager"/>, and default
     /// SecurityGroup seeding.
     /// </summary>
     [TestFixture]
@@ -1251,7 +1251,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     BrowseName = new QualifiedName("KeyPushTargets")
                 };
 
-                var diagnosticsNm = new Mock<IDiagnosticsNodeManager>();
+                var diagnosticsNm = new Mock<IServerNodeManager>();
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(new NodeId(17407u))).Returns(EnableMethod);
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(new NodeId(17408u))).Returns(DisableMethod);
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(new NodeId(17364u))).Returns(SetSecurityKeysMethod);
@@ -1311,7 +1311,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(It.IsAny<NodeId>()))
                         .Returns((NodeId nodeId) => FindRegisteredNode<MethodState>(nodeId)!);
                 }
-                MockServer.Setup(s => s.DiagnosticsNodeManager).Returns(diagnosticsNm.Object);
+                MockServer.Setup(s => s.ServerNodeManager).Returns(diagnosticsNm.Object);
 
                 Application = new PubSubApplicationBuilder(NUnitTelemetryContext.Create())
                     .WithApplicationId("test-nodemanager")

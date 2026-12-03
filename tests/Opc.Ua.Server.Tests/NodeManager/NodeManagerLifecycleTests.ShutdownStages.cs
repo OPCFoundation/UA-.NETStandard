@@ -126,7 +126,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
             NodeManagerGeneration application = generations.GetOrCreate(manager.Object);
             NodeManagerGeneration configuration = generations.GetOrCreate(
-                server.NodeManager.DiagnosticsNodeManager!);
+                server.NodeManager.ServerNodeManager!);
             try
             {
                 Exception? observed = await Assert.CatchAsync<Exception>(
@@ -250,7 +250,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration preparedGeneration = generations.GetOrCreate(prepared.Object);
             NodeManagerGeneration retryingGeneration = generations.GetOrCreate(retrying.Object);
             NodeManagerGeneration configurationGeneration = generations.GetOrCreate(
-                server.NodeManager.DiagnosticsNodeManager!);
+                server.NodeManager.ServerNodeManager!);
             try
             {
                 AggregateException? observed = await Assert.ThrowsAsync<AggregateException>(

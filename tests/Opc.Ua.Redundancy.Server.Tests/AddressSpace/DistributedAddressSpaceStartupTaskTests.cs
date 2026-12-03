@@ -229,9 +229,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 BrowseName = new QualifiedName(BrowseNames.Server),
                 DisplayName = new LocalizedText("Server")
             }).ConfigureAwait(false);
-            var diagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
             Mock<ILocalAddressSpaceSource> diagnosticsSource =
-                diagnosticsNodeManager.As<ILocalAddressSpaceSource>();
+                serverNodeManager.As<ILocalAddressSpaceSource>();
             diagnosticsSource
                 .Setup(value => value.CreateLocalAddressSpace())
                 .Returns(addressSpace);

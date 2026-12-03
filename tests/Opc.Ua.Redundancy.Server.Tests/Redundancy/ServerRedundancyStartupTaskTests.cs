@@ -291,11 +291,13 @@ namespace Opc.Ua.Server.Tests.Redundancy
             {
                 ServerConfiguration = new ServerConfiguration()
             };
-            var manager = new DiagnosticsNodeManager(server.Object, configuration, NullLogger.Instance);
+            var manager = new ServerNodeManager(server.Object, configuration, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             server.Setup(s => s.ServerObject).Returns(serverObject);
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(manager);
+            server.Setup(s => s.ServerNodeManager).Returns(manager);
+            server.Setup(s => s.Diagnostics).Returns(manager.Diagnostics);
+            server.Setup(s => s.Capabilities).Returns(manager.Capabilities);
             server.Setup(s => s.FindNodeManagers<IPredefinedNodeSubtypeReplacer>()).Returns([manager]);
             return new LoadedDiagnosticsServer(server, manager);
         }
@@ -304,7 +306,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         {
             public LoadedDiagnosticsServer(
                 Mock<IServerInternal> server,
-                DiagnosticsNodeManager manager)
+                ServerNodeManager manager)
             {
                 Server = server;
                 Manager = manager;
@@ -312,7 +314,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             public Mock<IServerInternal> Server { get; }
 
-            public DiagnosticsNodeManager Manager { get; }
+            public ServerNodeManager Manager { get; }
 
             public void Dispose()
             {

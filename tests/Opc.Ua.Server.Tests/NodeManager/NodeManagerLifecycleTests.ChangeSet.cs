@@ -2218,10 +2218,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Data.TypeTree.AddSubtype(DataTypeIds.BaseDataType, NodeId.Null);
                 Data.TypeTree.AddSubtype(DataTypeIds.Structure, DataTypeIds.BaseDataType);
                 var mainFactory = new Mock<IMainNodeManagerFactory>();
-                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
                 serverNodeManager
                     .Setup(value => value.FindPredefinedNode<ServerObjectState>(ObjectIds.Server))
                     .Returns(new ServerObjectState(null));
+                serverNodeManager.SetupGet(value => value.Diagnostics)
+                    .Returns(new Mock<IServerDiagnostics>().Object);
+                serverNodeManager.SetupGet(value => value.Capabilities)
+                    .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
                 mainFactory.Setup(value => value.CreateServerNodeManager())
                     .Returns(serverNodeManager.Object);
                 Data.SetMainNodeManagerFactory(mainFactory.Object);

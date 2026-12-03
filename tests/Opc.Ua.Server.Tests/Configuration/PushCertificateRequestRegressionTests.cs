@@ -69,7 +69,7 @@ namespace Opc.Ua.Server.Tests
                 await store.AddAsync(m_issuer).ConfigureAwait(false);
             }
             await m_fixture.StartAsync().ConfigureAwait(false);
-            m_manager = (DiagnosticsNodeManager)m_fixture.Server.CurrentInstance.DiagnosticsNodeManager;
+            m_manager = (ServerNodeManager)m_fixture.Server.CurrentInstance.ServerNodeManager;
             m_configuration = m_manager.ServerConfiguration!;
             m_node = m_manager.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
             m_context = CreateAdminContext();
@@ -766,7 +766,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Owns namespace 0 and the configuration nodes the tests look up.
         /// </summary>
-        private DiagnosticsNodeManager m_manager;
+        private ServerNodeManager m_manager;
 
         /// <summary>
         /// Coordinates certificate installation and exposes the pending-key store used by the server.

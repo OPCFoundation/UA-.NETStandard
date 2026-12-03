@@ -29,12 +29,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (queueFactory)
             {
                 server.SetupGet(value => value.IsRunning).Returns(false);
+                IServerNodeManager serverNodeManager = Mock.Of<IServerNodeManager>(
+                    value => value.Diagnostics == server.Object.Diagnostics &&
+                        value.Capabilities == server.Object.Capabilities);
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                    .Returns(serverNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-                server.SetupGet(value => value.DiagnosticsNodeManager)
-                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                server.SetupGet(value => value.ServerNodeManager)
+                    .Returns(serverNodeManager);
 
                 var stored = new StoredSubscription
                 {

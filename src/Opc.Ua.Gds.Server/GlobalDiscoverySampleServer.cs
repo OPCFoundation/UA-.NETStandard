@@ -172,7 +172,7 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         /// <remarks>
         /// This method allows the sub-class create any additional node managers which it uses.
-        /// The SDK always creates the server node manager (DiagnosticsNodeManager), which owns the
+        /// The SDK always creates the server node manager (ServerNodeManager), which owns the
         /// built-in nodes defined by the specification.
         /// Any additional NodeManagers are expected to handle application specific nodes.
         /// </remarks>

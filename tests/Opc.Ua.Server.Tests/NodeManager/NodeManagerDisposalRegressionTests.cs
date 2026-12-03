@@ -184,27 +184,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task DisposalWaitsForAdmittedDiagnosticsRestorationAsync()
         {
             IServerInternal server = NewServer();
-            var manager = new BlockingDiagnosticsNodeManager(
+            var manager = new BlockingServerNodeManager(
                 server, new ApplicationConfiguration { ServerConfiguration = new() });
             Task? enable = null;
             Task? disposal = null;
             try
             {
-                await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
+                await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
 
                 static ServiceResult UpdateCallback(ISystemContext context, NodeState node, ref Variant value)
                 {
                     return ServiceResult.Good;
                 }
 
-                _ = await manager.CreateSessionDiagnosticsAsync(
+                _ = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                     manager.SystemContext,
                     new SessionDiagnosticsDataType { SessionName = "Shutdown" },
                     UpdateCallback,
                     new SessionSecurityDiagnosticsDataType(),
                     UpdateCallback).ConfigureAwait(false);
 
-                enable = manager.SetDiagnosticsEnabledAsync(manager.SystemContext, true).AsTask();
+                enable = manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, true).AsTask();
                 await manager.RestorationEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 disposal = DisposeAsync(manager);
                 Assert.That(disposal.IsCompleted, Is.False);
@@ -231,7 +231,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             IServerInternal server = NewServer();
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateServerNodeManager()).Returns(Mock.Of<IDiagnosticsNodeManager>());
+            factory.Setup(value => value.CreateServerNodeManager()).Returns(Mock.Of<IServerNodeManager>());
             Mock.Get(server).SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var child = new BlockingNodeManager(server);
             var master = new MasterNodeManager(server,
@@ -459,14 +459,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Pauses restoration of a session diagnostics node during a diagnostics transition.
         /// </summary>
-        private sealed class BlockingDiagnosticsNodeManager : DiagnosticsNodeManager
+        private sealed class BlockingServerNodeManager : ServerNodeManager
         {
             /// <summary>
-            /// Initializes a diagnostics manager that can pause restoration.
+            /// Initializes a server node manager that can pause diagnostics restoration.
             /// </summary>
             /// <param name="server">The internal server.</param>
             /// <param name="configuration">The application configuration.</param>
-            public BlockingDiagnosticsNodeManager(
+            public BlockingServerNodeManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration)
                 : base(server, configuration)

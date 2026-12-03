@@ -11,7 +11,7 @@ using Opc.Ua.Server;
 namespace Quickstarts.ReferenceServer
 {
     /// <summary>
-    /// Reference-server-specific <see cref="DiagnosticsNodeManager"/>, the owner of namespace 0, that
+    /// Reference-server-specific <see cref="ServerNodeManager"/>, the owner of namespace 0, that
     /// applies a few address-space tweaks needed by the OPC UA Conformance
     /// Test (CTT) suite. These tweaks intentionally live outside of the SDK
     /// because they are test-suite-specific and modify the standard nodeset:
@@ -26,7 +26,7 @@ namespace Quickstarts.ReferenceServer
     ///     expect this child don't skip.</description></item>
     /// </list>
     /// </summary>
-    public sealed class ReferenceServerSystemNodeManager : DiagnosticsNodeManager
+    public sealed class ReferenceServerSystemNodeManager : ServerNodeManager
     {
         /// <summary>
         /// Initializes the node manager with the optional ServerConfiguration surface (for
@@ -39,7 +39,7 @@ namespace Quickstarts.ReferenceServer
             : base(
                 server,
                 configuration,
-                server.Telemetry.CreateLogger<DiagnosticsNodeManager>(),
+                server.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,
                 aliasNameOptions: null,
                 pushConfiguration: new PushConfigurationDependencies { Options = serverConfigurationOptions })

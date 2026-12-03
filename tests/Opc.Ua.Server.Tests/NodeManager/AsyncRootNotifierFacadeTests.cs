@@ -46,7 +46,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
                 server.SetupGet(value => value.ServerObject).Returns(serverObject);
-                Mock<IDiagnosticsNodeManager> serverNodeManager = Mock.Get(server.Object.DiagnosticsNodeManager!);
+                Mock<IServerNodeManager> serverNodeManager = Mock.Get(server.Object.ServerNodeManager!);
                 serverNodeManager.Setup(value => value.GetManagerHandleAsync(
                         ObjectIds.Server, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<object?>(serverObject));

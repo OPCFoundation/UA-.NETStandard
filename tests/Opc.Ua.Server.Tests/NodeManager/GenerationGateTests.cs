@@ -36,7 +36,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
                 NodeManagerGeneration serverGeneration =
-                    master.Generations.GetOrCreate(master.DiagnosticsNodeManager!);
+                    master.Generations.GetOrCreate(master.ServerNodeManager!);
                 Assert.That(MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, source, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
                 using MasterNodeManager.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
@@ -46,11 +46,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ExecutionContext.Run(ExecutionContext.Capture()!, _ =>
                 {
                     bool explicitSource = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, master.DiagnosticsNodeManager,
+                        server.Object, master.ServerNodeManager,
                         out MasterNodeManager.SourceEmissionAdmission? explicitAdmission,
                         isGlobalServerEventSink: true, context: context);
                     bool implicitSource = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, master.DiagnosticsNodeManager,
+                        server.Object, master.ServerNodeManager,
                         out MasterNodeManager.SourceEmissionAdmission? implicitAdmission,
                         isGlobalServerEventSink: true);
                     try

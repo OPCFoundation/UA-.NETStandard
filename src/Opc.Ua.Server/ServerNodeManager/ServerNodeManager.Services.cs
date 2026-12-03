@@ -9,14 +9,32 @@ using Opc.Ua.Server.AliasNames;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// The components hosted by the owner of namespace 0: the server configuration
+    /// The services hosted by the owner of namespace 0: the diagnostics
+    /// (<see cref="ServerDiagnosticsService"/>), the capabilities
+    /// (<see cref="ServerCapabilitiesService"/>), the server configuration
     /// (<see cref="ServerConfigurationService"/>) and the namespace metadata
-    /// (<see cref="NamespaceMetadataService"/>). The components own no nodes. This manager loads
+    /// (<see cref="NamespaceMetadataService"/>). The services own no nodes. This manager loads
     /// namespace 0 once, lets them replace and bind the nodes they implement, registers the nodes
-    /// they create and forwards the session and shutdown notifications they need.
+    /// they create and forwards the monitoring, session and shutdown notifications they need.
     /// </summary>
-    public partial class DiagnosticsNodeManager : INodeManagerShutdown, IKeyCredentialPushHost
+    public partial class ServerNodeManager : INodeManagerShutdown, IKeyCredentialPushHost
     {
+        /// <summary>
+        /// The server, session and subscription diagnostics hosted by this manager.
+        /// </summary>
+        public ServerDiagnosticsService Diagnostics => m_diagnostics;
+
+        /// <summary>
+        /// The server capabilities hosted by this manager.
+        /// </summary>
+        public ServerCapabilitiesService Capabilities => m_capabilities;
+
+        /// <inheritdoc/>
+        IServerDiagnostics IServerNodeManager.Diagnostics => m_diagnostics;
+
+        /// <inheritdoc/>
+        IServerCapabilitiesRegistry IServerNodeManager.Capabilities => m_capabilities;
+
         /// <summary>
         /// The server configuration hosted by this manager, or <see langword="null"/> when the
         /// manager was created without push configuration.
@@ -29,10 +47,10 @@ namespace Opc.Ua.Server
         public NamespaceMetadataService NamespaceMetadata => m_namespaceMetadata;
 
         /// <inheritdoc/>
-        IServerConfigurationService? IDiagnosticsNodeManager.ServerConfiguration => m_serverConfiguration;
+        IServerConfigurationService? IServerNodeManager.ServerConfiguration => m_serverConfiguration;
 
         /// <inheritdoc/>
-        INamespaceMetadataService? IDiagnosticsNodeManager.NamespaceMetadata => m_namespaceMetadata;
+        INamespaceMetadataService? IServerNodeManager.NamespaceMetadata => m_namespaceMetadata;
 
         /// <inheritdoc/>
         /// <remarks>

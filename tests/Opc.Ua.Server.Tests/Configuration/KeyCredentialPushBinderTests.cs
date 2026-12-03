@@ -23,7 +23,7 @@ namespace Opc.Ua.Server.Tests.Configuration
     {
         private ServerFixture<StandardServer> m_fixture;
         private StandardServer m_server;
-        private DiagnosticsNodeManager m_serverNodeManager;
+        private ServerNodeManager m_serverNodeManager;
         private ServerConfigurationService m_serverConfiguration;
 
         [OneTimeSetUp]
@@ -31,7 +31,7 @@ namespace Opc.Ua.Server.Tests.Configuration
         {
             m_fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             m_server = await m_fixture.StartAsync().ConfigureAwait(false);
-            m_serverNodeManager = (m_server.CurrentInstance.DiagnosticsNodeManager as DiagnosticsNodeManager)!;
+            m_serverNodeManager = (m_server.CurrentInstance.ServerNodeManager as ServerNodeManager)!;
             Assert.That(m_serverNodeManager, Is.Not.Null);
             m_serverConfiguration = m_serverNodeManager.ServerConfiguration!;
             Assert.That(m_serverConfiguration, Is.Not.Null);

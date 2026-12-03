@@ -187,12 +187,18 @@ namespace Opc.Ua.Server
 
             // the server node manager owns namespace 0 and the diagnostics namespace; it is
             // always the first manager.
-            IDiagnosticsNodeManager serverNodeManager = server.MainNodeManagerFactory.CreateServerNodeManager();
+            IServerNodeManager serverNodeManager = server.MainNodeManagerFactory.CreateServerNodeManager();
 
             RegisterNodeManager(
                 serverNodeManager,
                 registeredManagers,
                 namespaceManagers);
+
+            // namespace 0 is owned by the server node manager whatever namespaces it declares.
+            if (!namespaceManagers[0].Contains(serverNodeManager))
+            {
+                namespaceManagers[0].Insert(0, serverNodeManager);
+            }
             m_serverSlot = Generations.GetOrCreate(serverNodeManager).Slot;
 
             // add the custom NodeManagers provided by the application.
@@ -427,8 +433,8 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public IDiagnosticsNodeManager? DiagnosticsNodeManager
-            => m_serverSlot.Current?.NodeManager as IDiagnosticsNodeManager;
+        public IServerNodeManager? ServerNodeManager
+            => m_serverSlot.Current?.NodeManager as IServerNodeManager;
 
         /// <summary>
         /// Gets the application factories that server startup publishes as initial Add changes.
@@ -1119,7 +1125,7 @@ namespace Opc.Ua.Server
             {
                 return owners;
             }
-            return view.VisibleNodeManagers.Length < 2 ? [] : [view.VisibleNodeManagers[1]];
+            return [];
         }
 
         /// <summary>

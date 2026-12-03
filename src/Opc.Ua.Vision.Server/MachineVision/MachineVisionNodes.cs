@@ -144,7 +144,7 @@ namespace Opc.Ua.Vision.Server
                 NodeState? declaration = manager.FindPredefinedNode<NodeState>(type);
                 if (declaration == null &&
                     type.NamespaceIndex == 0 &&
-                    manager.Server.DiagnosticsNodeManager is AsyncCustomNodeManager system)
+                    manager.Server.ServerNodeManager is AsyncCustomNodeManager system)
                 {
                     declaration = system.FindPredefinedNode<NodeState>(type);
                 }

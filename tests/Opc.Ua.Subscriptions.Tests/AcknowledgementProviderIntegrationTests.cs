@@ -340,7 +340,7 @@ namespace Opc.Ua.Subscriptions.Tests
                 // The configuration/diagnostics manager owns ServerStatus.State, not the core
                 // manager. Its generation registry contains the committed subscription-bound items.
                 if (CurrentInstance is not { } server ||
-                    server.DiagnosticsNodeManager is not { } nodeManager ||
+                    server.ServerNodeManager is not { } nodeManager ||
                     !NodeManagerGenerationRegistry.Of(server).TryGet(
                         nodeManager, out NodeManagerGeneration? generation) ||
                     generation is null)

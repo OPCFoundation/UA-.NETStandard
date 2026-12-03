@@ -3296,7 +3296,7 @@ namespace Opc.Ua.Server.Tests
                 };
 
                 var namespaceMetadata = new Mock<INamespaceMetadataService>();
-                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
                 serverNodeManager.Setup(manager => manager.NamespaceMetadata)
                     .Returns(namespaceMetadata.Object);
                 var factory = new Mock<IMainNodeManagerFactory>();

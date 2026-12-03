@@ -61,12 +61,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
             server.SetupGet(value => value.DefaultSystemContext)
                 .Returns(() => new ServerSystemContext(server.Object));
 
-            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            var diagnostics = new Mock<IServerDiagnostics>();
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            serverNodeManager.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+            serverNodeManager.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
             var mainFactory = new Mock<IMainNodeManagerFactory>();
             mainFactory.Setup(value => value.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(mainFactory.Object);
-            server.SetupGet(value => value.DiagnosticsNodeManager).Returns(serverNodeManager.Object);
+            server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager.Object);
+            server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+            server.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
             var table = new NodeManagerRoutingTable();
             await using var master = new MasterNodeManager(
                 server.Object,

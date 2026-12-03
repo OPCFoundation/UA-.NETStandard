@@ -335,7 +335,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 DeterministicServerMock.SetNamespaceMetadata(server, Owner.NamespaceIndex, Metadata);
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
+                    .Returns(server.Object.NodeManager.ServerNodeManager!);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 Dispatcher = new MasterNodeManager(server.Object, configuration, [Owner], null);
                 server.SetupGet(value => value.NodeManager).Returns(Dispatcher);

@@ -235,13 +235,20 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.ServerUris).Returns(new StringTable());
                 server.SetupGet(value => value.Factory).Returns(new Mock<IEncodeableFactory>().Object);
                 server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var diagnostics = new Mock<IServerDiagnostics>();
                 diagnostics.Setup(value => value.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>()))
+                    It.IsAny<NodeValueSimpleEventHandler>(),
+                    It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new NodeId(1));
-                server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                var capabilities = new Mock<IServerCapabilitiesRegistry>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+                serverNodeManager.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
+                server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager.Object);
+                server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+                server.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
                 m_aggregateManager = new AggregateManager(server.Object);
                 server.SetupGet(value => value.AggregateManager).Returns(m_aggregateManager);
 

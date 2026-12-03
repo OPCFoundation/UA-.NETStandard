@@ -609,7 +609,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 id => string.Equals(roleManager.GetRole(id)?.BrowseName, "Maintenance",
                     StringComparison.Ordinal));
 
-            RoleState? roleNode = server.DiagnosticsNodeManager
+            RoleState? roleNode = server.ServerNodeManager
                 .FindPredefinedNode<RoleState>(roleId);
             Assert.That(roleNode, Is.Not.Null,
                 "A role created from ConfigureRoles must have a node under the RoleSet.");
@@ -1196,7 +1196,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             {
                 BoundServer = server;
                 BoundRoleManager = server.RoleManager;
-                BoundObserverRole = server.DiagnosticsNodeManager.FindPredefinedNode<RoleState>(
+                BoundObserverRole = server.ServerNodeManager.FindPredefinedNode<RoleState>(
                     ObjectIds.WellKnownRole_Observer);
                 base.OnNodeManagerStarted(server);
             }
@@ -1386,7 +1386,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 ResolvedProvider = ((IHistorianRegistryProvider)server)
                     .HistorianRegistry.Resolve(
                         HistorizedNodeManager.Variable?.NodeId ?? NodeId.Null);
-                HistoryCapabilities = server.DiagnosticsNodeManager
+                HistoryCapabilities = server.ServerNodeManager
                     .FindPredefinedNode<HistoryServerCapabilitiesState>(
                         ObjectIds.HistoryServerCapabilities);
                 NodeManagerStarted = true;

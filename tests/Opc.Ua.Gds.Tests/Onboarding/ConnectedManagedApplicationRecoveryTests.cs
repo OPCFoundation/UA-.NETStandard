@@ -679,7 +679,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             /// </summary>
             private void ObserveDcaMutations()
             {
-                var manager = (DiagnosticsNodeManager)m_dca.Server.CurrentInstance.DiagnosticsNodeManager;
+                var manager = (ServerNodeManager)m_dca.Server.CurrentInstance.ServerNodeManager;
                 ServerConfigurationState node =
                     manager.FindPredefinedNode<ServerConfigurationState>(Ua.ObjectIds.ServerConfiguration)!;
                 var csr = node.CreateSigningRequest!.OnCallAsync!;

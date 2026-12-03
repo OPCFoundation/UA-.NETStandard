@@ -28,9 +28,15 @@ namespace Opc.Ua.Server.Tests
             using var resources = new ResourceManager(m_configuration);
             m_mockServer.Setup(server => server.ResourceManager).Returns(resources);
             ITestNodeManager manager = CreateManager();
-            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var diagnostics = new Mock<IServerDiagnostics>();
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.Setup(value => value.NamespaceMetadata)
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
+            serverNodeManager.Setup(value => value.Diagnostics).Returns(diagnostics.Object);
+            serverNodeManager.Setup(value => value.Capabilities).Returns(capabilities.Object);
+            m_mockServer.Setup(server => server.Diagnostics).Returns(diagnostics.Object);
+            m_mockServer.Setup(server => server.Capabilities).Returns(capabilities.Object);
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);

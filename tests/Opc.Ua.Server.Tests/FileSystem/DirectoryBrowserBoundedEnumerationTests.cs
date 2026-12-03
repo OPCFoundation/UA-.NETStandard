@@ -114,7 +114,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 });
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Returns(new Mock<IServerNodeManager>().Object);
             m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             m_server.Object.TypeTree.AddReferenceSubtype(
                 ReferenceTypeIds.References, NodeId.Null, new QualifiedName(BrowseNames.References));
@@ -1037,7 +1037,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             {
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(m_server.Object.NodeManager.DiagnosticsNodeManager!);
+                    .Returns(m_server.Object.NodeManager.ServerNodeManager!);
                 m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 routingOwner = new MasterNodeManager(
                     m_server.Object,
@@ -1282,7 +1282,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 });
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Returns(new Mock<IServerNodeManager>().Object);
             m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             m_server.Object.TypeTree.AddReferenceSubtype(
                 ReferenceTypeIds.References, NodeId.Null, new QualifiedName(BrowseNames.References));

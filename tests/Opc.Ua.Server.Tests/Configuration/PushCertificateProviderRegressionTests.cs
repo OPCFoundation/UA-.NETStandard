@@ -477,7 +477,7 @@ namespace Opc.Ua.Server.Tests
                     TrustedIssuerCertificates = new CertificateTrustList { StorePath = Path.Combine(path, "issuers") }
                 }
             };
-            var owner = new DiagnosticsNodeManager(
+            var owner = new ServerNodeManager(
                 server, configuration, server.Telemetry.CreateLogger<ServerConfigurationService>(),
                 timeProvider: null,
                 aliasNameOptions: null,
@@ -530,7 +530,7 @@ namespace Opc.Ua.Server.Tests
         /// Owns a configuration manager and exposes its certificate store and callable configuration node.
         /// </summary>
         private sealed class Harness(
-            DiagnosticsNodeManager owner,
+            ServerNodeManager owner,
             ServerConfigurationState node,
             ApplicationConfiguration configuration,
             CertificateIdentifier identifier) : IDisposable
@@ -538,7 +538,7 @@ namespace Opc.Ua.Server.Tests
             /// <summary>
             /// Gets the server node manager that hosts the server configuration under test.
             /// </summary>
-            public DiagnosticsNodeManager Owner { get; } = owner;
+            public ServerNodeManager Owner { get; } = owner;
 
             /// <summary>
             /// Gets the server configuration configured with the providers under test.

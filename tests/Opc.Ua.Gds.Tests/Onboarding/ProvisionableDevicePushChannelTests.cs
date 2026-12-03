@@ -648,7 +648,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Manager = server.FindNodeManagers<DiagnosticsNodeManager>().Single().ServerConfiguration!;
+                Manager = server.FindNodeManagers<ServerNodeManager>().Single().ServerConfiguration!;
                 Started.TrySetResult(true);
                 return default;
             }

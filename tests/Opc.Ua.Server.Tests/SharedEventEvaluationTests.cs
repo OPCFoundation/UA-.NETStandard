@@ -1090,7 +1090,7 @@ namespace Opc.Ua.Server.Tests
         {
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Returns(new Mock<IServerNodeManager>().Object);
             Mock<IServerInternal> server = Mock.Get(m_server);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var master = new MasterNodeManager(

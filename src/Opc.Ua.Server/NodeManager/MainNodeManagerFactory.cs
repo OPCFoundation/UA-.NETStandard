@@ -7,7 +7,7 @@ namespace Opc.Ua.Server
 {
     /// <summary>
     /// The factory that creates the node managers every server has: the server node manager,
-    /// which owns namespace 0 and hosts the server configuration, and the core node manager.
+    /// which owns namespace 0 and hosts the server diagnostics, capabilities and configuration.
     /// </summary>
     public class MainNodeManagerFactory : IMainNodeManagerFactory
     {
@@ -45,12 +45,12 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public IDiagnosticsNodeManager CreateServerNodeManager()
+        public IServerNodeManager CreateServerNodeManager()
         {
-            return new DiagnosticsNodeManager(
+            return new ServerNodeManager(
                 m_server,
                 m_applicationConfiguration,
-                m_server.Telemetry.CreateLogger<DiagnosticsNodeManager>(),
+                m_server.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,
                 m_aliasNameOptions,
                 m_pushConfiguration);

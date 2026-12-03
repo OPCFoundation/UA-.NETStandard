@@ -48,10 +48,10 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                 ServerConfiguration = new ServerConfiguration(),
                 SecurityConfiguration = new SecurityConfiguration()
             };
-            m_manager = new DiagnosticsNodeManager(
+            m_manager = new ServerNodeManager(
                 server.Object,
                 configuration,
-                server.Object.Telemetry.CreateLogger<DiagnosticsNodeManager>(),
+                server.Object.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,
                 aliasNameOptions: null,
                 pushConfiguration: new PushConfigurationDependencies());
@@ -59,7 +59,9 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager()).Returns(m_manager);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-            server.SetupGet(value => value.DiagnosticsNodeManager).Returns(m_manager);
+            server.SetupGet(value => value.ServerNodeManager).Returns(m_manager);
+            server.SetupGet(value => value.Diagnostics).Returns(m_manager.Diagnostics);
+            server.SetupGet(value => value.Capabilities).Returns(m_manager.Capabilities);
             server.SetupGet(value => value.ServerConfiguration).Returns(m_manager.ServerConfiguration);
             server.SetupGet(value => value.NamespaceMetadata).Returns(m_manager.NamespaceMetadata);
             m_master = new MasterNodeManager(server.Object, configuration, [m_customManager], null);
@@ -361,7 +363,7 @@ namespace Opc.Ua.Server.Tests.KeyCredential
         }
 
         private MonitoredItemQueueFactory m_queueFactory = null!;
-        private DiagnosticsNodeManager m_manager = null!;
+        private ServerNodeManager m_manager = null!;
         private CredentialNodeManager m_customManager = null!;
         private MasterNodeManager m_master = null!;
         private KeyCredentialConfigurationFolderState m_folder = null!;

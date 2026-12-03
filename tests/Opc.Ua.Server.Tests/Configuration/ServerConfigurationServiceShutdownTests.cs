@@ -18,7 +18,7 @@ namespace Opc.Ua.Server.Tests
 {
     /// <summary>
     /// Tests that <see cref="ServerConfigurationService"/> (hosted by the
-    /// <see cref="DiagnosticsNodeManager"/>) deterministically
+    /// <see cref="ServerNodeManager"/>) deterministically
     /// drains or cancels the deferred post-<c>ApplyChanges</c> work
     /// (OPC 10000-12 §7.10.9) during server shutdown / disposal so it never
     /// runs against listeners or managers that are about to be torn down.
@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.Tests
             // not disturb the shared fixture server.
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            using var manager = new DiagnosticsNodeManager(
+            using var manager = new ServerNodeManager(
                 serverInternal,
                 m_fixture.Config,
                 serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
@@ -117,7 +117,7 @@ namespace Opc.Ua.Server.Tests
             // completes without waiting the full grace period.
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            var manager = new DiagnosticsNodeManager(
+            var manager = new ServerNodeManager(
                 serverInternal,
                 m_fixture.Config,
                 serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
@@ -182,7 +182,7 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 IServerInternal serverInternal = server.CurrentInstance;
-                var serverNodeManager = (DiagnosticsNodeManager)serverInternal.DiagnosticsNodeManager;
+                var serverNodeManager = (ServerNodeManager)serverInternal.ServerNodeManager;
                 ServerConfigurationService configService = serverNodeManager.ServerConfiguration!;
                 NodeState? node = await serverInternal.NodeManager
                     .FindNodeInAddressSpaceAsync(ObjectIds.ServerConfiguration)

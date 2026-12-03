@@ -184,8 +184,13 @@ namespace Opc.Ua.Di.Tests
                 m_server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(m_queues);
                 m_server.SetupGet(value => value.DefaultSystemContext)
                     .Returns(new ServerSystemContext(m_server.Object));
-                master.SetupGet(value => value.DiagnosticsNodeManager)
-                    .Returns(Mock.Of<IDiagnosticsNodeManager>());
+                IServerDiagnostics diagnostics = Mock.Of<IServerDiagnostics>();
+                IServerCapabilitiesRegistry capabilities = Mock.Of<IServerCapabilitiesRegistry>();
+                master.SetupGet(value => value.ServerNodeManager)
+                    .Returns(Mock.Of<IServerNodeManager>(value =>
+                        value.Diagnostics == diagnostics && value.Capabilities == capabilities));
+                m_server.SetupGet(value => value.Diagnostics).Returns(diagnostics);
+                m_server.SetupGet(value => value.Capabilities).Returns(capabilities);
                 m_server.SetupGet(value => value.NamespaceMetadata)
                     .Returns(Mock.Of<INamespaceMetadataService>());
                 var configuration = new ApplicationConfiguration

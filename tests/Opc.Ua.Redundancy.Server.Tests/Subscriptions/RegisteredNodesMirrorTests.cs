@@ -30,7 +30,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceUris));
             server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             var nodeManagerFactory = new Mock<IMainNodeManagerFactory>();
-            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.Setup(n => n.NamespaceUris).Returns([]);
             nodeManagerFactory
                 .Setup(f => f.CreateServerNodeManager())

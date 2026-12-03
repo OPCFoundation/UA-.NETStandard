@@ -427,7 +427,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 generation = master.Generations.GetOrCreate(manager.Object);
                 if (!retireDuringActivation)
                 {
-                    Mock.Get(master.DiagnosticsNodeManager!).Setup(value => value.SessionClosingAsync(
+                    Mock.Get(master.ServerNodeManager!).Setup(value => value.SessionClosingAsync(
                         It.IsAny<OperationContext>(), session.Object.Id, true, It.IsAny<CancellationToken>()))
                         .Callback(() =>
                         {
@@ -1045,7 +1045,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await master.SessionActivatedAsync(context, sessionId).ConfigureAwait(false);
                 Assert.That(generation.SessionBindings, Has.Count.EqualTo(1));
                 var closeAdmissions = new List<long>();
-                Mock.Get(master.DiagnosticsNodeManager!).Setup(value => value.SessionClosingAsync(
+                Mock.Get(master.ServerNodeManager!).Setup(value => value.SessionClosingAsync(
                     It.IsAny<OperationContext>(), sessionId, deleteSubscriptions, It.IsAny<CancellationToken>()))
                     .Callback(() =>
                     {

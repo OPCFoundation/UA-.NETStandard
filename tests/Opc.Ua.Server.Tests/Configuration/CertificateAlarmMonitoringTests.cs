@@ -34,7 +34,7 @@ namespace Opc.Ua.Server.Tests
 
         private ServerFixture<StandardServer> m_fixture = null!;
         private StandardServer m_server = null!;
-        private DiagnosticsNodeManager m_configManager = null!;
+        private ServerNodeManager m_configManager = null!;
         private ServerConfigurationService m_configService = null!;
 
         [OneTimeSetUp]
@@ -42,7 +42,7 @@ namespace Opc.Ua.Server.Tests
         {
             m_fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             m_server = await m_fixture.StartAsync().ConfigureAwait(false);
-            m_configManager = (DiagnosticsNodeManager)m_server.CurrentInstance.DiagnosticsNodeManager;
+            m_configManager = (ServerNodeManager)m_server.CurrentInstance.ServerNodeManager;
             m_configService = m_configManager.ServerConfiguration!;
         }
 
@@ -517,7 +517,7 @@ namespace Opc.Ua.Server.Tests
         public void StartAlarmMonitoringUsesInjectedTimeProviderAndStops()
         {
             var time = new FakeTimeProvider(new DateTimeOffset(s_now, TimeSpan.Zero));
-            using var manager = new DiagnosticsNodeManager(
+            using var manager = new ServerNodeManager(
                 m_server.CurrentInstance,
                 m_fixture.Config,
                 s_telemetry.CreateLogger<ServerConfigurationService>(),
@@ -598,7 +598,7 @@ namespace Opc.Ua.Server.Tests
         public void ConcurrentEvaluationStartAndStopIsRaceFree()
         {
             var time = new FakeTimeProvider(new DateTimeOffset(s_now, TimeSpan.Zero));
-            using var manager = new DiagnosticsNodeManager(
+            using var manager = new ServerNodeManager(
                 m_server.CurrentInstance,
                 m_fixture.Config,
                 s_telemetry.CreateLogger<ServerConfigurationService>(),
@@ -662,7 +662,7 @@ namespace Opc.Ua.Server.Tests
         {
             var fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
-            var manager = (DiagnosticsNodeManager)server.CurrentInstance.DiagnosticsNodeManager;
+            var manager = (ServerNodeManager)server.CurrentInstance.ServerNodeManager;
             ServerConfigurationService service = manager.ServerConfiguration!;
 
             Assert.That(service.AlarmScheduler.IsActive, Is.True,
@@ -701,7 +701,7 @@ namespace Opc.Ua.Server.Tests
             await registry.UpdateApplicationCertificateAsync(
                 ObjectTypeIds.RsaMinApplicationCertificateType, later, chain).ConfigureAwait(false);
             var configuration = new ApplicationConfiguration(m_fixture.Config) { CertificateManager = registry };
-            using var manager = new DiagnosticsNodeManager(
+            using var manager = new ServerNodeManager(
                 m_server.CurrentInstance, configuration, s_telemetry.CreateLogger<ServerConfigurationService>(),
                 harness.Time, aliasNameOptions: null, pushConfiguration: new PushConfigurationDependencies());
             ServerConfigurationService service = manager.ServerConfiguration!;

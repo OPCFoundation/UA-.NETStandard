@@ -509,7 +509,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Closes every open read/write handle of this TrustList owned by
         /// <paramref name="sessionId"/>. Called by
-        /// <see cref="DiagnosticsNodeManager.SessionClosingAsync"/> so an
+        /// <see cref="ServerNodeManager.SessionClosingAsync"/> so an
         /// abandoned Session does not leave the TrustList permanently
         /// open for writing.
         /// </summary>

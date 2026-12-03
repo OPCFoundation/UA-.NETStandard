@@ -206,7 +206,7 @@ namespace Opc.Ua.AMB.Tests
         /// </summary>
         private static void AssertExternalReferenceCount(ReferenceFaultServer server, int expected)
         {
-            IDiagnosticsNodeManager system = server.Master.DiagnosticsNodeManager!;
+            IServerNodeManager system = server.Master.ServerNodeManager!;
             foreach (NodeId parent in new[] { Ua.ObjectIds.ObjectsFolder, Ua.ObjectIds.Locations })
             {
                 var references = new List<IReference>();

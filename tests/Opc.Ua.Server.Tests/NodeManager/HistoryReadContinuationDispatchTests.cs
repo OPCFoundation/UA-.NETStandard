@@ -1341,9 +1341,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public HistoryHarness(int maxHistory, IContinuationPointStore? store = null)
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.SetupGet(value => value.Diagnostics).Returns(server.Object.Diagnostics);
+                serverNodeManager.SetupGet(value => value.Capabilities).Returns(server.Object.Capabilities);
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                    .Returns(serverNodeManager.Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var handle = new NodeHandle { NodeId = new NodeId(1, 1) };
                 m_nodeId = handle.NodeId;

@@ -502,8 +502,8 @@ namespace Opc.Ua.Server.Tests
                 .Setup(value => value.AggregateManager)
                 .Returns(aggregateManager);
             serverMock
-                .Setup(value => value.DiagnosticsNodeManager)
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Setup(value => value.Capabilities)
+                .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
             var queuedRawValues = new List<int>();
             var calculator = new Mock<IAggregateCalculator>();
             calculator
@@ -590,8 +590,8 @@ namespace Opc.Ua.Server.Tests
                 .Setup(value => value.AggregateManager)
                 .Returns(aggregateManager);
             serverMock
-                .Setup(value => value.DiagnosticsNodeManager)
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Setup(value => value.Capabilities)
+                .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
             var queuedRawValues = new List<int>();
             var calculator = new Mock<IAggregateCalculator>();
             calculator
@@ -680,8 +680,8 @@ namespace Opc.Ua.Server.Tests
                 .Setup(value => value.AggregateManager)
                 .Returns(aggregateManager);
             serverMock
-                .Setup(value => value.DiagnosticsNodeManager)
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Setup(value => value.Capabilities)
+                .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
             var queuedRawValues = new List<DataValue>();
             var calculator = new Mock<IAggregateCalculator>();
             calculator
@@ -1016,8 +1016,8 @@ namespace Opc.Ua.Server.Tests
                 .Setup(value => value.AggregateManager)
                 .Returns(aggregateManager);
             serverMock
-                .Setup(value => value.DiagnosticsNodeManager)
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Setup(value => value.Capabilities)
+                .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
             serverMock
                 .Setup(value => value.SubscriptionStore)
                 .Returns(Mock.Of<ISubscriptionStore>());
@@ -1167,7 +1167,7 @@ namespace Opc.Ua.Server.Tests
             Mock<IServerInternal> server = CreateServerMock(telemetry, queueFactory);
             using var aggregateManager = new AggregateManager(server.Object);
             server.Setup(value => value.AggregateManager).Returns(aggregateManager);
-            server.Setup(value => value.DiagnosticsNodeManager).Returns(Mock.Of<IDiagnosticsNodeManager>());
+            server.Setup(value => value.Capabilities).Returns(Mock.Of<IServerCapabilitiesRegistry>());
             var aggregateId = new NodeId("PreparedAggregate", 1);
             await aggregateManager.RegisterFactoryAsync(
                 aggregateId,
@@ -1251,8 +1251,8 @@ namespace Opc.Ua.Server.Tests
                 .Setup(value => value.AggregateManager)
                 .Returns(aggregateManager);
             serverMock
-                .Setup(value => value.DiagnosticsNodeManager)
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Setup(value => value.Capabilities)
+                .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
             var calculator = new Mock<IAggregateCalculator>();
             var aggregateId = new NodeId("EquivalentAggregate", 1);
             int calculatorCalls = 0;
@@ -1338,8 +1338,8 @@ namespace Opc.Ua.Server.Tests
                 .Setup(value => value.AggregateManager)
                 .Returns(aggregateManager);
             serverMock
-                .Setup(value => value.DiagnosticsNodeManager)
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Setup(value => value.Capabilities)
+                .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
             var aggregateId = new NodeId("FailingAggregate", 1);
             await aggregateManager.RegisterFactoryAsync(
                 aggregateId,
@@ -1430,8 +1430,8 @@ namespace Opc.Ua.Server.Tests
                 .Setup(value => value.AggregateManager)
                 .Returns(aggregateManager);
             serverMock
-                .Setup(value => value.DiagnosticsNodeManager)
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Setup(value => value.Capabilities)
+                .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
             var calculator = new Mock<IAggregateCalculator>();
             calculator
                 .Setup(value => value.QueueRawValue(It.IsAny<DataValue>()))

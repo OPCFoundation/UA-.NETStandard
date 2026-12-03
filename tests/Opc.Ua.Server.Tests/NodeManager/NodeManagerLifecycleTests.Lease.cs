@@ -21,10 +21,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var master = (MasterNodeManager)m_server.CurrentInstance.NodeManager;
             NodeManagerGeneration configuration = master.Generations.GetOrCreate(
-                master.DiagnosticsNodeManager!);
+                master.ServerNodeManager!);
             void AssertDependencies()
             {
-                Assert.That(master.DiagnosticsNodeManager, Is.SameAs(configuration.NodeManager));
+                Assert.That(master.ServerNodeManager, Is.SameAs(configuration.NodeManager));
                 Assert.That(configuration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
             }
             Mock<IAsyncNodeManager> manager = CreateLifecycleNodeManager(
@@ -46,7 +46,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 manager.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
                 manager.As<IDisposable>().Verify(value => value.Dispose(), Times.Once);
-                Assert.That(master.DiagnosticsNodeManager, Is.Null);
+                Assert.That(master.ServerNodeManager, Is.Null);
                 AssertServerInternalsDisposed();
             }
             finally
@@ -268,7 +268,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 CancellationToken.None).ConfigureAwait(false)).Registrations[0]);
             AssertLifecycleValue(independent);
             IServerInternal server = m_server.CurrentInstance;
-            var serverNodeManager = server.NodeManager.DiagnosticsNodeManager;
+            var serverNodeManager = server.NodeManager.ServerNodeManager;
             bool confirmed = false;
             if (failDisposal)
             {
@@ -284,7 +284,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     () => m_server.ShutdownInternalsAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)),
                     Throws.TypeOf<AggregateException>()).ConfigureAwait(false);
                 Assert.That(m_server.CurrentInstance, Is.SameAs(server));
-                Assert.That(server.NodeManager.DiagnosticsNodeManager, Is.SameAs(serverNodeManager));
+                Assert.That(server.NodeManager.ServerNodeManager, Is.SameAs(serverNodeManager));
                 Assert.That(lifecycle.Registrations.Count, Is.Zero);
                 Assert.That(lifecycle.RetiredNodeManagerCount, Is.EqualTo(1));
                 Assert.That(independent.DeleteAddressSpaceCount, Is.EqualTo(1));
@@ -348,7 +348,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IMasterNodeManager master = server.NodeManager;
             NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
             NodeManagerGeneration configuration = generations.GetOrCreate(
-                master.DiagnosticsNodeManager!);
+                master.ServerNodeManager!);
             var failure = new InvalidOperationException("The shutdown publication notification failed.");
             bool failPublication = false;
             m_server.HostBoundary.Publication = CreatePostSwapPublicationFailure(

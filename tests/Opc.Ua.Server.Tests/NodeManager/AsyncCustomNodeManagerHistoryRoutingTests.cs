@@ -1072,8 +1072,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var mockLogger = new Mock<ILogger>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
             var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
-            var mockDiagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
-            mockDiagnosticsNodeManager.Setup(m => m.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
+            var mockServerDiagnostics = new Mock<IServerDiagnostics>();
+            var mockCapabilities = new Mock<IServerCapabilitiesRegistry>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
+            mockServerNodeManager.Setup(m => m.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
+            mockServerNodeManager.Setup(m => m.Diagnostics).Returns(mockServerDiagnostics.Object);
+            mockServerNodeManager.Setup(m => m.Capabilities).Returns(mockCapabilities.Object);
 
             var mockSession = new Mock<ISession>();
             mockSession.Setup(s => s.EffectiveIdentity).Returns(new Mock<IUserIdentity>().Object);
@@ -1090,7 +1094,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns(mockDiagnosticsNodeManager.Object);
+            mockMasterNodeManager.Setup(m => m.ServerNodeManager).Returns(mockServerNodeManager.Object);
+            mockServer.Setup(s => s.Diagnostics).Returns(mockServerDiagnostics.Object);
+            mockServer.Setup(s => s.Capabilities).Returns(mockCapabilities.Object);
             mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();

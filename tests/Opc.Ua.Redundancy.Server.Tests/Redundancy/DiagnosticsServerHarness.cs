@@ -17,13 +17,13 @@ namespace Opc.Ua.Server.Tests.Redundancy
 {
     /// <summary>
     /// Builds a mocked <see cref="IServerInternal"/> backed by a real
-    /// <see cref="DiagnosticsNodeManager"/> address space so startup tasks that touch live nodes
+    /// <see cref="ServerNodeManager"/> address space so startup tasks that touch live nodes
     /// (e.g. <c>Server.ServiceLevel</c> or <c>Server.ServerRedundancy</c>) can be exercised
     /// deterministically without a hosted server.
     /// </summary>
     internal sealed class DiagnosticsServerHarness : IDisposable
     {
-        private DiagnosticsServerHarness(Mock<IServerInternal> server, DiagnosticsNodeManager manager)
+        private DiagnosticsServerHarness(Mock<IServerInternal> server, ServerNodeManager manager)
         {
             Server = server;
             Manager = manager;
@@ -31,7 +31,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
         public Mock<IServerInternal> Server { get; }
 
-        public DiagnosticsNodeManager Manager { get; }
+        public ServerNodeManager Manager { get; }
 
         public ServerObjectState ServerObject => Manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
 
@@ -56,7 +56,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 .Returns(new ValueTask());
             var serverConfiguration = new Mock<IServerConfigurationService>();
             var namespaceMetadata = new Mock<INamespaceMetadataService>();
-            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.SetupGet(m => m.ServerConfiguration).Returns(serverConfiguration.Object);
             serverNodeManager.SetupGet(m => m.NamespaceMetadata).Returns(namespaceMetadata.Object);
 
@@ -77,15 +77,17 @@ namespace Opc.Ua.Server.Tests.Redundancy
             {
                 ServerConfiguration = new ServerConfiguration()
             };
-            var manager = new DiagnosticsNodeManager(server.Object, configuration, NullLogger.Instance);
+            var manager = new ServerNodeManager(server.Object, configuration, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             server.Setup(s => s.ServerObject).Returns(serverObject);
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(manager);
+            server.Setup(s => s.ServerNodeManager).Returns(manager);
+            server.Setup(s => s.Diagnostics).Returns(manager.Diagnostics);
+            server.Setup(s => s.Capabilities).Returns(manager.Capabilities);
             server.Setup(s => s.FindNodeManagers<IPredefinedNodeSubtypeReplacer>()).Returns([manager]);
             // The real manager hosts no server configuration; the permissive mock stands in for it
             // where startup tasks look the server configuration up through the server node manager.
-            server.Setup(s => s.FindNodeManagers<IDiagnosticsNodeManager>())
+            server.Setup(s => s.FindNodeManagers<IServerNodeManager>())
                 .Returns([serverNodeManager.Object]);
             server.Setup(s => s.FindPredefinedNode<RequestServerStateChangeMethodState>(
                 It.IsAny<NodeId>()))

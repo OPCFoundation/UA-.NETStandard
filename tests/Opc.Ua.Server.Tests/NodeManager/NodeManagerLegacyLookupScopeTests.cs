@@ -200,7 +200,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = DeterministicServerMock.Create(out queues);
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
-                .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
+                .Returns(server.Object.NodeManager.ServerNodeManager!);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             return server;
         }

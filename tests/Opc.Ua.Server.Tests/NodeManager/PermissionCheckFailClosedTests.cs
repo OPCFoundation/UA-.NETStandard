@@ -205,7 +205,7 @@ namespace Opc.Ua.Server.Tests
                         return default;
                     });
 
-                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(f => f.CreateServerNodeManager()).Returns(serverNodeManager.Object);
 

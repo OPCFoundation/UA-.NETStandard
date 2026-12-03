@@ -1328,7 +1328,11 @@ namespace Opc.Ua.Server.Tests
                     return new ValueTask<ServiceResult>(new ServiceResult(cleanupStatus));
                 });
             var factory = new Mock<IMainNodeManagerFactory>();
-            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(value => value.Diagnostics)
+                .Returns(new Mock<IServerDiagnostics>().Object);
+            serverNodeManager.Setup(value => value.Capabilities)
+                .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
             serverNodeManager.Setup(value => value.NamespaceMetadata)
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
             factory.Setup(value => value.CreateServerNodeManager())
@@ -10687,8 +10691,11 @@ namespace Opc.Ua.Server.Tests
 
         private AggregateManager CreateAndSetupAggregateManager(double minimumProcessingInterval = 1000.0)
         {
-            var mockDiagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
-            m_mockServer.Setup(s => s.DiagnosticsNodeManager).Returns(mockDiagnosticsNodeManager.Object);
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
+            var mockCapabilities = new Mock<IServerCapabilitiesRegistry>();
+            mockServerNodeManager.Setup(s => s.Capabilities).Returns(mockCapabilities.Object);
+            m_mockServer.Setup(s => s.ServerNodeManager).Returns(mockServerNodeManager.Object);
+            m_mockServer.Setup(s => s.Capabilities).Returns(mockCapabilities.Object);
             var aggregateManager = new AggregateManager(m_mockServer.Object)
             {
                 MinimumProcessingInterval = minimumProcessingInterval

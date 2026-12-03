@@ -1237,7 +1237,9 @@ addition and removal use the same policy; a later denial does not consume an
 existing write handle. Closing a handle without applying it remains available.
 
 Direct hosts set `ServerConfigurationOptions.PushAuthorization` to the state
-owner when constructing their `ConfigurationNodeManager`. A custom policy can
+owner and pass the options as `PushConfigurationDependencies.Options` when
+constructing their `ServerNodeManager` (or `MainNodeManagerFactory`), which
+hosts the server's `ServerConfigurationService`. A custom policy can
 implement `IPushConfigurationAuthorization` without referencing the onboarding
 library. `TrustList.SetWriteAuthorization` supplies the corresponding awaited
 write policy for custom TrustList hosts; it replaces the constructor's write

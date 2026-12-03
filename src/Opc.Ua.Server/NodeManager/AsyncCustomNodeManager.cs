@@ -3900,7 +3900,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (DiagnosticsNodeManager) and
+        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (<see cref="ServerNodeManager"/>) and
         /// should have a reference to the root folder node(s) exposed by this node manager.
         /// </remarks>
         public virtual ValueTask CreateAddressSpaceAsync(
@@ -4424,7 +4424,7 @@ namespace Opc.Ua.Server
             if (Server is INodeIdFactoryProvider { NodeIdFactory: INodeIdFactoryPolicy policy })
             {
                 policy.ValidateRegistration(
-                    SystemContext, activeNode, this is IDiagnosticsNodeManager);
+                    SystemContext, activeNode, this is IServerNodeManager);
             }
 
             // assign a default value to any variable in namespace 0

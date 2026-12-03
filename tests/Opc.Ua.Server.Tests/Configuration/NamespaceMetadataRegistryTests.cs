@@ -283,7 +283,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(await registry.GetAsync("urn:late").ConfigureAwait(false), Is.Null);
 
-            // Linked the way DiagnosticsNodeManager.AddReferencesAsync does
+            // Linked the way ServerNodeManager.AddReferencesAsync does
             // it, which reports the change through Invalidate.
             NamespaceMetadataState late = host.AddForeignMetadataNode("urn:late");
             registry.Invalidate();
@@ -1248,7 +1248,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns((ushort index, CancellationToken cancellationToken) =>
                     registry.GetNodeAsync(index, cancellationToken));
             Mock.Get(server).SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
-            Mock.Get(server.DiagnosticsNodeManager).SetupGet(value => value.NamespaceMetadata)
+            Mock.Get(server.ServerNodeManager).SetupGet(value => value.NamespaceMetadata)
                 .Returns(configuration.Object);
             registry.DefaultPermissionsChanged += (_, _) =>
                 configuration.Raise(value => value.DefaultPermissionsChanged += null, EventArgs.Empty);
@@ -1321,7 +1321,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns((ushort index, CancellationToken cancellationToken) =>
                     registry.GetAsync(index, cancellationToken));
             Mock.Get(server).SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
-            Mock.Get(server.DiagnosticsNodeManager).SetupGet(value => value.NamespaceMetadata)
+            Mock.Get(server.ServerNodeManager).SetupGet(value => value.NamespaceMetadata)
                 .Returns(configuration.Object);
             registry.DefaultPermissionsChanged += (_, _) =>
                 configuration.Raise(value => value.DefaultPermissionsChanged += null, EventArgs.Empty);

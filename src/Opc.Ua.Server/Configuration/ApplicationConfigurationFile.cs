@@ -148,7 +148,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Closes this file's open read/write handle if it is currently owned
         /// by <paramref name="sessionId"/>. Called by
-        /// <see cref="DiagnosticsNodeManager.SessionClosingAsync"/> so an
+        /// <see cref="ServerNodeManager.SessionClosingAsync"/> so an
         /// abandoned Session does not leave the file permanently open.
         /// </summary>
         /// <param name="sessionId">The closing Session.</param>

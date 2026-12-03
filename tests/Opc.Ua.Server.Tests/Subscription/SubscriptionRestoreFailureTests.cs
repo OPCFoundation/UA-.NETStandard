@@ -761,7 +761,7 @@ namespace Opc.Ua.Server.Tests
                 var telemetry = new Mock<ITelemetryContext>();
                 telemetry.SetupGet(value => value.LoggerFactory).Returns(loggerFactory.Object);
                 server.SetupGet(value => value.Telemetry).Returns(telemetry.Object);
-                Diagnostics = new Mock<IDiagnosticsNodeManager>();
+                Diagnostics = new Mock<IServerDiagnostics>();
                 Diagnostics
                     .Setup(value => value.CreateSubscriptionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
@@ -774,7 +774,13 @@ namespace Opc.Ua.Server.Tests
                         NodeValueSimpleEventHandler _,
                         CancellationToken _) =>
                         new ValueTask<NodeId>(new NodeId(diagnostics.SubscriptionId)));
-                server.SetupGet(value => value.DiagnosticsNodeManager).Returns(Diagnostics.Object);
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.SetupGet(value => value.Diagnostics).Returns(Diagnostics.Object);
+                serverNodeManager.SetupGet(value => value.Capabilities)
+                    .Returns(Mock.Of<IServerCapabilitiesRegistry>());
+                server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager.Object);
+                server.SetupGet(value => value.Diagnostics).Returns(Diagnostics.Object);
+                server.SetupGet(value => value.Capabilities).Returns(serverNodeManager.Object.Capabilities);
                 ServerDiagnostics = new ServerDiagnosticsSummaryDataType();
                 server
                     .Setup(value => value.UpdateServerDiagnostics(
@@ -782,7 +788,7 @@ namespace Opc.Ua.Server.Tests
                     .Callback((Action<ServerDiagnosticsSummaryDataType> update) => update(ServerDiagnostics));
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(Mock.Of<IDiagnosticsNodeManager>());
+                    .Returns(Mock.Of<IServerNodeManager>());
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 Store = new Mock<ISubscriptionStore>();
                 setupStore(Store);
@@ -818,7 +824,7 @@ namespace Opc.Ua.Server.Tests
 
             public Mock<ISubscriptionStore> Store { get; }
 
-            public Mock<IDiagnosticsNodeManager> Diagnostics { get; }
+            public Mock<IServerDiagnostics> Diagnostics { get; }
 
             public ServerDiagnosticsSummaryDataType ServerDiagnostics { get; }
 

@@ -72,7 +72,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
         [Test]
         public async Task MaterializedStandardAliasesRefreshByDefaultAsync()
         {
-            await using var manager = new DiagnosticsNodeManager(
+            await using var manager = new ServerNodeManager(
                 m_server,
                 m_configuration,
                 NullLogger.Instance,
@@ -122,7 +122,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
         [TestCase(true)]
         public async Task ConfigurationManagerHonorsMaterializationOptionAsync(bool enabled)
         {
-            using var manager = new DiagnosticsNodeManager(
+            using var manager = new ServerNodeManager(
                 m_server,
                 m_configuration,
                 NullLogger.Instance,
@@ -153,7 +153,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     Options = new ServerConfigurationOptions { HasSecureElement = true }
                 },
                 aliasNameOptions: new AliasNameServerOptions { MaterializeAliasNodes = enabled });
-            using var manager = (DiagnosticsNodeManager)factory.CreateServerNodeManager();
+            using var manager = (ServerNodeManager)factory.CreateServerNodeManager();
 
             await AssertMaterializationAsync(manager, enabled).ConfigureAwait(false);
 
@@ -167,13 +167,13 @@ namespace Opc.Ua.Server.Tests.AliasNames
         [TestCase(true)]
         public async Task NullOptionsLeaveMaterializationDisabledAsync(bool throughFactory)
         {
-            using DiagnosticsNodeManager manager = throughFactory
-                ? (DiagnosticsNodeManager)new MainNodeManagerFactory(
+            using ServerNodeManager manager = throughFactory
+                ? (ServerNodeManager)new MainNodeManagerFactory(
                     m_configuration,
                     m_server,
                     pushConfiguration: null,
                     aliasNameOptions: null).CreateServerNodeManager()
-                : new DiagnosticsNodeManager(
+                : new ServerNodeManager(
                     m_server,
                     m_configuration,
                     NullLogger.Instance,
@@ -190,12 +190,12 @@ namespace Opc.Ua.Server.Tests.AliasNames
         [TestCase(6)]
         public async Task ExistingServerNodeManagerConstructorsLeaveMaterializationDisabledAsync(int parameterCount)
         {
-            using DiagnosticsNodeManager manager = parameterCount switch
+            using ServerNodeManager manager = parameterCount switch
             {
-                2 => new DiagnosticsNodeManager(m_server, m_configuration),
-                3 => new DiagnosticsNodeManager(m_server, m_configuration, NullLogger.Instance),
-                4 => new DiagnosticsNodeManager(m_server, m_configuration, NullLogger.Instance, timeProvider: null),
-                6 => new DiagnosticsNodeManager(
+                2 => new ServerNodeManager(m_server, m_configuration),
+                3 => new ServerNodeManager(m_server, m_configuration, NullLogger.Instance),
+                4 => new ServerNodeManager(m_server, m_configuration, NullLogger.Instance, timeProvider: null),
+                6 => new ServerNodeManager(
                     m_server,
                     m_configuration,
                     NullLogger.Instance,
@@ -222,7 +222,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     aliasNameOptions: null),
                 _ => throw new ArgumentOutOfRangeException(nameof(parameterCount))
             };
-            using var manager = (DiagnosticsNodeManager)factory.CreateServerNodeManager();
+            using var manager = (ServerNodeManager)factory.CreateServerNodeManager();
 
             await AssertMaterializationAsync(manager, enabled: false).ConfigureAwait(false);
         }
@@ -256,7 +256,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             return server.Object;
         }
 
-        private async Task AssertMaterializationAsync(DiagnosticsNodeManager manager, bool enabled)
+        private async Task AssertMaterializationAsync(ServerNodeManager manager, bool enabled)
         {
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalReferences, CancellationToken.None).ConfigureAwait(false);

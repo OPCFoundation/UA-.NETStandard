@@ -69,10 +69,21 @@ namespace Opc.Ua.Server
 
 
         /// <summary>
-        /// Returns the node manager that managers the server diagnostics.
+        /// The server node manager: the single owner of namespace 0, which hosts the server
+        /// diagnostics, capabilities, configuration and namespace metadata.
         /// </summary>
-        /// <value>The diagnostics node manager.</value>
-        IDiagnosticsNodeManager DiagnosticsNodeManager { get; }
+        /// <value>The server node manager.</value>
+        IServerNodeManager ServerNodeManager { get; }
+
+        /// <summary>
+        /// The server, session and subscription diagnostics hosted by the server node manager.
+        /// </summary>
+        IServerDiagnostics Diagnostics { get; }
+
+        /// <summary>
+        /// The server capabilities hosted by the server node manager.
+        /// </summary>
+        IServerCapabilitiesRegistry Capabilities { get; }
 
         /// <summary>
         /// The server configuration (push management, OPC 10000-12 §7.10) hosted by the

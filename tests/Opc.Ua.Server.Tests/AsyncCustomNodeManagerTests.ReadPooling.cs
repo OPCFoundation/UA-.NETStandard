@@ -203,7 +203,7 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
             m_mockServer.Setup(server => server.ResourceManager).Returns(new ResourceManager(m_configuration));
             var factory = new Mock<IMainNodeManagerFactory>();
-            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.Setup(value => value.NamespaceMetadata)
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
             factory.Setup(value => value.CreateServerNodeManager())

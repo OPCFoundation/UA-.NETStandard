@@ -208,7 +208,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(1));
             Assert.That(sut.NodeManagers, Has.Count.EqualTo(1));
-            Assert.That(sut.AsyncNodeManagers[0], Is.SameAs(sut.DiagnosticsNodeManager));
+            Assert.That(sut.AsyncNodeManagers[0], Is.SameAs(sut.ServerNodeManager));
         }
 
         /// <summary>
@@ -248,8 +248,8 @@ namespace Opc.Ua.Server.Tests
             using (MasterNodeManager first = CreateMasterNodeManager())
             using (MasterNodeManager second = CreateMasterNodeManager())
             {
-                ServerSystemContext firstContext = ((AsyncCustomNodeManager)first.DiagnosticsNodeManager!).SystemContext;
-                ServerSystemContext secondContext = ((AsyncCustomNodeManager)second.DiagnosticsNodeManager!).SystemContext;
+                ServerSystemContext firstContext = ((AsyncCustomNodeManager)first.ServerNodeManager!).SystemContext;
+                ServerSystemContext secondContext = ((AsyncCustomNodeManager)second.ServerNodeManager!).SystemContext;
                 Assert.Multiple(() =>
                 {
                     Assert.That(firstContext.TypeTable, Is.Not.SameAs(originalTypes));

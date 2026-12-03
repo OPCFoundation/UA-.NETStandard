@@ -46,7 +46,7 @@ namespace Opc.Ua.Server.Tests
                         _ => null
                     }
                 };
-                using DiagnosticsNodeManager manager = await CreateManagerAsync(
+                using ServerNodeManager manager = await CreateManagerAsync(
                     fixture, serverInternal,
                     new ServerConfigurationOptions
                     {
@@ -138,7 +138,7 @@ namespace Opc.Ua.Server.Tests
             {
                 IServerInternal serverInternal = server.CurrentInstance;
                 var provider = new FakeResetProvider();
-                using DiagnosticsNodeManager manager = await CreateManagerAsync(
+                using ServerNodeManager manager = await CreateManagerAsync(
                     fixture, serverInternal,
                     new ServerConfigurationOptions
                     {
@@ -200,7 +200,7 @@ namespace Opc.Ua.Server.Tests
             {
                 IServerInternal serverInternal = server.CurrentInstance;
                 var provider = new FakeResetProvider();
-                DiagnosticsNodeManager manager = await CreateManagerAsync(
+                ServerNodeManager manager = await CreateManagerAsync(
                     fixture, serverInternal,
                     new ServerConfigurationOptions
                     {
@@ -240,16 +240,16 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        private static async Task<DiagnosticsNodeManager> CreateManagerAsync(
+        private static async Task<ServerNodeManager> CreateManagerAsync(
             ServerFixture<StandardServer> fixture,
             IServerInternal serverInternal,
             ServerConfigurationOptions options)
         {
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            var manager = new DiagnosticsNodeManager(
+            var manager = new ServerNodeManager(
                 serverInternal,
                 fixture.Config,
-                serverInternal.Telemetry.CreateLogger<DiagnosticsNodeManager>(),
+                serverInternal.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,
                 aliasNameOptions: null,
                 pushConfiguration: new PushConfigurationDependencies

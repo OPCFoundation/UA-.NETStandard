@@ -1155,12 +1155,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(Server, Data);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
                 serverNodeManager
                     .Setup(value => value.FindPredefinedNode<ServerObjectState>(Opc.Ua.ObjectIds.Server))
                     .Returns(new ServerObjectState(null));
                 serverNodeManager.Setup(value => value.NamespaceMetadata)
                     .Returns(new Mock<INamespaceMetadataService>().Object);
+                serverNodeManager.Setup(value => value.Diagnostics)
+                    .Returns(new Mock<IServerDiagnostics>().Object);
+                serverNodeManager.Setup(value => value.Capabilities)
+                    .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(serverNodeManager.Object);
                 Data.SetMainNodeManagerFactory(factory.Object);

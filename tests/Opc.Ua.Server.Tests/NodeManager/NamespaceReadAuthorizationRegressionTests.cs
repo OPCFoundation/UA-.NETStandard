@@ -176,9 +176,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
                 server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
-                IDiagnosticsNodeManager diagnostics = server.Object.NodeManager.DiagnosticsNodeManager!;
+                IServerNodeManager serverNodeManager = server.Object.NodeManager.ServerNodeManager!;
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateServerNodeManager()).Returns(diagnostics);
+                factory.Setup(value => value.CreateServerNodeManager()).Returns(serverNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 Manager = new ReadManager(server.Object);
                 Manager.Node.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
