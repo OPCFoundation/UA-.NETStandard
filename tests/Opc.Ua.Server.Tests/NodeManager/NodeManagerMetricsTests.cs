@@ -68,13 +68,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             LifecycleWriter.Mutation mutation = await writer.BeginMutationAsync(metrics, operation, timeout.Token)
                 .ConfigureAwait(false);
-            Assert.That(recorded, Has.Count.EqualTo(1));
-            Assert.That(recorded.TryPeek(out (string Name, double Seconds) wait), Is.True);
-            Assert.That(wait.Name, Is.EqualTo("opcua.server.lifecycle.mutation.wait"));
+            // nothing is recorded while the mutation is held
+            Assert.That(recorded, Is.Empty);
 
             mutation.Dispose();
             mutation.Dispose();
             Assert.That(recorded, Has.Count.EqualTo(2));
+            (string Name, double Seconds) wait = recorded.ToArray()[0];
+            Assert.That(wait.Name, Is.EqualTo("opcua.server.lifecycle.mutation.wait"));
+            Assert.That(wait.Seconds, Is.GreaterThanOrEqualTo(0));
             (string Name, double Seconds) hold = recorded.ToArray()[1];
             Assert.That(hold.Name, Is.EqualTo("opcua.server.lifecycle.mutation.hold"));
             Assert.That(hold.Seconds, Is.GreaterThanOrEqualTo(0));

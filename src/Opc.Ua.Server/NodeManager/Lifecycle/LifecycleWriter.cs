@@ -127,8 +127,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Acquires transferable mutation ownership and records the wait for it and, on release,
-        /// the hold of it in <paramref name="metrics"/> under the <paramref name="operation"/> tag.
+        /// Acquires transferable mutation ownership and, once it is released, records the wait for
+        /// it and the hold of it in <paramref name="metrics"/> under the <paramref name="operation"/> tag.
         /// </summary>
         internal async ValueTask<Mutation> BeginMutationAsync(
             NodeManagerMetrics? metrics,
@@ -142,9 +142,9 @@ namespace Opc.Ua.Server
             }
             long start = Stopwatch.GetTimestamp();
             await m_mutation.WaitAsync(cancellationToken).ConfigureAwait(false);
-            long acquired = Stopwatch.GetTimestamp();
-            metrics.RecordMutationWait(operation, start, acquired);
-            return new Mutation(this, metrics, operation, acquired);
+            // both durations are recorded on release, once the mutation is no longer held: listener
+            // callbacks run synchronously and must not run while lifecycle work waits on the mutation
+            return new Mutation(this, metrics, operation, start, Stopwatch.GetTimestamp());
         }
 
         /// <summary>
@@ -413,6 +413,7 @@ namespace Opc.Ua.Server
             LifecycleWriter owner,
             NodeManagerMetrics? metrics = null,
             string? operation = null,
+            long start = 0,
             long acquired = 0) : IDisposable
         {
             /// <summary>
@@ -495,10 +496,11 @@ namespace Opc.Ua.Server
                 if (m_held)
                 {
                     m_held = false;
+                    long released = Stopwatch.GetTimestamp();
                     owner.m_mutation.Release();
                     if (metrics is not null && operation is not null)
                     {
-                        metrics.RecordMutationHold(operation, acquired);
+                        metrics.RecordMutation(operation, start, acquired, released);
                     }
                 }
             }

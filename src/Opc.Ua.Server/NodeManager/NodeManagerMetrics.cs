@@ -96,29 +96,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Records the wait for the lifecycle mutation that ended at <paramref name="acquired"/>.
+        /// Records the wait for and the hold of one lifecycle mutation. Call it after the mutation
+        /// is released: listener callbacks run synchronously on the caller.
         /// </summary>
         /// <param name="operation">The operation tag.</param>
         /// <param name="start">The <see cref="Stopwatch"/> timestamp before the wait.</param>
         /// <param name="acquired">The <see cref="Stopwatch"/> timestamp after the wait.</param>
-        public void RecordMutationWait(string operation, long start, long acquired)
+        /// <param name="released">The <see cref="Stopwatch"/> timestamp just before the release.</param>
+        public void RecordMutation(string operation, long start, long acquired, long released)
         {
             if (m_mutationWait.Enabled)
             {
                 Record(m_mutationWait, (double)(acquired - start) / Stopwatch.Frequency, operation);
             }
-        }
-
-        /// <summary>
-        /// Records the hold of the lifecycle mutation acquired at <paramref name="acquired"/>.
-        /// </summary>
-        /// <param name="operation">The operation tag.</param>
-        /// <param name="acquired">The <see cref="Stopwatch"/> timestamp of the acquisition.</param>
-        public void RecordMutationHold(string operation, long acquired)
-        {
             if (m_mutationHold.Enabled)
             {
-                Record(m_mutationHold, (double)(Stopwatch.GetTimestamp() - acquired) / Stopwatch.Frequency, operation);
+                Record(m_mutationHold, (double)(released - acquired) / Stopwatch.Frequency, operation);
             }
         }
 
