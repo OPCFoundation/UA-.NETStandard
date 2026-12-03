@@ -650,6 +650,32 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Resolving a registered generation finds the owner and its stack aliases, and fails clearly for a
+        /// manager the registry does not know, without creating a generation for it.
+        /// </summary>
+        [Test]
+        public void GetRegisteredResolvesKnownOwnersAndRejectsUnknownManagersWithoutCreating()
+        {
+            var manager = new Mock<IAsyncNodeManager>();
+            manager.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(manager.Object));
+            IAsyncNodeManager alias = new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(manager.Object));
+            var unknown = new Mock<IAsyncNodeManager>();
+
+            var registry = new NodeManagerGenerationRegistry();
+            NodeManagerGeneration generation = registry.CreateAddition(manager.Object);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(registry.GetRegistered(manager.Object), Is.SameAs(generation));
+                Assert.That(registry.GetRegistered(alias), Is.SameAs(generation));
+                Assert.That(() => registry.GetRegistered(unknown.Object),
+                    Throws.InvalidOperationException.With.Message.Contains("not registered"));
+                Assert.That(registry.TryGet(unknown.Object, out _), Is.False);
+                Assert.That(() => registry.GetRegistered(null!), Throws.ArgumentNullException);
+            });
+        }
+
+        /// <summary>
         /// Custom adapter subclasses remain distinct logical facades over the same physical resource.
         /// </summary>
         [Test]

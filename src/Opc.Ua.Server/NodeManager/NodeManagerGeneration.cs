@@ -2287,10 +2287,52 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Resolves the generation of a manager this server registered or prepared, without creating one.
+        /// </summary>
+        /// <remarks>
+        /// Use this wherever the manager must already be known to the server: startup after registration,
+        /// shutdown and lifecycle transitions. Transparent stack aliases resolve to their owner's generation.
+        /// </remarks>
+        /// <param name="nodeManager">The registered manager or a transparent stack alias of it.</param>
+        /// <returns>The manager's generation.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="nodeManager"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The manager has no generation in this server, or cleanup already released its identity.
+        /// </exception>
+        internal NodeManagerGeneration GetRegistered(IAsyncNodeManager nodeManager)
+        {
+            if (nodeManager is null)
+            {
+                throw new ArgumentNullException(nameof(nodeManager));
+            }
+            IAsyncNodeManager identity = GetGenerationIdentity(nodeManager);
+            lock (m_lock)
+            {
+                if (m_generations.TryGetValue(identity, out GenerationAssociation? association))
+                {
+                    return association.Get();
+                }
+            }
+            throw new InvalidOperationException(
+                "The NodeManager is not registered with this server, so it has no generation.");
+        }
+
+        /// <summary>
         /// Resolves an exact logical owner, creating a live legacy generation only for a new identity.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// Transparent stack aliases share an association. A terminal association never creates a new generation.
+        /// </para>
+        /// <para>
+        /// Creating is only correct for registration (<see cref="NodeManagerRoutingTable.AddInitial"/>) and for
+        /// owners that no registration covers: sources that emit through a registered facade or a legacy
+        /// adapter (<see cref="MasterNodeManager.GetSourceGeneration"/>), monitored items of a foreign
+        /// <see cref="IMonitoredItem"/> implementation, a <see cref="ContinuationPoint.Manager"/> assigned by
+        /// application code, a legacy lookup override returning a proxy owner, and the managers of a custom
+        /// master node manager or of a server without one. Everything else resolves with
+        /// <see cref="GetRegistered"/> or <see cref="TryGet"/>.
+        /// </para>
         /// </remarks>
         /// <param name="nodeManager">The manager to resolve.</param>
         /// <returns>The entry for the normalized lookup key.</returns>
@@ -3200,6 +3242,14 @@ namespace Opc.Ua.Server
         /// Fixes each facade's resource identity at its first lookup without extending its lifetime. This only
         /// memoizes the stack adapters' normalization; it holds no generation or server state.
         /// </summary>
+        /// <remarks>
+        /// Process-wide on purpose. The memo guarantees that a facade's <see cref="IAsyncNodeManager.SyncNodeManager"/>
+        /// getter, which is application code, runs once, during preparation and never after a publication
+        /// decision. The identity is a property of the facade object, not of a server, and it is derived from
+        /// <see cref="AsyncNodeManagerAdapterFactory.ToAsyncNodeManager"/>, whose adapter cache is process-wide
+        /// public behaviour anyway. A per-server memo would have to be threaded through every static caller,
+        /// including the staging and validation paths, without isolating anything.
+        /// </remarks>
 #if NET8_0_OR_GREATER
         private static readonly ConditionalWeakTable<IAsyncNodeManager, IAsyncNodeManager> s_resourceIdentities = [];
 #else
@@ -3211,6 +3261,14 @@ namespace Opc.Ua.Server
         private static readonly Lock s_isolatedCleanupLock = new();
 
         /// <summary>The registry each server is bound to: its master node manager's, or a private one.</summary>
+        /// <remarks>
+        /// The registries themselves are per server; this table is only the weak lookup from a server object
+        /// to its registry. It stays because <see cref="IServerInternal"/> is a public interface: servers that
+        /// are not <see cref="ServerInternalData"/> (custom implementations, and servers without a
+        /// <see cref="MasterNodeManager"/>) have nowhere else to keep a registry, and the binding must outlive
+        /// the server's reference to its master during shutdown. A field on <see cref="ServerInternalData"/>
+        /// would add a second lookup path without removing this one.
+        /// </remarks>
 #if NET8_0_OR_GREATER
         private static readonly ConditionalWeakTable<IServerInternal, NodeManagerGenerationRegistry> s_servers = [];
 #else

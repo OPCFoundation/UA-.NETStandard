@@ -221,14 +221,14 @@ namespace Opc.Ua.Server
                 registeredManagers,
                 namespaceManagers);
             m_configurationSlot =
-                Generations.GetOrCreate(configurationAndDiagnosticsManager).Slot;
+                Generations.GetRegistered(configurationAndDiagnosticsManager).Slot;
 
             // add the core node manager second because the diagnostics node manager takes priority.
             // always add the core node manager to the second of the list.
             ICoreNodeManager coreNodeManager = server.MainNodeManagerFactory.CreateCoreNodeManager((ushort)dynamicNamespaceIndex);
 
             m_nodeManagers.AddInitial(coreNodeManager);
-            m_coreSlot = Generations.GetOrCreate(coreNodeManager).Slot;
+            m_coreSlot = Generations.GetRegistered(coreNodeManager).Slot;
 
             // register core node manager for default UA namespace.
             namespaceManagers[0].Add(coreNodeManager);
@@ -822,7 +822,7 @@ namespace Opc.Ua.Server
             {
                 if (nodeManager is INodeManagerShutdown)
                 {
-                    await Generations.GetOrCreate(nodeManager).PrepareForShutdownAsync()
+                    await Generations.GetRegistered(nodeManager).PrepareForShutdownAsync()
                         .ConfigureAwait(false);
                 }
             }
@@ -906,10 +906,12 @@ namespace Opc.Ua.Server
 
             await FinalizeRetiredGenerationNotificationsAsync(nodeManager, ct)
                 .ConfigureAwait(false);
-            if (nodeManager is INodeManagerShutdown)
+            if (nodeManager is INodeManagerShutdown shutdown)
             {
-                await Generations.GetOrCreate(nodeManager).PrepareForShutdownAsync()
-                    .ConfigureAwait(false);
+                // A manager the server never registered has no generation to share the preparation with.
+                await (Generations.TryGet(nodeManager, out NodeManagerGeneration? generation)
+                    ? generation!.PrepareForShutdownAsync()
+                    : shutdown.PrepareForShutdownAsync().AsTask()).ConfigureAwait(false);
             }
             // The lifecycle owns this detached generation. Its deletion may remove
             // dependent NodeManagers, so it must not serialize against their preparation.
@@ -2421,7 +2423,11 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(nodeManager));
             }
 
-            NodeManagerGeneration generation = Generations.GetOrCreate(nodeManager);
+            // A manager the server never registered or prepared has no admissions or event bindings to drain.
+            if (!Generations.TryGet(nodeManager, out NodeManagerGeneration? generation) || generation is null)
+            {
+                return;
+            }
             if (generation.Gate.State == NodeManagerGenerationState.Prepared)
             {
                 generation.Gate.Abort();
