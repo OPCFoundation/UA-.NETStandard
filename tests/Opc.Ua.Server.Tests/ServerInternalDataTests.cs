@@ -806,10 +806,10 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void ServerObjectThrowsBeforeBinding()
+        public void ServerObjectIsNullBeforeItIsCreated()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(() => data.ServerObject, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.ServerObject, Is.Null);
             Assert.That(data.BoundServerObject, Is.Null);
         }
 

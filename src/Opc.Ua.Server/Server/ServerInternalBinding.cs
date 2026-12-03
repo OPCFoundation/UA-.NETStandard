@@ -12,7 +12,8 @@ namespace Opc.Ua.Server
     /// read before it is bound or after the server shut down. Code that may run in
     /// that window, such as a transport callback, a node manager that starts before
     /// the event manager exists, or a monitored item torn down with the server, uses
-    /// these instead. Any other server is read as it is.
+    /// these instead. A staging facade of a candidate node manager is read through
+    /// to the server it forwards to. Any other server is read as it is.
     /// </remarks>
     internal static class ServerInternalBinding
     {
@@ -21,7 +22,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static ISessionManager? TryGetSessionManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundSessionManager : server.SessionManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundSessionManager : serving.SessionManager;
         }
 
         /// <summary>
@@ -29,7 +31,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static ResourceManager? TryGetResourceManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundResourceManager : server.ResourceManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundResourceManager : serving.ResourceManager;
         }
 
         /// <summary>
@@ -37,7 +40,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static RequestManager? TryGetRequestManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundRequestManager : server.RequestManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundRequestManager : serving.RequestManager;
         }
 
         /// <summary>
@@ -45,7 +49,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static ISubscriptionManager? TryGetSubscriptionManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundSubscriptionManager : server.SubscriptionManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundSubscriptionManager : serving.SubscriptionManager;
         }
 
         /// <summary>
@@ -53,7 +58,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static ISubscriptionStore? TryGetSubscriptionStore(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundSubscriptionStore : server.SubscriptionStore;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundSubscriptionStore : serving.SubscriptionStore;
         }
 
         /// <summary>
@@ -61,7 +67,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static IMasterNodeManager? TryGetNodeManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundNodeManager : server.NodeManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundNodeManager : serving.NodeManager;
         }
 
         /// <summary>
@@ -69,7 +76,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static IDiagnosticsNodeManager? TryGetDiagnosticsNodeManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundDiagnosticsNodeManager : server.DiagnosticsNodeManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundDiagnosticsNodeManager : serving.DiagnosticsNodeManager;
         }
 
         /// <summary>
@@ -77,7 +85,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static ICoreNodeManager? TryGetCoreNodeManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundCoreNodeManager : server.CoreNodeManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundCoreNodeManager : serving.CoreNodeManager;
         }
 
         /// <summary>
@@ -85,7 +94,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static IConfigurationNodeManager? TryGetConfigurationNodeManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundConfigurationNodeManager : server.ConfigurationNodeManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundConfigurationNodeManager : serving.ConfigurationNodeManager;
         }
 
         /// <summary>
@@ -93,7 +103,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static AggregateManager? TryGetAggregateManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundAggregateManager : server.AggregateManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundAggregateManager : serving.AggregateManager;
         }
 
         /// <summary>
@@ -101,7 +112,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public static EventManager? TryGetEventManager(this IServerInternal server)
         {
-            return server is ServerInternalData data ? data.BoundEventManager : server.EventManager;
+            IServerInternal serving = Serving(server);
+            return serving is ServerInternalData data ? data.BoundEventManager : serving.EventManager;
         }
 
         /// <summary>
@@ -109,7 +121,21 @@ namespace Opc.Ua.Server
         /// </summary>
         public static ServerObjectState? TryGetServerObject(this IServerContext server)
         {
-            return server is ServerInternalData data ? data.BoundServerObject : server.ServerObject;
+            IServerContext serving = server is IServerInternal inner ? Serving(inner) : server;
+            return serving is ServerInternalData data ? data.BoundServerObject : serving.ServerObject;
+        }
+
+        /// <summary>
+        /// The server a staging facade forwards to. Its own getters forward to the
+        /// serving server's guarded getters, so the facade is read through instead.
+        /// </summary>
+        private static IServerInternal Serving(IServerInternal server)
+        {
+            while (server is ChangePreparer.StagingServer staging)
+            {
+                server = staging.ServingServer;
+            }
+            return server;
         }
     }
 }

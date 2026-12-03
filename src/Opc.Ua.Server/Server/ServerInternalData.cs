@@ -1217,12 +1217,16 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Returns the Server object node
         /// </summary>
-        /// <value>The Server object node.</value>
-        /// <exception cref="InvalidOperationException">
-        /// The server has not bound it yet, or has shut down
-        /// (<see cref="ObjectDisposedException"/>).
-        /// </exception>
-        public ServerObjectState ServerObject => m_serverObject ?? throw NotBound(nameof(ServerObject));
+        /// <value>
+        /// The Server object node, or <see langword="null"/> before startup creates it.
+        /// </value>
+        /// <remarks>
+        /// Not guarded: startup creates the Server object after the node managers have
+        /// built their address spaces, and node managers read it as
+        /// <see langword="null"/> while they do (they link their roots to
+        /// <c>Server</c> by NodeId instead).
+        /// </remarks>
+        public ServerObjectState ServerObject => m_serverObject!;
 
         /// <summary>
         /// <see cref="ServerObject"/>, or <see langword="null"/> while it is not bound.
@@ -1751,9 +1755,10 @@ namespace Opc.Ua.Server
                     throw new InvalidOperationException(
                         "The service-level writer no longer owns publication.");
                 }
-                ServerObject.ServiceLevel!.Value = level;
-                ServerObject.ServiceLevel.Timestamp = TimeProvider.GetUtcNow().UtcDateTime;
-                ServerObject.ServiceLevel.ClearChangeMasks(DefaultSystemContext, false);
+                ServerObjectState serverObject = m_serverObject ?? throw NotBound(nameof(ServerObject));
+                serverObject.ServiceLevel!.Value = level;
+                serverObject.ServiceLevel.Timestamp = TimeProvider.GetUtcNow().UtcDateTime;
+                serverObject.ServiceLevel.ClearChangeMasks(DefaultSystemContext, false);
             }
         }
 

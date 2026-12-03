@@ -3633,7 +3633,7 @@ namespace Opc.Ua.Server
             {
                 return local;
             }
-            IMasterNodeManager? master = Server.NodeManager;
+            IMasterNodeManager? master = Server.TryGetNodeManager();
             if (master == null)
             {
                 return null;
@@ -9219,7 +9219,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            ServerObjectState? serverObject = Server.ServerObject;
+            ServerObjectState? serverObject = Server.TryGetServerObject();
             if (serverObject != null &&
                 serverObject.ReferenceExists(
                     ReferenceTypeIds.HasNotifier,

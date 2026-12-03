@@ -5289,7 +5289,7 @@ namespace Opc.Ua.Server
                                 true,
                                 ObjectIds.Server);
 
-                            ServerObjectState? serverObject = Server.ServerObject;
+                            ServerObjectState? serverObject = Server.TryGetServerObject();
                             if (serverObject != null &&
                                 serverObject.ReferenceExists(
                                     ReferenceTypeIds.HasNotifier,
