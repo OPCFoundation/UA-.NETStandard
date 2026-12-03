@@ -23,6 +23,7 @@ using OnboardingRegistrar;
 using Opc.Ua.Bindings;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Configuration;
 using Opc.Ua.Gds.Client;
 using Opc.Ua.Gds.Server.Database;
 using Opc.Ua.Gds.Server.Hosting;
@@ -114,10 +115,25 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 It.IsAny<ByteString>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((DeviceRegistrarExternalAuthenticationResult?)null);
             services.AddDeviceRegistrarExternalAuthenticationProvider(_ => m_externalAuthentication.Object);
-            services.AddSingleton<IDeviceRegistrarApplicationAuthorization>(policy);
+            m_applicationAuthorization = new Mock<IDeviceRegistrarApplicationAuthorization>(MockBehavior.Strict);
+            m_applicationAuthorization.Setup(value => value.CanManageAsync(
+                    It.IsAny<string>(), It.IsAny<ApplicationRecordDataType>(),
+                    It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns((string product, ApplicationRecordDataType application, string protocol, CancellationToken ct) =>
+                    policy.CanManageAsync(product, application, protocol, ct));
+            services.AddSingleton(m_applicationAuthorization.Object);
             services.AddSingleton<IDeviceRegistrarPushScheduler>(policy);
             services.AddSingleton<IDeviceRegistrarManagerProvider>(policy);
             services.AddHostedDeviceRegistrarAuditing();
+            var applicationFactory = new Mock<IApplicationInstanceFactory>();
+            applicationFactory.Setup(factory => factory.Create(It.IsAny<ITelemetryContext>()))
+                .Returns((ITelemetryContext telemetry) =>
+                {
+                    var application = new ApplicationInstance(telemetry);
+                    m_registrarChannelTrust = () => application.ApplicationConfiguration?.CertificateManager;
+                    return application;
+                });
+            services.AddSingleton(applicationFactory.Object);
             services.AddDeviceRegistrarSoftwareUpdateRole(
                 new ExpandedNodeId(CoreObjectIds.WellKnownRole_SecurityAdmin, CoreNamespaces.OpcUa));
             m_endpoint = new Uri("opc.tcp://localhost:" +
@@ -1079,6 +1095,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         /// <summary>The owning dependency-injection container.</summary>
         private ServiceProvider m_provider = null!;
+
+        private Func<ICertificateManager?> m_registrarChannelTrust = null!;
 
         /// <summary>Prevents repeated disposal after NUnit teardown.</summary>
         private int m_disposed;
