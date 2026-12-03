@@ -60,10 +60,15 @@ namespace Opc.Ua.Wot
             UANodeSet reconstructed,
             WotNodeSetConverterOptions? options = null)
         {
-            return CompareDocumentSet(
-                WithoutJsonResidue(source),
-                WithoutJsonResidue(reconstructed),
-                options);
+            UANodeSet preservedSource = WithoutJsonResidue(source);
+            UANodeSet preservedReconstructed = WithoutJsonResidue(reconstructed);
+            if (source.Extensions is null &&
+                reconstructed.Extensions is { Length: > 0 } &&
+                preservedReconstructed.Extensions is { Length: 0 })
+            {
+                preservedReconstructed.Extensions = null;
+            }
+            return CompareDocumentSet(preservedSource, preservedReconstructed, options);
         }
 
         private static UANodeSet WithoutJsonResidue(UANodeSet source)

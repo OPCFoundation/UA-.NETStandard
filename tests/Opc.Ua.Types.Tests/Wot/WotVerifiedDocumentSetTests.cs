@@ -56,6 +56,41 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
+        /// Ignores residue-only extensions without changing authored container presence.
+        /// </summary>
+        [Test]
+        public void PreservedComparisonIgnoresResidueAndRetainsExtensionContainerPresence()
+        {
+            const string vocabularyNamespace = "http://opcfoundation.org/UA/WoT-Binding/";
+            var extensionDocument = new System.Xml.XmlDocument { XmlResolver = null };
+            System.Xml.XmlElement residue = extensionDocument.CreateElement(
+                "uav", "WoTJsonResidue", vocabularyNamespace);
+            var reconstructed = new UANodeSet { Extensions = [residue] };
+
+            var absentComparison = WotNodeSetConverter.ComparePreservedDocumentSet(new UANodeSet(), reconstructed);
+            Assert.That(
+                absentComparison.AreEquivalent,
+                Is.True,
+                string.Join("; ", absentComparison.Differences));
+
+            var explicitlyEmpty = new UANodeSet { Extensions = [] };
+            var emptyComparison = WotNodeSetConverter.ComparePreservedDocumentSet(explicitlyEmpty, reconstructed);
+            Assert.That(
+                emptyComparison.AreEquivalent,
+                Is.True,
+                string.Join("; ", emptyComparison.Differences));
+
+            var missingContainerComparison = WotNodeSetConverter.ComparePreservedDocumentSet(
+                new UANodeSet(), explicitlyEmpty);
+            Assert.That(missingContainerComparison.AreEquivalent, Is.False);
+
+            System.Xml.XmlElement authored = extensionDocument.CreateElement("authored", "urn:test");
+            reconstructed.Extensions = [residue, authored];
+            var authoredComparison = WotNodeSetConverter.ComparePreservedDocumentSet(new UANodeSet(), reconstructed);
+            Assert.That(authoredComparison.AreEquivalent, Is.False);
+        }
+
+        /// <summary>
         /// Preserves the standard ConditionType and its explicit event field declarations.
         /// </summary>
         [TestCase(false)]
