@@ -334,8 +334,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Metadata.DefaultUserRolePermissions!.Value = Permissions(PermissionType.AddNode);
                 DeterministicServerMock.SetNamespaceMetadata(server, Owner.NamespaceIndex, Metadata);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);

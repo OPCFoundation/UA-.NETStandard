@@ -10,6 +10,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Server.AliasNames;
 
 namespace Opc.Ua.Server
 {
@@ -55,11 +56,21 @@ namespace Opc.Ua.Server
         /// (via <see cref="ITimeProviderProvider"/>) is used, falling back
         /// to <see cref="TimeProvider.System"/>.
         /// </param>
+        /// <param name="aliasNameOptions">
+        /// The alias-name address-space options, or <see langword="null"/> to leave
+        /// materialization disabled.
+        /// </param>
+        /// <param name="pushConfiguration">
+        /// The collaborators of the push configuration engine, or <see langword="null"/> to host
+        /// no <see cref="ServerConfigurationService"/>.
+        /// </param>
         public DiagnosticsNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
             ILogger logger,
-            TimeProvider? timeProvider)
+            TimeProvider? timeProvider,
+            AliasNameServerOptions? aliasNameOptions = null,
+            PushConfigurationDependencies? pushConfiguration = null)
             : base(server, configuration, logger)
         {
             m_timeProvider = timeProvider
@@ -92,6 +103,17 @@ namespace Opc.Ua.Server
             m_durableSubscriptionsEnabled = configuration.ServerConfiguration?
                 .DurableSubscriptionsEnabled ??
                 false;
+            m_aliasNameOptions = aliasNameOptions ?? new AliasNameServerOptions();
+            m_namespaceMetadata = new NamespaceMetadataService(this, m_logger);
+            if (pushConfiguration != null)
+            {
+                m_serverConfiguration = new ServerConfigurationService(
+                    this,
+                    configuration,
+                    m_logger,
+                    timeProvider,
+                    pushConfiguration);
+            }
         }
 
         /// <summary>
@@ -115,6 +137,9 @@ namespace Opc.Ua.Server
                 // registry so the registry does not hold a stale handler
                 // reference into a disposed manager.
                 UnwireStandardAliasMethods();
+
+                m_serverConfiguration?.Dispose();
+                m_namespaceMetadata.Detach();
             }
 
             base.Dispose(disposing);
@@ -207,6 +232,25 @@ namespace Opc.Ua.Server
             // TagVariables / Topics methods through the server-wide
             // IAliasNameStoreRegistry. See DiagnosticsNodeManager.AliasNames.cs.
             WireStandardAliasMethods();
+
+            if (m_aliasNameOptions.MaterializeAliasNodes)
+            {
+                await MaterializeRegisteredAliasNameNodesAsync(externalReferences, cancellationToken)
+                    .ConfigureAwait(false);
+                if (m_aliasNameOptions.RefreshAliasNodesOnChange)
+                {
+                    EnableAliasNameRefresh();
+                }
+            }
+
+            m_namespaceMetadata.Attach(SystemContext);
+
+            if (m_serverConfiguration != null)
+            {
+                await m_serverConfiguration
+                    .CreateCertificateAlarmsAsync(SystemContext, externalReferences, cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
 
         /// <summary>
@@ -561,6 +605,13 @@ namespace Opc.Ua.Server
             NodeState predefinedNode,
             CancellationToken cancellationToken = default)
         {
+            if (m_serverConfiguration != null &&
+                predefinedNode is BaseObjectState configurationNode &&
+                m_serverConfiguration.ReplacePredefinedNode(context, configurationNode) is { } activeConfigurationNode)
+            {
+                return activeConfigurationNode;
+            }
+
             if (predefinedNode is not BaseObjectState passiveNode)
             {
                 if (predefinedNode is not MethodState passiveMethod)

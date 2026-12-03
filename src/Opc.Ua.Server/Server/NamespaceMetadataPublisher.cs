@@ -30,7 +30,7 @@ namespace Opc.Ua.Server
     /// model itself, but models source-generated from a NodeSet2 file do not,
     /// and neither does the Server's own application namespace. This publisher
     /// closes that gap uniformly: it walks the <c>NamespaceArray</c>, asks the
-    /// <see cref="IConfigurationNodeManager"/> for (or creates) the metadata
+    /// <see cref="INamespaceMetadataService"/> for (or creates) the metadata
     /// Object of each namespace, and fills in the version and publication date
     /// from the <see cref="ModelDependencyAttribute"/> that the source
     /// generator stamps onto every assembly emitting or consuming a model.
@@ -66,7 +66,7 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">A cancellation token.</param>
         public async ValueTask PublishAsync(CancellationToken cancellationToken = default)
         {
-            IConfigurationNodeManager? configuration = m_server.ConfigurationNodeManager;
+            INamespaceMetadataService? configuration = m_server.NamespaceMetadata;
             if (configuration == null)
             {
                 return;
@@ -86,9 +86,9 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                // the configuration node manager also recognizes an untyped
+                // the namespace metadata service also recognizes an untyped
                 // NamespaceMetadataType object, e.g. from an untyped NodeSet import.
-                NamespaceMetadataNode? metadata = configuration is ConfigurationNodeManager manager
+                NamespaceMetadataNode? metadata = configuration is NamespaceMetadataService manager
                     ? await manager.GetOrCreateNamespaceMetadataNodeAsync(namespaceUri, cancellationToken)
                         .ConfigureAwait(false)
                     : NamespaceMetadataNode.From(await configuration

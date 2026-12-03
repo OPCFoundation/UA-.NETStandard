@@ -278,7 +278,8 @@ namespace Opc.Ua.Server
             ConformanceUnitsManager = null!;
             NodeManager = null!;
             DiagnosticsNodeManager = null!;
-            ConfigurationNodeManager = null!;
+            ServerConfiguration = null;
+            NamespaceMetadata = null;
             CoreNodeManager = null!;
             SessionManager?.Dispose();
             SessionManager = null!;
@@ -366,7 +367,7 @@ namespace Opc.Ua.Server
         /// A snapshot of the transport listeners currently bound to the
         /// server. Populated by <see cref="StandardServer"/> once
         /// listeners are opened so consumers such as
-        /// <see cref="ConfigurationNodeManager"/> can fan-out post-
+        /// <see cref="ServerConfigurationService"/> can fan-out post-
         /// response channel cuts per OPC UA Part 12 §7.10.9.
         /// </summary>
         /// <remarks>
@@ -396,7 +397,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// A snapshot of the endpoints currently advertised by the server,
         /// populated by <see cref="StandardServer"/> once endpoints are
-        /// created so <see cref="ConfigurationNodeManager"/> can enforce the
+        /// created so <see cref="ServerConfigurationService"/> can enforce the
         /// OPC UA Part 12 §7.10.7 endpoint-reference rule for
         /// <c>DeleteCertificate</c>. Surfaced through the optional
         /// <see cref="IServerEndpointRegistryProvider"/> interface so
@@ -504,14 +505,14 @@ namespace Opc.Ua.Server
         [MemberNotNull(
             nameof(NodeManager),
             nameof(DiagnosticsNodeManager),
-            nameof(ConfigurationNodeManager),
             nameof(CoreNodeManager))]
         public void SetNodeManager(IMasterNodeManager nodeManager)
         {
             ThrowIfBindPhaseComplete();
             NodeManager = nodeManager;
             DiagnosticsNodeManager = nodeManager.DiagnosticsNodeManager!;
-            ConfigurationNodeManager = nodeManager.ConfigurationNodeManager!;
+            ServerConfiguration = DiagnosticsNodeManager.ServerConfiguration;
+            NamespaceMetadata = DiagnosticsNodeManager.NamespaceMetadata;
             CoreNodeManager = nodeManager.CoreNodeManager!;
         }
 
@@ -904,7 +905,10 @@ namespace Opc.Ua.Server
         public IDiagnosticsNodeManager DiagnosticsNodeManager { get; private set; } = null!;
 
         /// <inheritdoc/>
-        public IConfigurationNodeManager ConfigurationNodeManager { get; private set; } = null!;
+        public IServerConfigurationService? ServerConfiguration { get; private set; }
+
+        /// <inheritdoc/>
+        public INamespaceMetadataService? NamespaceMetadata { get; private set; }
 
         /// <summary>
         /// The manager for events that all components use to queue events that occur.
@@ -1794,17 +1798,17 @@ namespace Opc.Ua.Server
                 m_configuration.ServerConfiguration.DiagnosticsEnabled,
                 cancellationToken).ConfigureAwait(false);
 
-            var configurationNodeManager = DiagnosticsNodeManager as ConfigurationNodeManager;
-            if (configurationNodeManager != null)
+            IServerConfigurationService? serverConfiguration = ServerConfiguration;
+            if (serverConfiguration != null)
             {
-                await configurationNodeManager.CreateServerConfigurationAsync(
+                await serverConfiguration.CreateServerConfigurationAsync(
                     DefaultSystemContext,
                     m_configuration,
                     cancellationToken).ConfigureAwait(false);
             }
-            if (configurationNodeManager != null)
+            if (serverConfiguration != null)
             {
-                await configurationNodeManager.RecoverConfigurationFileUpdateAsync(cancellationToken)
+                await serverConfiguration.RecoverConfigurationFileUpdateAsync(cancellationToken)
                     .ConfigureAwait(false);
             }
 

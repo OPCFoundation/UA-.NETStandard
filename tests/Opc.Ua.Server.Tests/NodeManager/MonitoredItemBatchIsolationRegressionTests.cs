@@ -136,8 +136,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<IEventMonitoredItem>(), true, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(new Mock<ICoreNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -199,8 +199,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(new Mock<ICoreNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);

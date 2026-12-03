@@ -1415,13 +1415,15 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 server.SetupGet(s => s.Telemetry).Returns(context.Telemetry);
                 server.SetupGet(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
                 server.SetupGet(s => s.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
-                var configurationManager = new Mock<IConfigurationNodeManager>();
+                var namespaceMetadata = new Mock<INamespaceMetadataService>();
+                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+                serverNodeManager.SetupGet(m => m.NamespaceMetadata).Returns(namespaceMetadata.Object);
                 var core = new Mock<ICoreNodeManager>();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(f => f.CreateConfigurationNodeManager()).Returns(configurationManager.Object);
+                factory.Setup(f => f.CreateServerNodeManager()).Returns(serverNodeManager.Object);
                 factory.Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
                 server.SetupGet(s => s.MainNodeManagerFactory).Returns(factory.Object);
-                server.SetupGet(s => s.ConfigurationNodeManager).Returns(configurationManager.Object);
+                server.SetupGet(s => s.NamespaceMetadata).Returns(namespaceMetadata.Object);
                 server.SetupGet(s => s.CoreNodeManager).Returns(core.Object);
                 Owner = new AliasServiceNodeManager(server.Object, context.NamespaceUris.GetString(nodes.Ns)!);
 #pragma warning disable CS0618 // Standalone dispatch needs this retained constructor. TODO: Migrate fixture construction.

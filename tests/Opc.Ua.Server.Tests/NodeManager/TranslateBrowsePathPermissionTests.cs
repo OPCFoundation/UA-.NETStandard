@@ -131,10 +131,10 @@ namespace Opc.Ua.Server.Tests
                         return default;
                     });
 
-                var configurationManager = new Mock<IConfigurationNodeManager>();
+                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
                 var coreNodeManager = new Mock<ICoreNodeManager>();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(f => f.CreateConfigurationNodeManager()).Returns(configurationManager.Object);
+                factory.Setup(f => f.CreateServerNodeManager()).Returns(serverNodeManager.Object);
                 factory.Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(coreNodeManager.Object);
 
                 var server = new Mock<IServerInternal>();

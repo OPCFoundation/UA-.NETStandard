@@ -127,8 +127,8 @@ namespace Opc.Ua.Di.Tests
                 server.SetupGet(value => value.NodeManager).Returns(master.Object);
                 server.SetupGet(value => value.SessionManager).Returns(Mock.Of<ISessionManager>());
                 server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(m_queues);
-                master.SetupGet(value => value.ConfigurationNodeManager)
-                    .Returns(Mock.Of<IConfigurationNodeManager>());
+                server.SetupGet(value => value.NamespaceMetadata)
+                    .Returns(Mock.Of<INamespaceMetadataService>());
                 server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
 
                 var configuration = new ApplicationConfiguration(telemetry)

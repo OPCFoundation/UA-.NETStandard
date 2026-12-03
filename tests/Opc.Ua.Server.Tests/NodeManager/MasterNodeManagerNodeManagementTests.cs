@@ -3295,11 +3295,14 @@ namespace Opc.Ua.Server.Tests
                     NodeClass = NodeClass.Variable
                 };
 
-                var configurationManager = new Mock<IConfigurationNodeManager>();
+                var namespaceMetadata = new Mock<INamespaceMetadataService>();
+                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+                serverNodeManager.Setup(manager => manager.NamespaceMetadata)
+                    .Returns(namespaceMetadata.Object);
                 var coreNodeManager = new Mock<ICoreNodeManager>();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(managerFactory => managerFactory.CreateConfigurationNodeManager())
-                    .Returns(configurationManager.Object);
+                factory.Setup(managerFactory => managerFactory.CreateServerNodeManager())
+                    .Returns(serverNodeManager.Object);
                 factory.Setup(managerFactory =>
                         managerFactory.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(coreNodeManager.Object);
@@ -3312,6 +3315,7 @@ namespace Opc.Ua.Server.Tests
                 server.Setup(instance => instance.TypeTree).Returns(typeTree);
                 server.Setup(instance => instance.Factory).Returns(EncodeableFactory.Create());
                 server.Setup(instance => instance.MainNodeManagerFactory).Returns(factory.Object);
+                server.Setup(instance => instance.NamespaceMetadata).Returns(namespaceMetadata.Object);
                 var defaultSystemContext = new ServerSystemContext(server.Object);
                 server.Setup(instance => instance.DefaultSystemContext)
                     .Returns(defaultSystemContext);
@@ -3387,7 +3391,7 @@ namespace Opc.Ua.Server.Tests
                     .AddDefaultAccessRestrictions(defaultSystemContext)
                     .AddDefaultRolePermissions(defaultSystemContext)
                     .AddDefaultUserRolePermissions(defaultSystemContext);
-                configurationManager
+                namespaceMetadata
                     .Setup(manager => manager.GetNamespaceMetadataStateAsync(
                         It.IsAny<ushort>(),
                         It.IsAny<CancellationToken>()))

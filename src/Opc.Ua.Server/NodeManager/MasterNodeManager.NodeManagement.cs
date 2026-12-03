@@ -1482,7 +1482,7 @@ namespace Opc.Ua.Server
             ushort namespaceIndex,
             CancellationToken cancellationToken)
         {
-            if (ConfigurationNodeManager == null ||
+            if (DiagnosticsNodeManager is not { NamespaceMetadata: not null } serverNodeManager ||
                 (context.Session == null && context.UserIdentity == null && context.ChannelContext == null))
             {
                 return StatusCodes.Good;
@@ -1513,7 +1513,7 @@ namespace Opc.Ua.Server
                     return StatusCodes.Good;
                 }
 
-                var metadata = new NodeMetadata(ConfigurationNodeManager, new NodeId(0u, namespaceIndex))
+                var metadata = new NodeMetadata(serverNodeManager, new NodeId(0u, namespaceIndex))
                 {
                     DefaultAccessRestrictions = defaults.DefaultAccessRestrictions,
                     DefaultRolePermissions = defaults.DefaultRolePermissions,

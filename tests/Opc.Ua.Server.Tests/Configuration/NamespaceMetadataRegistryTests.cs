@@ -18,11 +18,11 @@ namespace Opc.Ua.Server.Tests
     /// Unit tests for <see cref="NamespaceMetadataRegistry"/> against a
     /// hand-built <c>Server/Namespaces</c> subtree and a fake host, without a
     /// running server. The end-to-end behaviour through
-    /// <see cref="IConfigurationNodeManager"/> is covered by
-    /// <see cref="ConfigurationNodeManagerTests"/>.
+    /// <see cref="INamespaceMetadataService"/> is covered by the
+    /// server configuration service tests.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [Parallelizable(ParallelScope.All)]
     public class NamespaceMetadataRegistryTests
     {
@@ -283,7 +283,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(await registry.GetAsync("urn:late").ConfigureAwait(false), Is.Null);
 
-            // Linked the way ConfigurationNodeManager.AddReferencesAsync does
+            // Linked the way DiagnosticsNodeManager.AddReferencesAsync does
             // it, which reports the change through Invalidate.
             NamespaceMetadataState late = host.AddForeignMetadataNode("urn:late");
             registry.Invalidate();
@@ -432,7 +432,7 @@ namespace Opc.Ua.Server.Tests
             registry.DefaultPermissionsChanged += (_, _) => raised++;
             ushort index = (ushort)host.SystemContext.Server.NamespaceUris.GetIndex(DeterministicServerMock.TestNamespaceUri);
             IServerInternal server = host.SystemContext.Server;
-            Mock.Get(server.NodeManager.ConfigurationNodeManager!).As<INamespaceMetadataSnapshot>()
+            Mock.Get(server.NamespaceMetadata!).As<INamespaceMetadataSnapshot>()
                 .Setup(value => value.TryGetNamespaceMetadataState(index, out It.Ref<NamespaceMetadataNode?>.IsAny))
                 .Returns(new TryGetSnapshotCallback(registry.TryGetSnapshot));
 
@@ -610,7 +610,7 @@ namespace Opc.Ua.Server.Tests
             NamespaceMetadataNode? incomplete = await registry.GetNodeAsync(index).ConfigureAwait(false);
             NamespaceMetadataNode? existing = await registry.GetOrCreateNodeAsync(
                 DeterministicServerMock.TestNamespaceUri).ConfigureAwait(false);
-            Mock.Get(server.NodeManager.ConfigurationNodeManager!).As<INamespaceMetadataSnapshot>()
+            Mock.Get(server.NamespaceMetadata!).As<INamespaceMetadataSnapshot>()
                 .Setup(value => value.TryGetNamespaceMetadataState(probe, out It.Ref<NamespaceMetadataNode?>.IsAny))
                 .Returns(new TryGetSnapshotCallback((ushort _, out NamespaceMetadataNode? state) =>
                 {
@@ -1238,17 +1238,17 @@ namespace Opc.Ua.Server.Tests
         /// typed and untyped, and forward default-permission changes from
         /// <paramref name="registry"/>.
         /// </summary>
-        private static Mock<IConfigurationNodeManager> UseRegistryAsMetadataSource(
+        private static Mock<INamespaceMetadataService> UseRegistryAsMetadataSource(
             IServerInternal server,
             NamespaceMetadataRegistry registry)
         {
-            var configuration = new Mock<IConfigurationNodeManager>();
+            var configuration = new Mock<INamespaceMetadataService>();
             configuration.As<INamespaceMetadataSource>()
                 .Setup(value => value.GetNamespaceMetadataNodeAsync(It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
                 .Returns((ushort index, CancellationToken cancellationToken) =>
                     registry.GetNodeAsync(index, cancellationToken));
-            Mock.Get(server).SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
-            Mock.Get(server.NodeManager).SetupGet(value => value.ConfigurationNodeManager)
+            Mock.Get(server).SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
+            Mock.Get(server.DiagnosticsNodeManager).SetupGet(value => value.NamespaceMetadata)
                 .Returns(configuration.Object);
             registry.DefaultPermissionsChanged += (_, _) =>
                 configuration.Raise(value => value.DefaultPermissionsChanged += null, EventArgs.Empty);
@@ -1262,7 +1262,7 @@ namespace Opc.Ua.Server.Tests
         private static ushort SetupSnapshot(FakeHost host, NamespaceMetadataRegistry registry)
         {
             ushort index = (ushort)host.SystemContext.Server.NamespaceUris.GetIndex(DeterministicServerMock.TestNamespaceUri);
-            Mock.Get(host.SystemContext.Server.NodeManager.ConfigurationNodeManager!).As<INamespaceMetadataSnapshot>()
+            Mock.Get(host.SystemContext.Server.NamespaceMetadata!).As<INamespaceMetadataSnapshot>()
                 .Setup(value => value.TryGetNamespaceMetadataState(index, out It.Ref<NamespaceMetadataNode?>.IsAny))
                 .Returns(new TryGetSnapshotCallback(registry.TryGetSnapshot));
             return index;
@@ -1315,13 +1315,13 @@ namespace Opc.Ua.Server.Tests
             metadata.AddDefaultAccessRestrictions(host.SystemContext);
             NamespaceMetadataRegistry registry = CreateRegistry(host);
             registry.Attach(host.SystemContext);
-            var configuration = new Mock<IConfigurationNodeManager>();
+            var configuration = new Mock<INamespaceMetadataService>();
             configuration.Setup(value => value.GetNamespaceMetadataStateAsync(
                     It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
                 .Returns((ushort index, CancellationToken cancellationToken) =>
                     registry.GetAsync(index, cancellationToken));
-            Mock.Get(server).SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
-            Mock.Get(server.NodeManager).SetupGet(value => value.ConfigurationNodeManager)
+            Mock.Get(server).SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
+            Mock.Get(server.DiagnosticsNodeManager).SetupGet(value => value.NamespaceMetadata)
                 .Returns(configuration.Object);
             registry.DefaultPermissionsChanged += (_, _) =>
                 configuration.Raise(value => value.DefaultPermissionsChanged += null, EventArgs.Empty);

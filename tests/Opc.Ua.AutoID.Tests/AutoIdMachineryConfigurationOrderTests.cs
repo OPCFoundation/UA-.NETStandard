@@ -217,7 +217,7 @@ namespace Opc.Ua.AutoID.Tests
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
             server.SetupGet(value => value.SessionManager).Returns(Mock.Of<ISessionManager>());
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-            master.SetupGet(value => value.ConfigurationNodeManager).Returns(Mock.Of<IConfigurationNodeManager>());
+            server.SetupGet(value => value.NamespaceMetadata).Returns(Mock.Of<INamespaceMetadataService>());
             var configuration = new ApplicationConfiguration
             {
                 ApplicationUri = "urn:tests:autoid-machinery-order",

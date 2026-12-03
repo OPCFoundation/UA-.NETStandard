@@ -19,13 +19,13 @@ namespace Opc.Ua.Server.Tests
 {
     /// <summary>
     /// Tests the Optional OPC 10000-12 §7.10.3 <c>ServerConfigurationType</c>
-    /// surface bound by <see cref="ConfigurationNodeManager"/>: identity
+    /// surface bound by <see cref="ServerConfigurationService"/>: identity
     /// Properties, <c>HasSecureElement</c>/<c>InApplicationSetup</c>, the
     /// <c>ResetToServerDefaults</c> Method security/transaction rules, and the
     /// <c>ConfigurationFile</c> read/update flow.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
     [Parallelizable(ParallelScope.None)]
     public class ServerConfigurationSurfaceTests
@@ -83,23 +83,18 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Keeps explicit permissions separate from namespace defaults after either configuration path.
+        /// Keeps explicit permissions separate from namespace defaults after configuration.
         /// </summary>
-        [TestCase(false, false, false)]
-        [TestCase(true, false, false)]
-        [TestCase(false, true, false)]
-        [TestCase(true, true, false)]
-        [TestCase(false, false, true)]
-        [TestCase(true, false, true)]
-        [TestCase(false, true, true)]
-        [TestCase(true, true, true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
         public async Task NamespacePermissionsPreservedAfterConfigurationAsync(
-            bool asyncConfiguration,
             bool restricted,
             bool explicitPermissions)
         {
             IServerInternal serverInternal = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await serverInternal.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await serverInternal.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             ArrayOf<RolePermissionType> original = metadata!.DefaultRolePermissions!.Value;
@@ -116,7 +111,6 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false);
                 Harness harness = await CreateHarnessAsync(
                     new ServerConfigurationOptions(),
-                    asyncConfiguration: asyncConfiguration,
                     beforeConfiguration: root =>
                     {
                         var pending = new Stack<NodeState>();
@@ -217,14 +211,13 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Revoking an inherited role removes its access after either startup path.
+        /// Revoking an inherited role removes its access after configuration.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task NamespacePermissionRevocationAppliesAfterConfigurationAsync(bool asyncConfiguration)
+        [Test]
+        public async Task NamespacePermissionRevocationAppliesAfterConfigurationAsync()
         {
             IServerInternal serverInternal = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await serverInternal.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await serverInternal.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             Assert.That(metadata?.DefaultUserRolePermissions, Is.Not.Null);
@@ -233,7 +226,7 @@ namespace Opc.Ua.Server.Tests
 
             // The optional GetCertificates method is allocated in the diagnostics namespace.
             const string diagnosticsUri = Ua.Namespaces.OpcUa + "Diagnostics";
-            NamespaceMetadataState diagnostics = await serverInternal.ConfigurationNodeManager
+            NamespaceMetadataState diagnostics = await serverInternal.NamespaceMetadata!
                 .CreateNamespaceMetadataStateAsync(diagnosticsUri).ConfigureAwait(false)
                 ?? throw new AssertionException("The diagnostics namespace metadata was not created.");
             Assert.That(diagnostics.DefaultRolePermissions, Is.Not.Null);
@@ -259,7 +252,6 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false);
                 Harness harness = await CreateHarnessAsync(
                     new ServerConfigurationOptions(),
-                    asyncConfiguration: asyncConfiguration,
                     beforeConfiguration: root =>
                     {
                         root.RolePermissions = ArrayOf<RolePermissionType>.Empty;
@@ -367,12 +359,11 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Reads explicit policies independently of failed defaults while authorization retains those failures.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ExplicitPermissionAttributePreservesDefaultFailureIsolationAsync(bool asyncConfiguration)
+        [Test]
+        public async Task ExplicitPermissionAttributePreservesDefaultFailureIsolationAsync()
         {
             IServerInternal server = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await server.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await server.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             BaseVariableState property = metadata!.DefaultRolePermissions!;
@@ -381,7 +372,6 @@ namespace Opc.Ua.Server.Tests
             {
                 Harness harness = await CreateHarnessAsync(
                     new ServerConfigurationOptions(),
-                    asyncConfiguration: asyncConfiguration,
                     beforeConfiguration: root =>
                     {
                         root.RolePermissions =
@@ -426,18 +416,9 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
 
                     ServiceResultException? configurationError = await Assert.ThrowsAsync<ServiceResultException>(
-                        async () =>
-                    {
-                        if (asyncConfiguration)
-                        {
-                            await harness.Manager.CreateServerConfigurationAsync(
-                                server.DefaultSystemContext, m_fixture.Config).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            harness.Manager.CreateServerConfiguration(server.DefaultSystemContext, m_fixture.Config);
-                        }
-                    }).ConfigureAwait(false);
+                        async () => await harness.Service.CreateServerConfigurationAsync(
+                            server.DefaultSystemContext, m_fixture.Config).ConfigureAwait(false))
+                        .ConfigureAwait(false);
                     Assert.That(configurationError?.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
                 }
             }
@@ -451,21 +432,16 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Evaluates permission callbacks per caller and rejects returned errors and exceptions.
         /// </summary>
-        [TestCase(false, false, false)]
-        [TestCase(true, false, false)]
-        [TestCase(false, true, false)]
-        [TestCase(true, true, false)]
-        [TestCase(false, false, true)]
-        [TestCase(true, false, true)]
-        [TestCase(false, true, true)]
-        [TestCase(true, true, true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
         public async Task ConfigurationPermissionCallbacksRemainDynamicAsync(
-            bool asyncConfiguration,
             bool namespaceCallback,
             bool userPermissions)
         {
             IServerInternal serverInternal = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await serverInternal.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await serverInternal.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             Assert.That(metadata?.DefaultUserRolePermissions, Is.Not.Null);
@@ -496,7 +472,6 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false);
                 Harness harness = await CreateHarnessAsync(
                     new ServerConfigurationOptions(),
-                    asyncConfiguration: asyncConfiguration,
                     beforeConfiguration: root =>
                     {
                         root.RolePermissions = ArrayOf<RolePermissionType>.Empty;
@@ -586,15 +561,13 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Retires advertised grants and cached authorization without replacing a newer binding's callback.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ConfigurationPermissionGrantLifetimeMatchesBindingAsync(bool asyncConfiguration)
+        [Test]
+        public async Task ConfigurationPermissionGrantLifetimeMatchesBindingAsync()
         {
             NodeAttributeEventHandler<ArrayOf<RolePermissionType>> original =
                 static (ISystemContext _, NodeState _, ref ArrayOf<RolePermissionType> _) => ServiceResult.Good;
             Harness harness = await CreateHarnessAsync(
                 new ServerConfigurationOptions(),
-                asyncConfiguration: asyncConfiguration,
                 beforeConfiguration: root =>
                 {
                     root.RolePermissions =
@@ -683,13 +656,11 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Does not apply a cached grant to a replacement node that reuses a configuration NodeId.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ConfigurationPermissionCacheDoesNotGrantReplacementNodeAsync(bool asyncConfiguration)
+        [Test]
+        public async Task ConfigurationPermissionCacheDoesNotGrantReplacementNodeAsync()
         {
             Harness harness = await CreateHarnessAsync(
                 new ServerConfigurationOptions(),
-                asyncConfiguration: asyncConfiguration,
                 beforeConfiguration: root =>
                 {
                     root.RolePermissions =
@@ -730,7 +701,7 @@ namespace Opc.Ua.Server.Tests
         [TestCase(true)]
         public async Task ReentrantGrantRetirementRejectsPermissionReadAsync(bool dispose)
         {
-            ConfigurationNodeManager? owner = null;
+            DiagnosticsNodeManager? owner = null;
             bool retireDuringRead = false;
             Harness harness = await CreateHarnessAsync(
                 new ServerConfigurationOptions(),
@@ -801,13 +772,13 @@ namespace Opc.Ua.Server.Tests
             bool inPlace)
         {
             IServerInternal server = m_server.CurrentInstance;
-            NamespaceMetadataState? metadata = await server.ConfigurationNodeManager
+            NamespaceMetadataState? metadata = await server.NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(0).ConfigureAwait(false);
             Assert.That(metadata?.DefaultRolePermissions, Is.Not.Null);
             ArrayOf<RolePermissionType> original = metadata!.DefaultRolePermissions!.Value;
             const string unrelatedUri = "urn:permission-invalidation-unrelated";
             server.NamespaceUris.GetIndexOrAppend(unrelatedUri);
-            NamespaceMetadataState unrelated = await server.ConfigurationNodeManager
+            NamespaceMetadataState unrelated = await server.NamespaceMetadata!
                 .CreateNamespaceMetadataStateAsync(unrelatedUri).ConfigureAwait(false)
                 ?? throw new AssertionException("The unrelated namespace metadata state was not created.");
             unrelated.AddDefaultRolePermissions(server.DefaultSystemContext);
@@ -931,13 +902,13 @@ namespace Opc.Ua.Server.Tests
             using (queues)
             {
                 server.SetupGet(value => value.Telemetry).Returns(s_telemetry);
-                var configuration = new Mock<IConfigurationNodeManager>();
+                var configuration = new Mock<INamespaceMetadataService>();
                 var metadataReady = new TaskCompletionSource<NamespaceMetadataState?>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 configuration.Setup(value => value.GetNamespaceMetadataStateAsync(
                     It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NamespaceMetadataState?>(metadataReady.Task));
-                Mock.Get(server.Object.NodeManager).SetupGet(value => value.ConfigurationNodeManager)
+                server.SetupGet(value => value.NamespaceMetadata)
                     .Returns(configuration.Object);
                 await using var owner = new PermissionTestNodeManager(server.Object);
                 var node = new BaseObjectState(null)
@@ -997,11 +968,11 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.Telemetry).Returns(s_telemetry);
                 var metadata = new NamespaceMetadataState(null);
                 metadata.AddDefaultRolePermissions(server.Object.DefaultSystemContext);
-                var configuration = new Mock<IConfigurationNodeManager>();
+                var configuration = new Mock<INamespaceMetadataService>();
                 configuration.Setup(value => value.GetNamespaceMetadataStateAsync(
                     It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NamespaceMetadataState?>(metadata));
-                Mock.Get(server.Object.NodeManager).SetupGet(value => value.ConfigurationNodeManager)
+                server.SetupGet(value => value.NamespaceMetadata)
                     .Returns(configuration.Object);
                 await using var owner = new PermissionTestNodeManager(server.Object);
                 ArrayOf<RolePermissionType> explicitPermissions =
@@ -3470,38 +3441,33 @@ namespace Opc.Ua.Server.Tests
         private async Task<Harness> CreateHarnessAsync(
             ServerConfigurationOptions options,
             TimeProvider? timeProvider = null,
-            bool asyncConfiguration = false,
             Action<ServerConfigurationState>? beforeConfiguration = null)
         {
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            var manager = new ConfigurationNodeManager(
+            var manager = new DiagnosticsNodeManager(
                 serverInternal,
                 m_fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
                 timeProvider: timeProvider,
-                coordinator,
-                pendingKeyStore: null,
-                keyGenerator: null,
-                trustListEffectHandler: null,
-                serverConfigurationOptions: options);
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies
+                {
+                    Coordinator = coordinator,
+                    Options = options
+                });
 
             IDictionary<NodeId, IList<IReference>> externalReferences =
                 new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalReferences, CancellationToken.None).ConfigureAwait(false);
+            ServerConfigurationService service = manager.ServerConfiguration
+                ?? throw new AssertionException("The server configuration service was not hosted.");
             var node = manager.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
             Assert.That(node, Is.Not.Null, "ServerConfiguration node not materialised");
             beforeConfiguration?.Invoke(node);
-            if (asyncConfiguration)
-            {
-                await manager.CreateServerConfigurationAsync(serverInternal.DefaultSystemContext, m_fixture.Config)
-                    .ConfigureAwait(false);
-            }
-            else
-            {
-                manager.CreateServerConfiguration(serverInternal.DefaultSystemContext, m_fixture.Config);
-            }
-            await manager.RecoverConfigurationFileUpdateAsync(CancellationToken.None).ConfigureAwait(false);
+            await service.CreateServerConfigurationAsync(serverInternal.DefaultSystemContext, m_fixture.Config)
+                .ConfigureAwait(false);
+            await service.RecoverConfigurationFileUpdateAsync(CancellationToken.None).ConfigureAwait(false);
 
             return new Harness(manager, node, coordinator);
         }
@@ -3566,11 +3532,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         private sealed class Harness(
-            ConfigurationNodeManager manager,
+            DiagnosticsNodeManager manager,
             ServerConfigurationState node,
             PushConfigurationTransactionCoordinator coordinator)
         {
-            public ConfigurationNodeManager Manager { get; } = manager;
+            public DiagnosticsNodeManager Manager { get; } = manager;
+            public ServerConfigurationService Service { get; } = manager.ServerConfiguration!;
             public ServerConfigurationState Node { get; } = node;
             public PushConfigurationTransactionCoordinator Coordinator { get; } = coordinator;
         }

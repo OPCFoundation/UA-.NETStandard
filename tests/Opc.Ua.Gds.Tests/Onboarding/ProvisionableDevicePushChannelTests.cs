@@ -627,9 +627,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             public TaskCompletionSource<bool> Reset { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             /// <summary>
-            /// Gets the actual configuration manager after server startup.
+            /// Gets the actual server configuration service after server startup.
             /// </summary>
-            public ConfigurationNodeManager Manager { get; private set; } = null!;
+            public ServerConfigurationService Manager { get; private set; } = null!;
 
             /// <summary>
             /// Gets the certificate manager used by the running server.
@@ -648,7 +648,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Manager = server.FindNodeManagers<ConfigurationNodeManager>().Single();
+                Manager = server.FindNodeManagers<DiagnosticsNodeManager>().Single().ServerConfiguration!;
                 Started.TrySetResult(true);
                 return default;
             }

@@ -115,8 +115,8 @@ namespace Opc.Ua.Server.Tests
                     server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(durableQueues.Object);
                 }
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(new Mock<ICoreNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -2040,10 +2040,10 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.MonitoredItemQueueFactory)
                     .Returns(durableQueueFactory.Object);
 
-                var configurationManager = new Mock<IConfigurationNodeManager>();
+                var configurationManager = new Mock<IDiagnosticsNodeManager>();
                 var coreManager = new Mock<ICoreNodeManager>();
                 var mainFactory = new Mock<IMainNodeManagerFactory>();
-                mainFactory.Setup(value => value.CreateConfigurationNodeManager())
+                mainFactory.Setup(value => value.CreateServerNodeManager())
                     .Returns(configurationManager.Object);
                 mainFactory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(coreManager.Object);
@@ -5134,8 +5134,8 @@ namespace Opc.Ua.Server.Tests
             {
                 var routing = new NodeManagerRoutingTable();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);

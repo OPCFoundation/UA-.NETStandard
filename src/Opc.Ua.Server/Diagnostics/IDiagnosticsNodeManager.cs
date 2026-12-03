@@ -12,6 +12,18 @@ namespace Opc.Ua.Server
     public interface IDiagnosticsNodeManager : IAsyncNodeManager, INodeIdFactory
     {
         /// <summary>
+        /// The OPC UA Part 12 server configuration hosted by this manager, or
+        /// <see langword="null"/> when the server has no push configuration.
+        /// </summary>
+        IServerConfigurationService? ServerConfiguration { get; }
+
+        /// <summary>
+        /// The namespace metadata of <c>Server/Namespaces</c>, or <see langword="null"/> when
+        /// this manager does not host it.
+        /// </summary>
+        INamespaceMetadataService? NamespaceMetadata { get; }
+
+        /// <summary>
         /// True if diagnostics are currently enabled.
         /// </summary>
         bool DiagnosticsEnabled { get; }

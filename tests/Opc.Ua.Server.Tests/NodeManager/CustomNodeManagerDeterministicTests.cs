@@ -107,7 +107,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IDynamicNodeManagerHost> recovery = master.As<IDynamicNodeManagerHost>();
             NodeManagerGenerationRegistry.Of(h.MockServer.Object)
                 .GetOrCreate(h.Manager.ToAsyncNodeManager()).Slot.BindHost(recovery.Object);
-            master.SetupGet(value => value.ConfigurationNodeManager).Returns(previous.ConfigurationNodeManager);
+            master.SetupGet(value => value.DiagnosticsNodeManager).Returns(previous.DiagnosticsNodeManager);
             master.SetupGet(value => value.CoreNodeManager).Returns(previous.CoreNodeManager);
             h.MockServer.SetupGet(value => value.NodeManager).Returns(master.Object);
             using var cancellation = new CancellationTokenSource();
@@ -1370,9 +1370,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var mockServer = new Mock<IServerInternal>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockDiagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
             NamespaceMetadataNode? noMetadata = null;
-            mockConfigurationNodeManager.As<INamespaceMetadataSnapshot>()
+            mockNamespaceMetadata.As<INamespaceMetadataSnapshot>()
                 .Setup(manager => manager.TryGetNamespaceMetadataState(It.IsAny<ushort>(), out noMetadata))
                 .Returns(true);
 
@@ -1384,8 +1385,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager)
-                .Returns(mockConfigurationNodeManager.Object);
+            mockDiagnosticsNodeManager.Setup(m => m.NamespaceMetadata)
+                .Returns(mockNamespaceMetadata.Object);
+            mockMasterNodeManager.Setup(m => m.DiagnosticsNodeManager)
+                .Returns(mockDiagnosticsNodeManager.Object);
+            mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
             mockMasterNodeManager
                 .Setup(m => m.AsyncNodeManagers)
                 .Returns([]);

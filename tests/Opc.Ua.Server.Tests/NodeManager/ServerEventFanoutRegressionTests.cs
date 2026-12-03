@@ -571,8 +571,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 var routing = new NodeManagerRoutingTable();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -616,8 +616,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 var routing = new NodeManagerRoutingTable();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -742,8 +742,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 var routing = new NodeManagerRoutingTable();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -908,8 +908,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 var routing = new NodeManagerRoutingTable();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -1314,8 +1314,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 var routing = new NodeManagerRoutingTable();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -1368,8 +1368,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 var routing = new NodeManagerRoutingTable();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -2102,8 +2102,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Events = new EventManager(server.Object, 100, 100);
                 server.SetupGet(value => value.EventManager).Returns(Events);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(new Mock<ICoreNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);

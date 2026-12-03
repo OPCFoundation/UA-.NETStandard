@@ -45,13 +45,15 @@ namespace Opc.Ua.XRegistry.Tests
             Mock<IServerInternal> server,
             IAsyncNodeManager owner)
         {
-            var configuration = new Mock<IConfigurationNodeManager>();
+            var namespaceMetadata = new Mock<INamespaceMetadataService>();
+            var configuration = new Mock<IDiagnosticsNodeManager>();
+            configuration.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
             var core = new Mock<ICoreNodeManager>();
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(configuration.Object);
+            factory.Setup(value => value.CreateServerNodeManager()).Returns(configuration.Object);
             factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+            server.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
             server.SetupGet(value => value.CoreNodeManager).Returns(core.Object);
 #pragma warning disable CS0618 // Standalone fixture; TODO: replace when the compatibility constructor is removed.
             var master = new MasterNodeManager(server.Object,

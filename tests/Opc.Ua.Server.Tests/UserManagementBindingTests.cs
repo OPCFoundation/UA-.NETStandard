@@ -34,7 +34,7 @@ namespace Opc.Ua.Server.Tests
             m_mockServer = new Mock<IServerInternal>();
             m_mockLogger = new Mock<ILogger>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockDiagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
 
             var namespaceTable = new NamespaceTable();
             namespaceTable.Append("http://test.org/UA/UserManagement/");
@@ -44,8 +44,8 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             m_mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             m_mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager)
-                .Returns(mockConfigurationNodeManager.Object);
+            mockMasterNodeManager.Setup(m => m.DiagnosticsNodeManager)
+                .Returns(mockDiagnosticsNodeManager.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();
             m_mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);

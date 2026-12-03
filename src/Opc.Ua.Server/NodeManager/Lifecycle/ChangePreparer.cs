@@ -444,7 +444,10 @@ namespace Opc.Ua.Server
             public IDiagnosticsNodeManager DiagnosticsNodeManager => m_server.DiagnosticsNodeManager;
 
             /// <inheritdoc/>
-            public IConfigurationNodeManager ConfigurationNodeManager => m_server.ConfigurationNodeManager;
+            public IServerConfigurationService? ServerConfiguration => m_server.ServerConfiguration;
+
+            /// <inheritdoc/>
+            public INamespaceMetadataService? NamespaceMetadata => m_server.NamespaceMetadata;
 
             /// <inheritdoc/>
             public EventManager EventManager => m_server.EventManager;

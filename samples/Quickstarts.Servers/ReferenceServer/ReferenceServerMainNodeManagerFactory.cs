@@ -8,8 +8,8 @@ namespace Quickstarts.ReferenceServer
 {
     /// <summary>
     /// Main node manager factory variant that returns the reference-server-specific
-    /// <see cref="ReferenceServerConfigurationNodeManager"/> in place of the default
-    /// <see cref="ConfigurationNodeManager"/>. This keeps CTT-only address-space
+    /// <see cref="ReferenceServerSystemNodeManager"/> in place of the default
+    /// <see cref="DiagnosticsNodeManager"/>. This keeps CTT-only address-space
     /// tweaks out of the SDK.
     /// </summary>
     internal sealed class ReferenceServerMainNodeManagerFactory : IMainNodeManagerFactory
@@ -25,9 +25,9 @@ namespace Quickstarts.ReferenceServer
         }
 
         /// <inheritdoc/>
-        public IConfigurationNodeManager CreateConfigurationNodeManager()
+        public IDiagnosticsNodeManager CreateServerNodeManager()
         {
-            return new ReferenceServerConfigurationNodeManager(
+            return new ReferenceServerSystemNodeManager(
                 m_server, m_applicationConfiguration, m_serverConfigurationOptions);
         }
 

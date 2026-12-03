@@ -520,9 +520,11 @@ namespace Opc.Ua.Server.Hosting
                 return;
             }
 
+            IServerConfigurationService serverConfiguration = m_server.CurrentInstance.ServerConfiguration ??
+                throw new InvalidOperationException("The server has no server configuration.");
             foreach (KeyCredentialPushSubject subject in m_keyCredentialPushSubjects)
             {
-                await m_server.CurrentInstance.ConfigurationNodeManager
+                await serverConfiguration
                     .BindKeyCredentialPushAsync(subject, ct)
                     .ConfigureAwait(false);
             }

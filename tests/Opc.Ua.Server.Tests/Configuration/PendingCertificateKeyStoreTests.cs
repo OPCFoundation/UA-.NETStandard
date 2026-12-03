@@ -20,7 +20,7 @@ namespace Opc.Ua.Server.Tests
     /// used only for deterministic unit tests.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [Parallelizable]
     [FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
     public class PendingCertificateKeyStoreTests

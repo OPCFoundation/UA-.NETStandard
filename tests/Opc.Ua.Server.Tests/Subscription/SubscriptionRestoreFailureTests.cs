@@ -781,8 +781,8 @@ namespace Opc.Ua.Server.Tests
                         It.IsAny<Action<ServerDiagnosticsSummaryDataType>>()))
                     .Callback((Action<ServerDiagnosticsSummaryDataType> update) => update(ServerDiagnostics));
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(Mock.Of<IConfigurationNodeManager>());
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(Mock.Of<IDiagnosticsNodeManager>());
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(Mock.Of<ICoreNodeManager>());
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);

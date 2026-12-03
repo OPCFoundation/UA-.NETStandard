@@ -19,11 +19,6 @@ namespace Opc.Ua.Server
         IReadOnlyList<IAsyncNodeManager> AsyncNodeManagers { get; }
 
         /// <summary>
-        /// Returns the configuration node manager.
-        /// </summary>
-        IConfigurationNodeManager? ConfigurationNodeManager { get; }
-
-        /// <summary>
         /// Returns the core node manager.
         /// </summary>
         ICoreNodeManager? CoreNodeManager { get; }

@@ -992,12 +992,12 @@ namespace Opc.Ua.History.Tests
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(Server, Data);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                var configurationNodeManager = new Mock<IConfigurationNodeManager>();
-                configurationNodeManager.As<IDiagnosticsNodeManager>()
+                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+                serverNodeManager
                     .Setup(value => value.FindPredefinedNode<ServerObjectState>(ObjectIds.Server))
                     .Returns(new ServerObjectState(null));
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(configurationNodeManager.Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(serverNodeManager.Object);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(new Mock<ICoreNodeManager>().Object);
                 Data.SetMainNodeManagerFactory(factory.Object);

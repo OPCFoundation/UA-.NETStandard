@@ -49,7 +49,7 @@ namespace Opc.Ua.Server.Tests.Roles
             m_telemetry = NUnitTelemetryContext.Create();
             m_mockServer = new Mock<IServerInternal>();
             m_mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockDiagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
 
             m_namespaceTable = new NamespaceTable();
             m_namespaceTable.Append("http://test.org/role-binding/");
@@ -60,8 +60,8 @@ namespace Opc.Ua.Server.Tests.Roles
             m_mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             m_mockServer.Setup(s => s.NodeManager).Returns(m_mockMasterNodeManager.Object);
             m_mockServer.Setup(s => s.Telemetry).Returns(m_telemetry);
-            m_mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager)
-                .Returns(mockConfigurationNodeManager.Object);
+            m_mockMasterNodeManager.Setup(m => m.DiagnosticsNodeManager)
+                .Returns(mockDiagnosticsNodeManager.Object);
 
             m_serverSystemContext = new ServerSystemContext(m_mockServer.Object);
             m_mockServer.Setup(s => s.DefaultSystemContext).Returns(m_serverSystemContext);

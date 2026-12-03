@@ -108,7 +108,7 @@ namespace Opc.Ua.Server
             BindingRegistry registry = s_registries.GetValue(servingServer, static _ => new BindingRegistry());
             TargetReservation reservation = registry.Reserve(
                 configuration, managementConfiguration, pendingKeys, configurationFileProvider,
-                servingServer.ConfigurationNodeManager as ConfigurationNodeManager);
+                (servingServer.DiagnosticsNodeManager as DiagnosticsNodeManager)?.ServerConfiguration);
             PushPermissionOwner? grantOwner = null;
             try
             {
@@ -119,7 +119,7 @@ namespace Opc.Ua.Server
                 m_engine = new ServerPushConfiguration(
                     server,
                     configuration,
-                    server.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                    server.Telemetry.CreateLogger<ServerConfigurationService>(),
                     context,
                     timeProvider: null,
                     coordinator: null,
@@ -555,7 +555,7 @@ namespace Opc.Ua.Server
                 ApplicationConfiguration managementConfiguration,
                 IPendingCertificateKeyStore pendingKeyStore,
                 IApplicationConfigurationFileProvider? configurationFileProvider,
-                ConfigurationNodeManager? host)
+                ServerConfigurationService? host)
             {
                 lock (m_sync)
                 {

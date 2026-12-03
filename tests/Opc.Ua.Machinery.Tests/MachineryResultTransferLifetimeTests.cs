@@ -647,7 +647,8 @@ namespace Opc.Ua.Machinery.Tests
                 server.SetupGet(value => value.Telemetry).Returns(telemetry);
                 server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(m_queues);
                 server.SetupGet(value => value.NodeManager).Returns(master.Object);
-                master.SetupGet(value => value.ConfigurationNodeManager).Returns(Mock.Of<IConfigurationNodeManager>());
+                master.SetupGet(value => value.DiagnosticsNodeManager).Returns(Mock.Of<IDiagnosticsNodeManager>());
+                server.SetupGet(value => value.NamespaceMetadata).Returns(Mock.Of<INamespaceMetadataService>());
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
                 FirstSession.SetupGet(value => value.Id).Returns(new NodeId("first", 1));

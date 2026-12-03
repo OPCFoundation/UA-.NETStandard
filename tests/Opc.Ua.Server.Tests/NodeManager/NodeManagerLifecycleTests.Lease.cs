@@ -22,11 +22,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var master = (MasterNodeManager)m_server.CurrentInstance.NodeManager;
             NodeManagerGeneration core = master.Generations.GetOrCreate(master.CoreNodeManager!);
             NodeManagerGeneration configuration = master.Generations.GetOrCreate(
-                master.ConfigurationNodeManager!);
+                master.DiagnosticsNodeManager!);
             void AssertDependencies()
             {
                 Assert.That(master.CoreNodeManager, Is.SameAs(core.NodeManager));
-                Assert.That(master.ConfigurationNodeManager, Is.SameAs(configuration.NodeManager));
+                Assert.That(master.DiagnosticsNodeManager, Is.SameAs(configuration.NodeManager));
                 Assert.That(core.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
                 Assert.That(configuration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
             }
@@ -50,7 +50,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 manager.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
                 manager.As<IDisposable>().Verify(value => value.Dispose(), Times.Once);
                 Assert.That(master.CoreNodeManager, Is.Null);
-                Assert.That(master.ConfigurationNodeManager, Is.Null);
+                Assert.That(master.DiagnosticsNodeManager, Is.Null);
                 AssertServerInternalsDisposed();
             }
             finally
@@ -353,7 +353,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
             NodeManagerGeneration core = generations.GetOrCreate(master.CoreNodeManager!);
             NodeManagerGeneration configuration = generations.GetOrCreate(
-                master.ConfigurationNodeManager!);
+                master.DiagnosticsNodeManager!);
             var failure = new InvalidOperationException("The shutdown publication notification failed.");
             bool failPublication = false;
             m_server.HostBoundary.Publication = CreatePostSwapPublicationFailure(

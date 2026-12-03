@@ -16,22 +16,25 @@ namespace Opc.Ua.Server.Tests.Configuration
     /// KeyCredentialConfiguration folder through the node registration services of its host.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
     [Parallelizable(ParallelScope.None)]
     public class KeyCredentialPushBinderTests
     {
         private ServerFixture<StandardServer> m_fixture;
         private StandardServer m_server;
-        private ConfigurationNodeManager m_configManager;
+        private DiagnosticsNodeManager m_serverNodeManager;
+        private ServerConfigurationService m_serverConfiguration;
 
         [OneTimeSetUp]
         public async Task OneTimeSetUpAsync()
         {
             m_fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             m_server = await m_fixture.StartAsync().ConfigureAwait(false);
-            m_configManager = (m_server.CurrentInstance.ConfigurationNodeManager as ConfigurationNodeManager)!;
-            Assert.That(m_configManager, Is.Not.Null);
+            m_serverNodeManager = (m_server.CurrentInstance.DiagnosticsNodeManager as DiagnosticsNodeManager)!;
+            Assert.That(m_serverNodeManager, Is.Not.Null);
+            m_serverConfiguration = m_serverNodeManager.ServerConfiguration!;
+            Assert.That(m_serverConfiguration, Is.Not.Null);
         }
 
         [OneTimeTearDown]
@@ -46,17 +49,17 @@ namespace Opc.Ua.Server.Tests.Configuration
         [Test]
         public void ConstructorRejectsNullHostAndEngine()
         {
-            var host = new FakeHost(m_configManager.SystemContext, null);
+            var host = new FakeHost(m_serverNodeManager.SystemContext, null);
 
             Assert.Throws<ArgumentNullException>(() =>
-                _ = new KeyCredentialPushBinder(null!, m_configManager.PushConfiguration));
+                _ = new KeyCredentialPushBinder(null!, m_serverConfiguration.PushConfiguration));
             Assert.Throws<ArgumentNullException>(() => _ = new KeyCredentialPushBinder(host, null!));
         }
 
         [Test]
         public async Task BindReplacesPassiveFolderWithTypedFolderAsync()
         {
-            ServerSystemContext context = m_configManager.SystemContext;
+            ServerSystemContext context = m_serverNodeManager.SystemContext;
             var parent = new FolderState(null)
             {
                 NodeId = new NodeId("KeyCredentialBinderTestParent", 1),
@@ -70,7 +73,7 @@ namespace Opc.Ua.Server.Tests.Configuration
             };
             parent.AddChild(passive);
             var host = new FakeHost(context, passive);
-            var binder = new KeyCredentialPushBinder(host, m_configManager.PushConfiguration);
+            var binder = new KeyCredentialPushBinder(host, m_serverConfiguration.PushConfiguration);
             using var store = new InMemoryKeyCredentialStore();
             var subject = new KeyCredentialPushSubject(store);
 
@@ -96,8 +99,8 @@ namespace Opc.Ua.Server.Tests.Configuration
                 NodeId = KeyCredentialPushSubject.StandardConfigurationFolderNodeId,
                 BrowseName = new QualifiedName(BrowseNames.KeyCredentialConfiguration)
             };
-            var host = new FakeHost(m_configManager.SystemContext, variable);
-            var binder = new KeyCredentialPushBinder(host, m_configManager.PushConfiguration);
+            var host = new FakeHost(m_serverNodeManager.SystemContext, variable);
+            var binder = new KeyCredentialPushBinder(host, m_serverConfiguration.PushConfiguration);
             using var store = new InMemoryKeyCredentialStore();
             var subject = new KeyCredentialPushSubject(store);
 
@@ -111,8 +114,8 @@ namespace Opc.Ua.Server.Tests.Configuration
         [Test]
         public async Task BindFindsFolderInAddressSpaceWhenHostDoesNotOwnItAsync()
         {
-            var host = new FakeHost(m_configManager.SystemContext, null);
-            var binder = new KeyCredentialPushBinder(host, m_configManager.PushConfiguration);
+            var host = new FakeHost(m_serverNodeManager.SystemContext, null);
+            var binder = new KeyCredentialPushBinder(host, m_serverConfiguration.PushConfiguration);
             using var store = new InMemoryKeyCredentialStore();
             var subject = new KeyCredentialPushSubject(store);
 

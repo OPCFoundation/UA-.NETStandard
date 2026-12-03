@@ -282,12 +282,12 @@ namespace Opc.Ua.Positioning.Tests
         public async Task NodeManagerPublishesRslAndGposNamespaceMetadataAsync()
         {
             PositioningNodeManager manager = m_fixture!.Manager;
-            NamespaceMetadataState? rsl = await manager.Server.NodeManager
-                .ConfigurationNodeManager!
+            NamespaceMetadataState? rsl = await manager.Server
+                .NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(Opc.Ua.Rsl.Namespaces.RSL)
                 .ConfigureAwait(false);
-            NamespaceMetadataState? gpos = await manager.Server.NodeManager
-                .ConfigurationNodeManager!
+            NamespaceMetadataState? gpos = await manager.Server
+                .NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(Opc.Ua.Gpos.Namespaces.GPOS)
                 .ConfigureAwait(false);
 
@@ -310,9 +310,9 @@ namespace Opc.Ua.Positioning.Tests
         public async Task EnsureNamespaceMetadataKeepsExistingUntypedMetadataAsync()
         {
             // An untyped metadata object of the namespace (e.g. from an untyped NodeSet
-            // import) is kept: the configuration node manager returns no typed state.
+            // import) is kept: the namespace metadata service returns no typed state.
             PositioningNodeManager manager = m_fixture!.Manager;
-            var configuration = new Mock<IConfigurationNodeManager>(MockBehavior.Strict);
+            var configuration = new Mock<INamespaceMetadataService>(MockBehavior.Strict);
             configuration
                 .Setup(value => value.CreateNamespaceMetadataStateAsync(
                     Opc.Ua.Rsl.Namespaces.RSL, It.IsAny<CancellationToken>()))

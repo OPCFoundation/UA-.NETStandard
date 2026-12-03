@@ -17,16 +17,17 @@ using Quickstarts.ReferenceServer;
 namespace Opc.Ua.Server.Tests
 {
     /// <summary>
-    /// Tests that <see cref="ConfigurationNodeManager"/> deterministically
+    /// Tests that <see cref="ServerConfigurationService"/> (hosted by the
+    /// <see cref="DiagnosticsNodeManager"/>) deterministically
     /// drains or cancels the deferred post-<c>ApplyChanges</c> work
     /// (OPC 10000-12 §7.10.9) during server shutdown / disposal so it never
     /// runs against listeners or managers that are about to be torn down.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
     [Parallelizable(ParallelScope.None)]
-    public class ConfigurationNodeManagerShutdownTests
+    public class ServerConfigurationServiceShutdownTests
     {
         private static readonly ITelemetryContext s_telemetry = NUnitTelemetryContext.Create();
 
@@ -59,16 +60,15 @@ namespace Opc.Ua.Server.Tests
             // not disturb the shared fixture server.
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            using var manager = new ConfigurationNodeManager(
+            using var manager = new DiagnosticsNodeManager(
                 serverInternal,
                 m_fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
                 timeProvider: null,
-                coordinator,
-                pendingKeyStore: null)
-            {
-                ApplyChangesGracePeriod = TimeSpan.FromSeconds(30)
-            };
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies { Coordinator = coordinator });
+            ServerConfigurationService serverConfiguration = manager.ServerConfiguration!;
+            serverConfiguration.ApplyChangesGracePeriod = TimeSpan.FromSeconds(30);
 
             var sessionId = new NodeId(Guid.NewGuid(), 1);
             var certificateType = new NodeId(Guid.NewGuid(), 1);
@@ -82,12 +82,12 @@ namespace Opc.Ua.Server.Tests
                 AffectedCertificateType = certificateType,
                 CommitAsync = _ =>
                 {
-                    InvokeRegisterPendingRotation(manager, certificateType, rotated);
+                    InvokeRegisterPendingRotation(serverConfiguration, certificateType, rotated);
                     return Task.CompletedTask;
                 }
             });
 
-            ServiceResult result = await InvokeApplyChangesAsync(manager, sessionId).ConfigureAwait(false);
+            ServiceResult result = await InvokeApplyChangesAsync(serverConfiguration, sessionId).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result), Is.True);
 
             var stopwatch = Stopwatch.StartNew();
@@ -103,7 +103,7 @@ namespace Opc.Ua.Server.Tests
             // deferred task is already drained (asserted below), so CA2025's
             // "a task may use a disposed instance" cannot actually occur here.
 #pragma warning disable CA2025
-            Task pending = GetPendingApplyChangesTask(manager);
+            Task pending = GetPendingApplyChangesTask(serverConfiguration);
 #pragma warning restore CA2025
             Assert.That(pending.IsCompleted, Is.True, "the deferred apply must be drained after DeleteAddressSpaceAsync");
         }
@@ -117,16 +117,15 @@ namespace Opc.Ua.Server.Tests
             // completes without waiting the full grace period.
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            var manager = new ConfigurationNodeManager(
+            var manager = new DiagnosticsNodeManager(
                 serverInternal,
                 m_fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
                 timeProvider: null,
-                coordinator,
-                pendingKeyStore: null)
-            {
-                ApplyChangesGracePeriod = TimeSpan.FromSeconds(30)
-            };
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies { Coordinator = coordinator });
+            ServerConfigurationService serverConfiguration = manager.ServerConfiguration!;
+            serverConfiguration.ApplyChangesGracePeriod = TimeSpan.FromSeconds(30);
 
             var sessionId = new NodeId(Guid.NewGuid(), 1);
             var certificateType = new NodeId(Guid.NewGuid(), 1);
@@ -140,7 +139,7 @@ namespace Opc.Ua.Server.Tests
                 AffectedCertificateType = certificateType,
                 CommitAsync = _ =>
                 {
-                    InvokeRegisterPendingRotation(manager, certificateType, rotated);
+                    InvokeRegisterPendingRotation(serverConfiguration, certificateType, rotated);
                     return Task.CompletedTask;
                 }
             });
@@ -148,7 +147,7 @@ namespace Opc.Ua.Server.Tests
             Task pending;
             try
             {
-                ServiceResult result = await InvokeApplyChangesAsync(manager, sessionId).ConfigureAwait(false);
+                ServiceResult result = await InvokeApplyChangesAsync(serverConfiguration, sessionId).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result), Is.True);
                 // Dispose (below) intentionally races the still-in-flight
                 // deferred apply: this test verifies Dispose only signals
@@ -156,7 +155,7 @@ namespace Opc.Ua.Server.Tests
                 // afterwards. CA2025 (a task may use a disposed manager) is
                 // therefore expected and intentional here.
 #pragma warning disable CA2025
-                pending = GetPendingApplyChangesTask(manager);
+                pending = GetPendingApplyChangesTask(serverConfiguration);
 #pragma warning restore CA2025
                 Assert.That(pending.IsCompleted, Is.False, "the deferred apply is still in its grace period");
             }
@@ -183,18 +182,19 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 IServerInternal serverInternal = server.CurrentInstance;
-                var configManager = (ConfigurationNodeManager)serverInternal.ConfigurationNodeManager!;
+                var serverNodeManager = (DiagnosticsNodeManager)serverInternal.DiagnosticsNodeManager;
+                ServerConfigurationService configService = serverNodeManager.ServerConfiguration!;
                 NodeState? node = await serverInternal.NodeManager
                     .FindNodeInAddressSpaceAsync(ObjectIds.ServerConfiguration)
                     .ConfigureAwait(false);
                 var configNode = (ServerConfigurationState)node!;
 
                 var handler = new BlockingEffectHandler();
-                ReplaceEffectHandler(configManager, handler);
-                configManager.ApplyChangesGracePeriod = TimeSpan.Zero;
+                ReplaceEffectHandler(configService, handler);
+                configService.ApplyChangesGracePeriod = TimeSpan.Zero;
 
                 var sessionId = new NodeId(Guid.NewGuid(), 1);
-                IPushConfigurationTransactionCoordinator coordinator = GetCoordinator(configManager);
+                IPushConfigurationTransactionCoordinator coordinator = GetCoordinator(configService);
                 coordinator.Stage(sessionId, new PushConfigurationOperation
                 {
                     AffectedTrustList =
@@ -216,7 +216,7 @@ namespace Opc.Ua.Server.Tests
                     await handler.Entered.WaitAsync(enteredTimeout.Token).ConfigureAwait(false);
                 }
 
-                Task delete = configManager.DeleteAddressSpaceAsync(CancellationToken.None).AsTask();
+                Task delete = serverNodeManager.DeleteAddressSpaceAsync(CancellationToken.None).AsTask();
                 Assert.That(
                     delete.IsCompleted,
                     Is.False,
@@ -238,7 +238,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         private static async Task<ServiceResult> InvokeApplyChangesAsync(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             NodeId sessionId)
         {
             return await manager.PushConfiguration.ApplyChanges.ApplyChangesAsync(
@@ -251,25 +251,25 @@ namespace Opc.Ua.Server.Tests
         }
 
         private static void InvokeRegisterPendingRotation(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             NodeId certificateType,
             Certificate oldCertificateWithKey)
         {
             manager.CertificatePush.RegisterPendingRotation(certificateType, oldCertificateWithKey);
         }
 
-        private static Task GetPendingApplyChangesTask(ConfigurationNodeManager manager)
+        private static Task GetPendingApplyChangesTask(ServerConfigurationService manager)
         {
             return manager.PushConfiguration.ApplyChanges.PendingApplyChangesTask;
         }
 
-        private static IPushConfigurationTransactionCoordinator GetCoordinator(ConfigurationNodeManager manager)
+        private static IPushConfigurationTransactionCoordinator GetCoordinator(ServerConfigurationService manager)
         {
             return manager.PushConfiguration.Coordinator;
         }
 
         private static void ReplaceEffectHandler(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             IPushConfigurationTrustListEffectHandler handler)
         {
             manager.PushConfiguration.TrustMaterial.EffectHandler = handler;

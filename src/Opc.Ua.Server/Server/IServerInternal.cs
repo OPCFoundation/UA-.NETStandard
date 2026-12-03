@@ -80,10 +80,16 @@ namespace Opc.Ua.Server
         IDiagnosticsNodeManager DiagnosticsNodeManager { get; }
 
         /// <summary>
-        /// Returns the node manager that managers the server configuration.
+        /// The server configuration (push management, OPC 10000-12 §7.10) hosted by the
+        /// server node manager, or <see langword="null"/> before the address space is created.
         /// </summary>
-        /// <value>The configuration node manager.</value>
-        IConfigurationNodeManager ConfigurationNodeManager { get; }
+        IServerConfigurationService? ServerConfiguration { get; }
+
+        /// <summary>
+        /// The namespace metadata of <c>Server/Namespaces</c> hosted by the server node manager,
+        /// or <see langword="null"/> before the address space is created.
+        /// </summary>
+        INamespaceMetadataService? NamespaceMetadata { get; }
 
         /// <summary>
         /// The manager for events that all components use to queue events that occur.

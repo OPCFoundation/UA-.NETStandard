@@ -1158,8 +1158,8 @@ namespace Opc.Ua.PubSub.Server.Tests
                 MockServer.Setup(s => s.TypeTree).Returns(typeTree);
 
                 var mockMaster = new Mock<IMasterNodeManager>();
-                var mockConfig = new Mock<IConfigurationNodeManager>();
-                mockMaster.Setup(m => m.ConfigurationNodeManager).Returns(mockConfig.Object);
+                var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
+                MockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
                 MockServer.Setup(s => s.NodeManager).Returns(mockMaster.Object);
 
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();

@@ -157,15 +157,18 @@ namespace Opc.Ua.Server.Tests
             var core = new Mock<ICoreNodeManager>();
             core.Setup(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             var factory = new Mock<IMainNodeManagerFactory>();
-            var configuration = new Mock<IConfigurationNodeManager>();
+            var namespaceMetadata = new Mock<INamespaceMetadataService>();
             NamespaceMetadataNode? noMetadata = null;
-            configuration.As<INamespaceMetadataSnapshot>()
+            namespaceMetadata.As<INamespaceMetadataSnapshot>()
                 .Setup(value => value.TryGetNamespaceMetadataState(It.IsAny<ushort>(), out noMetadata))
                 .Returns(true);
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(configuration.Object);
+            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            serverNodeManager.Setup(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
             m_mockServer.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
+            m_mockServer.Setup(server => server.NamespaceMetadata).Returns(namespaceMetadata.Object);
             var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, null, manager);
             m_mockServer.Setup(server => server.NodeManager).Returns(dispatcher);
             return dispatcher;

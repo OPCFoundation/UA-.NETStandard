@@ -984,7 +984,10 @@ namespace Opc.Ua.Server.Tests.Fluent
                     .Returns(time);
 
                 var master = new Mock<IMasterNodeManager>();
-                var configuration = new Mock<IConfigurationNodeManager>();
+                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var namespaceMetadata = new Mock<INamespaceMetadataService>();
+                diagnostics.SetupGet(value => value.NamespaceMetadata)
+                    .Returns(namespaceMetadata.Object);
                 var core = new Mock<ICoreNodeManager>();
                 var namespaceUris = new NamespaceTable();
                 namespaceUris.Append(kNamespaceUri);
@@ -1003,8 +1006,10 @@ namespace Opc.Ua.Server.Tests.Fluent
                     .Returns(core.Object);
                 server.SetupGet(value => value.IsRunning)
                     .Returns(true);
-                master.SetupGet(value => value.ConfigurationNodeManager)
-                    .Returns(configuration.Object);
+                master.SetupGet(value => value.DiagnosticsNodeManager)
+                    .Returns(diagnostics.Object);
+                server.SetupGet(value => value.NamespaceMetadata)
+                    .Returns(namespaceMetadata.Object);
                 master.SetupGet(value => value.CoreNodeManager)
                     .Returns(core.Object);
 

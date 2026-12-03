@@ -987,11 +987,11 @@ QualifiedName dataEncoding,
                 server.Setup(value => value.Factory).Returns(EncodeableFactory.Create());
                 server.Setup(value => value.TypeTree).Returns(new TypeTable(namespaces));
                 server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-                var configurationManager = new Mock<IConfigurationNodeManager>();
-                configurationManager.Setup(value => value.NamespaceUris).Returns(Array.Empty<string>());
+                var serverManager = new Mock<IDiagnosticsNodeManager>();
+                serverManager.Setup(value => value.NamespaceUris).Returns(Array.Empty<string>());
                 var coreManager = new Mock<ICoreNodeManager>();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(configurationManager.Object);
+                factory.Setup(value => value.CreateServerNodeManager()).Returns(serverManager.Object);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(coreManager.Object);
                 server.Setup(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var nodeManager = new AuthorizationNodeManager(server.Object);

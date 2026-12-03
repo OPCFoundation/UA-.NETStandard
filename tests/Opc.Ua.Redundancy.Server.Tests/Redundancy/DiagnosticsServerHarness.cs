@@ -61,7 +61,11 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 It.IsAny<List<LocalReference>>(),
                 It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
-            var configurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var serverConfiguration = new Mock<IServerConfigurationService>();
+            var namespaceMetadata = new Mock<INamespaceMetadataService>();
+            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            serverNodeManager.SetupGet(m => m.ServerConfiguration).Returns(serverConfiguration.Object);
+            serverNodeManager.SetupGet(m => m.NamespaceMetadata).Returns(namespaceMetadata.Object);
 
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);
@@ -71,7 +75,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.CoreNodeManager).Returns(coreNodeManager.Object);
             server.Setup(s => s.NodeManager).Returns(masterNodeManager.Object);
             server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
-            server.Setup(s => s.ConfigurationNodeManager).Returns(configurationNodeManager.Object);
+            server.Setup(s => s.ServerConfiguration).Returns(serverConfiguration.Object);
+            server.Setup(s => s.NamespaceMetadata).Returns(namespaceMetadata.Object);
 
             var context = new ServerSystemContext(server.Object);
             server.Setup(s => s.DefaultSystemContext).Returns(context);
@@ -86,8 +91,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.ServerObject).Returns(serverObject);
             server.Setup(s => s.DiagnosticsNodeManager).Returns(manager);
             server.Setup(s => s.FindNodeManagers<IPredefinedNodeSubtypeReplacer>()).Returns([manager]);
-            server.Setup(s => s.FindNodeManagers<IConfigurationNodeManager>())
-                .Returns([configurationNodeManager.Object]);
+            // The real manager hosts no server configuration; the permissive mock stands in for it
+            // where startup tasks look the server configuration up through the server node manager.
+            server.Setup(s => s.FindNodeManagers<IDiagnosticsNodeManager>())
+                .Returns([serverNodeManager.Object]);
             server.Setup(s => s.FindPredefinedNode<RequestServerStateChangeMethodState>(
                 It.IsAny<NodeId>()))
                 .Returns((NodeId nodeId) => manager.FindPredefinedNode<RequestServerStateChangeMethodState>(nodeId));

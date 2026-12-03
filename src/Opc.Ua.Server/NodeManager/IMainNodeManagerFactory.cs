@@ -10,10 +10,11 @@ namespace Opc.Ua.Server
     public interface IMainNodeManagerFactory
     {
         /// <summary>
-        /// Creates the configuration node manager.
+        /// Creates the server node manager: the single owner of namespace 0 and the server's
+        /// diagnostics namespace, which hosts the server configuration and namespace metadata.
         /// </summary>
-        /// <returns>The configuration node manager.</returns>
-        IConfigurationNodeManager CreateConfigurationNodeManager();
+        /// <returns>The server node manager.</returns>
+        IDiagnosticsNodeManager CreateServerNodeManager();
 
         /// <summary>
         /// Creates the core node manager.

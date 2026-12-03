@@ -340,11 +340,11 @@ namespace Quickstarts.ReferenceServer
             // The Topics aliases are NOT seeded here: Part 17 §9 constrains
             // that hierarchy to aliases for PublishedDataSetType instances,
             // and those dataset nodes are created by
-            // ReferenceServerConfigurationNodeManager.AddConformanceDataSetsAsync
+            // ReferenceServerSystemNodeManager.AddConformanceDataSetsAsync
             // — which seeds the aliases in the same place, so an alias can
             // never point at a dataset that was not created.
 
-            if (server.ConfigurationNodeManager is ReferenceServerConfigurationNodeManager manager)
+            if (server.DiagnosticsNodeManager is ReferenceServerSystemNodeManager manager)
             {
                 await manager.InitializeSampleAliasesAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -370,7 +370,7 @@ namespace Quickstarts.ReferenceServer
         /// <summary>
         /// Namespace that <c>DiagnosticsNodeManager</c> owns and in which
         /// the materialized alias nodes and the conformance datasets live.
-        /// Shared with <see cref="ReferenceServerConfigurationNodeManager"/>
+        /// Shared with <see cref="ReferenceServerSystemNodeManager"/>
         /// so the dataset NodeIds and the alias seeds that target them can
         /// never drift apart.
         /// </summary>
@@ -378,7 +378,7 @@ namespace Quickstarts.ReferenceServer
 
         /// <summary>
         /// Overrides the SDK default factory to plug in a
-        /// reference-server-specific <see cref="ConfigurationNodeManager"/>
+        /// reference-server-specific <see cref="DiagnosticsNodeManager"/>
         /// that applies a few CTT-only address-space tweaks (Server-node
         /// RolePermissions, HasAddIn instance, optional EngineeringUnits
         /// on AnalogItemType). Keeping these out of the SDK avoids

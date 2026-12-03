@@ -61,11 +61,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             server.SetupGet(value => value.DefaultSystemContext)
                 .Returns(() => new ServerSystemContext(server.Object));
 
-            var configurationManager = new Mock<IConfigurationNodeManager>();
+            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
             var coreManager = new Mock<ICoreNodeManager>();
             var mainFactory = new Mock<IMainNodeManagerFactory>();
-            mainFactory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(configurationManager.Object);
+            mainFactory.Setup(value => value.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             mainFactory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                 .Returns(coreManager.Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(mainFactory.Object);

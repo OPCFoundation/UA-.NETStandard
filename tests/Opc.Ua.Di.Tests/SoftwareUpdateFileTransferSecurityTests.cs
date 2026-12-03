@@ -184,8 +184,10 @@ namespace Opc.Ua.Di.Tests
                 m_server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(m_queues);
                 m_server.SetupGet(value => value.DefaultSystemContext)
                     .Returns(new ServerSystemContext(m_server.Object));
-                master.SetupGet(value => value.ConfigurationNodeManager)
-                    .Returns(Mock.Of<IConfigurationNodeManager>());
+                master.SetupGet(value => value.DiagnosticsNodeManager)
+                    .Returns(Mock.Of<IDiagnosticsNodeManager>());
+                m_server.SetupGet(value => value.NamespaceMetadata)
+                    .Returns(Mock.Of<INamespaceMetadataService>());
                 var configuration = new ApplicationConfiguration
                 {
                     ApplicationUri = "urn:security:r17",

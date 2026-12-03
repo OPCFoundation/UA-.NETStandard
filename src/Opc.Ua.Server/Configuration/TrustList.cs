@@ -171,7 +171,7 @@ namespace Opc.Ua.Server
             };
 
             // Register both sync and async handlers per MethodState. The async path is
-            // preferred (and is what the in-tree containers — ConfigurationNodeManager
+            // preferred (and is what the in-tree containers — ServerConfigurationService
             // and ApplicationsNodeManager — dispatch through). The sync OnCall handlers
             // are compat shims for legacy CustomNodeManager2 subclasses that host this
             // TrustList but do not implement ICallAsyncNodeManager; those subclasses
@@ -509,7 +509,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Closes every open read/write handle of this TrustList owned by
         /// <paramref name="sessionId"/>. Called by
-        /// <see cref="ConfigurationNodeManager.SessionClosingAsync"/> so an
+        /// <see cref="DiagnosticsNodeManager.SessionClosingAsync"/> so an
         /// abandoned Session does not leave the TrustList permanently
         /// open for writing.
         /// </summary>
@@ -530,7 +530,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Closes an open handle whose owning Session no longer exists (or
         /// is closing) before another Session operates on the TrustList.
-        /// Only <see cref="ConfigurationNodeManager"/> releases handles when a
+        /// Only <see cref="ServerConfigurationService"/> releases handles when a
         /// Session closes; every other host (e.g. the GDS certificate group
         /// TrustLists) relies on this check so an abandoned write open does
         /// not lock the TrustList until the server restarts. A context that

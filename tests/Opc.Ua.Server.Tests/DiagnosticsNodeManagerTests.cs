@@ -51,8 +51,6 @@ namespace Opc.Ua.Server.Tests
             m_subscriptionManagerMock = new Mock<ISubscriptionManager>();
 
             var masterNodeManagerMock = new Mock<IMasterNodeManager>();
-            masterNodeManagerMock.SetupGet(m => m.ConfigurationNodeManager)
-                .Returns(Mock.Of<IConfigurationNodeManager>());
             masterNodeManagerMock.Setup(m => m.RemoveReferencesAsync(It.IsAny<List<LocalReference>>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
 
@@ -64,6 +62,7 @@ namespace Opc.Ua.Server.Tests
             m_serverMock.Setup(s => s.MessageContext).Returns(messageContext);
             m_serverMock.Setup(s => s.CoreNodeManager).Returns(m_coreNodeManagerMock.Object);
             m_serverMock.Setup(s => s.NodeManager).Returns(masterNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.NamespaceMetadata).Returns(Mock.Of<INamespaceMetadataService>());
             m_serverMock.Setup(s => s.SubscriptionManager).Returns(m_subscriptionManagerMock.Object);
             m_serverMock.Setup(s => s.Factory).Returns(new Mock<IEncodeableFactory>().Object);
 

@@ -132,7 +132,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         }
 
         [Test]
-        public async Task RequestUsesConfigurationNodeManagerWhenAdminValidatorIsNotConfiguredAsync()
+        public async Task RequestUsesServerConfigurationWhenAdminValidatorIsNotConfiguredAsync()
         {
             using LoadedDiagnosticsServer loaded = await CreateLoadedServerAsync().ConfigureAwait(false);
             RequestServerStateChangeStartupTask task = new(new RequestServerStateChangeOptions());
@@ -152,7 +152,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 restart: false);
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
-            loaded.ConfigurationNodeManager.Verify(
+            loaded.ServerConfiguration.Verify(
                 manager => manager.HasApplicationSecureAdminAccess(It.IsAny<ISystemContext>()),
                 Times.Once);
         }
@@ -687,7 +687,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 It.IsAny<List<LocalReference>>(),
                 It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
-            var configurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var serverConfiguration = new Mock<IServerConfigurationService>();
+            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            serverNodeManager.Setup(m => m.ServerConfiguration).Returns(serverConfiguration.Object);
 
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);
@@ -697,7 +699,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.CoreNodeManager).Returns(coreNodeManager.Object);
             server.Setup(s => s.NodeManager).Returns(masterNodeManager.Object);
             server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
-            server.Setup(s => s.ConfigurationNodeManager).Returns(configurationNodeManager.Object);
+            server.Setup(s => s.ServerConfiguration).Returns(serverConfiguration.Object);
 
             var context = new ServerSystemContext(server.Object);
             server.Setup(s => s.DefaultSystemContext).Returns(context);
@@ -734,12 +736,12 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 }
             });
             server.Setup(s => s.DiagnosticsNodeManager).Returns(manager);
-            server.Setup(s => s.FindNodeManagers<IConfigurationNodeManager>())
-                .Returns([configurationNodeManager.Object]);
+            server.Setup(s => s.FindNodeManagers<IDiagnosticsNodeManager>())
+                .Returns([serverNodeManager.Object]);
             server.Setup(s => s.FindPredefinedNode<RequestServerStateChangeMethodState>(
                 It.IsAny<NodeId>()))
                 .Returns((NodeId nodeId) => manager.FindPredefinedNode<RequestServerStateChangeMethodState>(nodeId));
-            return new LoadedDiagnosticsServer(server, manager, configurationNodeManager, status);
+            return new LoadedDiagnosticsServer(server, manager, serverConfiguration, status);
         }
 
         private sealed class LoadedDiagnosticsServer : IDisposable
@@ -747,12 +749,12 @@ namespace Opc.Ua.Server.Tests.Redundancy
             public LoadedDiagnosticsServer(
                 Mock<IServerInternal> server,
                 DiagnosticsNodeManager manager,
-                Mock<IConfigurationNodeManager> configurationNodeManager,
+                Mock<IServerConfigurationService> serverConfiguration,
                 ServerStatusValue status)
             {
                 Server = server;
                 Manager = manager;
-                ConfigurationNodeManager = configurationNodeManager;
+                ServerConfiguration = serverConfiguration;
                 Status = status;
             }
 
@@ -764,7 +766,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             public DiagnosticsNodeManager Manager { get; }
 
-            public Mock<IConfigurationNodeManager> ConfigurationNodeManager { get; }
+            public Mock<IServerConfigurationService> ServerConfiguration { get; }
 
             public void Dispose()
             {

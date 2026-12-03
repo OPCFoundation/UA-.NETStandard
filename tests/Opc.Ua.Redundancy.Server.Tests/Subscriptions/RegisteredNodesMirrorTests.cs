@@ -30,12 +30,12 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceUris));
             server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             var nodeManagerFactory = new Mock<IMainNodeManagerFactory>();
-            var configurationNodeManager = new Mock<IConfigurationNodeManager>();
-            configurationNodeManager.Setup(n => n.NamespaceUris).Returns([]);
+            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            serverNodeManager.Setup(n => n.NamespaceUris).Returns([]);
             var coreNodeManager = new Mock<ICoreNodeManager>();
             nodeManagerFactory
-                .Setup(f => f.CreateConfigurationNodeManager())
-                .Returns(configurationNodeManager.Object);
+                .Setup(f => f.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             nodeManagerFactory
                 .Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>()))
                 .Returns(coreNodeManager.Object);

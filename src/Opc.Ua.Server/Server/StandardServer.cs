@@ -4133,7 +4133,7 @@ namespace Opc.Ua.Server
             bool OwnsProvider);
 
         /// <summary>
-        /// The interval at which the <see cref="ConfigurationNodeManager"/>
+        /// The interval at which the <see cref="ServerConfigurationService"/>
         /// re-evaluates the certificate-expiration and TrustList-staleness
         /// alarms (OPC 10000-12 §7.8.3) once the server is running.
         /// </summary>

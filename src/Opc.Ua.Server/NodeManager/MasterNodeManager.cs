@@ -212,16 +212,15 @@ namespace Opc.Ua.Server
                 [1] = registeredManagers = []
             };
 
-            // always add the diagnostics and configuration node manager to the start of the list.
-            IConfigurationNodeManager configurationAndDiagnosticsManager
-                = server.MainNodeManagerFactory.CreateConfigurationNodeManager();
+            // the server node manager owns namespace 0 and the diagnostics namespace; it is
+            // always the first manager.
+            IDiagnosticsNodeManager serverNodeManager = server.MainNodeManagerFactory.CreateServerNodeManager();
 
             RegisterNodeManager(
-                configurationAndDiagnosticsManager,
+                serverNodeManager,
                 registeredManagers,
                 namespaceManagers);
-            m_configurationSlot =
-                Generations.GetOrCreate(configurationAndDiagnosticsManager).Slot;
+            m_serverSlot = Generations.GetOrCreate(serverNodeManager).Slot;
 
             // add the core node manager second because the diagnostics node manager takes priority.
             // always add the core node manager to the second of the list.
@@ -472,11 +471,7 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         public IDiagnosticsNodeManager? DiagnosticsNodeManager
-            => m_configurationSlot.Current?.NodeManager as IDiagnosticsNodeManager;
-
-        /// <inheritdoc/>
-        public IConfigurationNodeManager? ConfigurationNodeManager
-            => m_configurationSlot.Current?.NodeManager as IConfigurationNodeManager;
+            => m_serverSlot.Current?.NodeManager as IDiagnosticsNodeManager;
 
         /// <summary>
         /// Gets the application factories that server startup publishes as initial Add changes.
@@ -487,7 +482,7 @@ namespace Opc.Ua.Server
         void IDynamicNodeManagerHost.ValidateStartupFactories()
         {
             if (m_nodeManagers.Any(manager =>
-                !ReferenceEquals(manager, m_configurationSlot.Current?.NodeManager) &&
+                !ReferenceEquals(manager, m_serverSlot.Current?.NodeManager) &&
                 !ReferenceEquals(manager, m_coreSlot.Current?.NodeManager)))
             {
                 throw new InvalidOperationException(
@@ -3041,7 +3036,7 @@ namespace Opc.Ua.Server
         GenerationReconciler IDynamicNodeManagerHost.GenerationReconciler => GenerationReconciler;
 
         /// <inheritdoc/>
-        ArrayOf<NodeManagerSlot> IDynamicNodeManagerHost.SystemSlots => [m_configurationSlot, m_coreSlot];
+        ArrayOf<NodeManagerSlot> IDynamicNodeManagerHost.SystemSlots => [m_serverSlot, m_coreSlot];
 
         /// <inheritdoc/>
         void IDynamicNodeManagerHost.SetLifetimeOwner(
@@ -3427,9 +3422,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Identifies the system configuration and diagnostics role across view changes.
+        /// Identifies the server node manager, the owner of namespace 0, across view changes.
         /// </summary>
-        private readonly NodeManagerSlot m_configurationSlot;
+        private readonly NodeManagerSlot m_serverSlot;
 
         /// <summary>
         /// Identifies the core system role independently of manager enumeration order.

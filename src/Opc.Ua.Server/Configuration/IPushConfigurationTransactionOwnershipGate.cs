@@ -25,7 +25,7 @@ namespace Opc.Ua.Server
     /// contract free of any sync-over-async call.
     /// </para>
     /// <para>
-    /// <see cref="ConfigurationNodeManager"/> and <see cref="TrustList"/> call
+    /// <see cref="ServerConfigurationService"/> and <see cref="TrustList"/> call
     /// <see cref="AcquireTransactionOwnershipAsync"/> immediately before every
     /// operation that stages a change; a coordinator that does not implement
     /// the interface simply skips the call, leaving the non-distributed server

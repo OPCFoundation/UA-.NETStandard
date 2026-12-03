@@ -113,8 +113,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
                         new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), string.Empty));
                 });
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(new Mock<IConfigurationNodeManager>().Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
             factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                 .Returns(new Mock<ICoreNodeManager>().Object);
             m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -1039,8 +1039,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
             if (releaseContinuationFirst)
             {
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(m_server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(m_server.Object.NodeManager.DiagnosticsNodeManager!);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(m_server.Object.CoreNodeManager);
                 m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -1286,8 +1286,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
                         new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), string.Empty));
                 });
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(new Mock<IConfigurationNodeManager>().Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
             factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                 .Returns(new Mock<ICoreNodeManager>().Object);
             m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);

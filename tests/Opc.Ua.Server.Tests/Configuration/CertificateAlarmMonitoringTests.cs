@@ -23,7 +23,7 @@ namespace Opc.Ua.Server.Tests
     /// so time is fully controlled and there is no cross-test state.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [Category("Alarms")]
     [NonParallelizable]
     [Parallelizable(ParallelScope.None)]
@@ -34,14 +34,16 @@ namespace Opc.Ua.Server.Tests
 
         private ServerFixture<StandardServer> m_fixture = null!;
         private StandardServer m_server = null!;
-        private ConfigurationNodeManager m_configManager = null!;
+        private DiagnosticsNodeManager m_configManager = null!;
+        private ServerConfigurationService m_configService = null!;
 
         [OneTimeSetUp]
         public async Task OneTimeSetUpAsync()
         {
             m_fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             m_server = await m_fixture.StartAsync().ConfigureAwait(false);
-            m_configManager = (ConfigurationNodeManager)m_server.CurrentInstance.ConfigurationNodeManager;
+            m_configManager = (DiagnosticsNodeManager)m_server.CurrentInstance.DiagnosticsNodeManager;
+            m_configService = m_configManager.ServerConfiguration!;
         }
 
         [OneTimeTearDown]
@@ -506,8 +508,8 @@ namespace Opc.Ua.Server.Tests
             // subscription/event infrastructure is ready.
             Assert.Multiple(() =>
             {
-                Assert.That(m_configManager.AlarmScheduler.IsActive, Is.True);
-                Assert.That(m_configManager.AlarmScheduler.Monitors, Is.Not.Empty);
+                Assert.That(m_configService.AlarmScheduler.IsActive, Is.True);
+                Assert.That(m_configService.AlarmScheduler.Monitors, Is.Not.Empty);
             });
         }
 
@@ -515,29 +517,32 @@ namespace Opc.Ua.Server.Tests
         public void StartAlarmMonitoringUsesInjectedTimeProviderAndStops()
         {
             var time = new FakeTimeProvider(new DateTimeOffset(s_now, TimeSpan.Zero));
-            using var manager = new ConfigurationNodeManager(
+            using var manager = new DiagnosticsNodeManager(
                 m_server.CurrentInstance,
                 m_fixture.Config,
-                s_telemetry.CreateLogger<ConfigurationNodeManager>(),
-                time);
+                s_telemetry.CreateLogger<ServerConfigurationService>(),
+                time,
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies());
+            ServerConfigurationService service = manager.ServerConfiguration!;
 
-            Assert.That(manager.AlarmScheduler.IsActive, Is.False);
+            Assert.That(service.AlarmScheduler.IsActive, Is.False);
 
-            manager.StartAlarmMonitoring(TimeSpan.FromSeconds(30));
-            Assert.That(manager.AlarmScheduler.IsActive, Is.True);
+            service.StartAlarmMonitoring(TimeSpan.FromSeconds(30));
+            Assert.That(service.AlarmScheduler.IsActive, Is.True);
 
             // Firing the injected timer must not throw (no monitors on this
             // stand-alone manager, but the callback path is exercised).
             Assert.DoesNotThrow(() => time.Advance(TimeSpan.FromSeconds(30)));
 
             // Starting again while running is a no-op.
-            Assert.DoesNotThrow(() => manager.StartAlarmMonitoring(TimeSpan.FromSeconds(30)));
+            Assert.DoesNotThrow(() => service.StartAlarmMonitoring(TimeSpan.FromSeconds(30)));
 
-            manager.StopAlarmMonitoring();
-            Assert.That(manager.AlarmScheduler.IsActive, Is.False);
+            service.StopAlarmMonitoring();
+            Assert.That(service.AlarmScheduler.IsActive, Is.False);
 
             // Stopping again is safe.
-            Assert.DoesNotThrow(manager.StopAlarmMonitoring);
+            Assert.DoesNotThrow(service.StopAlarmMonitoring);
         }
 
         [Test]
@@ -593,13 +598,16 @@ namespace Opc.Ua.Server.Tests
         public void ConcurrentEvaluationStartAndStopIsRaceFree()
         {
             var time = new FakeTimeProvider(new DateTimeOffset(s_now, TimeSpan.Zero));
-            using var manager = new ConfigurationNodeManager(
+            using var manager = new DiagnosticsNodeManager(
                 m_server.CurrentInstance,
                 m_fixture.Config,
-                s_telemetry.CreateLogger<ConfigurationNodeManager>(),
-                time);
+                s_telemetry.CreateLogger<ServerConfigurationService>(),
+                time,
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies());
+            ServerConfigurationService service = manager.ServerConfiguration!;
 
-            manager.StartAlarmMonitoring(TimeSpan.FromSeconds(30));
+            service.StartAlarmMonitoring(TimeSpan.FromSeconds(30));
 
             ISystemContext context = manager.SystemContext;
             Exception? failure = null;
@@ -618,11 +626,11 @@ namespace Opc.Ua.Server.Tests
                     {
                         for (int n = 0; n < 500; n++)
                         {
-                            manager.AlarmScheduler.UpdateAndEvaluate(context, emitEvents: true);
+                            service.AlarmScheduler.UpdateAndEvaluate(context, emitEvents: true);
                         }
 
                         release.Wait(TimeSpan.FromSeconds(10));
-                        manager.AlarmScheduler.UpdateAndEvaluate(context, emitEvents: true);
+                        service.AlarmScheduler.UpdateAndEvaluate(context, emitEvents: true);
                     }
                     catch (Exception ex)
                     {
@@ -633,18 +641,18 @@ namespace Opc.Ua.Server.Tests
 
             for (int r = 0; r < 30; r++)
             {
-                manager.StopAlarmMonitoring();
-                manager.StartAlarmMonitoring(TimeSpan.FromSeconds(30));
+                service.StopAlarmMonitoring();
+                service.StartAlarmMonitoring(TimeSpan.FromSeconds(30));
             }
 
-            manager.StopAlarmMonitoring();
+            service.StopAlarmMonitoring();
             release.Set();
 
             Assert.DoesNotThrow(() => Task.WaitAll(workers));
             Assert.Multiple(() =>
             {
                 Assert.That(failure, Is.Null, "concurrent evaluate/start/stop must not throw");
-                Assert.That(manager.AlarmScheduler.IsActive, Is.False,
+                Assert.That(service.AlarmScheduler.IsActive, Is.False,
                     "the final Stop wins and leaves monitoring inactive");
             });
         }
@@ -654,9 +662,10 @@ namespace Opc.Ua.Server.Tests
         {
             var fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
-            var manager = (ConfigurationNodeManager)server.CurrentInstance.ConfigurationNodeManager;
+            var manager = (DiagnosticsNodeManager)server.CurrentInstance.DiagnosticsNodeManager;
+            ServerConfigurationService service = manager.ServerConfiguration!;
 
-            Assert.That(manager.AlarmScheduler.IsActive, Is.True,
+            Assert.That(service.AlarmScheduler.IsActive, Is.True,
                 "monitoring is active while the server is running");
 
             // The async shutdown drives DeleteAddressSpaceAsync -> StopAlarmMonitoring
@@ -664,7 +673,7 @@ namespace Opc.Ua.Server.Tests
             // evaluation mutates a disposed node afterwards.
             await fixture.StopAsync().ConfigureAwait(false);
 
-            Assert.That(manager.AlarmScheduler.IsActive, Is.False,
+            Assert.That(service.AlarmScheduler.IsActive, Is.False,
                 "server shutdown must stop alarm monitoring");
         }
 
@@ -692,9 +701,10 @@ namespace Opc.Ua.Server.Tests
             await registry.UpdateApplicationCertificateAsync(
                 ObjectTypeIds.RsaMinApplicationCertificateType, later, chain).ConfigureAwait(false);
             var configuration = new ApplicationConfiguration(m_fixture.Config) { CertificateManager = registry };
-            using var manager = new ConfigurationNodeManager(
-                m_server.CurrentInstance, configuration, s_telemetry.CreateLogger<ConfigurationNodeManager>(),
-                harness.Time);
+            using var manager = new DiagnosticsNodeManager(
+                m_server.CurrentInstance, configuration, s_telemetry.CreateLogger<ServerConfigurationService>(),
+                harness.Time, aliasNameOptions: null, pushConfiguration: new PushConfigurationDependencies());
+            ServerConfigurationService service = manager.ServerConfiguration!;
             var group = new ServerCertificateGroup
             {
                 BrowseName = "RegistryAlarm",
@@ -717,19 +727,19 @@ namespace Opc.Ua.Server.Tests
                     }
                 ]
             };
-            manager.AlarmScheduler.Add(harness.Monitor, group);
-            manager.AlarmScheduler.UpdateAndEvaluate(harness.Context, emitEvents: true);
+            service.AlarmScheduler.Add(harness.Monitor, group);
+            service.AlarmScheduler.UpdateAndEvaluate(harness.Context, emitEvents: true);
             CertificateExpirationAlarmState alarm = harness.Monitor.CertificateExpired!;
             Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
             Assert.That(alarm.ExpirationDate!.Value, Is.EqualTo((DateTimeUtc)earliest.NotAfter));
             Assert.That(alarm.Certificate!.Value.ToArray(), Is.EqualTo(earliest.RawData));
             Assert.That(alarm.CertificateType!.Value, Is.EqualTo(ObjectTypeIds.RsaSha256ApplicationCertificateType));
             Assert.That(harness.CertificateExpiredEvents, Is.EqualTo(1));
-            manager.AlarmScheduler.UpdateAndEvaluate(harness.Context, emitEvents: true);
+            service.AlarmScheduler.UpdateAndEvaluate(harness.Context, emitEvents: true);
             Assert.That(harness.CertificateExpiredEvents, Is.EqualTo(1));
             await registry.UpdateApplicationCertificateAsync(
                 ObjectTypeIds.RsaSha256ApplicationCertificateType, renewed, chain).ConfigureAwait(false);
-            manager.AlarmScheduler.UpdateAndEvaluate(harness.Context, emitEvents: true);
+            service.AlarmScheduler.UpdateAndEvaluate(harness.Context, emitEvents: true);
             Assert.That(alarm.ActiveState.Id.Value, Is.False);
             Assert.That(alarm.ExpirationDate.Value, Is.EqualTo((DateTimeUtc)later.NotAfter));
             Assert.That(alarm.Certificate.Value.ToArray(), Is.EqualTo(later.RawData));
@@ -775,7 +785,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Mirrors ConfigurationNodeManager.WireConditionMethodHandlers: the
+        /// Mirrors ServerConfigurationService.WireConditionMethodHandlers: the
         /// generated Add<Alarm> factory builds the full structure but does not
         /// run OnAfterCreate, so re-run Create to wire the condition method
         /// handlers (Acknowledge/Confirm/Enable/Disable/AddComment).

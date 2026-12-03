@@ -231,7 +231,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             IServerInternal server = NewServer();
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(Mock.Of<IConfigurationNodeManager>());
+            factory.Setup(value => value.CreateServerNodeManager()).Returns(Mock.Of<IDiagnosticsNodeManager>());
             factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(Mock.Of<ICoreNodeManager>());
             Mock.Get(server).SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var child = new BlockingNodeManager(server);

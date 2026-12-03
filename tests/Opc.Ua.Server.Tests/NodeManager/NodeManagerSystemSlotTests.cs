@@ -543,7 +543,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(server.CurrentInstance, Is.SameAs(instance));
                     Assert.That(master.CoreNodeManager, Is.Null,
                         "Failed destruction must not republish a withdrawn system generation.");
-                    Assert.That(master.ConfigurationNodeManager, Is.Null);
+                    Assert.That(master.DiagnosticsNodeManager, Is.Null);
                     Assert.That(lifecycle.RetiredNodeManagerCount, Is.EqualTo(1));
                     Assert.That(core.DisposeCount, Is.Zero);
                     Assert.That(master.Dispose, Throws.InvalidOperationException.With.Message.Contains("owned"),
@@ -552,7 +552,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await (disposeServer ? server.DisposeAsync().AsTask() : server.ShutdownInternalsAsync().AsTask())
                     .WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 Assert.That(master.CoreNodeManager, Is.Null);
-                Assert.That(master.ConfigurationNodeManager, Is.Null);
+                Assert.That(master.DiagnosticsNodeManager, Is.Null);
                 Assert.That(master.AsyncNodeManagers, Is.Empty);
                 Assert.That(lifecycle.RetiredNodeManagerCount, Is.Zero);
                 Assert.That(core.DeleteCount, Is.EqualTo(failDelete ? 2 : 1));
@@ -682,30 +682,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Func<IAsyncNodeManager?> read = core
                     ? () => master.CoreNodeManager
-                    : () => master.ConfigurationNodeManager;
+                    : () => master.DiagnosticsNodeManager;
                 IAsyncNodeManager original = read()!;
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(original);
-                var configuration = new Mock<IConfigurationNodeManager>();
-                configuration.As<IDiagnosticsNodeManager>();
                 IAsyncNodeManager replacement = core
                     ? new Mock<ICoreNodeManager>().Object
-                    : configuration.Object;
+                    : new Mock<IDiagnosticsNodeManager>().Object;
                 var next = new NodeManagerGeneration(
                     generation.Slot, generation.Number + 1, replacement, NodeManagerGenerationState.Live);
                 try
                 {
                     generation.Slot.Unpublish(generation);
                     Assert.That(read(), Is.Null);
-                    if (!core)
-                    {
-                        Assert.That(master.DiagnosticsNodeManager, Is.Null);
-                    }
                     generation.Slot.Publish(next);
                     Assert.That(read(), Is.SameAs(replacement));
-                    if (!core)
-                    {
-                        Assert.That(master.DiagnosticsNodeManager, Is.SameAs(replacement));
-                    }
                 }
                 finally
                 {
@@ -811,8 +801,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 var ordinary = new MainNodeManagerFactory(configuration, server);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(ordinary.CreateConfigurationNodeManager);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(ordinary.CreateServerNodeManager);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns((ushort index) => Core = new SystemLifetimeCore(server, configuration, index)
                     {

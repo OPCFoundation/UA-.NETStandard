@@ -316,9 +316,6 @@ namespace Opc.Ua.Server.Tests
                 .SetupGet(manager => manager.DiagnosticsNodeManager)
                 .Returns(m_diagnosticsNodeManagerMock.Object);
             masterNodeManager
-                .SetupGet(manager => manager.ConfigurationNodeManager)
-                .Returns((IConfigurationNodeManager)null!);
-            masterNodeManager
                 .SetupGet(manager => manager.CoreNodeManager)
                 .Returns((ICoreNodeManager)null!);
             server.SetNodeManager(masterNodeManager.Object);
@@ -1869,8 +1866,8 @@ namespace Opc.Ua.Server.Tests
                         transferEntered.TrySetResult(true);
                         await releaseTransfer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
                     });
-            var configurationNodeManager = new Mock<IConfigurationNodeManager>();
-            configurationNodeManager
+            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            serverNodeManager
                 .SetupGet(nodeManager => nodeManager.NamespaceUris)
                 .Returns([]);
             var coreNodeManager = new Mock<ICoreNodeManager>();
@@ -1879,8 +1876,8 @@ namespace Opc.Ua.Server.Tests
                 .Returns([]);
             var factory = new Mock<IMainNodeManagerFactory>();
             factory
-                .Setup(nodeManagerFactory => nodeManagerFactory.CreateConfigurationNodeManager())
-                .Returns(configurationNodeManager.Object);
+                .Setup(nodeManagerFactory => nodeManagerFactory.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             factory
                 .Setup(nodeManagerFactory => nodeManagerFactory.CreateCoreNodeManager(It.IsAny<ushort>()))
                 .Returns(coreNodeManager.Object);

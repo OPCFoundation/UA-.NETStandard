@@ -1902,12 +1902,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Data.TypeTree.AddSubtype(DataTypeIds.BaseDataType, NodeId.Null);
                 Data.TypeTree.AddSubtype(DataTypeIds.Structure, DataTypeIds.BaseDataType);
                 var mainFactory = new Mock<IMainNodeManagerFactory>();
-                var configurationNodeManager = new Mock<IConfigurationNodeManager>();
-                configurationNodeManager.As<IDiagnosticsNodeManager>()
+                var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+                serverNodeManager
                     .Setup(value => value.FindPredefinedNode<ServerObjectState>(ObjectIds.Server))
                     .Returns(new ServerObjectState(null));
-                mainFactory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(configurationNodeManager.Object);
+                serverNodeManager.SetupGet(value => value.NamespaceMetadata)
+                    .Returns(new Mock<INamespaceMetadataService>().Object);
+                mainFactory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(serverNodeManager.Object);
                 mainFactory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                     .Returns(new Mock<ICoreNodeManager>().Object);
                 Data.SetMainNodeManagerFactory(mainFactory.Object);

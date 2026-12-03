@@ -118,7 +118,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns(m_timeProvider);
             m_mockLogger = new Mock<ILogger>();
             m_mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            Mock<IConfigurationNodeManager> mockConfigurationNodeManager = CreateUnrestrictedConfigurationNodeManager();
+            Mock<INamespaceMetadataService> mockNamespaceMetadata = CreateUnrestrictedNamespaceMetadata();
 
             m_mockSession = new Mock<ISession>();
             m_mockSession.Setup(s => s.EffectiveIdentity).Returns(new Mock<IUserIdentity>().Object);
@@ -132,7 +132,7 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(m_namespaceTable));
             m_mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             m_mockServer.Setup(s => s.NodeManager).Returns(m_mockMasterNodeManager.Object);
-            m_mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager).Returns(mockConfigurationNodeManager.Object);
+            m_mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
 
             // Mock Telemetry
             var mockTelemetry = new Mock<ITelemetryContext>();
@@ -1328,8 +1328,11 @@ namespace Opc.Ua.Server.Tests
                     return new ValueTask<ServiceResult>(new ServiceResult(cleanupStatus));
                 });
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(CreateUnrestrictedConfigurationNodeManager().Object);
+            var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
+            serverNodeManager.Setup(value => value.NamespaceMetadata)
+                .Returns(CreateUnrestrictedNamespaceMetadata().Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                 .Returns(new Mock<ICoreNodeManager>().Object);
             m_mockServer.Setup(value => value.MainNodeManagerFactory).Returns(factory.Object);
@@ -11073,9 +11076,9 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Supplies a known-absent namespace policy for both asynchronous and synchronous manager paths.
         /// </summary>
-        private static Mock<IConfigurationNodeManager> CreateUnrestrictedConfigurationNodeManager()
+        private static Mock<INamespaceMetadataService> CreateUnrestrictedNamespaceMetadata()
         {
-            var configuration = new Mock<IConfigurationNodeManager>();
+            var configuration = new Mock<INamespaceMetadataService>();
             NamespaceMetadataNode? noMetadata = null;
             configuration.As<INamespaceMetadataSnapshot>()
                 .Setup(manager => manager.TryGetNamespaceMetadataState(It.IsAny<ushort>(), out noMetadata))

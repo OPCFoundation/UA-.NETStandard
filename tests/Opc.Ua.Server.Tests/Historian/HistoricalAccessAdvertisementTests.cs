@@ -195,7 +195,8 @@ namespace Opc.Ua.Server.Tests.Historian
             var registry = new HistorianProviderRegistry(namespaceTable);
             var mockServer = new Mock<IServerInternal>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockServerNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
             var mockTelemetry = new Mock<ITelemetryContext>();
 
             mockServer.Setup(s => s.NamespaceUris).Returns(namespaceTable);
@@ -204,7 +205,9 @@ namespace Opc.Ua.Server.Tests.Historian
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
-            mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager).Returns(mockConfigurationNodeManager.Object);
+            mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
+            mockServerNodeManager.Setup(m => m.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
+            mockMasterNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns(mockServerNodeManager.Object);
             mockServer.As<IHistorianRegistryProvider>()
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
@@ -248,7 +251,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var registry = new HistorianProviderRegistry(namespaceTable);
             var mockServer = new Mock<IServerInternal>();
             var mockMainFactory = new Mock<IMainNodeManagerFactory>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockServerNodeManager = new Mock<IDiagnosticsNodeManager>();
             var mockCoreNodeManager = new Mock<ICoreNodeManager>();
             var mockTelemetry = new Mock<ITelemetryContext>();
 
@@ -261,10 +264,10 @@ namespace Opc.Ua.Server.Tests.Historian
             mockServer.As<IHistorianRegistryProvider>()
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
-            SetupEmptyNodeManager(mockConfigurationNodeManager.As<IAsyncNodeManager>());
+            SetupEmptyNodeManager(mockServerNodeManager.As<IAsyncNodeManager>());
             SetupEmptyNodeManager(mockCoreNodeManager.As<IAsyncNodeManager>());
-            mockMainFactory.Setup(f => f.CreateConfigurationNodeManager())
-                .Returns(mockConfigurationNodeManager.Object);
+            mockMainFactory.Setup(f => f.CreateServerNodeManager())
+                .Returns(mockServerNodeManager.Object);
             mockMainFactory.Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>()))
                 .Returns(mockCoreNodeManager.Object);
 

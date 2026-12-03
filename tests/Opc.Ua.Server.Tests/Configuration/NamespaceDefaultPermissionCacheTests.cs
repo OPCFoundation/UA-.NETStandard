@@ -15,7 +15,7 @@ namespace Opc.Ua.Server.Tests.Configuration
     /// contexts (monitored items, subscribers) and by service requests.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("NamespaceMetadataService")]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
     [NonParallelizable]
@@ -27,7 +27,8 @@ namespace Opc.Ua.Server.Tests.Configuration
             m_fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
             m_server = server.CurrentInstance;
-            m_configuration = (ConfigurationNodeManager)m_server.ConfigurationNodeManager!;
+            m_diagnostics = (DiagnosticsNodeManager)m_server.DiagnosticsNodeManager;
+            m_configuration = m_diagnostics.NamespaceMetadata;
         }
 
         [OneTimeTearDown]
@@ -413,8 +414,8 @@ namespace Opc.Ua.Server.Tests.Configuration
 
             var namespaces = (NamespacesState)metadata.Parent!;
             namespaces.RemoveChild(metadata);
-            await m_configuration!.DeleteNodeAsync(
-                m_configuration.SystemContext, metadata.NodeId).ConfigureAwait(false);
+            await m_diagnostics!.DeleteNodeAsync(
+                m_diagnostics.SystemContext, metadata.NodeId).ConfigureAwait(false);
             namespaces.ClearChangeMasks(m_server!.DefaultSystemContext, false);
 
             Assert.That(Cache.TryGet(namespaceIndex, out _), Is.False);
@@ -490,7 +491,8 @@ namespace Opc.Ua.Server.Tests.Configuration
 
         private ServerFixture<StandardServer>? m_fixture;
         private IServerInternal? m_server;
-        private ConfigurationNodeManager? m_configuration;
+        private DiagnosticsNodeManager? m_diagnostics;
+        private NamespaceMetadataService? m_configuration;
 
         /// <summary>
         /// A property from outside the stack that overrides the value read.
