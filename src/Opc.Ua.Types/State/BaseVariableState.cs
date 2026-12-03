@@ -313,8 +313,12 @@ namespace Opc.Ua
         /// A counter moved by every assignment of the value or its status code, including one
         /// equal to the current value, which sets no change mask. Read without a lock, it lets a
         /// cache of something derived from the value detect any later assignment.
+        /// Read plainly where a 64-bit read is atomic: Interlocked.Read is a locked
+        /// compare-exchange.
         /// </summary>
-        internal long ValueVersion => Interlocked.Read(ref m_valueVersion);
+        internal long ValueVersion => IntPtr.Size == 8
+            ? Volatile.Read(ref m_valueVersion)
+            : Interlocked.Read(ref m_valueVersion);
 
         /// <summary>
         /// The value of the variable as a Variant.
