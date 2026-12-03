@@ -4221,7 +4221,8 @@ namespace Opc.Ua.Server
                     itemsToDelete,
                     processedItems,
                     errors,
-                    (owner, ownedItems) => owner.DeleteMonitoredItemsAsync(
+                    (owner, ownedItems) => DeleteMonitoredItemsFromOwnerAsync(
+                        owner,
                         context,
                         itemsToDelete,
                         ownedItems,
@@ -4238,6 +4239,52 @@ namespace Opc.Ua.Server
                 {
                     errors[ii] = StatusCodes.BadMonitoredItemIdInvalid;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Deletes the data monitored items one owning NodeManager holds. The owner is read
+        /// from each item before the NodeManager takes its monitored-item lock, so a lifecycle
+        /// handoff (Replace or Remove) can release the item's source in between. The
+        /// subscription has already removed the item, and the handoff releases a removed item
+        /// instead of adopting it, so such an item counts as deleted rather than as
+        /// <see cref="StatusCodes.BadMonitoredItemIdInvalid"/>.
+        /// </summary>
+        private static async ValueTask DeleteMonitoredItemsFromOwnerAsync(
+            IAsyncNodeManager owner,
+            OperationContext context,
+            IList<IMonitoredItem> itemsToDelete,
+            IList<bool> ownedItems,
+            IList<ServiceResult> errors,
+            CancellationToken cancellationToken)
+        {
+            bool[] offered = new bool[ownedItems.Count];
+            for (int ii = 0; ii < offered.Length; ii++)
+            {
+                offered[ii] = !ownedItems[ii];
+            }
+
+            await owner.DeleteMonitoredItemsAsync(
+                    context,
+                    itemsToDelete,
+                    ownedItems,
+                    errors,
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+            for (int ii = 0; ii < offered.Length; ii++)
+            {
+                if (!offered[ii] ||
+                    (ownedItems[ii] && errors[ii]?.StatusCode != StatusCodes.BadMonitoredItemIdInvalid) ||
+                    itemsToDelete[ii] is not IMonitoredItemGenerationBinding { IsRemoved: true } ||
+                    ReferenceEquals(itemsToDelete[ii].NodeManager, owner))
+                {
+                    continue;
+                }
+
+                // The source moved away from the owner while the delete was in flight.
+                ownedItems[ii] = true;
+                errors[ii] = ServiceResult.Good;
             }
         }
 
