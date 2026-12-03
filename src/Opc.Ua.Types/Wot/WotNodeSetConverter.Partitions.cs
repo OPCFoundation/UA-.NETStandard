@@ -52,6 +52,31 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
+        /// Compares source content with a reconstructed document set without treating
+        /// converter-owned JSON residue as authored NodeSet content.
+        /// </summary>
+        internal static NodeSetComparisonResult ComparePreservedDocumentSet(
+            UANodeSet source,
+            UANodeSet reconstructed,
+            WotNodeSetConverterOptions? options = null)
+        {
+            return CompareDocumentSet(
+                WithoutJsonResidue(source),
+                WithoutJsonResidue(reconstructed),
+                options);
+        }
+
+        private static UANodeSet WithoutJsonResidue(UANodeSet source)
+        {
+            UANodeSet result = CopyDocumentSetHeader(source);
+            result.Extensions = source.Extensions?
+                .Where(extension => !WotJsonResidue.IsResidue(extension))
+                .ToArray();
+            result.Items = source.Items;
+            return result;
+        }
+
+        /// <summary>
         /// Merges converted NodeSets using the selected document-set mode,
         /// with the same ownership, authority and bounds as document conversion.
         /// The input NodeSets are not modified.

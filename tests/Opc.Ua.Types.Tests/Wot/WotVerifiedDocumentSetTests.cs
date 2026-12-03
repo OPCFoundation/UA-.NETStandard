@@ -23,6 +23,89 @@ namespace Opc.Ua.Types.Tests.Wot
     public sealed class WotVerifiedDocumentSetTests
     {
         /// <summary>
+        /// Preserves the UaModeler extension wrapper through serialized source partitions.
+        /// </summary>
+        [Test]
+        public async Task UaModelerExtensionSurvivesSerializedPartitionsAsync()
+        {
+            const string xml = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"
+                  xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd">
+                  <NamespaceUris><Uri>http://opcfoundation.org/UA/CommercialKitchenEquipment/</Uri></NamespaceUris>
+                  <Extensions>
+                    <Extension>
+                      <ua:ModelInfo Tool="UaModeler" Hash="G73j02r2kSZoz6ijhdZfEQ==" Version="1.6.5" />
+                    </Extension>
+                  </Extensions>
+                  <UAObjectType NodeId="ns=1;i=1001" BrowseName="1:KitchenDeviceType">
+                    <DisplayName>KitchenDeviceType</DisplayName>
+                    <References><Reference ReferenceType="i=45" IsForward="false">i=58</Reference></References>
+                  </UAObjectType>
+                </UANodeSet>
+                """;
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+            UANodeSet source = UANodeSet.Read(stream)!;
+
+            WotConversionResult<WotDocumentSet> result =
+                await WotNodeSetConverter.FromNodeSetDocumentsAsync(source, "model").ConfigureAwait(false);
+
+            Assert.That(result.Success, Is.True, Describe(result));
+            using WotDocumentSet documents = result.Value!;
+            using WotDocumentSet reloaded = Reload(documents);
+            await AssertEquivalentAsync(source, reloaded, new WotNodeSetConverterOptions()).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Preserves the standard ConditionType and its explicit event field declarations.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task StandardConditionDataSurvivesSerializedPartitionsAsync(bool resolveEventTypes)
+        {
+            const string xml = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <UAObjectType NodeId="i=2782" BrowseName="ConditionType" IsAbstract="true">
+                    <DisplayName>ConditionType</DisplayName>
+                    <References>
+                      <Reference ReferenceType="i=46">i=9009</Reference>
+                      <Reference ReferenceType="i=45" IsForward="false">i=2041</Reference>
+                    </References>
+                  </UAObjectType>
+                  <UAVariable NodeId="i=9009" BrowseName="ConditionName" ParentNodeId="i=2782" DataType="i=12">
+                    <DisplayName>ConditionName</DisplayName>
+                    <References>
+                      <Reference ReferenceType="i=46" IsForward="false">i=2782</Reference>
+                      <Reference ReferenceType="i=40">i=68</Reference>
+                      <Reference ReferenceType="i=37">i=78</Reference>
+                    </References>
+                  </UAVariable>
+                </UANodeSet>
+                """;
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+            UANodeSet source = UANodeSet.Read(stream)!;
+            var resolver = WotDocumentNodeResolver.FromNodeSets([source]);
+
+            WotConversionResult<WotDocumentSet> result =
+                await WotNodeSetConverter.FromNodeSetDocumentsAsync(
+                    source, "model", nodeResolver: resolveEventTypes ? resolver : null)
+                    .ConfigureAwait(false);
+
+            Assert.That(result.Success, Is.True, Describe(result));
+            using WotDocumentSet documents = result.Value!;
+            using WotDocumentSet reloaded = Reload(documents);
+            await AssertEquivalentAsync(source, reloaded, new WotNodeSetConverterOptions(), resolver)
+                .ConfigureAwait(false);
+
+            JsonObject changed = JsonNode.Parse(documents.Entries[0].Document.Utf8Json.Span)!.AsObject();
+            changed["data"]!["properties"]!["ConditionName"]!["type"] = "boolean";
+            using var conflicting = WotDocument.Parse(Encoding.UTF8.GetBytes(changed.ToJsonString()));
+            WotConversionResult<UANodeSet> rejected =
+                await WotNodeSetConverter.ToNodeSetResultAsync(conflicting).ConfigureAwait(false);
+            Assert.That(rejected.Diagnostics.Any(diagnostic =>
+                diagnostic.Code == WotDiagnosticCode.NativeProjectionConflict), Is.True, Describe(rejected));
+        }
+
+        /// <summary>
         /// Keeps nested instance declarations in their type model rather than exporting them as instance TDs.
         /// </summary>
         [TestCase(false, false)]
@@ -923,8 +1006,10 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 PreservationMode = WotNodeSetPreservationMode.Never
             };
+            var resolver = WotDocumentNodeResolver.FromNodeSets([source]);
             WotConversionResult<WotDocumentSet> result =
-                await WotNodeSetConverter.FromNodeSetDocumentsAsync(source, "model", options: options)
+                await WotNodeSetConverter.FromNodeSetDocumentsAsync(
+                    source, "model", options: options, nodeResolver: resolver)
                     .ConfigureAwait(false);
             Assert.That(result.Success, Is.True, Describe(result));
             using WotDocumentSet set = result.Value!;
@@ -942,7 +1027,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 }
             }
             using WotDocumentSet reloaded = Reload(set);
-            await AssertEquivalentAsync(source, reloaded, options).ConfigureAwait(false);
+            await AssertEquivalentAsync(source, reloaded, options, resolver).ConfigureAwait(false);
             TestContext.Out.WriteLine(
                 $"{Path.GetFileName(sourcePath)}: {set.Entries.Count} linked partitions, " +
                 $"{set.Entries.ToArray()!.Count(entry => entry.Document.TryGetNativeProjection(out _))} native.");

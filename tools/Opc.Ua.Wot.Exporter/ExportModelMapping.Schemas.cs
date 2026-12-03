@@ -110,10 +110,7 @@ namespace Opc.Ua.Wot.Exporter
             VisitSchemas(schema, pointer, href, diagnostics);
             JsonObject canonical = ValueSchema(identity, rank, pointer, href, diagnostics, []);
             ApplyDimensions(canonical, schema["uav:arrayDimensions"] as JsonArray);
-            var storageBounds = integerProperty &&
-                (!m_nodes.TryGetValue(identity, out NativeNode? node) ||
-                    node.Node is not Export.UADataType { IsAbstract: true })
-                ? IntegerBounds(Terminal(identity, [])) : null;
+            (decimal Minimum, decimal Maximum)? storageBounds = integerProperty ? PropertyIntegerBounds(identity) : null;
             if (storageBounds is { } nativeBounds)
             {
                 AddStorageBounds(canonical, nativeBounds, pointer);
@@ -164,6 +161,15 @@ namespace Opc.Ua.Wot.Exporter
             }
             try
             {
+                string terminal = Terminal(identity, []);
+                if (terminal == "i=12755")
+                {
+                    Incomplete(
+                        "The structured OptionSet Value/ValidBits representation is outside the binding; " +
+                        "its native DataType is preserved, not mapped to an integer bitmask.",
+                        pointer, href, diagnostics);
+                    return schema;
+                }
                 JsonObject? definition = ValueDefinition(identity, []);
                 if (definition?["uav:enumFields"] is JsonArray fields)
                 {
@@ -267,7 +273,6 @@ namespace Opc.Ua.Wot.Exporter
                     }
                     return schema;
                 }
-                string terminal = Terminal(identity, []);
                 string? type = terminal switch
                 {
                     "i=1" => "boolean",
@@ -514,10 +519,14 @@ namespace Opc.Ua.Wot.Exporter
         }
 
         /// <summary>
-        /// Resolves a simple type to its built-in storage type.
+        /// Resolves native storage without crossing the structured OptionSet boundary.
         /// </summary>
         private string Terminal(string identity, HashSet<string> path)
         {
+            if (identity == "i=12755")
+            {
+                return identity;
+            }
             if (IntegerBounds(identity) is not null ||
                 identity is "i=1" or "i=10" or "i=11" or "i=12" or "i=13" or "i=14" or "i=15" or
                     "i=16" or "i=17" or "i=18" or "i=19" or "i=20" or "i=21" or "i=26" or
@@ -550,6 +559,23 @@ namespace Opc.Ua.Wot.Exporter
                 }
             }
             return identity;
+        }
+
+        /// <summary>
+        /// Resolves property storage limits, including the Int32 encoding of concrete Enumerations.
+        /// </summary>
+        private (decimal Minimum, decimal Maximum)? PropertyIntegerBounds(string identity)
+        {
+            if ((m_nodes.TryGetValue(identity, out NativeNode? node) &&
+                node.Node is Export.UADataType { IsAbstract: true }) ||
+                (m_definitions.TryGetValue(identity, out JsonObject? definition) &&
+                    definition["uav:isAbstract"]?.GetValue<bool>() == true))
+            {
+                return null;
+            }
+            string terminal = Terminal(identity, []);
+            return terminal == "i=29" && identity != "i=29"
+                ? (int.MinValue, int.MaxValue) : IntegerBounds(terminal);
         }
 
         /// <summary>

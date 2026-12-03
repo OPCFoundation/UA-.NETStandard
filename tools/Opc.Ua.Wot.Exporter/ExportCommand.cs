@@ -16,12 +16,13 @@ namespace Opc.Ua.Wot.Exporter
     /// <summary>
     /// Reads local NodeSet2 files and writes the linked WoT export.
     /// </summary>
-    internal sealed class ExportCommand(
+    internal sealed partial class ExportCommand(
         TextWriter output,
         TextWriter error,
         IWotUnitMappingProvider? unitMappingProvider = null,
         IWotQuantityKindMappingProvider? quantityKindMappingProvider = null,
-        Func<string, string?>? getEnvironmentVariable = null)
+        Func<string, string?>? getEnvironmentVariable = null,
+        Func<ExportStaging>? stagingFactory = null)
     {
         /// <summary>
         /// Runs the command. Returns 0 on success, 1 on an export error,
@@ -35,7 +36,8 @@ namespace Opc.Ua.Wot.Exporter
                 await m_output.WriteLineAsync(
                     ("Usage: opcua-wot-export <source-path> [output-path] " +
                         "[--registry-base-url <url>] [--group-id <id>] " +
-                        "[--metadata <file>] [--identifier-safe-keys]\n" +
+                        "[--metadata <file>] [--identifier-safe-keys] " +
+                        "[--batch-plan <file>] [--summary-warnings]\n" +
                         "Read *NodeSet2.xml in the source folder and its subfolders.\n" +
                         "Default output: <source-path>\\out. A source file is also accepted.\n" +
                         "An explicit output path is relative to the current folder.\n" +
@@ -49,7 +51,8 @@ namespace Opc.Ua.Wot.Exporter
             if (!TryReadArguments(
                 args, m_getEnvironmentVariable("OPCUA_WOT_REGISTRY_BASE_URL"),
                 out string[] paths, out string registryBaseUrl, out string groupId,
-                out string? metadataPath, out bool identifierSafeKeys))
+                out string? metadataPath, out bool identifierSafeKeys,
+                out string? batchPlanPath, out bool summaryWarnings))
             {
                 await m_error.WriteLineAsync(
                     "ERROR: Supply a source path and, if needed, an output path. Use --help for help.".AsMemory(),
@@ -101,7 +104,6 @@ namespace Opc.Ua.Wot.Exporter
                     return 2;
                 }
                 int failed = 0;
-                int written = 0;
                 var loaded = new List<(string Path, UANodeSet NodeSet)>();
                 for (int i = 0; i < files.Length; i++)
                 {
@@ -129,56 +131,10 @@ namespace Opc.Ua.Wot.Exporter
                             cancellationToken).ConfigureAwait(false);
                     }
                 }
-                var nodeResolver = WotDocumentNodeResolver.FromNodeSets(
-                    loaded.Select(file => file.NodeSet).ToArrayOf(), cancellationToken);
-                var converted = new List<(string Path, UANodeSet NodeSet)>();
-                var mapping = new ExportModelMapping(loaded.Select(file => file.NodeSet), metadata, identifierSafeKeys);
-                var references = new RegistryModelReferences(registryBaseUrl, groupId, mapping);
-                foreach ((string path, UANodeSet nodeSet) in loaded)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    string relative = Path.GetRelativePath(sourceFolder, path);
-                    try
-                    {
-                        using WotDocumentSet documents = await ConvertFileAsync(
-                            nodeSet, nodeResolver, cancellationToken)
-                            .ConfigureAwait(false);
-                        Dictionary<ExpandedNodeId, string> modelIds = CreateModelIds(
-                            nodeSet, documents, cancellationToken);
-                        references.Add(nodeSet, documents, modelIds);
-                        mapping.AddDefinitions(documents);
-                        converted.Add((path, nodeSet));
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
-                    {
-                        failed++;
-                        string detail = IsInputError(ex)
-                            ? ex.Message : $"Unexpected {ex.GetType().Name}: {ex.Message}";
-                        await m_error.WriteLineAsync(
-                            $"ERROR: {relative}: {detail}".AsMemory(), cancellationToken).ConfigureAwait(false);
-                    }
-                }
-                foreach ((string path, UANodeSet nodeSet) in converted)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    string relative = Path.GetRelativePath(sourceFolder, path);
-                    try
-                    {
-                        using WotDocumentSet documents = await ConvertFileAsync(
-                            nodeSet, nodeResolver, cancellationToken, reportDiagnostics: false).ConfigureAwait(false);
-                        written += await ExportFileAsync(
-                            documents, Path.Combine(destination, relative), references, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
-                    {
-                        failed++;
-                        string detail = IsInputError(ex)
-                            ? ex.Message : $"Unexpected {ex.GetType().Name}: {ex.Message}";
-                        await m_error.WriteLineAsync(
-                            $"ERROR: {relative}: {detail}".AsMemory(), cancellationToken).ConfigureAwait(false);
-                    }
-                }
+                (int exportFailures, int written) = await ExportGroupsAsync(
+                    loaded, files, sourceFolder, destination, registryBaseUrl, groupId, metadata,
+                    identifierSafeKeys, batchPlanPath, summaryWarnings, cancellationToken).ConfigureAwait(false);
+                failed += exportFailures;
                 await m_output.WriteLineAsync(
                     ($"Done. Files: {files.Length}. Failed: {failed}. " +
                         $"Documents written: {written}. Output: {destination}").AsMemory(), cancellationToken)
@@ -211,7 +167,9 @@ namespace Opc.Ua.Wot.Exporter
             out string registryBaseUrl,
             out string groupId,
             out string? metadataPath,
-            out bool identifierSafeKeys)
+            out bool identifierSafeKeys,
+            out string? batchPlanPath,
+            out bool summaryWarnings)
         {
             var positional = new List<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -220,6 +178,8 @@ namespace Opc.Ua.Wot.Exporter
             groupId = "opcua";
             metadataPath = null;
             identifierSafeKeys = false;
+            batchPlanPath = null;
+            summaryWarnings = false;
             for (int i = 0; i < args.Length; i++)
             {
                 string argument = args[i];
@@ -231,7 +191,11 @@ namespace Opc.Ua.Wot.Exporter
                 {
                     identifierSafeKeys = true;
                 }
-                else if (argument is not ("--registry-base-url" or "--group-id" or "--metadata") ||
+                else if (argument == "--summary-warnings" && seen.Add(argument))
+                {
+                    summaryWarnings = true;
+                }
+                else if (argument is not ("--registry-base-url" or "--group-id" or "--metadata" or "--batch-plan") ||
                     !seen.Add(argument) ||
                     ++i == args.Length ||
                     args[i] is ['-', ..])
@@ -246,6 +210,10 @@ namespace Opc.Ua.Wot.Exporter
                 else if (argument == "--group-id")
                 {
                     groupId = args[i];
+                }
+                else if (argument == "--batch-plan")
+                {
+                    batchPlanPath = args[i];
                 }
                 else
                 {
@@ -298,43 +266,21 @@ namespace Opc.Ua.Wot.Exporter
         private async Task<WotDocumentSet> ConvertFileAsync(
             UANodeSet nodeSet,
             IWotNodeResolver nodeResolver,
-            CancellationToken cancellationToken,
-            bool reportDiagnostics = true)
+            WotNodeSetConverterOptions options,
+            bool summaryWarnings,
+            CancellationToken cancellationToken)
         {
-            var options = new WotNodeSetConverterOptions
-            {
-                UnitMappingProvider = unitMappingProvider,
-                QuantityKindMappingProvider = quantityKindMappingProvider,
-                MaxDocumentSetDocuments = 100_000,
-                MaxDocumentSetDepth = 128,
-                MaxDocumentSetBytes = 512L * 1024 * 1024,
-                MaxResolverDocuments = 100_000,
-                MaxResolverDepth = 128,
-                MaxResolverTotalBytes = 512L * 1024 * 1024
-            };
-            if (reportDiagnostics)
-            {
-                await m_output.WriteLineAsync(
-                    "  Convert the NodeSet. Check source preservation.".AsMemory(), cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            await m_output.WriteLineAsync(
+                "  Convert the NodeSet. Check source preservation.".AsMemory(), cancellationToken)
+                .ConfigureAwait(false);
             WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter.FromNodeSetDocumentsAsync(
                 nodeSet, "model.TM.json", options: options, nodeResolver: nodeResolver,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             WotDocumentSet? documents = result.Value;
             try
             {
-                if (reportDiagnostics || !result.Success)
-                {
-                    foreach (WotDiagnostic diagnostic in result.Diagnostics)
-                    {
-                        TextWriter writer = diagnostic.Severity == WotDiagnosticSeverity.Info ? m_output : m_error;
-                        await writer.WriteLineAsync(
-                            $"  {diagnostic.Severity.ToString().ToUpperInvariant()}: {diagnostic}".AsMemory(),
-                            cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                }
+                await WriteDiagnosticsAsync(result.Diagnostics, summaryWarnings, cancellationToken)
+                    .ConfigureAwait(false);
                 if (!result.Success || documents is null)
                 {
                     throw new FormatException(
@@ -357,6 +303,7 @@ namespace Opc.Ua.Wot.Exporter
             WotDocumentSet documents,
             string destination,
             RegistryModelReferences references,
+            bool summaryWarnings,
             CancellationToken cancellationToken)
         {
             int models = 0;
@@ -374,11 +321,7 @@ namespace Opc.Ua.Wot.Exporter
                 }
             }
             ArrayOf<ReadOnlyMemory<byte>> output = references.Write(documents, cancellationToken);
-            foreach (string diagnostic in references.Diagnostics.Distinct(StringComparer.Ordinal))
-            {
-                await m_error.WriteLineAsync($"  WARNING: {diagnostic}".AsMemory(), cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            await WriteWarningsAsync(references.Diagnostics, summaryWarnings, cancellationToken).ConfigureAwait(false);
             Directory.CreateDirectory(destination);
             for (int i = 0; i < documents.Entries.Count; i++)
             {
@@ -562,7 +505,8 @@ namespace Opc.Ua.Wot.Exporter
         private static bool IsInputError(Exception exception)
         {
             return exception is IOException or UnauthorizedAccessException or ArgumentException
-                or FormatException or XmlException or JsonException or InvalidOperationException or NotSupportedException;
+                or FormatException or XmlException or JsonException or InvalidOperationException
+                or NotSupportedException;
         }
 
         /// <summary>Receives progress and completion messages.</summary>

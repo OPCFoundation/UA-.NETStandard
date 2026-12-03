@@ -494,7 +494,8 @@ namespace Opc.Ua.Wot
                 }
                 return "The document set did not produce a NodeSet.";
             }
-            NodeSetComparisonResult comparison = CompareDocumentSet(source, reconstructed.Value!, options);
+            NodeSetComparisonResult comparison =
+                ComparePreservedDocumentSet(source, reconstructed.Value!, options);
             return comparison.AreEquivalent ? null : comparison.Differences[0];
         }
 

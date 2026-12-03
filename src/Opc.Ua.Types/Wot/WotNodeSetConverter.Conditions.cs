@@ -1435,9 +1435,13 @@ namespace Opc.Ua.Wot
             string? resolvedEventAncestor = null)
         {
             WotConditionProjection projection = ResolveConditionProjection(eventType, index);
+            string standardTypeNodeId = eventType.NodeId is { } nodeId &&
+                WotVocabulary.TryGetConditionTypeName(nodeId, out _)
+                ? nodeId
+                : projection.StandardTypeNodeId;
             WriteEventDataSchema(
                 writer,
-                CollectStandardEventFields(resolvedEventAncestor ?? projection.StandardTypeNodeId),
+                CollectStandardEventFields(resolvedEventAncestor ?? standardTypeNodeId),
                 CollectDeclaredEventFields(eventType, index),
                 namespaceUris,
                 nodeSet,

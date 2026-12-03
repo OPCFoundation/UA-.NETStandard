@@ -19,7 +19,7 @@ namespace Opc.Ua.Wot.Exporter.Tests
     /// Tests command input, file output, and fault reports.
     /// </summary>
     [TestFixture]
-    public sealed class ExportCommandTests
+    public sealed partial class ExportCommandTests
     {
         /// <summary>
         /// Creates isolated input and output folders.
@@ -69,6 +69,68 @@ namespace Opc.Ua.Wot.Exporter.Tests
             Assert.That(code, Is.Zero);
             Assert.That(m_output.ToString(), Does.Contain("Usage:"));
             Assert.That(Directory.EnumerateFileSystemEntries(m_folder), Is.Empty);
+        }
+
+        /// <summary>
+        /// Uses one verified conversion rather than repeating provider work during output.
+        /// </summary>
+        [Test]
+        public async Task ExportConvertsEachSourceOnlyOnceAsync()
+        {
+            const string xml = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <NamespaceUris><Uri>https://test.export</Uri></NamespaceUris>
+                  <Models><Model ModelUri="https://test.export" Version="1.0" /></Models>
+                  <UAObjectType NodeId="ns=1;i=1" BrowseName="1:PumpType">
+                    <References><Reference ReferenceType="i=45" IsForward="false">i=58</Reference></References>
+                  </UAObjectType>
+                  <UAVariable NodeId="ns=1;i=2" BrowseName="1:Speed" DataType="i=11">
+                    <References>
+                      <Reference ReferenceType="i=47" IsForward="false">ns=1;i=1</Reference>
+                      <Reference ReferenceType="i=46">ns=1;i=3</Reference>
+                      <Reference ReferenceType="i=40">i=2368</Reference>
+                    </References>
+                  </UAVariable>
+                  <UAVariable NodeId="ns=1;i=3" BrowseName="EngineeringUnits" DataType="i=887">
+                    <References>
+                      <Reference ReferenceType="i=46" IsForward="false">ns=1;i=2</Reference>
+                      <Reference ReferenceType="i=40">i=68</Reference>
+                    </References>
+                    <Value>
+                      <ExtensionObject xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd">
+                        <TypeId><Identifier>i=888</Identifier></TypeId>
+                        <Body><EUInformation>
+                          <NamespaceUri>http://www.opcfoundation.org/UA/units/un/cefact</NamespaceUri>
+                          <UnitId>4405559</UnitId><DisplayName><Text>Hz</Text></DisplayName>
+                          <Description><Text>hertz</Text></Description>
+                        </EUInformation></Body>
+                      </ExtensionObject>
+                    </Value>
+                  </UAVariable>
+                </UANodeSet>
+                """;
+            var provider = new CountingUnitMappingProvider();
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+            UANodeSet source = UANodeSet.Read(stream)!;
+            WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter.FromNodeSetDocumentsAsync(
+                source, "model.TM.json",
+                options: new WotNodeSetConverterOptions { UnitMappingProvider = provider },
+                nodeResolver: WotDocumentNodeResolver.FromNodeSets([source])).ConfigureAwait(false);
+            using WotDocumentSet? documents = result.Value;
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            int oneConversionCalls = provider.Calls;
+            Assert.That(oneConversionCalls, Is.GreaterThan(0));
+            provider.Calls = 0;
+            string path = Path.Combine(m_folder, "Test.NodeSet2.xml");
+            await File.WriteAllTextAsync(path, xml).ConfigureAwait(false);
+            var command = new ExportCommand(
+                m_output, m_error, unitMappingProvider: provider, getEnvironmentVariable: _ => null);
+
+            int exitCode = await command.RunAsync([path]).ConfigureAwait(false);
+
+            Assert.That(exitCode, Is.Zero, m_error.ToString());
+            Assert.That(provider.Calls, Is.EqualTo(oneConversionCalls),
+                "Writing registry links must reuse the already verified conversion.");
         }
 
         /// <summary>
@@ -171,7 +233,7 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
-        /// Exposes cross-model enum argument schemas independently of source file order.
+        /// Exposes cross-model enum properties and arguments independently of source file order.
         /// </summary>
         [TestCase("A", "Z", -1)]
         [TestCase("Z", "A", -1)]
@@ -206,6 +268,12 @@ namespace Opc.Ua.Wot.Exporter.Tests
                       </Body></ExtensionObject>
                     </ListOfExtensionObject>
                   </Value>
+                </UAVariable>
+                <UAVariable NodeId="ns=1;i=1360" BrowseName="1:VerificationMethod" DataType="ns=2;i=3002">
+                  <References>
+                    <Reference ReferenceType="i=47" IsForward="false">ns=1;i=1</Reference>
+                    <Reference ReferenceType="i=40">i=63</Reference>
+                  </References>
                 </UAVariable>
                 </UANodeSet>
                 """, StringComparison.Ordinal);
@@ -249,6 +317,13 @@ namespace Opc.Ua.Wot.Exporter.Tests
             Assert.That(scalar.GetProperty("oneOf").EnumerateArray()
                 .Select(branch => branch.GetProperty("uav:enumName").GetString()),
                 Is.EqualTo(["NotSet", "Match", "Mismatch"]));
+            Assert.That(scalar.TryGetProperty("minimum", out _), Is.False);
+            Assert.That(scalar.TryGetProperty("maximum", out _), Is.False);
+            JsonElement property = document.RootElement.GetProperty("properties").GetProperty("VerificationMethod");
+            Assert.That(property.GetProperty("minimum").GetInt32(), Is.EqualTo(int.MinValue));
+            Assert.That(property.GetProperty("maximum").GetInt32(), Is.EqualTo(int.MaxValue));
+            Assert.That(property.GetProperty("oneOf").EnumerateArray()
+                .Select(branch => branch.GetProperty("const").GetInt32()), Is.EqualTo([0, 1, 2]));
         }
 
         /// <summary>
@@ -1194,6 +1269,27 @@ namespace Opc.Ua.Wot.Exporter.Tests
 
             Assert.That(files.MoveNext, Throws.InstanceOf<OperationCanceledException>());
             Assert.That(Directory.Exists(Path.Combine(m_folder, "out")), Is.False);
+        }
+
+        /// <summary>
+        /// Counts semantic mapping work performed by actual conversions.
+        /// </summary>
+        private sealed class CountingUnitMappingProvider : IWotUnitMappingProvider
+        {
+            /// <summary>
+            /// Gets or sets the number of mapping requests.
+            /// </summary>
+            public int Calls { get; set; }
+
+            /// <inheritdoc/>
+            public bool TryGetMapping(
+                string namespaceUri, int unitId, out string unitIri, out string? quantityKindIri)
+            {
+                Calls++;
+                unitIri = "urn:test:unit";
+                quantityKindIri = null;
+                return true;
+            }
         }
 
         /// <summary>
