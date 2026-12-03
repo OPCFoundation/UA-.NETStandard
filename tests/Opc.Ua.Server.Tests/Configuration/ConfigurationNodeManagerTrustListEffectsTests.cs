@@ -62,7 +62,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void BuildTrustListEffectsMapsApplicationGroupToSecureChannelTrust()
         {
-            List<TrustListChangeEffect> effects = m_configManager.BuildTrustListEffects(
+            List<TrustListChangeEffect> effects = m_configManager.PushConfiguration.TrustMaterial.BuildTrustListEffects(
                 ArrayOf.Wrapped(
                     ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup_TrustList));
 
@@ -77,7 +77,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void BuildTrustListEffectsMapsUserTokenGroupToUserIdentityTrust()
         {
-            List<TrustListChangeEffect> effects = m_configManager.BuildTrustListEffects(
+            List<TrustListChangeEffect> effects = m_configManager.PushConfiguration.TrustMaterial.BuildTrustListEffects(
                 ArrayOf.Wrapped(
                     ObjectIds.ServerConfiguration_CertificateGroups_DefaultUserTokenGroup_TrustList));
 
@@ -90,7 +90,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void BuildTrustListEffectsIgnoresUnknownTrustList()
         {
-            List<TrustListChangeEffect> effects = m_configManager.BuildTrustListEffects(
+            List<TrustListChangeEffect> effects = m_configManager.PushConfiguration.TrustMaterial.BuildTrustListEffects(
                 ArrayOf.Wrapped(new NodeId(Guid.NewGuid(), 1)));
 
             Assert.That(effects, Is.Empty);
@@ -99,7 +99,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void BuildTrustListEffectsIgnoresNullTrustList()
         {
-            List<TrustListChangeEffect> effects = m_configManager.BuildTrustListEffects(
+            List<TrustListChangeEffect> effects = m_configManager.PushConfiguration.TrustMaterial.BuildTrustListEffects(
                 ArrayOf.Wrapped(NodeId.Null));
 
             Assert.That(effects, Is.Empty);
@@ -249,7 +249,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void BuildTrustListEffectsForScopesMapsPeersToSecureChannelTrust()
         {
-            List<TrustListChangeEffect> effects = m_configManager.BuildTrustListEffectsForScopes(
+            List<TrustListChangeEffect> effects = m_configManager.PushConfiguration.TrustMaterial.BuildTrustListEffectsForScopes(
                 [TrustListIdentifier.Peers]);
 
             Assert.That(effects, Has.Count.EqualTo(1));
@@ -263,7 +263,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void BuildTrustListEffectsForScopesMapsUsersToUserIdentityTrust()
         {
-            List<TrustListChangeEffect> effects = m_configManager.BuildTrustListEffectsForScopes(
+            List<TrustListChangeEffect> effects = m_configManager.PushConfiguration.TrustMaterial.BuildTrustListEffectsForScopes(
                 [TrustListIdentifier.Users]);
 
             Assert.That(effects, Has.Count.EqualTo(1));
@@ -274,7 +274,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void BuildTrustListEffectsForScopesIgnoresUnmappedScopes()
         {
-            List<TrustListChangeEffect> effects = m_configManager.BuildTrustListEffectsForScopes(
+            List<TrustListChangeEffect> effects = m_configManager.PushConfiguration.TrustMaterial.BuildTrustListEffectsForScopes(
                 [TrustListIdentifier.Rejected, new TrustListIdentifier("CustomScope"), null!]);
 
             Assert.That(effects, Is.Empty);
@@ -483,10 +483,6 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task CreateGroupStoreIdentifierOpensTheConfiguredCustomStoreTypeAsync()
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "CreateGroupStoreIdentifier", BindingFlags.NonPublic | BindingFlags.Static)
-                ?? throw new InvalidOperationException("CreateGroupStoreIdentifier not found.");
-
             // A custom store type is not inferable from the path; the group
             // identifier must carry the configured type so the push path
             // actually opens (and writes through) the registered custom
@@ -511,7 +507,7 @@ namespace Opc.Ua.Server.Tests
                 StorePath = "custom://trust/peers"
             };
 
-            var identifier = (CertificateStoreIdentifier)method.Invoke(null, [source])!;
+            CertificateStoreIdentifier identifier = ServerPushConfiguration.CreateGroupStoreIdentifier(source);
             Assert.That(identifier.StoreType, Is.EqualTo(storeTypeName));
             Assert.That(identifier.StorePath, Is.EqualTo("custom://trust/peers"));
 
@@ -606,31 +602,23 @@ namespace Opc.Ua.Server.Tests
 
         private static IPushConfigurationTransactionCoordinator GetCoordinator(ConfigurationNodeManager manager)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_coordinator", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_coordinator not found.");
-            return (IPushConfigurationTransactionCoordinator)field.GetValue(manager)!;
+            return manager.PushConfiguration.Coordinator;
         }
 
         private static void SwapCoordinator(
             ConfigurationNodeManager manager,
             IPushConfigurationTransactionCoordinator coordinator)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_coordinator", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_coordinator not found.");
-            field.SetValue(manager, coordinator);
+            manager.PushConfiguration.Coordinator = coordinator;
         }
 
         private static IPushConfigurationTrustListEffectHandler ReplaceEffectHandler(
             ConfigurationNodeManager manager,
             IPushConfigurationTrustListEffectHandler handler)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_trustListEffectHandler", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_trustListEffectHandler not found.");
-            var previous = (IPushConfigurationTrustListEffectHandler)field.GetValue(manager)!;
-            field.SetValue(manager, handler);
+            PushConfigurationTrustMaterial trustMaterial = manager.PushConfiguration.TrustMaterial;
+            IPushConfigurationTrustListEffectHandler previous = trustMaterial.EffectHandler;
+            trustMaterial.EffectHandler = handler;
             return previous;
         }
 

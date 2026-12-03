@@ -1672,11 +1672,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets the removed cross-manager references awaiting reconciliation.
+        /// Gets a snapshot of the removed cross-manager references awaiting reconciliation.
         /// </summary>
+        /// <remarks>
+        /// Node deletions on other flows may record references concurrently, so callers receive a copy
+        /// rather than the live collection.
+        /// </remarks>
         internal List<LocalReference> GetRemovedExternalReferences()
         {
-            return m_removedExternalReferences;
+            lock (m_removedExternalReferencesLock)
+            {
+                return [.. m_removedExternalReferences];
+            }
         }
 
         /// <summary>
@@ -1684,9 +1691,12 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void RetainRemovedExternalReferences(List<LocalReference> references)
         {
-            foreach (LocalReference reference in references)
+            lock (m_removedExternalReferencesLock)
             {
-                RecordRemovedExternalReference(reference);
+                foreach (LocalReference reference in references)
+                {
+                    RecordRemovedExternalReferenceLocked(reference);
+                }
             }
         }
 
@@ -1695,7 +1705,10 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void ClearRemovedExternalReferences()
         {
-            m_removedExternalReferences = [];
+            lock (m_removedExternalReferencesLock)
+            {
+                m_removedExternalReferences.Clear();
+            }
         }
 
         /// <summary>
@@ -4611,6 +4624,17 @@ namespace Opc.Ua.Server
         /// </summary>
         private void RecordRemovedExternalReference(LocalReference reference)
         {
+            lock (m_removedExternalReferencesLock)
+            {
+                RecordRemovedExternalReferenceLocked(reference);
+            }
+        }
+
+        /// <summary>
+        /// Records a detached reference once; the caller holds the removed-reference lock.
+        /// </summary>
+        private void RecordRemovedExternalReferenceLocked(LocalReference reference)
+        {
             if (!m_removedExternalReferences.Exists(existing =>
                 existing.SourceId == reference.SourceId &&
                 existing.ReferenceTypeId == reference.ReferenceTypeId &&
@@ -4931,8 +4955,6 @@ namespace Opc.Ua.Server
             NodeState[] notifiers = [.. RootNotifiers.Values];
             NodeState[] nodes = [.. PredefinedNodes.Values];
             ISystemContext context = SystemContext;
-            List<LocalReference> referencesToRemove =
-                m_removedExternalReferences;
             foreach (NodeState node in nodes)
             {
                 if (node is BaseInstanceState instance &&
@@ -4970,16 +4992,19 @@ namespace Opc.Ua.Server
 
                 var references = new List<IReference>();
                 node.GetReferences(context, references);
-                foreach (IReference reference in references)
+                lock (m_removedExternalReferencesLock)
                 {
-                    if (!reference.TargetId.IsAbsolute)
+                    foreach (IReference reference in references)
                     {
-                        referencesToRemove.Add(new LocalReference(
-                            (NodeId)reference.TargetId,
-                            reference.ReferenceTypeId,
-                            !reference.IsInverse,
-                            node.NodeId,
-                            deletedTarget: node));
+                        if (!reference.TargetId.IsAbsolute)
+                        {
+                            m_removedExternalReferences.Add(new LocalReference(
+                                (NodeId)reference.TargetId,
+                                reference.ReferenceTypeId,
+                                !reference.IsInverse,
+                                node.NodeId,
+                                deletedTarget: node));
+                        }
                     }
                 }
             }
@@ -13044,7 +13069,8 @@ namespace Opc.Ua.Server
 #else
                 [];
 #endif
-        private List<LocalReference> m_removedExternalReferences = [];
+        private readonly Lock m_removedExternalReferencesLock = new();
+        private readonly List<LocalReference> m_removedExternalReferences = [];
         private volatile bool m_disposed;
 
         /// <summary>Whether new roots skip existing event subscriptions.</summary>

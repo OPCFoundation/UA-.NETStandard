@@ -84,7 +84,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             /// </summary>
             public INodeManagerHandoffPause PauseCalls(ProvisionableDeviceNodeManager successor)
             {
-                var trust = new List<ConfigurationNodeManager.TrustHandoff>(m_pushBindings.Count);
+                var trust = new List<PushConfigurationTrustHandoff>(m_pushBindings.Count);
                 INodeManagerHandoffPause calls = m_calls.Pause();
                 try
                 {
@@ -96,7 +96,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 }
                 catch
                 {
-                    foreach (ConfigurationNodeManager.TrustHandoff pause in trust)
+                    foreach (PushConfigurationTrustHandoff pause in trust)
                     {
                         pause.Finish(m_calls.IsServing());
                     }
@@ -111,7 +111,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 ProvisionableDeviceNodeManager previous,
                 ProvisionableDeviceNodeManager successor,
                 INodeManagerHandoffPause calls,
-                List<ConfigurationNodeManager.TrustHandoff> trust) : INodeManagerHandoffPause
+                List<PushConfigurationTrustHandoff> trust) : INodeManagerHandoffPause
             {
                 public async ValueTask DrainAsync(CancellationToken cancellationToken)
                 {
@@ -136,7 +136,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     }
                     calls.Finish(reopen);
                     bool serving = reopen || successor.m_calls.IsServing();
-                    foreach (ConfigurationNodeManager.TrustHandoff pause in trust)
+                    foreach (PushConfigurationTrustHandoff pause in trust)
                     {
                         pause.Finish(serving);
                     }
