@@ -12,19 +12,77 @@ using Opc.Ua.Security.Certificates;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Trust-material change propagation of <see cref="ConfigurationNodeManager"/>: building
-    /// <see cref="TrustListChangeEffect"/>s for affected TrustLists, notifying
-    /// <c>m_trustListEffectHandler</c>, and the certificate-change pump that re-enforces trust scopes
-    /// on store changes. Code in this file owns <c>m_trustMaterialPump</c>, <c>m_trustMaterialPumpTask</c>
-    /// and <c>m_selfTrustNotification</c>; it never mutates certificate slots or transaction state.
+    /// Trust-material change propagation of the push surface: building
+    /// <see cref="TrustListChangeEffect"/>s for affected TrustLists, applying them through the
+    /// <see cref="IPushConfigurationTrustListEffectHandler"/> (OPC 10000-12 §7.10.9), and the
+    /// certificate-change pump that re-enforces trust scopes on store changes. It owns the pump,
+    /// its drain task and the self-notification flag; it never mutates certificate slots or
+    /// transaction state.
     /// </summary>
-    public partial class ConfigurationNodeManager
+    internal sealed class PushConfigurationTrustMaterial : IDisposable
     {
+        /// <summary>
+        /// Creates the trust-material component over <paramref name="context"/>.
+        /// </summary>
+        /// <param name="context">The shared push state.</param>
+        /// <param name="effectHandler">Applies the §7.10.9 effects to the running server.</param>
+        /// <param name="applications">
+        /// The managed application's effects, or <see langword="null"/> for the hosting server.
+        /// </param>
+        public PushConfigurationTrustMaterial(
+            IServerPushContext context,
+            IPushConfigurationTrustListEffectHandler effectHandler,
+            ManagedApplicationPush? applications)
+        {
+            m_context = context ?? throw new ArgumentNullException(nameof(context));
+            EffectHandler = effectHandler ?? throw new ArgumentNullException(nameof(effectHandler));
+            m_applications = applications;
+        }
+
+        /// <summary>
+        /// The handler that applies the §7.10.9 effects to channels and sessions.
+        /// </summary>
+        /// <remarks>Settable for tests that observe the effects.</remarks>
+        internal IPushConfigurationTrustListEffectHandler EffectHandler { get; set; }
+
+        /// <summary>
+        /// The in-flight enforcement pass, completed when no pass is running.
+        /// </summary>
+        internal Task PumpTask
+        {
+            get
+            {
+                lock (m_context.PendingApplyChangesLock)
+                {
+                    return m_trustMaterialPumpTask;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Stops reacting to trust-material changes. A pass already in flight bails out on the
+        /// shutdown token.
+        /// </summary>
+        public void Dispose()
+        {
+            m_trustMaterialPump?.Dispose();
+            m_trustMaterialPump = null;
+        }
+
+        /// <summary>
+        /// Releases the self-notification flag. Called last on teardown: a deferred apply that
+        /// raced past cancellation may still write the flag from its own thread.
+        /// </summary>
+        internal void DisposeNotificationFlag()
+        {
+            m_selfTrustNotification.Dispose();
+        }
+
         /// <summary>
         /// Stops further trust notifications and drains admitted target effects even when cancellation failed.
         /// Subscription disposal errors remain observable after the in-flight callback has returned.
         /// </summary>
-        internal async Task StopAndDrainTrustMaterialChangesAsync()
+        internal async Task StopAndDrainAsync()
         {
             ExceptionDispatchInfo? disposalError = null;
             try
@@ -35,11 +93,7 @@ namespace Opc.Ua.Server
             {
                 disposalError = ExceptionDispatchInfo.Capture(error);
             }
-            Task pending;
-            lock (m_pendingApplyChangesLock)
-            {
-                pending = m_trustMaterialPumpTask;
-            }
+            Task pending = PumpTask;
             try
             {
                 await pending.ConfigureAwait(false);
@@ -73,7 +127,7 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                foreach (ServerCertificateGroup certGroup in m_certificateGroups)
+                foreach (ServerCertificateGroup certGroup in m_context.CertificateGroups)
                 {
                     if (!Utils.IsEqual(certGroup.EffectiveTrustListId, trustListId))
                     {
@@ -101,7 +155,7 @@ namespace Opc.Ua.Server
                 scopes.Where(static scope => scope != null));
 
             var effects = new List<TrustListChangeEffect>();
-            foreach (ServerCertificateGroup certGroup in m_certificateGroups)
+            foreach (ServerCertificateGroup certGroup in m_context.CertificateGroups)
             {
                 if (requested.Contains(GetGroupValidationScope(certGroup)))
                 {
@@ -122,7 +176,7 @@ namespace Opc.Ua.Server
         /// peer application certificates
         /// (<see cref="TrustListIdentifier.Peers"/>).
         /// </summary>
-        private static TrustListIdentifier GetGroupValidationScope(
+        internal static TrustListIdentifier GetGroupValidationScope(
             ServerCertificateGroup certGroup)
         {
             if (certGroup.BrowseName == BrowseNames.DefaultUserTokenGroup)
@@ -160,9 +214,9 @@ namespace Opc.Ua.Server
         /// is notified once. Failures are logged and never block the
         /// subsequent channel/session effects.
         /// </summary>
-        private void NotifyTrustMaterialChanged(List<TrustListChangeEffect> trustListEffects)
+        internal void NotifyTrustMaterialChanged(List<TrustListChangeEffect> trustListEffects)
         {
-            ICertificateManager? certificateManager = m_configuration.CertificateManager;
+            ICertificateManager? certificateManager = m_context.Configuration.CertificateManager;
             if (certificateManager == null)
             {
                 return;
@@ -198,7 +252,7 @@ namespace Opc.Ua.Server
                     }
                     catch (Exception ex)
                     {
-                        m_logger.TrustListChangeNotificationFailed(ex, scope.ToString());
+                        m_context.Logger.TrustListChangeNotificationFailed(ex, scope.ToString());
                     }
                 }
             }
@@ -215,32 +269,33 @@ namespace Opc.Ua.Server
         /// the <c>ApplyChanges</c> deferred apply and the origin-independent
         /// trust-material enforcement pump.
         /// </summary>
-        private ValueTask ApplyTrustListEffectsAsync(
+        internal ValueTask ApplyTrustListEffectsAsync(
             List<TrustListChangeEffect> trustListEffects,
             IReadOnlyList<ITransportListener> listeners,
             CancellationToken cancellationToken = default)
         {
-            if (m_applicationPushTarget != null)
+            if (m_applications != null)
             {
-                return ApplyManagedApplicationTrustChangesAsync(
+                return m_applications.ApplyTrustChangesAsync(
                     trustListEffects.ToArrayOf(), cancellationToken);
             }
 
+            IServerInternal server = m_context.Server;
             var context = new PushConfigurationTrustListEffectContext
             {
                 Effects = trustListEffects,
                 TransportListeners = listeners,
-                SessionManager = Server.SessionManager,
-                CertificateValidator = m_configuration.CertificateManager,
+                SessionManager = server.SessionManager,
+                CertificateValidator = m_context.Configuration.CertificateManager,
                 // A server-initiated close carries no client OperationContext,
                 // matching the SessionManager's own timeout-driven close path. A
                 // session whose certificate is no longer trusted is closed because
                 // of an error, so it is counted in SessionAbortCount and audited.
                 CloseSessionAsync = (sessionId, deleteSubscriptions, ct) =>
-                    Server.TerminateSessionAsync(sessionId, deleteSubscriptions, m_logger, ct)
+                    server.TerminateSessionAsync(sessionId, deleteSubscriptions, m_context.Logger, ct)
             };
 
-            return m_trustListEffectHandler.ApplyAsync(context, cancellationToken);
+            return EffectHandler.ApplyAsync(context, cancellationToken);
         }
 
         /// <summary>
@@ -253,9 +308,9 @@ namespace Opc.Ua.Server
         /// idempotent with the <c>ApplyChanges</c>-driven fan-out: a channel
         /// already faulted by one sweep is skipped by the other.
         /// </summary>
-        private void SubscribeTrustMaterialEnforcement()
+        internal void Subscribe()
         {
-            ICertificateManager? certificateManager = m_configuration.CertificateManager;
+            ICertificateManager? certificateManager = m_context.Configuration.CertificateManager;
             if (certificateManager == null)
             {
                 return;
@@ -265,7 +320,7 @@ namespace Opc.Ua.Server
                 evt => (evt.Kind
                     is CertificateChangeKind.TrustListUpdated
                     or CertificateChangeKind.CrlUpdated) &&
-                    // Skip the notifications this manager raises about its
+                    // Skip the notifications this surface raises about its
                     // own ApplyChanges commits (dispatched synchronously on
                     // the raising thread): the deferred apply already runs
                     // the precise committed-scope sweep.
@@ -279,12 +334,12 @@ namespace Opc.Ua.Server
                     return scopes;
                 },
                 EnforceTrustMaterialScopesAsync,
-                ex => m_logger.TrustMaterialEnforcementFailed(ex),
+                ex => m_context.Logger.TrustMaterialEnforcementFailed(ex),
                 onPumpStateChanged: task =>
                 {
-                    // Track the drain task so DeleteAddressSpaceAsync can
-                    // await an in-flight enforcement pass during shutdown.
-                    lock (m_pendingApplyChangesLock)
+                    // Track the drain task so shutdown can await an
+                    // in-flight enforcement pass.
+                    lock (m_context.PendingApplyChangesLock)
                     {
                         m_trustMaterialPumpTask = task ?? Task.CompletedTask;
                     }
@@ -305,20 +360,8 @@ namespace Opc.Ua.Server
             HashSet<TrustListIdentifier> scopes,
             CancellationToken cancellationToken)
         {
-            CancellationToken shutdownToken;
-            try
-            {
-                shutdownToken = m_shutdownCts.Token;
-            }
-            catch (ObjectDisposedException)
-            {
-                return;
-            }
-
-            if (shutdownToken.IsCancellationRequested ||
-                (m_applicationPushTarget != null &&
-                    !Array.Exists(Volatile.Read(ref m_applicationAttachments), static attachment =>
-                        attachment.IsServing)))
+            if (!m_context.TryGetShutdownToken(out CancellationToken shutdownToken) ||
+                (m_applications != null && !m_applications.IsServing))
             {
                 return;
             }
@@ -329,8 +372,8 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            IReadOnlyList<ITransportListener> listeners = m_applicationPushTarget == null
-                ? (Server as ITransportListenerRegistryProvider)?.TransportListeners ?? []
+            IReadOnlyList<ITransportListener> listeners = m_applications == null
+                ? (m_context.Server as ITransportListenerRegistryProvider)?.TransportListeners ?? []
                 : [];
 
             // Propagate the shutdown token: a pass overlapping shutdown must
@@ -342,28 +385,37 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Drains trust notifications admitted before handoff and holds later notifications for the serving attachment.
         /// </summary>
-        internal TrustHandoff PauseTrustEffects()
+        internal PushConfigurationTrustHandoff PauseTrustEffects()
         {
-            return new TrustHandoff(m_trustMaterialPump?.PauseAfterPending());
+            return new PushConfigurationTrustHandoff(m_trustMaterialPump?.PauseAfterPending());
         }
 
-        /// <summary>
-        /// Owns the trust notification cutoff until the worker chooses a serving attachment.
-        /// </summary>
-        internal sealed class TrustHandoff(CertificateChangePump<HashSet<TrustListIdentifier>>.DrainPause? pause)
-        {
-            /// <summary>
-            /// Gets the completion of pre-cutoff trust effects.
-            /// </summary>
-            internal Task Drained => pause?.Drained ?? Task.CompletedTask;
+        private readonly IServerPushContext m_context;
+        private readonly ManagedApplicationPush? m_applications;
+        private CertificateChangePump<HashSet<TrustListIdentifier>>? m_trustMaterialPump;
+        private Task m_trustMaterialPumpTask = Task.CompletedTask;
+#pragma warning disable CA2213 // Disposed by DisposeNotificationFlag, last in the engine's teardown.
+        private readonly ThreadLocal<bool> m_selfTrustNotification = new();
+#pragma warning restore CA2213
+    }
 
-            /// <summary>
-            /// Releases deferred notifications only if an attachment can still serve.
-            /// </summary>
-            internal void Finish(bool serving)
-            {
-                pause?.Finish(serving);
-            }
+    /// <summary>
+    /// Owns the trust notification cutoff until the worker chooses a serving attachment.
+    /// </summary>
+    internal sealed class PushConfigurationTrustHandoff(
+        CertificateChangePump<HashSet<TrustListIdentifier>>.DrainPause? pause)
+    {
+        /// <summary>
+        /// Gets the completion of pre-cutoff trust effects.
+        /// </summary>
+        internal Task Drained => pause?.Drained ?? Task.CompletedTask;
+
+        /// <summary>
+        /// Releases deferred notifications only if an attachment can still serve.
+        /// </summary>
+        internal void Finish(bool serving)
+        {
+            pause?.Finish(serving);
         }
     }
 }

@@ -257,17 +257,19 @@ namespace Opc.Ua.Di.Tests
             bool returnedBeforeNotificationCompleted = invocation.IsCompleted;
             ValueTask refresh = default;
             bool refreshCaptured = false;
+            bool refreshPending = false;
             if (returnedBeforeNotificationCompleted)
             {
                 refresh = await invocation.ConfigureAwait(false);
                 refreshCaptured = true;
+                // Sample before release: the notification may finish on the pool right after.
+                refreshPending = !refresh.IsCompleted;
             }
             release.TrySetResult(true);
             if (!refreshCaptured)
             {
                 refresh = await invocation.ConfigureAwait(false);
             }
-            bool refreshPending = refreshCaptured && !refresh.IsCompleted;
             await refresh.ConfigureAwait(false);
 
             Assert.Multiple(() =>
@@ -305,17 +307,19 @@ namespace Opc.Ua.Di.Tests
             bool returnedBeforeNotificationCompleted = invocation.IsCompleted;
             ValueTask<InitLockMethodStateResult> call = default;
             bool callCaptured = false;
+            bool callPending = false;
             if (returnedBeforeNotificationCompleted)
             {
                 call = await invocation.ConfigureAwait(false);
                 callCaptured = true;
+                // Sample before release: the notification may finish on the pool right after.
+                callPending = !call.IsCompleted;
             }
             release.TrySetResult(true);
             if (!callCaptured)
             {
                 call = await invocation.ConfigureAwait(false);
             }
-            bool callPending = callCaptured && !call.IsCompleted;
             InitLockMethodStateResult result = await call.ConfigureAwait(false);
 
             Assert.Multiple(() =>

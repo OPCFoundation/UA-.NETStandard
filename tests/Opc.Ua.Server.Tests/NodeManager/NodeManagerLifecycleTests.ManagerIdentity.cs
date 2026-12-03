@@ -1202,10 +1202,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     RequireLifecycleValue(factory.Configuration),
                     m_logger,
                     kModelNamespaceUri + ":equal-cleanup-destroyed");
-                destroyed.GetRemovedExternalReferences().Add(
-                    new LocalReference(owner.First.NodeId, ReferenceTypeIds.HasComponent, false, missingTarget));
-                destroyed.GetRemovedExternalReferences().Add(
-                    new LocalReference(owner.Second.NodeId, ReferenceTypeIds.HasComponent, false, missingTarget));
+                destroyed.RetainRemovedExternalReferences(
+                    [new LocalReference(owner.First.NodeId, ReferenceTypeIds.HasComponent, false, missingTarget)]);
+                destroyed.RetainRemovedExternalReferences(
+                    [new LocalReference(owner.Second.NodeId, ReferenceTypeIds.HasComponent, false, missingTarget)]);
                 var host = (IDynamicNodeManagerHost)m_server.CurrentInstance.NodeManager;
                 await host.RemoveDestroyedExternalReferencesAsync(destroyed, timeout.Token).ConfigureAwait(false);
 
