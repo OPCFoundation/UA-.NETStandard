@@ -60,6 +60,39 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Creates the context of an operation the server performs on its own, not on
+        /// behalf of a Session or a client request: for example deleting an expired
+        /// subscription.
+        /// </summary>
+        /// <remarks>
+        /// The context has no Session, no channel and no identity, and
+        /// <see cref="IsServerInitiated"/> is <see langword="true"/>. A manager that
+        /// checks the calling Session owns what it changes skips that check for it.
+        /// The caller disposes the context.
+        /// </remarks>
+        /// <returns>The context.</returns>
+        public static OperationContext CreateServerInitiated()
+        {
+            return new OperationContext(
+                new RequestHeader
+                {
+                    ReturnDiagnostics = (int)DiagnosticsMasks.OperationSymbolicIdAndText
+                },
+                null,
+                RequestType.Unknown,
+                RequestLifetime.None)
+            {
+                IsServerInitiated = true
+            };
+        }
+
+        /// <summary>
+        /// Whether the server performs the operation on its own, not on behalf of a
+        /// Session; see <see cref="CreateServerInitiated"/>.
+        /// </summary>
+        public bool IsServerInitiated { get; private init; }
+
+        /// <summary>
         /// Initializes the context with a session.
         /// </summary>
         /// <param name="requestHeader">The request header.</param>

@@ -940,10 +940,12 @@ namespace Opc.Ua.Server
                     NodeId sessionId = subscription.SessionId;
 
                     // The owner, not the caller, loses the subscription. The expiry
-                    // cleanup deletes without a context while the owner is still open.
+                    // cleanup deletes with a server-initiated context while the owner
+                    // is still open; a null context is accepted the same way.
                     ownerSession = subscription.Session;
 
                     if (context != null &&
+                        !context.IsServerInitiated &&
                         !ReferenceEquals(context.Session, subscription.Session))
                     {
                         throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
