@@ -383,6 +383,62 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A browse created without any node override records no targets and captures no references,
+        /// and is still invalidated when an override is published before it resumes.
+        /// </summary>
+        [Test]
+        public void ContinuationPointWithoutOverridesTracksNoDependencies()
+        {
+            var nodeId = new NodeId(29878u);
+            var empty = new NodeManagerRoutingTable.RoutingSnapshot(
+                [], new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(), []);
+            using var point = new ContinuationPoint
+            {
+                OverrideOwners = new Dictionary<NodeId, NodeManagerGenerationReference>()
+            };
+            var source = new BaseObjectState(null) { NodeId = new NodeId(29879u) };
+            source.AddReference(ReferenceTypeIds.HasComponent, false, nodeId);
+
+            point.ValidateOverrideReferences(empty, source, new Mock<ISystemContext>().Object);
+            point.ValidateOverrideTarget(empty, nodeId);
+            using var successor = new ContinuationPoint { OverrideOwners = point.OverrideOwners };
+            successor.ShareOverrideDependencies(point);
+
+            Assert.That(point.OverrideTargets, Is.Null);
+            Assert.That(successor.OverrideTargets, Is.Null);
+            Assert.DoesNotThrow(() => point.ValidateOverrideOwners(empty));
+            var published = View([CreateOverrideManager(nodeId)],
+                new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(), []);
+            Assert.That(Assert.Throws<ServiceResultException>(() => point.ValidateOverrideOwners(published))
+                .StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
+        }
+
+        /// <summary>
+        /// A browse created while an override exists records its targets and shares them with a successor.
+        /// </summary>
+        [Test]
+        public void ContinuationPointWithOverridesTracksAndSharesTargets()
+        {
+            var overridden = new NodeId(29878u);
+            var target = new NodeId(29880u);
+            var snapshot = View([CreateOverrideManager(overridden)],
+                new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(), []);
+            var owners = new Dictionary<NodeId, NodeManagerGenerationReference>
+            {
+                [overridden] = snapshot.GetGeneration(snapshot.NodeOverrides[overridden]).Reference
+            };
+            using var point = new ContinuationPoint { OverrideOwners = owners };
+            using var successor = new ContinuationPoint { OverrideOwners = owners };
+            successor.ShareOverrideDependencies(point);
+
+            point.ValidateOverrideTarget(snapshot, target);
+
+            Assert.That(point.OverrideTargets, Is.Not.Null);
+            Assert.That(point.OverrideTargets!.ContainsKey(target), Is.True);
+            Assert.That(successor.OverrideTargets, Is.SameAs(point.OverrideTargets));
+        }
+
+        /// <summary>
         /// The built-in browser path accepts valid exact target lists and rejects null or malformed lists.
         /// </summary>
         [Test]
