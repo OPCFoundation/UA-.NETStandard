@@ -202,7 +202,8 @@ How long each lifecycle operation waits for and holds the lifecycle mutation (F3
 on the `server:` line with `--meters 1`. Lock waits inside preparation need a
 `--trace-profile contention` trace and the `frames` mode of the analyzer; the `contention=`
 count on the `server:` line counts every `Monitor`/`Lock` contention in the process. The baselines are in
-[results/lifecycle-baseline-2026-11-24.md](results/lifecycle-baseline-2026-11-24.md).
+[results/lifecycle-baseline-2026-12-03.md](results/lifecycle-baseline-2026-12-03.md)
+(earlier: [2026-11-24](results/lifecycle-baseline-2026-11-24.md)).
 
 ## HistoryRead paging (`historyread-paging`)
 
