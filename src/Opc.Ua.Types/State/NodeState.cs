@@ -7250,18 +7250,26 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Stores the role permissions of a node that was just created, such as a copy or an
-        /// event field, without moving <see cref="RolePermissionsVersion"/>.
+        /// Stores the role permissions of a node that was just created and is not yet part of
+        /// an address space, such as a copy, an event field or a node built by a generated
+        /// factory, without retiring the cached permission verdicts of the process.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// No permission check has seen the new node yet, so no cached verdict depends on its
-        /// permissions; the permissions it copies changed the version when they were set on
-        /// their own node. Moving the version here would retire every cached verdict of the
-        /// server each time an event or a snapshot is created.
+        /// permissions. Setting <see cref="RolePermissions"/> instead would retire every cached
+        /// verdict of the server, for example each time a session creates its diagnostics
+        /// nodes, an event is created or a snapshot is taken.
+        /// </para>
+        /// <para>
+        /// Do not call it on a node that a node manager has already published: a cached verdict
+        /// would then keep granting or denying access by the old permissions. Set
+        /// <see cref="RolePermissions"/> or <see cref="UserRolePermissions"/> on such a node.
+        /// </para>
         /// </remarks>
         /// <param name="rolePermissions">The role permissions.</param>
         /// <param name="userRolePermissions">The user role permissions.</param>
-        internal void InitializeRolePermissions(
+        public void InitializeRolePermissions(
             ArrayOf<RolePermissionType> rolePermissions,
             ArrayOf<RolePermissionType> userRolePermissions)
         {
