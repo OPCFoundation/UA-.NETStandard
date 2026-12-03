@@ -998,7 +998,41 @@ namespace Opc.Ua
         /// <summary>
         /// Cleans up managers created by base validation, preserving externally assigned replacements and load errors.
         /// </summary>
-        private async ValueTask DisposeCertificateManagersOnLoadFailureAsync(Exception failure)
+        private ValueTask DisposeCertificateManagersOnLoadFailureAsync(Exception failure)
+        {
+            return ReleaseValidationCertificateManagersAsync(null, failure);
+        }
+
+        /// <summary>
+        /// Releases the certificate managers that validation created for this configuration
+        /// and that no application holds or container lends.
+        /// </summary>
+        /// <remarks>
+        /// <c>LoadAsync</c> validates the loaded configuration, which creates a certificate manager and loads the
+        /// application certificates into it. Call this when such a configuration is discarded after
+        /// its settings were copied elsewhere, for example by a server configuration reload.
+        /// Managers assigned from outside, borrowed from a dependency-injection container, or
+        /// referenced by an attached application are left alone, following the lifetime rules of
+        /// <see cref="CertificateManager"/>. Released managers cannot be adopted again; assign a
+        /// fresh manager to reuse the configuration.
+        /// </remarks>
+        /// <param name="keep">
+        /// A manager that stays alive even if this configuration's validation created it,
+        /// for example the manager of a running server; <c>null</c> to keep none.
+        /// </param>
+        /// <exception cref="AggregateException">One or more managers failed to dispose.</exception>
+        internal ValueTask ReleaseValidationCertificateManagersAsync(ICertificateManager? keep = null)
+        {
+            return ReleaseValidationCertificateManagersAsync(keep, null);
+        }
+
+        /// <summary>
+        /// Releases the unheld managers created by validation, except <paramref name="keep"/>,
+        /// and reports disposal failures after an optional preceding failure.
+        /// </summary>
+        private async ValueTask ReleaseValidationCertificateManagersAsync(
+            ICertificateManager? keep,
+            Exception? failure)
         {
             List<Exception>? failures = null;
             var disposing = new List<CertificateManagerLifetime>();
@@ -1008,6 +1042,10 @@ namespace Opc.Ua
                 {
                     foreach (CertificateManager manager in m_validationCreatedCertificateManagers)
                     {
+                        if (ReferenceEquals(manager, keep))
+                        {
+                            continue;
+                        }
                         CertificateManagerLifetime lifetime = GetCertificateManagerLifetime(manager);
                         if (lifetime.References == 0 && !lifetime.Borrowed)
                         {
@@ -1025,7 +1063,7 @@ namespace Opc.Ua
                 }
                 catch (Exception e)
                 {
-                    failures ??= [failure];
+                    failures ??= failure != null ? [failure] : [];
                     failures.Add(e);
                 }
             }

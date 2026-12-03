@@ -17,65 +17,64 @@ using System.Runtime.InteropServices;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Method-handler surface of <see cref="ConfigurationNodeManager"/> for the ServerConfiguration
-    /// Push methods (OPC 10000-12 §7.10.5-§7.10.10): <c>UpdateCertificate</c>,
-    /// <c>CreateSelfSignedCertificate</c>, <c>DeleteCertificate</c>, <c>CreateSigningRequest</c>,
-    /// <c>GetRejectedList</c>, <c>GetCertificates</c> and KeyCredential push binding. Code in this
-    /// file stages work through <c>m_coordinator</c>, <c>m_pendingKeyStore</c> and <c>m_keyGenerator</c>
-    /// and may read <c>m_certificateGroups</c>, <c>m_rejectedStore</c>/<c>m_rejectedStoreInstance</c>
-    /// and <c>m_configuration</c>; it never applies changes itself.
+    /// The certificate push methods of the ServerConfiguration Object (OPC 10000-12
+    /// §7.10.5-§7.10.10): <c>UpdateCertificate</c>, <c>CreateSelfSignedCertificate</c>,
+    /// <c>DeleteCertificate</c>, <c>CreateSigningRequest</c>, <c>GetRejectedList</c> and
+    /// <c>GetCertificates</c>, and the certificate-slot bookkeeping they share.
     /// </summary>
-    public partial class ConfigurationNodeManager
+    /// <remarks>
+    /// <see cref="ServerPushConfiguration"/> composes one instance and binds the method
+    /// nodes to it. Everything the methods use from the push engine (certificate groups and
+    /// stores, transaction coordinator, pending key store, key generator, logger,
+    /// authorization and the rotation collector) is reached through the explicit
+    /// <see cref="IServerPushContext"/>. The work is staged through the coordinator; this
+    /// class never applies changes itself (ApplyChanges does).
+    /// </remarks>
+    internal sealed partial class ServerCertificatePush : IDisposable
     {
-        /// <inheritdoc/>
-        public async ValueTask BindKeyCredentialPushAsync(
-            KeyCredentialPushSubject subject,
-            CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Creates the certificate push methods over <paramref name="context"/>.
+        /// </summary>
+        public ServerCertificatePush(IServerPushContext context)
         {
-            if (subject == null)
-            {
-                throw new ArgumentNullException(nameof(subject));
-            }
-
-            NodeState? node = FindPredefinedNode<NodeState>(
-                KeyCredentialPushSubject.StandardConfigurationFolderNodeId) ??
-                await Server.NodeManager
-                    .FindNodeInAddressSpaceAsync(KeyCredentialPushSubject.StandardConfigurationFolderNodeId, cancellationToken)
-                    .ConfigureAwait(false);
-
-            if (node is not KeyCredentialConfigurationFolderState folder)
-            {
-                if (node is not BaseObjectState passiveNode)
-                {
-                    throw new ServiceResultException(
-                        StatusCodes.BadNodeIdUnknown,
-                        "The standard KeyCredentialConfiguration folder is not present.");
-                }
-
-                folder = new KeyCredentialConfigurationFolderState(passiveNode.Parent);
-                folder.Create(SystemContext, passiveNode);
-                passiveNode.Parent?.ReplaceChild(SystemContext, folder);
-                await AddPredefinedNodeAsync(SystemContext, folder, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-
-            subject.ConfigureEncryption(m_configuration.CertificateManager);
-            subject.ConfigurePushAuthorization(m_serverConfigurationOptions.PushAuthorization);
-            await subject.BindAsync(
-                    folder,
-                    SystemContext,
-                    (state, ct) => AddPredefinedNodeAsync(SystemContext, state, ct),
-                    async (state, ct) => await DeleteNodeAsync(SystemContext, state.NodeId, ct).ConfigureAwait(false),
-                    cancellationToken)
-                .ConfigureAwait(false);
+            m_context = context ?? throw new ArgumentNullException(nameof(context));
         }
+
+        /// <summary>
+        /// Releases the rejected-certificate store held open for reuse across reads.
+        /// </summary>
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref m_rejectedStoreInstance, null)?.Dispose();
+        }
+
+        /// <summary>
+        /// The push state the methods use: certificate groups and stores, coordinator,
+        /// pending key store, key generator, logger, authorization and rotation collector.
+        /// </summary>
+        private readonly IServerPushContext m_context;
+
+        /// <summary>
+        /// The rejected-certificate store, opened on first use and held until disposal.
+        /// </summary>
+        private ICertificateStore? m_rejectedStoreInstance;
+
+        /// <summary>
+        /// The certificate factory used for self-signed certificates.
+        /// </summary>
+        private static readonly ICertificateFactory s_certificateFactory = DefaultCertificateFactory.Instance;
+
+        /// <summary>
+        /// The minimum nonce length for a regenerated signing-request key (§7.10.10).
+        /// </summary>
+        private const int kMinimumRegenerateNonceLength = 32;
 
         /// <summary>
         /// Validates and stages a certificate upload without consuming a pending signing key.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         /// <exception cref="ServiceResultException"></exception>
-        private async ValueTask<UpdateCertificateMethodStateResult> UpdateCertificateAsync(
+        internal async ValueTask<UpdateCertificateMethodStateResult> UpdateCertificateAsync(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -110,33 +109,33 @@ namespace Opc.Ua.Server
             // so it requires an encrypted SecureChannel.
             try
             {
-                await AuthorizePushMutationAsync(context, requireEncryptedChannel: true, ct).ConfigureAwait(false);
+                await m_context.AuthorizePushMutationAsync(context, requireEncryptedChannel: true, ct).ConfigureAwait(false);
             }
             catch (Exception accessDenied)
             {
-                Server.ReportCertificateUpdateRequestedAuditEvent(
+                m_context.Server.ReportCertificateUpdateRequestedAuditEvent(
                     context,
                     objectId,
                     method,
                     inputArguments,
-                    m_logger,
+                    m_context.Logger,
                     accessDenied);
                 throw;
             }
 
-            Server.ReportCertificateUpdateRequestedAuditEvent(
+            m_context.Server.ReportCertificateUpdateRequestedAuditEvent(
                 context,
                 objectId,
                 method,
                 inputArguments,
-                m_logger);
+                m_context.Logger);
             Certificate? newCert = null;
             CertificateCollection? newIssuerCollection = null;
             Certificate? newCertificateWithKey = null;
             Certificate? previousCertificateWithKey = null;
             PendingCertificateKeyContext? pendingContextToClaim = null;
             var matchingKeyStore =
-                m_pendingKeyStore as IPeekablePendingCertificateKeyStore;
+                m_context.PendingKeyStore as IPeekablePendingCertificateKeyStore;
             try
             {
                 if (certificate.IsEmpty)
@@ -152,23 +151,23 @@ namespace Opc.Ua.Server
                         $"The private key format {privateKeyFormat} is not supported.");
                 }
 
-                ServerCertificateGroup certificateGroup = VerifyGroupAndTypeId(
+                ServerCertificateGroup certificateGroup = m_context.VerifyGroupAndTypeId(
                     certificateGroupId,
                     certificateTypeId);
 
                 // OPC 10000-12 §7.10.5: "The Purpose of the associated
                 // CertificateGroup determines the validation rules for
                 // Certificate being updated."
-                bool isApplicationCertificateGroup = IsApplicationCertificateGroup(certificateGroup);
+                bool isApplicationCertificateGroup = ServerPushConfiguration.IsApplicationCertificateGroup(certificateGroup);
                 if (!isApplicationCertificateGroup && issuerCertificates.Count != 0 &&
-                    m_coordinator is IPushConfigurationTrustStoreMutationGate trustStoreGate)
+                    m_context.Coordinator is IPushConfigurationTrustStoreMutationGate trustStoreGate)
                 {
                     trustStoreGate.ValidateUnfencedTrustStoreMutation();
                 }
 
-                NodeId sessionId = GetSessionId(context);
+                NodeId sessionId = ServerPushConfiguration.GetSessionId(context);
                 await AcquireTransactionOwnershipAsync(sessionId, ct).ConfigureAwait(false);
-                m_coordinator.ValidateSessionCanParticipate(sessionId);
+                m_context.Coordinator.ValidateSessionCanParticipate(sessionId);
 
                 try
                 {
@@ -197,8 +196,8 @@ namespace Opc.Ua.Server
                         "Certificate type of new certificate doesn't match the provided certificate type.");
                 }
 
-                if (m_applicationPushTarget != null && isApplicationCertificateGroup &&
-                    !X509Utils.CompareApplicationUriWithCertificate(newCert, m_configuration.ApplicationUri!))
+                if (m_context.ApplicationPushTarget != null && isApplicationCertificateGroup &&
+                    !X509Utils.CompareApplicationUriWithCertificate(newCert, m_context.Configuration.ApplicationUri!))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadCertificateUriInvalid,
@@ -218,7 +217,7 @@ namespace Opc.Ua.Server
                 {
                     existingCertIdentifier = subjectMatch;
                 }
-                else if (m_configuration.CertificateManager is ICertificateRegistry registryFallback)
+                else if (m_context.Configuration.CertificateManager is ICertificateRegistry registryFallback)
                 {
                     // Subject changed mid-rotation: use the manager registry's
                     // currently-registered cert for this type to identify the
@@ -269,12 +268,12 @@ namespace Opc.Ua.Server
                         await ValidateCertificateAgainstGroupTrustListAsync(
                             certificateGroup.TrustedStore,
                             certificateGroup.IssuerStore,
-                            GetGroupValidationScope(certificateGroup).Name,
+                            PushConfigurationTrustMaterial.GetGroupValidationScope(certificateGroup).Name,
                             newCert,
-                            m_configuration.SecurityConfiguration,
-                            Server.Telemetry,
+                            m_context.Configuration.SecurityConfiguration,
+                            m_context.Server.Telemetry,
                             ct,
-                            m_configuration.CertificateManager).ConfigureAwait(false);
+                            m_context.Configuration.CertificateManager).ConfigureAwait(false);
                     }
                     catch (ServiceResultException)
                     {
@@ -282,7 +281,7 @@ namespace Opc.Ua.Server
                     }
                     catch (Exception ex)
                     {
-                        m_logger.FailedToVerifyIntegrityAgainstTrustList(ex, newCert);
+                        m_context.Logger.FailedToVerifyIntegrityAgainstTrustList(ex, newCert);
                         throw new ServiceResultException(
                             StatusCodes.BadSecurityChecksFailed,
                             "Failed to verify integrity of the new certificate against the " +
@@ -324,8 +323,8 @@ namespace Opc.Ua.Server
                             await ValidatePushCertificateAndIssuerChainAsync(
                                 newCert,
                                 newIssuerCollection,
-                                m_configuration.SecurityConfiguration,
-                                Server.Telemetry,
+                                m_context.Configuration.SecurityConfiguration,
+                                m_context.Server.Telemetry,
                                 ct).ConfigureAwait(false);
                         }
                         catch (ServiceResultException)
@@ -334,7 +333,7 @@ namespace Opc.Ua.Server
                         }
                         catch (Exception ex)
                         {
-                            m_logger.FailedToVerifyIntegrityAndIssuerList(ex, newCert);
+                            m_context.Logger.FailedToVerifyIntegrityAndIssuerList(ex, newCert);
                             throw new ServiceResultException(
                                 StatusCodes.BadSecurityChecksFailed,
                                 "Failed to verify integrity of the new certificate and the issuer list.",
@@ -347,11 +346,11 @@ namespace Opc.Ua.Server
                 // before any mutation (OPC UA Part 12 §7.10.2) so a
                 // reverse-compensation rollback can restore it if a later
                 // staged operation in this transaction fails to commit.
-                ICertificatePasswordProvider? passwordProvider = m_configuration
+                ICertificatePasswordProvider? passwordProvider = m_context.Configuration
                     .SecurityConfiguration
                     .CertificatePasswordProvider;
                 string? previousThumbprint;
-                if (m_configuration.CertificateManager is ICertificateRegistry registry)
+                if (m_context.Configuration.CertificateManager is ICertificateRegistry registry)
                 {
                     using CertificateEntry? currentEntry = registry
                         .AcquireApplicationCertificateByType(existingCertIdentifier.CertificateType);
@@ -366,10 +365,10 @@ namespace Opc.Ua.Server
                 previousCertificateWithKey = await CertificateIdentifierResolver
                     .LoadPrivateKeyWithStoreResolverAsync(
                         existingCertIdentifier,
-                        m_configuration.CertificateManager as ICertificateStoreResolver,
+                        m_context.Configuration.CertificateManager as ICertificateStoreResolver,
                         passwordProvider,
-                        m_configuration.ApplicationUri,
-                        Server.Telemetry,
+                        m_context.Configuration.ApplicationUri,
+                        m_context.Server.Telemetry,
                         ct)
                     .ConfigureAwait(false);
 
@@ -491,7 +490,7 @@ namespace Opc.Ua.Server
                 // delegate is still using them; the analyzer cannot see
                 // across that ordering contract.
 #pragma warning disable CA2025
-                m_coordinator.Stage(sessionId, new PushConfigurationOperation
+                m_context.Coordinator.Stage(sessionId, new PushConfigurationOperation
                 {
                     AffectedCertificateGroup = groupNodeId,
                     AffectedCertificateType = certificateTypeId,
@@ -538,14 +537,14 @@ namespace Opc.Ua.Server
                             RegisterPendingRotation(certificateTypeId, stagedPreviousCert);
                         }
 
-                        Server.ReportCertificateUpdatedAuditEvent(
+                        m_context.Server.ReportCertificateUpdatedAuditEvent(
                             context,
                             objectId,
                             method,
                             inputArguments,
                             certificateGroupId,
                             certificateTypeId,
-                            m_logger);
+                            m_context.Logger);
                     },
                     RollbackAsync = async ct2 =>
                     {
@@ -594,19 +593,19 @@ namespace Opc.Ua.Server
             }
             catch (Exception e)
             {
-                m_logger.CertificateUpdateFailed(e, certificateGroupId, certificateTypeId, privateKeyFormat);
+                m_context.Logger.CertificateUpdateFailed(e, certificateGroupId, certificateTypeId, privateKeyFormat);
                 // report the failure of UpdateCertificate via an audit event
-                Server.ReportCertificateUpdatedAuditEvent(
+                m_context.Server.ReportCertificateUpdatedAuditEvent(
                     context,
                     objectId,
                     method,
                     inputArguments,
                     certificateGroupId,
                     certificateTypeId,
-                    m_logger,
+                    m_context.Logger,
                     e);
                 // Raise audit certificate event
-                Server.ReportAuditCertificateEvent(newCert!, e, m_logger);
+                m_context.Server.ReportAuditCertificateEvent(newCert!, e, m_context.Logger);
                 throw;
             }
             finally
@@ -622,7 +621,7 @@ namespace Opc.Ua.Server
             // §7.10.17: the staged operation started/continued the active
             // transaction, so refresh TransactionDiagnostics now (Result reads
             // Bad_InvalidState while active) rather than only at ApplyChanges.
-            UpdateTransactionDiagnostics(context);
+            m_context.UpdateTransactionDiagnostics(context);
 
             return new UpdateCertificateMethodStateResult
             {
@@ -639,7 +638,7 @@ namespace Opc.Ua.Server
         {
             if (!await store.TryRestoreAsync(context, key, ct).ConfigureAwait(false))
             {
-                m_logger.PendingSigningKeyWasSuperseded(context.CertificateGroupId, context.CertificateTypeId);
+                m_context.Logger.PendingSigningKeyWasSuperseded(context.CertificateGroupId, context.CertificateTypeId);
             }
         }
 
@@ -651,11 +650,11 @@ namespace Opc.Ua.Server
             try
             {
                 await PushConfigurationRollback.RunAsync(
-                    ct => RestorePendingSigningKeyAsync(store, context, key, ct), m_timeProvider).ConfigureAwait(false);
+                    ct => RestorePendingSigningKeyAsync(store, context, key, ct), m_context.TimeProvider).ConfigureAwait(false);
             }
             catch (Exception restoreError)
             {
-                m_logger.PendingSigningKeyRestoreFailed(restoreError);
+                m_context.Logger.PendingSigningKeyRestoreFailed(restoreError);
             }
         }
 
@@ -689,7 +688,7 @@ namespace Opc.Ua.Server
         /// and returns the DER-encoded public certificate.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private async ValueTask<CreateSelfSignedCertificateMethodStateResult>
+        internal async ValueTask<CreateSelfSignedCertificateMethodStateResult>
             CreateSelfSignedCertificateAsync(
             ISystemContext context,
             MethodState method,
@@ -705,10 +704,10 @@ namespace Opc.Ua.Server
         {
             // §7.10.6: CreateSelfSignedCertificate does not transfer a
             // private key, so an authenticated SecureChannel is sufficient.
-            await AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
+            await m_context.AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
                 .ConfigureAwait(false);
 
-            ServerCertificateGroup certificateGroup = VerifyGroupAndTypeId(
+            ServerCertificateGroup certificateGroup = m_context.VerifyGroupAndTypeId(
                 certificateGroupId,
                 certificateTypeId);
 
@@ -757,7 +756,7 @@ namespace Opc.Ua.Server
                 // OPC 10000-12 §7.10.6/§7.10.21: for ApplicationCertificateTypes
                 // the SubjectName may be omitted; the Server creates a
                 // suitable default based on the Server's ApplicationIdentity.
-                subjectName = CreateDefaultApplicationCertificateSubjectName(m_configuration.ApplicationName);
+                subjectName = CreateDefaultApplicationCertificateSubjectName(m_context.Configuration.ApplicationName);
             }
             else if (isHttpsCertificateType && !SubjectCommonNameMatchesDomain(subjectName, domainNames))
             {
@@ -775,9 +774,9 @@ namespace Opc.Ua.Server
             bool isRsaCertificateType = CertificateIdentifier.IsRsaCertificateType(certificateTypeId);
             ValidateKeySizeForCertificateType(certificateTypeId, isRsaCertificateType, keySizeInBits);
 
-            NodeId sessionId = GetSessionId(context);
+            NodeId sessionId = ServerPushConfiguration.GetSessionId(context);
             await AcquireTransactionOwnershipAsync(sessionId, cancellationToken).ConfigureAwait(false);
-            m_coordinator.ValidateSessionCanParticipate(sessionId);
+            m_context.Coordinator.ValidateSessionCanParticipate(sessionId);
 
             CertificateIdentifier existingCertIdentifier =
                 FindCertificateIdentifier(certificateGroup, certificateTypeId);
@@ -810,10 +809,10 @@ namespace Opc.Ua.Server
                 : await CertificateIdentifierResolver
                     .LoadPrivateKeyWithStoreResolverAsync(
                         existingCertIdentifier,
-                        m_configuration.CertificateManager as ICertificateStoreResolver,
-                        m_configuration.SecurityConfiguration.CertificatePasswordProvider,
-                        m_configuration.ApplicationUri,
-                        Server.Telemetry,
+                        m_context.Configuration.CertificateManager as ICertificateStoreResolver,
+                        m_context.Configuration.SecurityConfiguration.CertificatePasswordProvider,
+                        m_context.Configuration.ApplicationUri,
+                        m_context.Server.Telemetry,
                         cancellationToken)
                     .ConfigureAwait(false);
 
@@ -822,11 +821,11 @@ namespace Opc.Ua.Server
                 lifetimeInDays = CertificateFactory.DefaultLifeTime;
             }
 
-            DateTime utcToday = m_timeProvider.GetUtcNow().UtcDateTime.Date;
+            DateTime utcToday = m_context.TimeProvider.GetUtcNow().UtcDateTime.Date;
             ICertificateBuilder builder = s_certificateFactory
                 .CreateApplicationCertificate(
-                    m_configuration.ApplicationUri!,
-                    m_configuration.ApplicationName!,
+                    m_context.Configuration.ApplicationUri!,
+                    m_context.Configuration.ApplicationName!,
                     subjectName,
                     [.. domainNames])
                 .SetNotBefore(utcToday.AddDays(-1))
@@ -855,7 +854,7 @@ namespace Opc.Ua.Server
             {
                 certBytes = certificateWithKey.RawData.ToByteString();
 
-                m_logger.StagedSelfSignedCertificate(
+                m_context.Logger.StagedSelfSignedCertificate(
                     certificateWithKey.Subject,
                     certificateGroupId,
                     certificateTypeId);
@@ -866,13 +865,13 @@ namespace Opc.Ua.Server
                 Certificate? discardedPendingKey = null;
                 PendingCertificateKeyContext pendingContext =
                     CreatePendingKeyContext(certificateGroup, existingCertIdentifier);
-                IPendingCertificateKeyStore pendingStore = m_pendingKeyStore;
+                IPendingCertificateKeyStore pendingStore = m_context.PendingKeyStore;
                 // CA2025: the coordinator guarantees CommitAsync/RollbackAsync
                 // complete before DisposeStaged runs; see the identical
                 // suppression in UpdateCertificateAsync for the full
                 // rationale.
 #pragma warning disable CA2025
-                m_coordinator.Stage(sessionId, new PushConfigurationOperation
+                m_context.Coordinator.Stage(sessionId, new PushConfigurationOperation
                 {
                     AffectedCertificateGroup = groupNodeId,
                     AffectedCertificateType = certificateTypeId,
@@ -964,7 +963,7 @@ namespace Opc.Ua.Server
             // §7.10.17: refresh TransactionDiagnostics now the operation is
             // staged so Result reads Bad_InvalidState while the transaction
             // is active.
-            UpdateTransactionDiagnostics(context);
+            m_context.UpdateTransactionDiagnostics(context);
 
             return new CreateSelfSignedCertificateMethodStateResult
             {
@@ -985,7 +984,7 @@ namespace Opc.Ua.Server
         /// nothing has actually been added to the store/registry yet.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private async ValueTask<DeleteCertificateMethodStateResult> DeleteCertificateAsync(
+        internal async ValueTask<DeleteCertificateMethodStateResult> DeleteCertificateAsync(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -995,16 +994,16 @@ namespace Opc.Ua.Server
         {
             // §7.10.7: DeleteCertificate requires an authenticated (but not
             // necessarily encrypted) SecureChannel.
-            await AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
+            await m_context.AuthorizePushMutationAsync(context, requireEncryptedChannel: false, cancellationToken)
                 .ConfigureAwait(false);
 
-            ServerCertificateGroup certificateGroup = VerifyGroupAndTypeId(
+            ServerCertificateGroup certificateGroup = m_context.VerifyGroupAndTypeId(
                 certificateGroupId,
                 certificateTypeId);
 
-            NodeId sessionId = GetSessionId(context);
+            NodeId sessionId = ServerPushConfiguration.GetSessionId(context);
             await AcquireTransactionOwnershipAsync(sessionId, cancellationToken).ConfigureAwait(false);
-            m_coordinator.ValidateSessionCanParticipate(sessionId);
+            m_context.Coordinator.ValidateSessionCanParticipate(sessionId);
 
             CertificateIdentifier existingCertIdentifier =
                 FindCertificateIdentifier(certificateGroup, certificateTypeId);
@@ -1030,16 +1029,16 @@ namespace Opc.Ua.Server
             // (see the operation's PrepareAsync below).
             EnsureCertificateNotSoleEndpointReference(certificateTypeId);
 
-            ICertificatePasswordProvider? passwordProvider = m_configuration
+            ICertificatePasswordProvider? passwordProvider = m_context.Configuration
                 .SecurityConfiguration
                 .CertificatePasswordProvider;
             Certificate? previousCertificateWithKey = await CertificateIdentifierResolver
                 .LoadPrivateKeyWithStoreResolverAsync(
                     existingCertIdentifier,
-                    m_configuration.CertificateManager as ICertificateStoreResolver,
+                    m_context.Configuration.CertificateManager as ICertificateStoreResolver,
                     passwordProvider,
-                    m_configuration.ApplicationUri,
-                    Server.Telemetry,
+                    m_context.Configuration.ApplicationUri,
+                    m_context.Server.Telemetry,
                     cancellationToken)
                 .ConfigureAwait(false);
 
@@ -1048,8 +1047,8 @@ namespace Opc.Ua.Server
             Certificate? discardedPendingKey = null;
             PendingCertificateKeyContext pendingContext =
                 CreatePendingKeyContext(certificateGroup, existingCertIdentifier);
-            IPendingCertificateKeyStore pendingStore = m_pendingKeyStore;
-            m_coordinator.Stage(sessionId, new PushConfigurationOperation
+            IPendingCertificateKeyStore pendingStore = m_context.PendingKeyStore;
+            m_context.Coordinator.Stage(sessionId, new PushConfigurationOperation
             {
                 AffectedCertificateGroup = groupNodeId,
                 AffectedCertificateType = certificateTypeId,
@@ -1129,7 +1128,7 @@ namespace Opc.Ua.Server
             // §7.10.17: refresh TransactionDiagnostics now the operation is
             // staged so Result reads Bad_InvalidState while the transaction
             // is active.
-            UpdateTransactionDiagnostics(context);
+            m_context.UpdateTransactionDiagnostics(context);
 
             return new DeleteCertificateMethodStateResult
             {
@@ -1141,7 +1140,7 @@ namespace Opc.Ua.Server
         /// Creates a signing request and updates the scope's pending key only after request generation succeeds.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private async ValueTask<CreateSigningRequestMethodStateResult> CreateSigningRequestAsync(
+        internal async ValueTask<CreateSigningRequestMethodStateResult> CreateSigningRequestAsync(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -1154,10 +1153,10 @@ namespace Opc.Ua.Server
         {
             // §7.10.10: CreateSigningRequest may return a regenerated key's
             // signing request, so it requires an encrypted SecureChannel.
-            await AuthorizePushMutationAsync(context, requireEncryptedChannel: true, cancellationToken)
+            await m_context.AuthorizePushMutationAsync(context, requireEncryptedChannel: true, cancellationToken)
                 .ConfigureAwait(false);
 
-            ServerCertificateGroup certificateGroup = VerifyGroupAndTypeId(
+            ServerCertificateGroup certificateGroup = m_context.VerifyGroupAndTypeId(
                 certificateGroupId,
                 certificateTypeId);
 
@@ -1176,10 +1175,10 @@ namespace Opc.Ua.Server
             // its owning Session may regenerate the pending key, since a
             // second Session's ApplyChanges/CancelChanges could otherwise
             // race the pending-key lifecycle.
-            NodeId sessionId = GetSessionId(context);
-            m_coordinator.ValidateSessionCanParticipate(sessionId);
+            NodeId sessionId = ServerPushConfiguration.GetSessionId(context);
+            m_context.Coordinator.ValidateSessionCanParticipate(sessionId);
 
-            if (regeneratePrivateKey && m_pendingKeyStore is not IPeekablePendingCertificateKeyStore)
+            if (regeneratePrivateKey && m_context.PendingKeyStore is not IPeekablePendingCertificateKeyStore)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadNotSupported,
@@ -1194,7 +1193,7 @@ namespace Opc.Ua.Server
             // acquired entry is disposed at method scope; the borrowed
             // certificate is only read.
             using CertificateEntry? currentEntry =
-                (m_configuration.CertificateManager as ICertificateRegistry)?
+                (m_context.Configuration.CertificateManager as ICertificateRegistry)?
                     .AcquireApplicationCertificateByType(certificateTypeId);
             Certificate? currentCert = currentEntry?.Certificate;
 
@@ -1207,10 +1206,10 @@ namespace Opc.Ua.Server
             {
                 using Certificate? existingCertificate = await CertificateIdentifierResolver.ResolveAsync(
                     existingCertIdentifier,
-                    registry: m_configuration.CertificateManager,
+                    registry: m_context.Configuration.CertificateManager,
                     needPrivateKey: false,
-                    m_configuration.ApplicationUri,
-                    Server.Telemetry,
+                    m_context.Configuration.ApplicationUri,
+                    m_context.Server.Telemetry,
                     cancellationToken).ConfigureAwait(false);
                 subjectName = existingCertificate?.Subject ??
                     throw new ServiceResultException(
@@ -1253,16 +1252,16 @@ namespace Opc.Ua.Server
             }
             else
             {
-                ICertificatePasswordProvider? passwordProvider = m_configuration
+                ICertificatePasswordProvider? passwordProvider = m_context.Configuration
                     .SecurityConfiguration
                     .CertificatePasswordProvider;
                 certWithPrivateKey = await CertificateIdentifierResolver
                     .LoadPrivateKeyWithStoreResolverAsync(
                         existingCertIdentifier,
-                        m_configuration.CertificateManager as ICertificateStoreResolver,
+                        m_context.Configuration.CertificateManager as ICertificateStoreResolver,
                         passwordProvider,
-                        m_configuration.ApplicationUri,
-                        Server.Telemetry,
+                        m_context.Configuration.ApplicationUri,
+                        m_context.Server.Telemetry,
                         cancellationToken)
                     .ConfigureAwait(false) ??
                     throw ServiceResultException.Create(StatusCodes.BadInternalError, "Failed to load private key");
@@ -1270,7 +1269,7 @@ namespace Opc.Ua.Server
 
             try
             {
-                m_logger.CreateSigningRequest(certWithPrivateKey);
+                m_context.Logger.CreateSigningRequest(certWithPrivateKey);
                 var certificateRequest = ByteString.From(DefaultCertificateFactory.CreateSigningRequest(
                     certWithPrivateKey,
                     requestedSubject ?? certWithPrivateKey.SubjectName,
@@ -1279,7 +1278,7 @@ namespace Opc.Ua.Server
                 if (regeneratePrivateKey)
                 {
                     // Replace the pending key only after its signing request is ready.
-                    if (!await m_pendingKeyStore
+                    if (!await m_context.PendingKeyStore
                         .SaveAsync(pendingKeyContext, certWithPrivateKey, cancellationToken)
                         .ConfigureAwait(false))
                     {
@@ -1292,7 +1291,7 @@ namespace Opc.Ua.Server
                 else
                 {
                     // A successful existing-key request supersedes any pending regenerated key.
-                    await m_pendingKeyStore.RemoveAsync(pendingKeyContext, cancellationToken).ConfigureAwait(false);
+                    await m_context.PendingKeyStore.RemoveAsync(pendingKeyContext, cancellationToken).ConfigureAwait(false);
                 }
 
                 return new CreateSigningRequestMethodStateResult
@@ -1322,13 +1321,13 @@ namespace Opc.Ua.Server
             ByteString additionalEntropy,
             CancellationToken cancellationToken)
         {
-            DateTime utcToday = m_timeProvider.GetUtcNow().UtcDateTime.Date;
-            return m_keyGenerator.CreateApplicationCertificate(
+            DateTime utcToday = m_context.TimeProvider.GetUtcNow().UtcDateTime.Date;
+            return m_context.KeyGenerator.CreateApplicationCertificate(
                 new PushCertificateKeyGenerationRequest
                 {
                     CertificateTypeId = certificateTypeId,
-                    ApplicationUri = m_configuration.ApplicationUri!,
-                    ApplicationName = m_configuration.ApplicationName!,
+                    ApplicationUri = m_context.Configuration.ApplicationUri!,
+                    ApplicationName = m_context.Configuration.ApplicationName!,
                     SubjectName = subjectName,
                     DomainNames = domainNames,
                     KeySizeInBits = 0,
@@ -1339,7 +1338,7 @@ namespace Opc.Ua.Server
                 cancellationToken);
         }
 
-        private ServiceResult GetRejectedList(
+        internal ServiceResult GetRejectedList(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -1347,10 +1346,10 @@ namespace Opc.Ua.Server
         {
             // GetRejectedList returns only public certificates, so an
             // authenticated SecureChannel is sufficient.
-            HasApplicationSecureAdminAccess(context, requireEncryptedChannel: false);
+            m_context.AuthorizePush(context, requireEncryptedChannel: false);
 
             // No rejected store configured
-            if (m_rejectedStore == null)
+            if (m_context.RejectedStore == null)
             {
                 certificates = [];
                 return StatusCodes.Good;
@@ -1373,15 +1372,15 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Returns the rejected-certificate store instance, opening it on
-        /// first use. The instance is held open for the node manager's
+        /// first use. The instance is held open for the push engine's
         /// lifetime (its parsed-certificate cache is reused across reads,
         /// refreshed by the store itself when the backing data changes) and
-        /// disposed by <see cref="Dispose(bool)"/>.
+        /// disposed by <see cref="Dispose()"/>.
         /// </summary>
         /// <exception cref="ServiceResultException">
         /// The store could not be opened.
         /// </exception>
-        private ICertificateStore GetRejectedStore()
+        internal ICertificateStore GetRejectedStore()
         {
             ICertificateStore? store = Volatile.Read(ref m_rejectedStoreInstance);
             if (store != null)
@@ -1389,7 +1388,7 @@ namespace Opc.Ua.Server
                 return store;
             }
 
-            ICertificateStore created = OpenGroupStore(m_rejectedStore!);
+            ICertificateStore created = m_context.OpenGroupStore(m_context.RejectedStore!);
             ICertificateStore? current = Interlocked.CompareExchange(
                 ref m_rejectedStoreInstance,
                 created,
@@ -1402,7 +1401,7 @@ namespace Opc.Ua.Server
             return created;
         }
 
-        private ServiceResult GetCertificates(
+        internal ServiceResult GetCertificates(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -1412,47 +1411,19 @@ namespace Opc.Ua.Server
         {
             // GetCertificates returns only public certificates, so an
             // authenticated SecureChannel is sufficient.
-            HasApplicationSecureAdminAccess(context, requireEncryptedChannel: false);
+            m_context.AuthorizePush(context, requireEncryptedChannel: false);
 
-            ServerCertificateGroup certificateGroup = VerifyGroupId(certificateGroupId);
+            ServerCertificateGroup certificateGroup = m_context.VerifyGroupId(certificateGroupId);
 
             // Look up each certificate via the manager registry so the
             // returned blobs reflect the currently-active cert (the
             // configured identifier carries no Certificate cache).
-            var registry = m_configuration.CertificateManager as ICertificateRegistry;
+            var registry = m_context.Configuration.CertificateManager as ICertificateRegistry;
             (certificateTypeIds, certificates) = SelectOccupiedCertificateSlots(
                 certificateGroup.ApplicationCertificates,
                 certificateType => registry?.AcquireApplicationCertificateByType(certificateType));
 
             return ServiceResult.Good;
         }
-    }
-
-    /// <summary>
-    /// Records certificate push failures and pending signing-key recovery outcomes.
-    /// </summary>
-    internal static partial class ConfigurationNodeManagerLog
-    {
-        /// <summary>
-        /// Reports failure to restore a pending key after a certificate upload fails.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.PendingCertificateKey, Level = LogLevel.Error,
-            Message = "Could not restore a consumed pending signing key after the certificate upload failed.")]
-        public static partial void PendingSigningKeyRestoreFailed(this ILogger logger, Exception exception);
-
-        /// <summary>
-        /// Records that recovery retained a newer pending key instead of restoring a superseded one.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.PendingCertificateKey + 1, Level = LogLevel.Debug,
-            Message = "Pending signing key for {GroupId}/{TypeId} was superseded; the newer key was retained.")]
-        public static partial void PendingSigningKeyWasSuperseded(this ILogger logger, NodeId groupId, NodeId typeId);
-
-        /// <summary>
-        /// Reports a certificate update failure without including private-key material.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.PendingCertificateKey + 2, Level = LogLevel.Error,
-            Message = "UpdateCertificate failed for group {GroupId}, type {TypeId}, key format {PrivateKeyFormat}.")]
-        public static partial void CertificateUpdateFailed(
-            this ILogger logger, Exception exception, NodeId groupId, NodeId typeId, string? privateKeyFormat);
     }
 }

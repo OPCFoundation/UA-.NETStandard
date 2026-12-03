@@ -568,10 +568,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <summary>The owner of actual queue storage.</summary>
             private readonly MonitoredItemQueueFactory m_queues;
+
             /// <summary>The original subscriber.</summary>
             private readonly Mock<ISession> m_session;
+
             /// <summary>The manager's namespace index.</summary>
             private readonly ushort m_namespaceIndex;
+
             /// <summary>The shared monitored-item id allocator.</summary>
             private readonly MonitoredItemIdFactory m_ids = new();
         }

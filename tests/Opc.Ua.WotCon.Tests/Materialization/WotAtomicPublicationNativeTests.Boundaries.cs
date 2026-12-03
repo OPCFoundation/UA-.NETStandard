@@ -132,7 +132,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                             HandoffRequest("real-reference-conflict"), ct).ConfigureAwait(false))
                         .ConfigureAwait(false);
                     Assert.That(failure!.GetType().FullName,
-                        Is.EqualTo("Opc.Ua.OptimisticPublicationConflictException"));
+                        Is.EqualTo("Opc.Ua.Server.NodeManagerLifecycleConflictException"));
                     Assert.That(failure.Message, Is.EqualTo("Serving references changed during preparation."));
                     Assert.That(coordinator.Generation, Is.Zero);
                     Assert.That(m_registry.Current, Is.SameAs(before));
@@ -183,7 +183,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     Assert.That(m_registry.Current, Is.SameAs(before));
                     if (++attempts <= conflicts)
                     {
-                        throw new InvalidOperationException("Serving references changed during batch preparation.");
+                        throw new NodeManagerLifecycleConflictException(
+                            "Serving references changed during batch preparation.");
                     }
                 }
             };
@@ -206,7 +207,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             else
             {
                 await Assert.ThatAsync(async () => await coordinator.RefreshAsync(HandoffRequest("reference-conflict"))
-                    .ConfigureAwait(false), Throws.TypeOf<InvalidOperationException>()
+                    .ConfigureAwait(false), Throws.TypeOf<NodeManagerLifecycleConflictException>()
                     .With.Message.EqualTo("Serving references changed during batch preparation.")).ConfigureAwait(false);
 
                 Assert.That(coordinator.Generation, Is.Zero);
@@ -247,7 +248,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 if (++attempts <= conflicts)
                 {
-                    throw new InvalidOperationException("Serving references changed during preparation.");
+                    throw new NodeManagerLifecycleConflictException("Serving references changed during preparation.");
                 }
             };
 
@@ -265,7 +266,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 await Assert.ThatAsync(async () => await m_coordinator.SetEnabledAsync(
                     resource.GroupId, resource.ResourceId, false).ConfigureAwait(false),
-                    Throws.TypeOf<InvalidOperationException>()
+                    Throws.TypeOf<NodeManagerLifecycleConflictException>()
                     .With.Message.EqualTo("Serving references changed during preparation.")).ConfigureAwait(false);
 
                 Assert.That(m_registry.Current, Is.SameAs(before));
@@ -277,13 +278,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Verifies that an unrelated publication error is propagated immediately without retry.
+        /// Verifies that a publication error that is not a lifecycle conflict is propagated immediately without retry,
+        /// even when its message matches a conflict diagnostic.
         /// </summary>
-        /// <param name="message">The unrelated or similar-but-not-exact failure diagnostic.</param>
+        /// <param name="message">The diagnostic of the plain <see cref="InvalidOperationException"/>.</param>
         [TestCase("Unrelated publication failure.")]
-        [TestCase("Serving references changed during preparation. Unrelated failure.")]
-        [TestCase("Serving references changed during batch preparation. Unrelated failure.")]
-        [TestCase("serving references changed during preparation.")]
+        [TestCase("Serving references changed during preparation.")]
+        [TestCase("Serving references changed during batch preparation.")]
         public async Task UnrelatedPredecisionFailuresAreNotRetried(string message)
         {
             await AddAsync("unrelated").ConfigureAwait(false);
@@ -314,15 +315,15 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Verifies that a conflict-shaped error after the decision cannot cause a committed publication to replay.
+        /// Verifies that a lifecycle conflict raised after the decision cannot cause a committed publication to replay.
         /// </summary>
-        /// <param name="message">The exact reference-conflict diagnostic raised after publication.</param>
+        /// <param name="message">The conflict diagnostic raised after publication.</param>
         [TestCase("Serving references changed during batch preparation.")]
         [TestCase("Serving references changed during preparation.")]
         public async Task ReferenceConflictAfterDecisionIsNotRetried(string message)
         {
             WotResource resource = await AddAsync("committed").ConfigureAwait(false);
-            var failure = new InvalidOperationException(message);
+            var failure = new NodeManagerLifecycleConflictException(message);
             int attempts = 0;
             var host = new PausableWotProjectionHost(new LifecycleWotProjectionHost(m_server.NodeManagerLifecycle))
             {

@@ -51,6 +51,7 @@ namespace Opc.Ua.Server
         /// the implementation disposes the point if it cannot retain it.
         /// </summary>
         /// <param name="continuationPoint">The continuation point.</param>
+        [Obsolete(HistoryContinuationDeprecation.ContextFreeSave)]
         void SaveHistory(IHistoryContinuationPoint continuationPoint);
 
         /// <summary>
@@ -58,6 +59,7 @@ namespace Opc.Ua.Server
         /// to the session when this method is called; the implementation disposes the point if
         /// persistence fails.
         /// </summary>
+        [Obsolete(HistoryContinuationDeprecation.ContextFreeSave)]
         ValueTask SaveHistoryAsync(
             IHistoryContinuationPoint continuationPoint,
             CancellationToken cancellationToken = default);
@@ -68,6 +70,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="continuationPoint">The identifier the client returned.</param>
         /// <returns>The continuation point, or <c>null</c> when it is not held.</returns>
+        [Obsolete(HistoryContinuationDeprecation.ContextFreeRestore)]
         IHistoryContinuationPoint? RestoreHistory(ByteString continuationPoint);
 
         /// <summary>
@@ -81,6 +84,7 @@ namespace Opc.Ua.Server
         /// ownership to the caller. The caller must dispose it, save a successor, or restore it
         /// when the resumed operation does not complete.
         /// </summary>
+        [Obsolete(HistoryContinuationDeprecation.ContextFreeRestore)]
         ValueTask<IHistoryContinuationPoint?> RestoreHistoryAsync(
             ByteString continuationPoint,
             CancellationToken cancellationToken = default);

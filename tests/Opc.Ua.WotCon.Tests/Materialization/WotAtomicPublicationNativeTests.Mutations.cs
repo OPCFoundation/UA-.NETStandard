@@ -73,7 +73,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(m_registry.Current, Is.SameAs(before));
             Assert.That((await ReadNodeClassAsync(StockNode("Source")).ConfigureAwait(false)).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
-            Assert.That(probe.RuntimeCreatedCount - probe.RuntimeDisposedCount, Is.EqualTo(1));
+            await AssertSingleLiveRuntimeAsync(probe).ConfigureAwait(false);
             m_failDecision = false;
             if (delete)
             {
@@ -271,7 +271,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 WotRegistryMutationResult dependency = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
                 {
-                    GroupId = outside.GroupId, ResourceId = outside.ResourceId, VersionId = "v1", Kind = outside.Kind,
+                    GroupId = outside.GroupId,
+                    ResourceId = outside.ResourceId,
+                    VersionId = "v1",
+                    Kind = outside.Kind,
                     Content = ByteString.From(TestMaterialization.Tm(
                         "urn:" + outside.ResourceId, extendsHrefs: "urn:" + first.ResourceId))
                 }).ConfigureAwait(false);

@@ -140,10 +140,11 @@ namespace Opc.Ua.Wot.Exporter
                     string relative = Path.GetRelativePath(sourceFolder, path);
                     try
                     {
-                        Dictionary<ExpandedNodeId, string> modelIds = CreateModelIds(nodeSet, cancellationToken);
                         using WotDocumentSet documents = await ConvertFileAsync(
                             nodeSet, nodeResolver, cancellationToken)
                             .ConfigureAwait(false);
+                        Dictionary<ExpandedNodeId, string> modelIds = CreateModelIds(
+                            nodeSet, documents, cancellationToken);
                         references.Add(nodeSet, documents, modelIds);
                         mapping.AddDefinitions(documents);
                         converted.Add((path, nodeSet));
@@ -418,12 +419,26 @@ namespace Opc.Ua.Wot.Exporter
         }
 
         /// <summary>
-        /// Allocates catalogue identifiers from native namespaces and BrowseNames.
-        /// Duplicate names retain the source-order suffixes used by the baseline catalogue.
+        /// Allocates catalogue identifiers from the native namespaces and BrowseNames of exported model roots.
+        /// Duplicate model names retain the source-order suffixes used by the baseline catalogue.
         /// </summary>
         private static Dictionary<ExpandedNodeId, string> CreateModelIds(
-            UANodeSet nodeSet, CancellationToken cancellationToken)
+            UANodeSet nodeSet, WotDocumentSet documents, CancellationToken cancellationToken)
         {
+            var modelIdentities = new HashSet<ExpandedNodeId>();
+            foreach (WotDocumentSetEntry entry in documents.Entries)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (entry.Document.Kind == WotDocumentKind.ThingModel &&
+                    entry.Document.RootElement.TryGetProperty("uav:id", out JsonElement nativeId) &&
+                    nativeId.ValueKind == JsonValueKind.String &&
+                    nativeId.GetString() is { } text &&
+                    ExpandedNodeId.TryParse(text, out ExpandedNodeId identity))
+                {
+                    modelIdentities.Add(new ExpandedNodeId(
+                        identity.InnerNodeId.WithNamespaceIndex(0), identity.NamespaceUri ?? Types.Namespaces.OpcUa));
+                }
+            }
             var nodes = new List<(ExpandedNodeId Identity, string Id)>();
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (UANode node in nodeSet.Items ?? [])
@@ -438,6 +453,11 @@ namespace Opc.Ua.Wot.Exporter
                     ? Types.Namespaces.OpcUa
                     : nodeSet.NamespaceUris?[nativeId.NamespaceIndex - 1] ??
                         throw new FormatException($"No namespace URI for native NodeId '{node.NodeId}'.");
+                var identity = new ExpandedNodeId(nativeId.WithNamespaceIndex(0), namespaceUri);
+                if (!modelIdentities.Contains(identity))
+                {
+                    continue;
+                }
                 string name = QualifiedName.Parse(node.BrowseName).Name!;
                 string prefix;
                 if (Uri.TryCreate(namespaceUri, UriKind.Absolute, out Uri? uri) && uri.Host.Length > 0)
@@ -456,7 +476,7 @@ namespace Opc.Ua.Wot.Exporter
                         : "urn:" + Uri.EscapeDataString(namespaceUri);
                 }
                 string id = prefix + "." + Uri.EscapeDataString(name);
-                nodes.Add((new ExpandedNodeId(nativeId.WithNamespaceIndex(0), namespaceUri), id));
+                nodes.Add((identity, id));
                 counts.TryGetValue(id, out int count);
                 counts[id] = count + 1;
             }

@@ -8,7 +8,7 @@ namespace Opc.Ua.Server.Fluent
     /// <summary>
     /// Strongly-typed fluent builder for a
     /// <see cref="FiniteStateMachineState"/> instance. Returned by
-    /// <see cref="StateMachineBuilderExtensions.AsStateMachine{TState}(INodeBuilder{TState})"/>.
+    /// <see cref="StateMachineBuilderExtensions.AsStateMachine{TState}(INodeBuilder{TState}, TimeSpan?)"/>.
     /// </summary>
     /// <remarks>
     /// <para>

@@ -409,7 +409,7 @@ namespace Opc.Ua.Server
             NodeState node,
             CancellationToken cancellationToken)
         {
-            if (Server.NodeManager is IDynamicNodeManagerHost recovery)
+            if (NodeManagerGenerationRegistry.Of(Server).GetHost(m_asyncNodeManager, out _) is { } recovery)
             {
                 var nodeIds = new HashSet<NodeId>(NodeIdComparer.Default);
                 var pending = new Stack<NodeState>();
@@ -1059,9 +1059,15 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets the external references collected during address-space deletion.
         /// </summary>
+        /// <remarks>
+        /// Returns a snapshot so callers never iterate the collection while a deletion appends to it.
+        /// </remarks>
         internal List<LocalReference> GetRemovedExternalReferences()
         {
-            return m_removedExternalReferences;
+            lock (m_removedExternalReferencesLock)
+            {
+                return [.. m_removedExternalReferences];
+            }
         }
 
         /// <summary>
@@ -1069,7 +1075,10 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void ClearRemovedExternalReferences()
         {
-            m_removedExternalReferences = [];
+            lock (m_removedExternalReferencesLock)
+            {
+                m_removedExternalReferences.Clear();
+            }
         }
 
         /// <summary>
@@ -2059,8 +2068,6 @@ namespace Opc.Ua.Server
             NodeState[] notifiers = RootNotifiers?.ToArray() ?? [];
             NodeState[] nodes = [.. PredefinedNodes.Values];
             ISystemContext context = SystemContext;
-            List<LocalReference> referencesToRemove =
-                m_removedExternalReferences;
             foreach (NodeState node in nodes)
             {
                 if (node is BaseInstanceState instance &&
@@ -2098,15 +2105,18 @@ namespace Opc.Ua.Server
 
                 var references = new List<IReference>();
                 node.GetReferences(context, references);
-                foreach (IReference reference in references)
+                lock (m_removedExternalReferencesLock)
                 {
-                    if (!reference.TargetId.IsAbsolute)
+                    foreach (IReference reference in references)
                     {
-                        referencesToRemove.Add(new LocalReference(
-                            (NodeId)reference.TargetId,
-                            reference.ReferenceTypeId,
-                            !reference.IsInverse,
-                            node.NodeId));
+                        if (!reference.TargetId.IsAbsolute)
+                        {
+                            m_removedExternalReferences.Add(new LocalReference(
+                                (NodeId)reference.TargetId,
+                                reference.ReferenceTypeId,
+                                !reference.IsInverse,
+                                node.NodeId));
+                        }
                     }
                 }
             }
@@ -7197,13 +7207,16 @@ namespace Opc.Ua.Server
         /// the monitored item manager of the NodeManager
         /// </summary>
         protected IMonitoredItemManager m_monitoredItemManager;
-        private List<LocalReference> m_removedExternalReferences = [];
+        private readonly Lock m_removedExternalReferencesLock = new();
+        private readonly List<LocalReference> m_removedExternalReferences = [];
         private readonly Lock m_operationLifetimeLock = new();
         private readonly TaskCompletionSource<bool> m_operationsDrained =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<bool> m_disposalCompleted =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int m_operationCount;
+        // Ambient (keep): re-entrant calls from overrides and NodeState callbacks join the admitted operation; the
+        // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();
         private bool m_disposed;
     }

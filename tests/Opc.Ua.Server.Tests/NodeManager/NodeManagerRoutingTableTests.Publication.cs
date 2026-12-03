@@ -115,7 +115,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             table.Add(original.Object, BatchNamespaceIndexes);
             NodeManagerGeneration generation = table.GetGeneration(original.Object);
             IAsyncNodeManager replacement = CreateManager();
-            table.Replace(original.Object, replacement, BatchNamespaceIndexes);
+            ReplaceThroughBatch(table, original.Object, replacement, BatchNamespaceIndexes);
             Task stopping = generation.PrepareForShutdownAsync();
             NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
             try
@@ -126,10 +126,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     release.TrySetResult(true);
                     await stopping.WaitAsync(timeout.Token).ConfigureAwait(false);
                 }
-                Assert.That(() => table.Replace(replacement, original.Object, BatchNamespaceIndexes),
+                Assert.That(() =>
+                    table.Generations.CreateReplacement(table.GetGeneration(replacement), original.Object),
                     Throws.InvalidOperationException.With.Message.Contains("retired"));
                 Assert.That(table.Revision, Is.SameAs(before));
-                Assert.That(NodeManagerGenerationRegistry.GetOrCreate(original.Object), Is.SameAs(generation));
+                Assert.That(table.Generations.GetOrCreate(original.Object), Is.SameAs(generation));
                 Assert.That(table.Revision.VisibleNodeManagers, Does.Contain(replacement));
                 Assert.That(table.Revision.VisibleNodeManagers, Does.Not.Contain(original.Object));
                 Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
@@ -154,12 +155,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             table.Add(original.Object, BatchNamespaceIndexes);
             NodeManagerGeneration retired = table.GetGeneration(original.Object);
             IAsyncNodeManager replacement = CreateManager();
-            table.Replace(original.Object, replacement, BatchNamespaceIndexes);
+            ReplaceThroughBatch(table, original.Object, replacement, BatchNamespaceIndexes);
             NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
             NodeManagerGeneration current = table.GetGeneration(replacement);
             Assert.That(retired.IsQuiescent, Is.True);
 
-            Assert.That(() => table.Replace(replacement, original.Object, BatchNamespaceIndexes),
+            Assert.That(() =>
+                table.Generations.CreateReplacement(table.GetGeneration(replacement), original.Object),
                 Throws.InvalidOperationException.With.Message.Contains("retired"));
 
             Assert.That(table.Revision, Is.SameAs(before));
@@ -167,40 +169,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(current.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
             Assert.That(current.Slot.Current, Is.SameAs(current));
             shutdown.Verify(value => value.PrepareForShutdownAsync(), Times.Never);
-        }
-
-        /// <summary>
-        /// Explicit rollback preserves the removed identity and rejects restoration until its admitted work drains.
-        /// </summary>
-        [Test]
-        public void RestoreRejectsRemovedGenerationUntilAdmittedWorkDrains()
-        {
-            NodeManagerRoutingTable table = CreateTable(out _, out _);
-            IAsyncNodeManager manager = CreateManager();
-            table.Add(manager, BatchNamespaceIndexes);
-            NodeManagerGeneration generation = table.GetGeneration(manager);
-            Assert.That(generation.Gate.TryEnter(out GenerationGate.Lease? admission), Is.True);
-            try
-            {
-                NodeManagerRoutingTable.NodeManagerRoutingPosition position = table.RemoveAndCapturePosition(manager);
-                NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
-                Assert.That(() => table.Restore(manager, position),
-                    Throws.InvalidOperationException.With.Message.Contains("before its work drains"));
-                Assert.That(table.Revision, Is.SameAs(before));
-                Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-                Assert.That(generation.Gate.ActiveCount, Is.EqualTo(1));
-
-                admission!.Dispose();
-                table.Restore(manager, position);
-                Assert.That(table.GetGeneration(manager), Is.SameAs(generation));
-                Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-                Assert.That(generation.Slot.Current, Is.SameAs(generation));
-                AssertSingleManagerRoute(table.NamespaceManagers, 2, manager);
-            }
-            finally
-            {
-                admission?.Dispose();
-            }
         }
 
         /// <summary>
@@ -232,14 +200,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration hiddenGeneration = table.GetGeneration(hidden.Object);
             NodeManagerGeneration? originalGeneration = replace ? table.GetGeneration(original) : null;
             NodeManagerGeneration generation = replace
-                ? NodeManagerGenerationRegistry.CreateReplacement(table.GetGeneration(original), candidate)
-                : NodeManagerGenerationRegistry.CreateAddition(candidate);
+                ? table.Generations.CreateReplacement(table.GetGeneration(original), candidate)
+                : table.Generations.CreateAddition(candidate);
             var prepared = new PreparedNodeManager(candidate, [], generation, replace ? original : null);
             using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                 [prepared], [], _ => BatchNamespaceIndexes,
                 new TypeTable(new NamespaceTable()), (EncodeableFactory)EncodeableFactory.Create());
             routes.Reserve();
-            NodeManagerGeneration candidateGeneration = NodeManagerGenerationRegistry.GetOrCreate(candidate);
+            NodeManagerGeneration candidateGeneration = table.Generations.GetOrCreate(candidate);
 
             decided = true;
             routes.Publish();
@@ -280,7 +248,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return null!;
                 });
                 var prepared = new PreparedNodeManager(manager.Object, [],
-                    NodeManagerGenerationRegistry.CreateAddition(manager.Object));
+                    table.Generations.CreateAddition(manager.Object));
                 using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                     [prepared], [], _ => BatchNamespaceIndexes,
                     preparation.OriginalTypes, preparation.OriginalFactory);

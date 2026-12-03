@@ -380,6 +380,21 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Resolves the dynamic host through the diagnostics NodeManager's slot, which the master binds when
+        /// it registers its system managers, instead of type-testing the server's master NodeManager. The
+        /// host is only used while it is still the server's master, so a binding left from an earlier
+        /// start is never read.
+        /// </summary>
+        /// <returns>The server's bound host, or null when its master does not host live changes.</returns>
+        private IDynamicNodeManagerBatchHost? GetBoundHost()
+        {
+            IDynamicNodeManagerHost? host = m_server.DiagnosticsNodeManager is { } diagnostics
+                ? NodeManagerGenerationRegistry.Of(m_server).GetHost(diagnostics, out _)
+                : null;
+            return host is not null && ReferenceEquals(host, m_server.NodeManager) ? host : null;
+        }
+
+        /// <summary>
         /// Reads committed managers while their exact generations remain admitted.
         /// </summary>
         /// <exception cref="InvalidOperationException">A contributor retired before admission.</exception>
@@ -389,7 +404,7 @@ namespace Opc.Ua.Server
             HashSet<NodeManagerGeneration>? retiring = null)
         {
             var owners = new List<(IAsyncNodeManager Manager, NodeManagerGeneration Generation)>();
-            if (m_server.NodeManager is IDynamicNodeManagerBatchHost host)
+            if (GetBoundHost() is { } host)
             {
                 NodeManagerRoutingTable.RoutingSnapshot snapshot = preparingFrom ?? host.RoutingRevision;
                 int visibleIndex = 0;
@@ -410,7 +425,7 @@ namespace Opc.Ua.Server
             {
                 foreach (IAsyncNodeManager manager in nodeManager.AsyncNodeManagers)
                 {
-                    owners.Add((manager, NodeManagerGenerationRegistry.GetOrCreate(manager)));
+                    owners.Add((manager, NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(manager)));
                 }
             }
 
@@ -421,8 +436,12 @@ namespace Opc.Ua.Server
                 {
                     if (!generation.Gate.TryEnter(out int stripe))
                     {
-                        throw new InvalidOperationException(
-                            "A conformance contributor retired before its generation could be admitted.");
+                        const string retired =
+                            "A conformance contributor retired before its generation could be admitted.";
+                        // A batch's view was superseded by a concurrent commit: the batch rebases and reads again.
+                        throw preparingFrom is not null
+                            ? new NodeManagerRoutingConflictException(retired, preparingFrom) { StaleDiscovery = true }
+                            : new InvalidOperationException(retired);
                     }
                     admissions.Add((generation, stripe));
                 }

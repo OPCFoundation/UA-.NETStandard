@@ -241,22 +241,13 @@ namespace Opc.Ua.Server.Tests
             ConfigurationNodeManager manager,
             NodeId sessionId)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "ApplyChangesAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method ApplyChangesAsync not found.");
-
-            var valueTask = (ValueTask<ServiceResult>)method.Invoke(
-                manager,
-                [
-                    CreateAdminContextForSession(sessionId),
-                    null,
-                    NodeId.Null,
-                    ArrayOf<Variant>.Empty,
-                    new List<Variant>(),
-                    CancellationToken.None
-                ])!;
-            return await valueTask.ConfigureAwait(false);
+            return await manager.PushConfiguration.ApplyChanges.ApplyChangesAsync(
+                CreateAdminContextForSession(sessionId),
+                null!,
+                NodeId.Null,
+                ArrayOf<Variant>.Empty,
+                [],
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         private static void InvokeRegisterPendingRotation(
@@ -264,38 +255,24 @@ namespace Opc.Ua.Server.Tests
             NodeId certificateType,
             Certificate oldCertificateWithKey)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "RegisterPendingRotation",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method RegisterPendingRotation not found.");
-            method.Invoke(manager, [certificateType, oldCertificateWithKey]);
+            manager.CertificatePush.RegisterPendingRotation(certificateType, oldCertificateWithKey);
         }
 
         private static Task GetPendingApplyChangesTask(ConfigurationNodeManager manager)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_pendingApplyChangesTask",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_pendingApplyChangesTask not found.");
-            return (Task)field.GetValue(manager)!;
+            return manager.PushConfiguration.ApplyChanges.PendingApplyChangesTask;
         }
 
         private static IPushConfigurationTransactionCoordinator GetCoordinator(ConfigurationNodeManager manager)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_coordinator", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_coordinator not found.");
-            return (IPushConfigurationTransactionCoordinator)field.GetValue(manager)!;
+            return manager.PushConfiguration.Coordinator;
         }
 
         private static void ReplaceEffectHandler(
             ConfigurationNodeManager manager,
             IPushConfigurationTrustListEffectHandler handler)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_trustListEffectHandler", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_trustListEffectHandler not found.");
-            field.SetValue(manager, handler);
+            manager.PushConfiguration.TrustMaterial.EffectHandler = handler;
         }
 
         private static SessionSystemContext CreateAdminContextForSession(NodeId sessionId)

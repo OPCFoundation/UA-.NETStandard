@@ -351,7 +351,7 @@ same `ConfigurationNodeManager` through different interfaces.
 
 As a diagnostics manager, it loads the standard diagnostics and server-support nodes generated for the stack, manages session and subscription diagnostics, diagnostics enable/disable state, aggregate functions, event notifier updates, and the well-known OPC UA Part 17 alias-name methods that dispatch through the server-wide alias-name registry. It registers namespace URIs for the OPC UA namespace and the diagnostics namespace.
 
-As a configuration manager, the same instance exposes push certificate-management and server-configuration functionality from OPC UA Part 12. It owns the server-configuration methods and state that interact with trust lists, certificate groups, transaction coordination, pending regenerated keys, endpoint and listener registries, and post-`ApplyChanges` effects. The class is a partial split by concern (`ConfigurationNodeManager.PushMethods.cs`, `.PushValidation.cs`, `.CertificateSlots.cs`, `.ApplyChanges.cs`, `.TrustMaterial.cs`, `.CertificateAlarms.cs`, `.NamespaceMetadata.cs`) over one core file, and delegates namespace-metadata tracking and alarm scheduling to the internal `NamespaceMetadataRegistry` and `CertificateAlarmScheduler` collaborators.
+As a configuration manager, the same instance hosts the OPC UA Part 12 ServerConfiguration nodes, but it does not implement push configuration itself. It composes one internal `ServerPushConfiguration` engine, which owns the push state (certificate groups and stores, transaction coordination, pending regenerated keys, the key generator) and binds the ServerConfiguration methods to its components: `ServerCertificatePush` (the certificate methods and slot bookkeeping), `PushConfigurationApplyChanges` (`ApplyChanges`, `CancelChanges`, `ResetToServerDefaults` and the deferred post-`ApplyChanges` effects), `PushConfigurationTrustMaterial` (the §7.10.9 TrustList effects and the trust-material enforcement pump) and `KeyCredentialPushBinder`. The components reach the shared state through the internal `IServerPushContext`. `ApplicationConfigurationPushBinding` composes its own engine, with `ManagedApplicationPush` for the managed application's effects, instead of a whole configuration node manager. The node manager keeps the certificate alarms (`ConfigurationNodeManager.CertificateAlarms.cs`) and namespace metadata (`.NamespaceMetadata.cs`), and delegates them to the internal `CertificateAlarmScheduler` and `NamespaceMetadataRegistry` collaborators.
 
 ### Managers supplied by server features
 
@@ -881,7 +881,7 @@ The protected system roles participate in the initial batch's binding and awaite
 including when no application factories are registered. They retain their stable slot identities
 but are not included in the public application `Registrations` or `Slots` collections.
 
-A `CreateMasterNodeManager` or `CreateMasterNodeManagerAsync` override composes registered
+A `CreateMasterNodeManagerAsync` override (or the obsolete synchronous `CreateMasterNodeManager`) composes registered
 factories with `GetInitialNodeManagerFactories()` and passes the result to the
 `MasterNodeManager` constructor. Collect factories without invoking them. The server
 owns their creation, publication and readiness; the override must not initialize them again.
@@ -1078,12 +1078,12 @@ task. A captured context may retain the expired marker, but that marker grants n
 authority. Application callbacks can still retain their own captured objects;
 scope expiration does not remove references from application closures.
 
-Derived `MasterNodeManager` instances use a separate compatibility scope during
-the virtual `GetManagerHandleAsync` call. It carries the caller's pinned routing
-image so an override that calls the base implementation resolves against that
-same image. The dispatcher clears the shared image and restores the previous
-scope when the override returns or throws. A later base lookup from a captured
-execution context falls back to the live routing image.
+Derived `MasterNodeManager` instances override
+`GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`. The
+dispatcher passes the operation's context, so an override that calls the base
+implementation resolves against the caller's pinned routing image and readiness.
+The context-free overload is obsolete as an override point; an override of it
+still dispatches, but its base call resolves on the live routing image.
 `MasterNodeManagerViewOwnershipTests.CompletedLegacyLookupDoesNotRetainOperationInCapturedContextAsync`
 checks that the completed operation and its superseded image can be collected
 while the captured context remains live.
@@ -1101,6 +1101,52 @@ The source-slot inventory and owning control fixtures are recorded in
 [`NativeLifecycleAmbientScopes.csv`](../tests/Opc.Ua.Server.Tests/NodeManager/NativeLifecycleAmbientScopes.csv).
 The generic guard and callback-permit types hold references to their caller's
 slots; those references are not additional `AsyncLocal` allocations.
+`AmbientScopeInventoryTests` fails when an `AsyncLocal` field in `Opc.Ua.Server`
+or `Opc.Ua.Types` has no row in the inventory, or when a row names a field that no longer exists.
+Each declaration carries a `// Ambient (<disposition>): <reason>` comment that
+matches its row.
+
+Explicit parameters or context objects replace an ambient slot wherever the
+call chain is internal. Where a released contract sat between the code that sets
+a slot and the code that reads it, the contract gained an overload that carries
+the state, the old member became `[Obsolete]`, and the slot was removed. The
+obsolete members keep working but lose the guarantee the slot provided; see the
+migration guide. The `Removal` column records one of these dispositions:
+
+| Disposition | Meaning | Slots |
+| --- | --- | --- |
+| keep | The slot serves a public callback, event, extension point or re-entrant API that the server does not plan to change | operation admission, `DisposeAsyncCore` admission, permission-read snapshot, push certificate rotation collector, NodeVersion guard, user-change attribution, restored-queue staging, event propagation, `AmbientMessageContext` |
+| reference | The field holds another field's slot | `NodeManagerAmbientScope<T>` |
+
+These slots were removed, together with their replacements:
+
+| Removed slot | Explicit replacement | Obsolete member |
+| --- | --- | --- |
+| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` | `ISessionContinuationPoints.SaveHistory[Async]`, `RestoreHistory[Async]` |
+| `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` | `AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)` |
+| All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` | the old `SubscribeToEventsAsync` hook, `IAsyncNodeManager.SubscribeToAllEventsAsync` |
+| Legacy virtual lookup context | `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` | `MasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)` as an override point |
+| Session-close callback permit | the `OperationContext` passed to `SessionClosingAsync` carries the permit | none; context-free re-entry no longer borrows the closing admission |
+| Namespace getter decision window | a route-preparation thread marker (the getter is synchronous) | none |
+
+One session can carry several concurrent HistoryRead requests. A saved or
+restored history continuation point must therefore be attributed to its
+request: the request pins the point, holds the continuation-slot reservation
+(Part 4 §7.9), and records the issuing manager callback. The dispatcher binds
+this request, the manager callback and the resumed read to the
+`OperationContext` it passes to `HistoryReadAsync`, as
+`SessionContinuationPoints.HistoryFlow`. Calls through
+`SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` and their
+asynchronous variants use that explicit flow. So do the historian and every
+other in-tree caller. The obsolete, context-free
+`ISessionContinuationPoints` save and restore methods have no request: a save
+is not pinned or reserved, and its returned token binds to the callback only
+once; a restore reserves no slot and cannot see the point the dispatcher
+checked out for a resumed read.
+`HistoryReadContinuationDispatchTests.ContextBoundSaveDoesNotNeedExecutionContextFlowAsync`
+and `ContextBoundRestoreDoesNotNeedExecutionContextFlowAsync` run the node
+manager's work without the caller's execution context. Their test cases show
+that the context-bound calls keep the request and the obsolete calls lose it.
 `AmbientMessageContext` is deliberately separate: it carries deserialization
 and telemetry context, not lifecycle admission or route selection. Its ordinary
 execution-context flow is not suppressed or treated as a revocable lifetime lease.
@@ -1306,6 +1352,12 @@ see [reload modes](#reload-modes) for monitored-item behavior.
 Use an `IAsyncNodeManagerFactory` for candidates. An existing synchronous
 factory can use `factory.AsAsync()`; creation in that adapter stays synchronous
 and does not block on asynchronous work.
+
+A factory that captures state from the generation it succeeds can implement
+`IRegistrationBoundNodeManagerFactory`. Its `ExpectedRegistration` names that
+exact predecessor, or is `null` for a factory that only creates an addition.
+Preparation rejects a change whose target is a different registration with an
+`ArgumentException`, before the factory runs.
 
 #### Preparation, decision and abort
 
@@ -1946,36 +1998,37 @@ It preserves serving type relationships, reference names, encoding ownership and
 A replacement must not reparent a serving type, reuse a reference name or encoding for another
 type, or change a registered CLR type, XML name or data type definition. Such changes fail before
 the decision callback; use new type and encoding identifiers for incompatible definitions.
-Preparation also requires the same serving identity and revision at commit: even an unrelated
-concurrent metadata addition makes the batch stale and requires preparation again.
-
 Preparation captures its serving view and private metadata under the lifecycle writer, then
 releases the writer before invoking factories, address-space creation, reload participants or
 NodeId policy preparation. A generation admission protects a current participant while these
-callbacks run. Unrelated changes may publish concurrently. Commit rejects a changed serving
-view with `InvalidOperationException` before the durable decision; an explicit prepared batch
-does not rerun factories or rebase private namespace indexes.
+callbacks run. Changes on other NodeManagers may publish concurrently, and a batch prepared
+before such a publication still commits: commit moves it onto the newer address space instead of
+rejecting it. Only what the batch itself prepared is checked against what changed meanwhile:
 
-The compatibility `AddAsync`, `ReloadAsync` and `RemoveAsync` extensions retry a routing-view
-conflict caused by an independent publication. Each attempt disposes its uncommitted batch
-before preparing against the current view, so private namespace indexes are reconstructed
-rather than rebased. An addition or replacement factory may therefore run again; it must
-support aborted candidates and repeated construction. Use an explicit prepared batch when
-application code must control reconstruction. Only conflicts from that batch's own routing
-checks permit retry; a nested explicit batch's failure remains an error of the callback that
-invoked it. Factory failures, registration ownership changes and failed aborts remain errors.
-The extensions never retry after their decision begins or the batch commits.
-They permit at most three attempts. Pass a cancellation token to bound waits
-within those attempts. Slot-based change sets and explicit prepared units do
-not perform these convenience-adapter retries.
+- the registrations it replaces or removes must still be current;
+- every namespace and server URI index it assigned must still map to the same URI. Two batches
+  that append different namespaces at the same index conflict;
+- every type it registers must still have the serving registration it saw at preparation, and
+  its supertypes must still exist. The same holds for every encodeable registration it adds;
+- reference-owner discovery and the diagnostics conformance image are computed again against the
+  newer view. They are not a conflict.
 
-Commit also releases the writer while discovering monitored-item transitions. The current
-generation remains admitted until discovery ends and the writer revalidates the captured view.
-A concurrent publication makes the transaction stale before its durable decision is invoked.
-Reference-owner discovery also runs outside the writer and host publication semaphores.
-It pins the captured view and admits each existing owner callback through that generation's
-gate. Reference edits capture each source's version before later owner callbacks run;
-publication revalidates the view, contribution map, and source versions before deciding.
+A batch that fails these checks is rejected with `NodeManagerLifecycleConflictException` before the
+durable decision callback runs; nothing of it is published. The conflict is retryable: dispose the
+rejected batch and prepare the changes again against the current address space. Calling `CommitAsync`
+again on the rejected batch does not retry it, and an explicit prepared batch never reruns factories.
+Other `InvalidOperationException` failures (factory failures, incompatible type definitions, failed
+aborts) are not resolved by a retry. A batch begun from an `ILifecycleCapture` keeps its exact-revision
+semantics: any newer publication makes it a `NodeManagerLifecycleConflictException`.
+
+Commit also releases the writer while discovering monitored-item transitions and reference owners.
+The current generation remains admitted until discovery ends and the writer revalidates the view.
+Reference-owner discovery runs outside the writer and host publication semaphores. It pins the
+view and admits each existing owner callback through that generation's gate. Reference edits
+capture each source's version before later owner callbacks run; publication revalidates the view,
+contribution map, and source versions before deciding. When another commit publishes during
+discovery, discovery runs again against the newer view (up to eight times before the batch is
+rejected as a conflict).
 
 ```csharp
 await using IPreparedChanges prepared = await lifecycle.PrepareAsync(

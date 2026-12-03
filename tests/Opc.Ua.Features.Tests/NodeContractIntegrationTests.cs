@@ -534,7 +534,7 @@ namespace Opc.Ua.Features.Tests
                     OnReadValueAsync = ReadSizeAsync
                 };
                 size.CreateAsPredefinedNode(SystemContext, cancellationToken);
-                return AddPredefinedNodeAsync(SystemContext, size, cancellationToken);
+                return AddPredefinedNodeAsync(size, cancellationToken);
             }
 
             public ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(

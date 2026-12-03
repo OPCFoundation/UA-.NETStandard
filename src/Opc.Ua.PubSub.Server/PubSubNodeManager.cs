@@ -766,7 +766,7 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState root in newRoots)
             {
-                await AddPredefinedNodeAsync(SystemContext, root, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             lock (m_addressSpaceGate)
@@ -832,7 +832,7 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState root in newRoots)
             {
-                await AddPredefinedNodeAsync(SystemContext, root, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             lock (m_addressSpaceGate)
@@ -884,7 +884,7 @@ namespace Opc.Ua.PubSub.Server
 
             foreach (NodeState root in newRoots)
             {
-                await AddPredefinedNodeAsync(SystemContext, root, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             lock (m_addressSpaceGate)

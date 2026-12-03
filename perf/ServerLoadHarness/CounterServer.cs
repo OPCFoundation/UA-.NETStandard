@@ -187,7 +187,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             foreach (BaseDataVariableState node in m_counters.CreateNodes(NamespaceIndex))
             {
                 references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, node.NodeId));
-                await AddPredefinedNodeAsync(SystemContext, node, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
             }
         }
 

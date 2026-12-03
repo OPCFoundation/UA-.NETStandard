@@ -20,7 +20,7 @@ namespace Opc.Ua.Server.Tests
     /// </summary>
     [TestFixture]
     [Category("Roles")]
-    public class UserManagementBindingTests
+    public partial class UserManagementBindingTests
     {
         private Mock<IServerInternal> m_mockServer = null!;
         private ApplicationConfiguration m_configuration = null!;

@@ -183,7 +183,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     kSecondRegistrationValue, _ => { }, kSecondModelNamespaceUri).CreateAsync);
             await using ILifecycleWriter invocation = await capture.BeginAsync().ConfigureAwait(false);
             await Assert.ThatAsync(async () => await invocation.PrepareAsync([LifecycleChange.Add(factory)])
-                .ConfigureAwait(false), Throws.TypeOf<InvalidOperationException>()).ConfigureAwait(false);
+                .ConfigureAwait(false), Throws.TypeOf<NodeManagerLifecycleConflictException>()).ConfigureAwait(false);
             Assert.That(factory.CreateCount, Is.Zero);
             Assert.That(invocation.IsCurrent, Is.False);
         }
@@ -254,7 +254,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             else
             {
                 await Assert.ThatAsync(() => exactPreparation!.WaitAsync(timeout.Token),
-                    Throws.InvalidOperationException).ConfigureAwait(false);
+                    Throws.TypeOf<NodeManagerLifecycleConflictException>()).ConfigureAwait(false);
                 Assert.That(factory.CreateCount, Is.Zero);
                 Assert.That(lifecycle.Revision, Is.EqualTo(published.Revision));
             }
@@ -435,7 +435,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var factory = new CountingNodeManagerFactory([kModelNamespaceUri],
                 CreateTrackingNodeManagementFactory(kGeneration1Value, _ => { }).CreateAsync);
             await Assert.ThatAsync(async () => await writer.PrepareAsync([LifecycleChange.Add(factory)])
-                .ConfigureAwait(false), Throws.InvalidOperationException).ConfigureAwait(false);
+                .ConfigureAwait(false), Throws.TypeOf<NodeManagerLifecycleConflictException>()).ConfigureAwait(false);
             Assert.That(writer.IsCurrent, Is.False);
             Assert.That(factory.CreateCount, Is.Zero);
         }
@@ -616,10 +616,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             LifecycleChange acquired = await inputs.WaitAsync(timeout.Token).ConfigureAwait(false);
             await using ILifecycleWriter writer = await capture.BeginAsync(timeout.Token).ConfigureAwait(false);
             await Assert.ThatAsync(async () => await writer.PrepareAsync([acquired], timeout.Token)
-                .ConfigureAwait(false), Throws.InvalidOperationException).ConfigureAwait(false);
+                .ConfigureAwait(false), Throws.TypeOf<NodeManagerLifecycleConflictException>()).ConfigureAwait(false);
             await Assert.ThatAsync(async () => await writer.ValidateAsync(
                 [acquired], (_, _) => default, timeout.Token).ConfigureAwait(false),
-                Throws.InvalidOperationException).ConfigureAwait(false);
+                Throws.TypeOf<NodeManagerLifecycleConflictException>()).ConfigureAwait(false);
             Assert.That(writer.IsCurrent, Is.False);
             Assert.That(factory.CreateCount, Is.Zero);
 
@@ -1193,7 +1193,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(CreateFactory(candidate))]).ConfigureAwait(false);
             NodeManagerRegistrationSnapshot snapshot = prepared.Registrations[0];
-            NodeManagerGeneration original = NodeManagerGenerationRegistry.GetOrCreate(candidate.Object);
+            NodeManagerGeneration original = harness.Master.Generations.GetOrCreate(candidate.Object);
             Assert.That(ChangePreparer.GetServer(candidate.Object), Is.Not.Null);
             await prepared.DisposeAsync().ConfigureAwait(false);
 
@@ -1228,7 +1228,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(prepared.IsCommitted, Is.False);
                     Assert.That(prepared.Registrations[0], Is.EqualTo(snapshot));
                     Assert.That(original.Gate.State, Is.EqualTo(NodeManagerGenerationState.Aborted));
-                    Assert.That(NodeManagerGenerationRegistry.GetOrCreate(candidate.Object), Is.SameAs(original));
+                    Assert.That(harness.Master.Generations.GetOrCreate(candidate.Object), Is.SameAs(original));
                     Assert.That(ChangePreparer.GetServer(candidate.Object), Is.Null);
                     Assert.That(ChangePreparer.GetServer(reused), Is.Null);
                     Assert.That(recovered!.Slot, Is.SameAs(snapshot.Slot));
@@ -1592,7 +1592,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             LifecycleWriter writer = harness.Writer;
             Assert.That(writer.ActiveOperationCount, Is.Zero);
 
-            Mock<IAsyncNodeManager> candidate = CreateManager(kNamespaceUri);
+            // Both additions append a different namespace at the same index, so the prepared one is stale.
+            Mock<IAsyncNodeManager> candidate = CreateManager(kNamespaceUri + ":candidate");
             int candidateFactoryCalls = 0;
             var candidateFactory = CreateFactory(candidate, () => candidateFactoryCalls++);
             IPreparedChanges prepared = await lifecycle.PrepareAsync(
@@ -1601,7 +1602,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 LifecycleResult winner = await lifecycle.ApplyAsync(
-                    [LifecycleChange.Add(CreateFactory(CreateManager(kNamespaceUri)))])
+                    [LifecycleChange.Add(CreateFactory(CreateManager(kNamespaceUri + ":winner")))])
                     .ConfigureAwait(false);
                 await winner.Retired.ConfigureAwait(false);
                 using (Assert.EnterMultipleScope())
@@ -1618,7 +1619,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         decisions++;
                         return default;
                     }).ConfigureAwait(false)).ConfigureAwait(false);
-                Assert.That(stale, Is.TypeOf<NodeManagerRoutingConflictException>());
+                Assert.That(stale, Is.InstanceOf<NodeManagerLifecycleConflictException>());
                 InvalidOperationException? repeated = await Assert.CatchAsync<InvalidOperationException>(
                     async () => await prepared.CommitAsync(_ =>
                     {
@@ -2232,6 +2233,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var host = new Mock<INodeManagerLifecycleHost>(MockBehavior.Strict);
                 m_host = host;
                 host.SetupGet(value => value.CurrentInstance).Returns(Data);
+                host.SetupGet(value => value.CurrentNodeManagerHost).Returns(Master);
                 host.SetupGet(value => value.CurrentConfiguration).Returns(configuration);
                 host.Setup(value => value.PrepareComplexTypesAsync(
                         It.IsAny<IServerInternal>(), It.IsAny<IAsyncNodeManager>(), It.IsAny<CancellationToken>()))

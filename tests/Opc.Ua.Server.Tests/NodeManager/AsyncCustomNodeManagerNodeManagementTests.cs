@@ -1818,6 +1818,55 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        public async Task ConcurrentlyRetainedRemovedExternalReferencesAreRecordedOnceWithoutNullEntriesAsync()
+        {
+            using Harness h = CreateHarness();
+            ushort ns = h.Manager.NamespaceIndexes[0];
+            const int writers = 8;
+            const int distinctReferences = 2000;
+            var target = new NodeId("RemovedTarget", ns);
+            using var start = new ManualResetEventSlim(false);
+            using var stop = new CancellationTokenSource();
+
+            // Each writer retains every reference one at a time, in its own order, as parallel
+            // deletions on one node manager do; a reader takes snapshots meanwhile.
+            Task[] writerTasks = [.. Enumerable.Range(0, writers).Select(writer => Task.Run(() =>
+            {
+                start.Wait();
+                for (int ii = 0; ii < distinctReferences; ii++)
+                {
+                    int index = (ii + (writer * (distinctReferences / writers))) % distinctReferences;
+                    h.Manager.RetainRemovedExternalReferences(
+                        [new LocalReference(new NodeId((uint)index, ns), ReferenceTypeIds.HasComponent, false, target)]);
+                }
+            }))];
+            Task reader = Task.Run(() =>
+            {
+                start.Wait();
+                while (!stop.IsCancellationRequested)
+                {
+                    foreach (LocalReference reference in h.Manager.GetRemovedExternalReferences())
+                    {
+                        Assert.That(reference, Is.Not.Null);
+                    }
+                }
+            });
+
+            start.Set();
+            await Task.WhenAll(writerTasks).ConfigureAwait(false);
+            stop.Cancel();
+            await reader.ConfigureAwait(false);
+
+            List<LocalReference> removed = h.Manager.GetRemovedExternalReferences();
+            Assert.That(removed, Has.Count.EqualTo(distinctReferences));
+            Assert.That(removed, Has.None.Null);
+            Assert.That(removed.Select(r => r.SourceId).Distinct().Count(), Is.EqualTo(distinctReferences));
+
+            h.Manager.ClearRemovedExternalReferences();
+            Assert.That(h.Manager.GetRemovedExternalReferences(), Is.Empty);
+        }
+
+        [Test]
         public void AddPredefinedNodeSynchronously_RegistersNodeAndChildren()
         {
             using Harness h = CreateHarness();
@@ -2196,10 +2245,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             protected override ValueTask AddPredefinedNodeAsync(
                 ISystemContext context,
                 NodeState node,
+                PredefinedNodeRegistration registration,
                 CancellationToken cancellationToken = default)
             {
                 BeforeRegistration?.Invoke(node);
-                return base.AddPredefinedNodeAsync(context, node, cancellationToken);
+                return base.AddPredefinedNodeAsync(context, node, registration, cancellationToken);
             }
 
             public void AddPredefinedNodeSynchronouslyPublic(NodeState node)

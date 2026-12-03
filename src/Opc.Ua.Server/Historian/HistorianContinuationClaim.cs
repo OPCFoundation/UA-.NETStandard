@@ -17,11 +17,17 @@ namespace Opc.Ua.Server.Historian
         /// <summary>
         /// Associates claimed continuation state with the session store used to save or restore it.
         /// </summary>
+        /// <param name="continuationPoints">The session store.</param>
+        /// <param name="state">The claimed state.</param>
+        /// <param name="logger">The logger, or null.</param>
+        /// <param name="operationContext">The operation whose HistoryRead flow saves the continuation, or null.</param>
         public HistorianContinuationClaim(
             ISessionContinuationPoints continuationPoints,
             HistorianContinuationState state,
-            ILogger? logger)
+            ILogger? logger,
+            OperationContext? operationContext = null)
         {
+            m_operationContext = operationContext;
             m_continuationPoints = continuationPoints ??
                 throw new ArgumentNullException(nameof(continuationPoints));
             m_state = state ?? throw new ArgumentNullException(nameof(state));
@@ -43,6 +49,10 @@ namespace Opc.Ua.Server.Historian
         /// <summary>
         /// Saves the next continuation and retires the claimed state after persistence succeeds.
         /// </summary>
+        [SuppressMessage(
+            "Reliability",
+            "CA2000:Dispose objects before losing scope",
+            Justification = "Saving takes ownership of the successor on invocation and disposes it if the session cannot retain it.")]
         public async ValueTask<HistorianContinuationState> CommitSuccessorAsync(
             HistorianResumeToken resumeToken,
             int? bufferedProcessedOffset,
@@ -53,8 +63,8 @@ namespace Opc.Ua.Server.Historian
                 bufferedProcessedOffset);
             try
             {
-                await m_continuationPoints!
-                    .SaveHistoryAsync(successor, cancellationToken)
+                await HistoryContinuationPointExtensions
+                    .SaveHistoryAsync(m_continuationPoints!, m_operationContext, successor, cancellationToken)
                     .ConfigureAwait(false);
                 Retire();
                 return successor;
@@ -73,6 +83,7 @@ namespace Opc.Ua.Server.Historian
             HistorianContinuationState? state = m_state;
             m_state = null;
             m_continuationPoints = null;
+            m_operationContext = null;
             m_logger = null;
             state?.Dispose();
         }
@@ -106,8 +117,10 @@ namespace Opc.Ua.Server.Historian
             ISessionContinuationPoints? continuationPoints =
                 m_continuationPoints;
             ILogger? logger = m_logger;
+            OperationContext? operationContext = m_operationContext;
             m_state = null;
             m_continuationPoints = null;
+            m_operationContext = null;
             m_logger = null;
             if (state == null || continuationPoints == null)
             {
@@ -118,7 +131,9 @@ namespace Opc.Ua.Server.Historian
                 try
                 {
                     HistorianContinuationState restoration = state.CreateRestorationCopy();
-                    await continuationPoints.SaveHistoryAsync(
+                    await HistoryContinuationPointExtensions.SaveHistoryAsync(
+                        continuationPoints,
+                        operationContext,
                         restoration,
                         CancellationToken.None).ConfigureAwait(false);
                 }
@@ -126,7 +141,7 @@ namespace Opc.Ua.Server.Historian
                 {
                     try
                     {
-                        continuationPoints.SaveHistory(state);
+                        HistoryContinuationPointExtensions.SaveHistory(continuationPoints, operationContext, state);
                     }
                     catch (Exception localFailure) when (localFailure is not OutOfMemoryException)
                     {
@@ -145,11 +160,13 @@ namespace Opc.Ua.Server.Historian
                 state = null;
                 continuationPoints = null;
                 logger = null;
+                operationContext = null;
             }
         }
 
         private ILogger? m_logger;
         private ISessionContinuationPoints? m_continuationPoints;
+        private OperationContext? m_operationContext;
         private HistorianContinuationState? m_state;
     }
 

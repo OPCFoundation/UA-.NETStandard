@@ -209,6 +209,12 @@ namespace Opc.Ua
             {
                 return false;
             }
+            // The same text is equal both structurally (well-formed) and by
+            // the raw text fallback (malformed or too deep), so skip parsing.
+            if (string.Equals(m_outerXml, other.m_outerXml, StringComparison.Ordinal))
+            {
+                return true;
+            }
             XElement? ours = AsComparableXElement();
             XElement? theirs = other.AsComparableXElement();
             if (ours == null || theirs == null)
@@ -368,6 +374,21 @@ namespace Opc.Ua
         /// </summary>
         private XElement? AsComparableXElement()
         {
+            // An element at depth d is preceded by the start tags of its d
+            // ancestors, so a text with at most kMaxComparisonDepth '<'
+            // characters cannot nest too deep (entities are never expanded,
+            // see ToXElement). Most values are that small: load them directly.
+            // Not when the text has an XML declaration: the reader decodes the
+            // rest in the declared encoding, where (UTF-7 on .NET Framework)
+            // '<' need not appear as that character.
+            string? text = OuterXml;
+            if (text != null &&
+                text.IndexOf("<?", StringComparison.Ordinal) < 0 &&
+                !HasMoreThan(text, '<', kMaxComparisonDepth))
+            {
+                return AsXElement();
+            }
+
             // measure the depth with a streaming pass first: loading a deep
             // tree into LINQ to XML is itself slow (the base URI of every
             // element is resolved through its ancestors).
@@ -393,6 +414,26 @@ namespace Opc.Ua
             }
 
             return AsXElement();
+        }
+
+        /// <summary>
+        /// Returns true when <paramref name="text"/> contains
+        /// <paramref name="value"/> more than <paramref name="limit"/> times.
+        /// </summary>
+        private static bool HasMoreThan(string? text, char value, int limit)
+        {
+            ReadOnlySpan<char> remaining = text.AsSpan();
+            int count = 0;
+            int index;
+            while ((index = remaining.IndexOf(value)) >= 0)
+            {
+                if (++count > limit)
+                {
+                    return true;
+                }
+                remaining = remaining.Slice(index + 1);
+            }
+            return false;
         }
 
         /// <summary>

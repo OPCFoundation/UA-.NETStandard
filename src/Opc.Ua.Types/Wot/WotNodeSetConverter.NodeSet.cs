@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using Opc.Ua.Export;
+using Opc.Ua.Types;
 
 namespace Opc.Ua.Wot
 {
@@ -25,7 +26,9 @@ namespace Opc.Ua.Wot
         /// </summary>
         private static readonly IWotUnitMappingProvider s_unitMappingProvider = new WotQudtUnitMappingProvider();
 
-        /// <summary>Verified declaration-specific quantity kinds used outside dependency injection.</summary>
+        /// <summary>
+        /// Verified declaration-specific quantity kinds used outside dependency injection.
+        /// </summary>
         private static readonly IWotQuantityKindMappingProvider s_quantityKindMappingProvider =
             new WotCompanionQuantityKindMappingProvider();
 
@@ -121,6 +124,10 @@ namespace Opc.Ua.Wot
                 }
                 nodeSetBytes = nodeSetStream.ToArray();
             }
+            if (!ValidateNodeSetXmlDepth(nodeSetBytes, options, diagnostics))
+            {
+                return new WotConversionResult<WotDocument>(null, diagnostics);
+            }
 
             UANode? root = SelectRootNode(nodeSet);
             string resolvedTitle = title
@@ -140,6 +147,10 @@ namespace Opc.Ua.Wot
                 emitEnvelope: false,
                 options,
                 diagnostics);
+            if (json.Length == 0)
+            {
+                return new WotConversionResult<WotDocument>(null, diagnostics);
+            }
             json = WotJsonResidue.Apply(json, nodeSet, options, diagnostics);
             if (json.Length > options.MaxJsonDocumentSize)
             {
@@ -223,10 +234,14 @@ namespace Opc.Ua.Wot
                     resolvedTitle,
                     title is not null,
                     nodeSetBytes,
-                    nativeProjection,
+                    nativeComplete ? nativeProjection : null,
                     emitEnvelope,
                     options,
                     diagnostics);
+                if (json.Length == 0)
+                {
+                    return new WotConversionResult<WotDocument>(null, diagnostics);
+                }
                 json = WotJsonResidue.Apply(json, nodeSet, options, diagnostics);
             }
             else if (options.PreservationMode == WotNodeSetPreservationMode.Always)
@@ -241,6 +256,10 @@ namespace Opc.Ua.Wot
                     emitEnvelope: true,
                     options,
                     diagnostics);
+                if (json.Length == 0)
+                {
+                    return new WotConversionResult<WotDocument>(null, diagnostics);
+                }
                 json = WotJsonResidue.Apply(json, nodeSet, options, diagnostics);
             }
 
@@ -406,6 +425,12 @@ namespace Opc.Ua.Wot
             catch (InvalidOperationException exception) when (writer.CurrentDepth >= options.MaxJsonDepth)
             {
                 throw new JsonException("The readable projection exceeds the configured JSON depth.", exception);
+            }
+            catch (ServiceResultException exception) when (exception.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+            {
+                diagnostics.Add(new WotDiagnostic(
+                    WotDiagnosticSeverity.Error, WotDiagnosticCode.JsonDocumentTooLarge, exception.Message));
+                return [];
             }
             return output.ToArray();
         }
@@ -778,7 +803,8 @@ namespace Opc.Ua.Wot
             }
 
             Dictionary<string, UANode> index = BuildIndex(nodeSet);
-            var scalarContext = new ReadableScalarContext(nodeSet, index);
+            var scalarContext = new ReadableScalarContext(
+                nodeSet, index, options.MaxJsonDepth, options.MaxJsonDocumentSize);
             string[]? namespaceUris = nodeSet.NamespaceUris;
             var properties = new List<UAVariable>();
             var actions = new List<UAMethod>();
@@ -1618,7 +1644,16 @@ namespace Opc.Ua.Wot
             string? dataType = isUnitAffordance
                 ? WotVocabulary.String
                 : variable.DataType;
-            WriteRankedJsonType(writer, dataType, variable.ValueRank, scalarContext);
+            if (scalarContext is null)
+            {
+                WriteRankedJsonType(writer, dataType, variable.ValueRank);
+            }
+            else
+            {
+                WriteArgumentValueType(
+                    writer, dataType, variable.ValueRank, nodeSet, defaultLocale, scalarContext,
+                    new HashSet<string>(StringComparer.Ordinal), writeElementMetadata: false);
+            }
 
             // §9.1 gives a DataType one readable channel, the DataSchema's json
             // type, and that channel carries six types — so a LocalizedText and

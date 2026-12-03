@@ -259,6 +259,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(events.Current.EventId!.Value, Is.EqualTo(localEvent));
         }
 
+        /// <summary>
         /// Verifies that a shared event source preserves distinct conditions and routes acknowledgment and
         /// confirmation.
         /// </summary>

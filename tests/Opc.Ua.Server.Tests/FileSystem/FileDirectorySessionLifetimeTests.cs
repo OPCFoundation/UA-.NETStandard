@@ -141,7 +141,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ReadMethodStateResult expired = await harness.File.Read!.OnCallAsync!(
                 harness.Context, harness.File.Read, harness.File.NodeId, expiredHandle, 1, CancellationToken.None)
                 .ConfigureAwait(false);
-            Assert.That(expired.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(expired.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
             harness.Context.SessionId = harness.OtherSession.Object.Id;
             ReadMethodStateResult surviving = await harness.File.Read!.OnCallAsync!(
                 harness.Context, harness.File.Read, harness.File.NodeId, survivingHandle, 3, CancellationToken.None)

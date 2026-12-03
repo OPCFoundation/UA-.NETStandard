@@ -1,27 +1,9 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -33,7 +15,8 @@ using Opc.Ua.Tests;
 namespace Opc.Ua.Server.Tests.NodeManager
 {
     /// <summary>
-    /// Verifies that captured work cannot retain ambient guards after the owning operation ends.
+    /// Verifies that captured work cannot retain ambient guards after the owning operation ends, and
+    /// that the registration state formerly kept in ambient slots travels with the registration.
     /// </summary>
     [TestFixture]
     [Category("Server")]
@@ -41,59 +24,125 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed class AsyncLocalEscapedContextTests
     {
         /// <summary>
-        /// Nested registration suppresses duplicate notifications, but escaped registration publishes its own node.
+        /// Children registered with the root carry a nested registration and only the root is announced.
+        /// </summary>
+        [Test]
+        public async Task NestedRegistrationAnnouncesOnlyTheRootAsync()
+        {
+            await using ProbeNodeManager manager = CreateManager();
+            BaseObjectState root = CreateObject(manager, "Root");
+            BaseObjectState child = CreateChild(manager, root, "Child");
+            ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
+            var announced = new ConcurrentQueue<NodeState>();
+            addressSpace.NodeAdded += announced.Enqueue;
+
+            await manager.RegisterAsync(root).AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
+
+            Assert.That(announced, Is.EqualTo(new NodeState[] { root }));
+            Assert.That(manager.Registrations, Is.EqualTo(new[]
+            {
+                (Node: (NodeState)root, IsNested: false, ReservedNodeId: NodeId.Null),
+                (Node: (NodeState)child, IsNested: true, ReservedNodeId: NodeId.Null)
+            }));
+            Assert.That(addressSpace.TryGetNode(child.NodeId, out NodeState? indexedChild), Is.True);
+            Assert.That(indexedChild, Is.SameAs(child));
+        }
+
+        /// <summary>
+        /// A registration started from inside another one, for a node that is not one of its children,
+        /// is a registration of its own and announces its node, whether or not it escapes the callback.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task RegistrationDepthExpiresAfterCallbackAsync(bool escaped)
+        public async Task IndependentRegistrationInsideCallbackAnnouncesItselfAsync(bool escaped)
         {
             await using ProbeNodeManager manager = CreateManager();
             await using var work = new CapturedWork<NodeId>();
             BaseObjectState root = CreateObject(manager, "Registered");
-            BaseObjectState child = CreateObject(manager, "IndependentChild");
+            BaseObjectState independent = CreateObject(manager, "Independent");
             ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
             int rootNotifications = 0;
-            int childNotifications = 0;
+            int independentNotifications = 0;
             addressSpace.NodeAdded += node =>
             {
                 if (ReferenceEquals(node, root))
                 {
                     Interlocked.Increment(ref rootNotifications);
                 }
-                if (ReferenceEquals(node, child))
+                if (ReferenceEquals(node, independent))
                 {
-                    Interlocked.Increment(ref childNotifications);
+                    Interlocked.Increment(ref independentNotifications);
                 }
             };
             manager.RegistrationProbe = _ => work.StartAsync(async () =>
             {
-                await manager.RegisterAsync(child).ConfigureAwait(false);
-                return child.NodeId;
+                await manager.RegisterAsync(independent).ConfigureAwait(false);
+                return independent.NodeId;
             }, escaped);
 
             await manager.RegisterAsync(root).AsTask()
                 .WaitAsync(kDeadline).ConfigureAwait(false);
             Assert.That(Volatile.Read(ref rootNotifications), Is.EqualTo(1));
-            Assert.That(Volatile.Read(ref childNotifications), Is.Zero);
+            Assert.That(Volatile.Read(ref independentNotifications), Is.EqualTo(escaped ? 0 : 1));
             work.Release();
             NodeId registered = await work.Result.WaitAsync(kDeadline).ConfigureAwait(false);
 
-            Assert.That(registered, Is.EqualTo(child.NodeId));
-            Assert.That(addressSpace.TryGetNode(root.NodeId, out NodeState? indexedRoot), Is.True);
-            Assert.That(indexedRoot, Is.SameAs(root));
-            Assert.That(addressSpace.TryGetNode(child.NodeId, out NodeState? indexedChild), Is.True);
-            Assert.That(indexedChild, Is.SameAs(child));
+            Assert.That(registered, Is.EqualTo(independent.NodeId));
+            Assert.That(addressSpace.TryGetNode(independent.NodeId, out NodeState? indexed), Is.True);
+            Assert.That(indexed, Is.SameAs(independent));
             Assert.That(Volatile.Read(ref rootNotifications), Is.EqualTo(1));
-            Assert.That(Volatile.Read(ref childNotifications), Is.EqualTo(escaped ? 1 : 0),
-                "An ended registration must not suppress an escaped task's later top-level registration.");
+            Assert.That(Volatile.Read(ref independentNotifications), Is.EqualTo(1));
+            Assert.That(
+                manager.Registrations.Where(entry => ReferenceEquals(entry.Node, independent))
+                    .Select(entry => entry.IsNested),
+                Is.EqualTo(s_topLevelOnly));
         }
 
         /// <summary>
-        /// AddNodes duplicate indexing is guarded in scope, but same-instance registration succeeds after return.
+        /// The AddNodes reservation travels with the registration: indexing the reserved subtree does not
+        /// replace a node that took the reserved identifier, and the registration names the reservation.
+        /// </summary>
+        [Test]
+        public async Task AddNodesReservationTravelsWithTheRegistrationAsync()
+        {
+            await using ProbeNodeManager manager = CreateManager();
+            BaseObjectState parent = CreateObject(manager, "Parent");
+            await manager.RegisterAsync(parent).ConfigureAwait(false);
+            var requested = new NodeId("Requested", manager.NamespaceIndexes[0]);
+            var intruder = new BaseObjectState(null)
+            {
+                NodeId = requested,
+                BrowseName = new QualifiedName("Intruder", manager.NamespaceIndexes[0])
+            };
+            manager.RegistrationProbe = node =>
+            {
+                Assert.That(node.NodeId, Is.EqualTo(requested));
+                manager.Index(intruder);
+                return default;
+            };
+
+            (ServiceResult result, NodeId added) = await manager.AddNodeAsync(
+                CreateAddNodesContext(), CreateAddNodesItem(manager, parent, requested, "Requested"))
+                .AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNodeIdExists));
+            Assert.That(added.IsNull, Is.True);
+            ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
+            Assert.That(addressSpace.TryGetNode(requested, out NodeState? indexed), Is.True);
+            Assert.That(indexed, Is.SameAs(intruder), "The reserved subtree must not replace another node.");
+            Assert.That(
+                manager.Registrations.Where(entry => entry.Node.NodeId == requested)
+                    .Select(entry => (entry.IsNested, entry.ReservedNodeId)),
+                Is.EqualTo(new[] { (false, requested) }));
+        }
+
+        /// <summary>
+        /// A registration started from inside the AddNodes pipeline is a registration of its own and does
+        /// not inherit the reservation, whether or not it escapes the callback.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task ReservedNodeIdExpiresAfterCallbackAsync(bool escaped)
+        public async Task RegistrationInsideAddNodesHasNoReservationAsync(bool escaped)
         {
             await using ProbeNodeManager manager = CreateManager();
             await using var work = new CapturedWork<StatusCode>();
@@ -126,21 +175,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     manager.Unindex(node);
                 }
             };
-            var session = new Mock<ISession>();
-            session.Setup(value => value.EffectiveIdentity).Returns(new Mock<IUserIdentity>().Object);
-            session.Setup(value => value.PreferredLocales).Returns([]);
-            var operation = new OperationContext(
-                new RequestHeader(), null!, RequestType.AddNodes, RequestLifetime.None, session.Object);
 
-            (ServiceResult result, NodeId added) = await manager.AddNodeAsync(operation, new AddNodesItem
-            {
-                ParentNodeId = parent.NodeId,
-                ReferenceTypeId = ReferenceTypeIds.Organizes,
-                BrowseName = new QualifiedName("Requested", manager.NamespaceIndexes[0]),
-                NodeClass = NodeClass.Object,
-                TypeDefinition = ObjectTypeIds.BaseObjectType,
-                RequestedNewNodeId = requested
-            }).AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
+            (ServiceResult result, NodeId added) = await manager.AddNodeAsync(
+                CreateAddNodesContext(), CreateAddNodesItem(manager, parent, requested, "Requested"))
+                .AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True, $"AddNodes failed: {result}");
             Assert.That(added, Is.EqualTo(requested));
@@ -148,9 +186,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             work.Release();
             StatusCode observed = await work.Result.WaitAsync(kDeadline).ConfigureAwait(false);
 
-            Assert.That(observed, Is.EqualTo(
-                (StatusCode)(escaped ? StatusCodes.Good : StatusCodes.BadNodeIdExists)),
-                "A completed AddNodes request must not reject later same-instance registration.");
+            Assert.That(observed, Is.EqualTo((StatusCode)StatusCodes.Good));
             ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
             Assert.That(addressSpace.TryGetNode(requested, out NodeState? indexed), Is.True);
             Assert.That(indexed, Is.SameAs(candidate));
@@ -158,81 +194,141 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Each adapter operation suppresses in-scope notifications but not notifications from escaped work.
+        /// An operation the local address space drives is announced once, by the address space, for the
+        /// root of the subtree, while the same change made directly on the node manager announces itself.
         /// </summary>
-        /// <exception cref="InvalidOperationException"></exception>
         /// <exception cref="ArgumentOutOfRangeException"></exception>
-        [TestCase("add", false)]
-        [TestCase("add", true)]
-        [TestCase("range", false)]
-        [TestCase("range", true)]
-        [TestCase("remove", false)]
-        [TestCase("remove", true)]
-        public async Task OperationSuppressionExpiresAfterCallbackAsync(string operation, bool escaped)
+        [TestCase("add")]
+        [TestCase("range")]
+        [TestCase("remove")]
+        [TestCase("direct-add")]
+        [TestCase("direct-remove")]
+        public async Task AddressSpaceOperationIsAnnouncedOnceAsync(string operation)
         {
             await using ProbeNodeManager manager = CreateManager();
-            await using var work = new CapturedWork<int>();
-            BaseObjectState node = CreateObject(manager, "Operation");
-            PredefinedNodesAddressSpace? addressSpace = null;
-            int addedNotifications = 0;
-            int removedNotifications = 0;
-
-            ValueTask Capture()
+            BaseObjectState root = CreateObject(manager, "Operation");
+            BaseObjectState child = CreateChild(manager, root, "OperationChild");
+            ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
+            if (operation is "remove" or "direct-remove")
             {
-                PredefinedNodesAddressSpace active = addressSpace ??
-                    throw new InvalidOperationException("The adapter has not been created.");
-                return work.StartAsync(() =>
-                {
-                    active.NotifyAdded(node);
-                    active.NotifyRemoved(node.NodeId);
-                    return new ValueTask<int>(Volatile.Read(ref addedNotifications));
-                }, escaped);
+                await manager.RegisterAsync(root).AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
             }
-
-            addressSpace = manager.CreateProbeAddressSpace(
-                async (added, _) =>
-                {
-                    manager.Index(added);
-                    await Capture().ConfigureAwait(false);
-                },
-                async (_, _) =>
-                {
-                    await Capture().ConfigureAwait(false);
-                    return true;
-                });
-            addressSpace.NodeAdded += _ => Interlocked.Increment(ref addedNotifications);
-            addressSpace.NodeRemoved += _ => Interlocked.Increment(ref removedNotifications);
+            var added = new ConcurrentQueue<NodeState>();
+            var removed = new ConcurrentQueue<NodeId>();
+            addressSpace.NodeAdded += added.Enqueue;
+            addressSpace.NodeRemoved += removed.Enqueue;
 
             switch (operation)
             {
                 case "add":
-                    await addressSpace.AddOrUpdateNodeAsync(node).AsTask()
+                    await addressSpace.AddOrUpdateNodeAsync(root).AsTask()
                         .WaitAsync(kDeadline).ConfigureAwait(false);
+                    Assert.That(added, Is.EqualTo(new NodeState[] { root }));
+                    Assert.That(removed, Is.Empty);
                     break;
                 case "range":
-                    await addressSpace.AddOrUpdateRangeAsync([node]).AsTask()
+                    await addressSpace.AddOrUpdateRangeAsync([root]).AsTask()
                         .WaitAsync(kDeadline).ConfigureAwait(false);
+                    Assert.That(added, Is.Empty);
+                    Assert.That(removed, Is.Empty);
                     break;
                 case "remove":
-                    Assert.That(await addressSpace.RemoveNodeAsync(node.NodeId).AsTask()
+                    Assert.That(await addressSpace.RemoveNodeAsync(root.NodeId).AsTask()
                         .WaitAsync(kDeadline).ConfigureAwait(false), Is.True);
+                    Assert.That(added, Is.Empty);
+                    Assert.That(removed, Is.EqualTo(new[] { root.NodeId }));
+                    break;
+                case "direct-add":
+                    await manager.RegisterAsync(root).AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
+                    Assert.That(added, Is.EqualTo(new NodeState[] { root }));
+                    Assert.That(removed, Is.Empty);
+                    break;
+                case "direct-remove":
+                    Assert.That(await manager.DeleteNodeAsync(manager.SystemContext, root.NodeId).AsTask()
+                        .WaitAsync(kDeadline).ConfigureAwait(false), Is.True);
+                    Assert.That(added, Is.Empty);
+                    Assert.That(removed, Is.EquivalentTo(new[] { root.NodeId, child.NodeId }));
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(operation));
             }
-
-            int expectedAdded = operation == "add" ? 1 : 0;
-            int expectedRemoved = operation == "remove" ? 1 : 0;
-            Assert.That(Volatile.Read(ref addedNotifications), Is.EqualTo(expectedAdded));
-            Assert.That(Volatile.Read(ref removedNotifications), Is.EqualTo(expectedRemoved));
-
-            work.Release();
-            int observed = await work.Result.WaitAsync(kDeadline).ConfigureAwait(false);
-            Assert.That(observed, Is.EqualTo(escaped ? expectedAdded + 1 : 0));
-            Assert.That(Volatile.Read(ref addedNotifications), Is.EqualTo(expectedAdded + (escaped ? 1 : 0)));
-            Assert.That(Volatile.Read(ref removedNotifications), Is.EqualTo(expectedRemoved + (escaped ? 1 : 0)));
+            Assert.That(addressSpace.TryGetNode(child.NodeId, out _), Is.EqualTo(!operation.EndsWith(
+                "remove", StringComparison.Ordinal)));
         }
 
+        /// <summary>
+        /// Calling the obsolete overload starts a top-level registration through the registration overload.
+        /// </summary>
+        [Test]
+        public async Task ObsoleteOverloadStartsTopLevelRegistrationAsync()
+        {
+            await using ProbeNodeManager manager = CreateManager();
+            BaseObjectState root = CreateObject(manager, "ObsoleteRoot");
+            BaseObjectState child = CreateChild(manager, root, "ObsoleteChild");
+            ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
+            var announced = new ConcurrentQueue<NodeState>();
+            addressSpace.NodeAdded += announced.Enqueue;
+
+            await manager.RegisterThroughObsoleteOverloadAsync(root).AsTask()
+                .WaitAsync(kDeadline).ConfigureAwait(false);
+
+            Assert.That(announced, Is.EqualTo(new NodeState[] { root }));
+            Assert.That(manager.Registrations.Select(entry => (entry.Node, entry.IsNested)), Is.EqualTo(new[]
+            {
+                ((NodeState)root, false),
+                ((NodeState)child, true)
+            }));
+        }
+
+        /// <summary>
+        /// A node manager that still overrides the obsolete overload keeps working on every registration
+        /// path; its override runs once for every node, only the registration guarantees are reduced.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException"></exception>
+        [TestCase("top-level")]
+        [TestCase("address-space")]
+        [TestCase("add-nodes")]
+        public async Task ObsoleteOverrideStillRegistersNodesAsync(string path)
+        {
+            await using LegacyOverrideNodeManager manager = CreateLegacyManager();
+            BaseObjectState parent = CreateObject(manager, "LegacyParent");
+            BaseObjectState child = CreateChild(manager, parent, "LegacyChild");
+            ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
+            var announced = new ConcurrentQueue<NodeState>();
+            addressSpace.NodeAdded += announced.Enqueue;
+
+            switch (path)
+            {
+                case "top-level":
+                    await manager.AddPredefinedNodeAsync(parent).AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
+                    break;
+                case "address-space":
+                    await addressSpace.AddOrUpdateNodeAsync(parent).AsTask()
+                        .WaitAsync(kDeadline).ConfigureAwait(false);
+                    break;
+                case "add-nodes":
+                    await manager.AddPredefinedNodeAsync(parent).AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
+                    var requested = new NodeId("LegacyRequested", manager.NamespaceIndexes[0]);
+                    (ServiceResult result, NodeId added) = await manager.AddNodeAsync(
+                        CreateAddNodesContext(), CreateAddNodesItem(manager, parent, requested, "Requested"))
+                        .AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
+                    Assert.That(ServiceResult.IsGood(result), Is.True, $"AddNodes failed: {result}");
+                    Assert.That(added, Is.EqualTo(requested));
+                    Assert.That(addressSpace.TryGetNode(requested, out NodeState? created), Is.True);
+                    Assert.That(manager.Overridden, Does.Contain(created));
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(path));
+            }
+
+            Assert.That(manager.Overridden.Count(node => ReferenceEquals(node, parent)), Is.EqualTo(1));
+            Assert.That(manager.Overridden.Count(node => ReferenceEquals(node, child)), Is.EqualTo(1));
+            Assert.That(addressSpace.TryGetNode(parent.NodeId, out NodeState? indexedParent), Is.True);
+            Assert.That(indexedParent, Is.SameAs(parent));
+            Assert.That(addressSpace.TryGetNode(child.NodeId, out NodeState? indexedChild), Is.True);
+            Assert.That(indexedChild, Is.SameAs(child));
+            Assert.That(announced, Does.Contain(parent));
+        }
         /// <summary>
         /// An external write in escaped work must not inherit the framework-bump notification suppression.
         /// </summary>
@@ -314,9 +410,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             IServerInternal parentServer = Mock.Of<IServerInternal>();
             IServerInternal innerServer = Mock.Of<IServerInternal>();
-            NodeManagerGeneration parentGeneration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration parentGeneration = NodeManagerGenerationRegistry.Of(parentServer).GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
-            NodeManagerGeneration innerGeneration = NodeManagerGenerationRegistry.GetOrCreate(
+            NodeManagerGeneration innerGeneration = NodeManagerGenerationRegistry.Of(innerServer).GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
             using var parent = new NodeManagerReadinessScope(parentServer, parentGeneration);
             await using var work = new CapturedWork<(
@@ -411,13 +507,31 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private static ProbeNodeManager CreateManager()
         {
+            IServerInternal server = CreateServer(out MonitoredItemQueueFactory queues);
+            return new ProbeNodeManager(server, queues);
+        }
+
+        /// <summary>
+        /// Creates a socket-free manager that overrides the obsolete registration overload.
+        /// </summary>
+        private static LegacyOverrideNodeManager CreateLegacyManager()
+        {
+            IServerInternal server = CreateServer(out MonitoredItemQueueFactory queues);
+            return new LegacyOverrideNodeManager(server, queues);
+        }
+
+        /// <summary>
+        /// Creates the mocked server both managers run against.
+        /// </summary>
+        private static IServerInternal CreateServer(out MonitoredItemQueueFactory queues)
+        {
             var server = new Mock<IServerInternal>();
             var master = new Mock<IMasterNodeManager>();
             var configurationManager = new Mock<IConfigurationNodeManager>();
             var namespaces = new NamespaceTable();
             namespaces.Append("urn:opcfoundation.org:Tests:F12");
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var queues = new MonitoredItemQueueFactory(telemetry);
+            queues = new MonitoredItemQueueFactory(telemetry);
             server.Setup(value => value.NamespaceUris).Returns(namespaces);
             server.Setup(value => value.ServerUris).Returns(new StringTable());
             server.Setup(value => value.TypeTree).Returns(new TypeTable(namespaces));
@@ -427,18 +541,61 @@ namespace Opc.Ua.Server.Tests.NodeManager
             server.Setup(value => value.MonitoredItemQueueFactory).Returns(queues);
             master.Setup(value => value.ConfigurationNodeManager).Returns(configurationManager.Object);
             server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-            return new ProbeNodeManager(server.Object, queues);
+            return server.Object;
         }
 
         /// <summary>
         /// Creates a node with a fixed nonstandard namespace identifier.
         /// </summary>
-        private static BaseObjectState CreateObject(ProbeNodeManager manager, string name)
+        private static BaseObjectState CreateObject(AsyncCustomNodeManager manager, string name)
         {
             return new BaseObjectState(null)
             {
                 NodeId = new NodeId(name, manager.NamespaceIndexes[0]),
                 BrowseName = new QualifiedName(name, manager.NamespaceIndexes[0])
+            };
+        }
+
+        /// <summary>
+        /// Creates a component child of <paramref name="parent"/> with a fixed identifier.
+        /// </summary>
+        private static BaseObjectState CreateChild(AsyncCustomNodeManager manager, BaseObjectState parent, string name)
+        {
+            BaseObjectState child = CreateObject(manager, name);
+            child.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+            parent.AddChild(child);
+            return child;
+        }
+
+        /// <summary>
+        /// Creates the operation context of an AddNodes request.
+        /// </summary>
+        private static OperationContext CreateAddNodesContext()
+        {
+            var session = new Mock<ISession>();
+            session.Setup(value => value.EffectiveIdentity).Returns(new Mock<IUserIdentity>().Object);
+            session.Setup(value => value.PreferredLocales).Returns([]);
+            return new OperationContext(
+                new RequestHeader(), null!, RequestType.AddNodes, RequestLifetime.None, session.Object);
+        }
+
+        /// <summary>
+        /// Creates an AddNodes item for an object organized by <paramref name="parent"/>.
+        /// </summary>
+        private static AddNodesItem CreateAddNodesItem(
+            AsyncCustomNodeManager manager,
+            NodeState parent,
+            NodeId requested,
+            string browseName)
+        {
+            return new AddNodesItem
+            {
+                ParentNodeId = parent.NodeId,
+                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                BrowseName = new QualifiedName(browseName, manager.NamespaceIndexes[0]),
+                NodeClass = NodeClass.Object,
+                TypeDefinition = ObjectTypeIds.BaseObjectType,
+                RequestedNewNodeId = requested
             };
         }
 
@@ -535,11 +692,26 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override bool AllowNodeManagement => true;
 
             /// <summary>
-            /// Enters the existing asynchronous registration path.
+            /// Gets every registration the framework made, in order.
+            /// </summary>
+            public ConcurrentQueue<(NodeState Node, bool IsNested, NodeId ReservedNodeId)> Registrations { get; } = new();
+
+            /// <summary>
+            /// Starts a top-level asynchronous registration.
             /// </summary>
             public ValueTask RegisterAsync(NodeState node)
             {
+                return AddPredefinedNodeAsync(SystemContext, node, PredefinedNodeRegistration.TopLevel);
+            }
+
+            /// <summary>
+            /// Starts a registration through the obsolete overload.
+            /// </summary>
+            public ValueTask RegisterThroughObsoleteOverloadAsync(NodeState node)
+            {
+#pragma warning disable CS0618 // Type or member is obsolete
                 return AddPredefinedNodeAsync(SystemContext, node);
+#pragma warning restore CS0618 // Type or member is obsolete
             }
 
             /// <summary>
@@ -578,6 +750,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <inheritdoc/>
+            protected override ValueTask AddPredefinedNodeAsync(
+                ISystemContext context,
+                NodeState node,
+                PredefinedNodeRegistration registration,
+                CancellationToken cancellationToken = default)
+            {
+                Registrations.Enqueue((node, registration.IsNested, registration.ReservedNodeId));
+                return base.AddPredefinedNodeAsync(context, node, registration, cancellationToken);
+            }
+
+            /// <inheritdoc/>
             protected override async ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
                 ISystemContext context,
                 NodeState predefinedNode,
@@ -596,10 +779,60 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly MonitoredItemQueueFactory m_queues;
         }
 
+        /// <summary>
+        /// A node manager written against the obsolete registration overload.
+        /// </summary>
+        private sealed class LegacyOverrideNodeManager : AsyncCustomNodeManager
+        {
+            /// <summary>
+            /// Creates the manager.
+            /// </summary>
+            public LegacyOverrideNodeManager(IServerInternal server, MonitoredItemQueueFactory queues)
+                : base(server, new ApplicationConfiguration
+                {
+                    ServerConfiguration = new ServerConfiguration()
+                }, new Mock<ILogger>().Object, "urn:opcfoundation.org:Tests:F12")
+            {
+                m_queues = queues;
+            }
+
+            /// <summary>
+            /// Gets every node the obsolete override saw, in order.
+            /// </summary>
+            public ConcurrentQueue<NodeState> Overridden { get; } = new();
+
+            /// <inheritdoc/>
+            public override bool AllowNodeManagement => true;
+
+            /// <inheritdoc/>
+            public override async ValueTask DisposeAsync()
+            {
+                await base.DisposeAsync().ConfigureAwait(false);
+                m_queues.Dispose();
+            }
+
+            /// <inheritdoc/>
+            [Obsolete("Exercises the obsolete overload.")]
+            protected override ValueTask AddPredefinedNodeAsync(
+                ISystemContext context,
+                NodeState node,
+                CancellationToken cancellationToken = default)
+            {
+                Overridden.Enqueue(node);
+                return base.AddPredefinedNodeAsync(context, node, cancellationToken);
+            }
+
+            /// <summary>The test-owned queue factory.</summary>
+            private readonly MonitoredItemQueueFactory m_queues;
+        }
+
         /// <summary>The failure deadline, never used as evidence of scope expiration.</summary>
         private static readonly TimeSpan kDeadline = TimeSpan.FromSeconds(30);
 
         /// <summary>The values observed by the sibling whose frame expired and the still-active sibling.</summary>
         private static readonly int[] s_siblingScopeValues = [0, 2];
+
+        /// <summary>The nesting of a single top-level registration.</summary>
+        private static readonly bool[] s_topLevelOnly = [false];
     }
 }

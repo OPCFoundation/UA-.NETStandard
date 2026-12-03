@@ -1495,6 +1495,13 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(fixture.Server.CurrentInstance.SessionManager, Is.SameAs(sessionManager));
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(
                 It.IsAny<Uri>(), It.IsAny<int>()), Times.Never);
+            // A tick before the server accepts connections dials nothing and only re-arms the timer, and
+            // accepting can complete just after StartAsync returns (seen on linux net11.0 CI).
+            for (int attempt = 0; attempt < 200 && !fixture.Server.IsAcceptingConnections; attempt++)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(25)).ConfigureAwait(false);
+            }
+            Assert.That(fixture.Server.IsAcceptingConnections, Is.True);
             clock.Advance(TimeSpan.FromSeconds(2));
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(enabled, 3210), Times.Once);
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(

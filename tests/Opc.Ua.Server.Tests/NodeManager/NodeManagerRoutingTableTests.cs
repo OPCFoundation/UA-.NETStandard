@@ -92,7 +92,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             resource.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
             resource.SetupGet(value => value.SyncNodeManager)
                 .Returns(new SyncNodeManagerAdapter(resource.Object));
-            NodeManagerGeneration raw = NodeManagerGenerationRegistry.GetOrCreate(resource.Object);
+            NodeManagerGeneration raw = table.Generations.GetOrCreate(resource.Object);
             var failure = new InvalidOperationException("Historian retirement failed.");
             bool failRetirement = true;
             bool registered = false;
@@ -138,7 +138,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     facade.SetupGet(value => value.SyncNodeManager)
                         .Returns(new SyncNodeManagerAdapter(resource.Object));
                     NodeManagerGeneration facadeGeneration =
-                        NodeManagerGenerationRegistry.CreateAddition(facade.Object);
+                        table.Generations.CreateAddition(facade.Object);
                     var preparedFacade = new PreparedNodeManager(facade.Object, [], facadeGeneration);
                     routes = table.PrepareBatch(
                         [preparedFacade], [candidate], _ => BatchNamespaceIndexes,
@@ -265,10 +265,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         servingOwners.Add(owner);
                     }
                 });
-                var failure = new InvalidOperationException("The second historian retirement failed.");
-                var probeNodeId = new NodeId("failed-batch-historian", 0);
-                bool failRetirement = true;
-                int retirementCalls = 0;
+            var failure = new InvalidOperationException("The second historian retirement failed.");
+            var probeNodeId = new NodeId("failed-batch-historian", 0);
+            bool failRetirement = true;
+            int retirementCalls = 0;
             ownedHistorian.Setup(value => value.RemoveOwnedRegistrations(It.IsAny<object>()))
                 .Callback<object>(owner =>
                 {
@@ -416,7 +416,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration originalGeneration = table.GetGeneration(original);
             NodeManagerGeneration peerGeneration = table.GetGeneration(peer);
             NodeManagerGeneration replacementGeneration =
-                NodeManagerGenerationRegistry.CreateReplacement(originalGeneration, replacement);
+                table.Generations.CreateReplacement(originalGeneration, replacement);
             var candidate = new PreparedNodeManager(replacement, [], replacementGeneration, original);
             using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                 [candidate], [], _ => BatchNamespaceIndexes,
@@ -503,8 +503,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             table.RegisterNamespace(2, candidate, visible: false);
             table.RegisterNamespace(3, unrelated, visible: false);
             NodeManagerGeneration generation = replace
-                ? NodeManagerGenerationRegistry.CreateReplacement(table.GetGeneration(original), candidate)
-                : NodeManagerGenerationRegistry.CreateAddition(candidate);
+                ? table.Generations.CreateReplacement(table.GetGeneration(original), candidate)
+                : table.Generations.CreateAddition(candidate);
             var prepared = new PreparedNodeManager(candidate, [], generation, replace ? original : null);
             using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                 [prepared], [], _ => BatchNamespaceIndexes,
@@ -975,84 +975,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
-        public void ReplacePublishesReplacementRoutesWithoutMutatingCapturedSnapshots()
-        {
-            NodeManagerRoutingTable table = CreateTable(
-                out IAsyncNodeManager firstPermanent,
-                out IAsyncNodeManager secondPermanent);
-            IAsyncNodeManager original = CreateManager();
-            IAsyncNodeManager replacement = CreateManager();
-            table.Add(original, InitialNamespaceIndexes);
-            using IEnumerator<IAsyncNodeManager> managerSnapshot = table.GetEnumerator();
-            IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>>
-                namespaceRouteSnapshot = table.NamespaceManagers;
-            IReadOnlyList<IAsyncNodeManager> namespaceTwoSnapshot =
-                namespaceRouteSnapshot[2];
-            IReadOnlyList<IAsyncNodeManager> namespaceThreeSnapshot =
-                namespaceRouteSnapshot[3];
-
-            table.Replace(original, replacement, ReplaceNamespaceIndexes);
-
-            IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> currentRoutes =
-                table.NamespaceManagers;
-            Assert.That(table, Has.Count.EqualTo(3));
-            Assert.That(table[0], Is.SameAs(firstPermanent));
-            Assert.That(table[1], Is.SameAs(secondPermanent));
-            Assert.That(table[2], Is.SameAs(replacement));
-            Assert.That(table[2], Is.Not.SameAs(original));
-            Assert.That(currentRoutes, Is.Not.SameAs(namespaceRouteSnapshot));
-            Assert.That(currentRoutes, Has.Count.EqualTo(2));
-            Assert.That(currentRoutes.Keys, Is.EquivalentTo(ReplaceNamespaceIndexes));
-            Assert.That(currentRoutes.ContainsKey(2), Is.False);
-            AssertSingleManagerRoute(currentRoutes, 3, replacement);
-            AssertSingleManagerRoute(currentRoutes, 4, replacement);
-            Assert.That(currentRoutes[3][0], Is.Not.SameAs(original));
-            Assert.That(currentRoutes[4][0], Is.Not.SameAs(original));
-
-            AssertManagerSnapshot(
-                managerSnapshot,
-                firstPermanent,
-                secondPermanent,
-                original);
-            Assert.That(namespaceRouteSnapshot, Has.Count.EqualTo(2));
-            Assert.That(namespaceRouteSnapshot.Keys, Is.EquivalentTo(InitialNamespaceIndexes));
-            Assert.That(namespaceRouteSnapshot[2], Is.SameAs(namespaceTwoSnapshot));
-            Assert.That(namespaceRouteSnapshot[3], Is.SameAs(namespaceThreeSnapshot));
-            AssertSingleManagerRoute(namespaceRouteSnapshot, 2, original);
-            AssertSingleManagerRoute(namespaceRouteSnapshot, 3, original);
-        }
-
-        [Test]
-        public void RestoreReplacementRecoversDroppedRoutePositions()
-        {
-            NodeManagerRoutingTable table = CreateTable(out _, out _);
-            IAsyncNodeManager original = CreateManager();
-            IAsyncNodeManager peer = CreateManager();
-            IAsyncNodeManager replacement = CreateManager();
-            table.Add(original, InitialNamespaceIndexes);
-            table.Add(peer, InitialNamespaceIndexes);
-
-            NodeManagerRoutingTable.NodeManagerRoutingPosition position =
-                table.Replace(
-                    original,
-                    replacement,
-                    ReplaceNamespaceIndexes);
-            table.RestoreReplacement(
-                replacement,
-                original,
-                position,
-                visible: true);
-
-            Assert.That(table[2], Is.SameAs(original));
-            Assert.That(table[3], Is.SameAs(peer));
-            Assert.That(table.NamespaceManagers.Keys, Is.EquivalentTo(InitialNamespaceIndexes));
-            Assert.That(table.NamespaceManagers[2][0], Is.SameAs(original));
-            Assert.That(table.NamespaceManagers[2][1], Is.SameAs(peer));
-            Assert.That(table.NamespaceManagers[3][0], Is.SameAs(original));
-            Assert.That(table.NamespaceManagers[3][1], Is.SameAs(peer));
-        }
-
-        [Test]
         public void RemoveUnpublishesManagerWithoutMutatingCapturedSnapshots()
         {
             NodeManagerRoutingTable table = CreateTable(
@@ -1089,34 +1011,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(namespaceRouteSnapshot[3], Is.SameAs(namespaceThreeSnapshot));
             AssertSingleManagerRoute(namespaceRouteSnapshot, 2, lifecycleManager);
             AssertSingleManagerRoute(namespaceRouteSnapshot, 3, lifecycleManager);
-        }
-
-        [Test]
-        public void RestoreReturnsManagerToCapturedGlobalAndNamespacePositions()
-        {
-            NodeManagerRoutingTable table = CreateTable(out _, out _);
-            IAsyncNodeManager earlier = CreateManager();
-            IAsyncNodeManager first = CreateManager();
-            IAsyncNodeManager second = CreateManager();
-            table.Add(earlier, InitialNamespaceIndexes);
-            table.Add(first, InitialNamespaceIndexes);
-            table.Add(second, InitialNamespaceIndexes);
-            NodeManagerGeneration generation = table.GetGeneration(first);
-
-            NodeManagerRoutingTable.NodeManagerRoutingPosition position =
-                table.RemoveAndCapturePosition(first);
-            table.Remove(earlier);
-            table.Restore(first, position);
-
-            Assert.That(table[2], Is.SameAs(first));
-            Assert.That(table[3], Is.SameAs(second));
-            Assert.That(table.NamespaceManagers[2][0], Is.SameAs(first));
-            Assert.That(table.NamespaceManagers[2][1], Is.SameAs(second));
-            Assert.That(table.NamespaceManagers[3][0], Is.SameAs(first));
-            Assert.That(table.NamespaceManagers[3][1], Is.SameAs(second));
-            Assert.That(table.GetGeneration(first), Is.SameAs(generation));
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-            Assert.That(generation.Slot.Current, Is.SameAs(generation));
         }
 
         [Test]
@@ -1303,60 +1197,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(table.IsVisible(hiddenManager), Is.False);
             using IEnumerator<IAsyncNodeManager> visibleSnapshot = table.GetEnumerator();
             AssertManagerSnapshot(visibleSnapshot, firstPermanent, secondPermanent);
-        }
-
-        [Test]
-        public void ReplaceThrowsOnNullArguments()
-        {
-            NodeManagerRoutingTable table = CreateTable(out _, out _);
-            IAsyncNodeManager original = CreateManager();
-            table.Add(original, InitialNamespaceIndexes);
-
-            Assert.That(
-                Assert.Throws<ArgumentNullException>(
-                    () => table.Replace(null!, CreateManager(), ReplaceNamespaceIndexes))!.ParamName,
-                Is.EqualTo("current"));
-            Assert.That(
-                Assert.Throws<ArgumentNullException>(
-                    () => table.Replace(original, null!, ReplaceNamespaceIndexes))!.ParamName,
-                Is.EqualTo("replacement"));
-            Assert.That(
-                Assert.Throws<ArgumentNullException>(
-                    () => table.Replace(original, CreateManager(), null!))!.ParamName,
-                Is.EqualTo("replacementNamespaceIndexes"));
-        }
-
-        [Test]
-        public void ReplaceInitialManagerPreservesItsRoutingPosition()
-        {
-            NodeManagerRoutingTable table = CreateTable(
-                out IAsyncNodeManager firstInitial,
-                out IAsyncNodeManager secondInitial);
-            table.RegisterNamespace(2, firstInitial);
-            IAsyncNodeManager replacement = CreateManager();
-
-            var position = table.Replace(firstInitial, replacement, ReplaceNamespaceIndexes);
-
-            Assert.That(position.ManagerPosition.Index, Is.Zero);
-            Assert.That(table.Revision.NodeManagers, Is.EqualTo([replacement, secondInitial]));
-            Assert.That(table, Does.Not.Contain(firstInitial));
-            foreach (int namespaceIndex in ReplaceNamespaceIndexes)
-            {
-                AssertSingleManagerRoute(table.NamespaceManagers, namespaceIndex, replacement);
-            }
-        }
-
-        [Test]
-        public void ReplaceThrowsWhenReplacementAlreadyRegistered()
-        {
-            NodeManagerRoutingTable table = CreateTable(out _, out _);
-            IAsyncNodeManager original = CreateManager();
-            IAsyncNodeManager other = CreateManager();
-            table.Add(original, InitialNamespaceIndexes);
-            table.Add(other, ReplaceNamespaceIndexes);
-
-            Assert.Throws<InvalidOperationException>(
-                () => table.Replace(original, other, ReplaceNamespaceIndexes));
         }
 
         [Test]
@@ -1675,7 +1515,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     int nextIndex = currentIndex + 1;
                     beforeWrite?.Invoke(nextIndex);
-                    table.Replace(generations[currentIndex], generations[nextIndex], ConcurrentNamespaceIndexes);
+                    ReplaceThroughBatch(table, generations[currentIndex], generations[nextIndex], ConcurrentNamespaceIndexes);
                     currentIndex = nextIndex;
                     Interlocked.Increment(ref writerIterations);
                 }
@@ -1796,6 +1636,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private static IAsyncNodeManager CreateManager()
         {
             return new Mock<IAsyncNodeManager>().Object;
+        }
+
+        /// <summary>
+        /// Replaces a registered manager in place through a prepared batch, as lifecycle publication does.
+        /// </summary>
+        private static void ReplaceThroughBatch(
+            NodeManagerRoutingTable table,
+            IAsyncNodeManager current,
+            IAsyncNodeManager replacement,
+            int[] namespaceIndexes)
+        {
+            var prepared = new PreparedNodeManager(
+                replacement,
+                [],
+                table.Generations.CreateReplacement(table.GetGeneration(current), replacement),
+                current);
+            using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
+                [prepared], [], _ => namespaceIndexes,
+                new TypeTable(new NamespaceTable()), (EncodeableFactory)EncodeableFactory.Create());
+            routes.Reserve();
+            routes.Publish();
         }
 
         private static IAsyncNodeManager CreateManagerWithSync(INodeManager syncNodeManager)

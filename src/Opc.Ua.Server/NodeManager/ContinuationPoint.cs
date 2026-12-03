@@ -106,15 +106,45 @@ namespace Opc.Ua.Server
                 {
                     throw new ArgumentNullException(nameof(value));
                 }
-                Generation = NodeManagerGenerationRegistry.GetOrCreate(value).Reference;
+                if (NodeManagerGenerationRegistry.TryGetHostServer(value, out IServerInternal? server))
+                {
+                    Generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(value).Reference;
+                    return;
+                }
+                // A manager outside any known server gets an isolated generation that this point keeps alive.
+                var isolated = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, value, NodeManagerGenerationState.Live);
+                m_isolatedGeneration = isolated;
+                Generation = isolated.Reference;
             }
         }
 
         /// <summary>
-        /// Gets or sets the weak identity of the generation recorded for this continuation.
-        /// It does not keep the generation or its manager alive.
+        /// Keeps the isolated generation of a manager assigned outside any known server alive with the point,
+        /// for as long as <see cref="Generation"/> still refers to it.
         /// </summary>
-        internal NodeManagerGenerationReference? Generation { get; set; }
+        private NodeManagerGeneration? m_isolatedGeneration;
+
+        /// <summary>
+        /// Gets or sets the weak identity of the generation recorded for this continuation.
+        /// It does not keep the generation or its manager alive. Replacing or clearing it also releases
+        /// an isolated generation the point kept alive.
+        /// </summary>
+        internal NodeManagerGenerationReference? Generation
+        {
+            get => m_generation;
+            set
+            {
+                m_generation = value;
+                if (m_isolatedGeneration is { } isolated && !ReferenceEquals(isolated.Reference, value))
+                {
+                    m_isolatedGeneration = null;
+                }
+            }
+        }
+
+        /// <summary>The weak identity backing <see cref="Generation"/>.</summary>
+        private NodeManagerGenerationReference? m_generation;
 
         /// <summary>
         /// Captures override generation identities without retaining a routing view or its managers.

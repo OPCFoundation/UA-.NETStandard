@@ -97,8 +97,8 @@ namespace Opc.Ua.Server
         {
             get
             {
-                return m_server.CurrentInstance.NodeManager is IDynamicNodeManagerBatchHost batchHost
-                    ? batchHost.RoutingRevision.Revision
+                return GetBoundHost(m_server.CurrentInstance) is { } host
+                    ? host.RoutingRevision.Revision
                     : 0;
             }
         }
@@ -565,7 +565,7 @@ namespace Opc.Ua.Server
                 IPreparedChanges batch = await PrepareChangesAsync(
                     changes,
                     null,
-                    CaptureLifecycleCallbackPermit(),
+                    null,
                     ct,
                     shutdown: shutdown).ConfigureAwait(false);
                 await using var lifetime = batch.ConfigureAwait(false);
@@ -810,7 +810,7 @@ namespace Opc.Ua.Server
                     "NodeManagers can only be changed while the server is running.");
             }
 
-            if (server.NodeManager is not IDynamicNodeManagerHost host)
+            if (GetBoundHost(server) is not { } host)
             {
                 throw new NotSupportedException(
                     "The configured master NodeManager does not support live lifecycle operations.");
@@ -825,13 +825,6 @@ namespace Opc.Ua.Server
         private OperationLifetime EnterLifecycleOperation()
         {
             return m_writer.EnterOperation();
-        }
-
-        private NodeManagerCallbackPermit? CaptureLifecycleCallbackPermit()
-        {
-            return m_server.CurrentInstance.NodeManager is IDynamicNodeManagerBatchHost batchHost
-                ? batchHost.CaptureLifecycleCallbackPermit()
-                : null;
         }
 
         private void EnsureSameRunningServer(
@@ -864,14 +857,8 @@ namespace Opc.Ua.Server
         {
             lock (m_registrationLock)
             {
-                return m_registrations.Values.Any(state =>
-                        NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                            state.Registration.NodeManager,
-                            nodeManager)) ||
-                    m_reclaimer.Snapshot().Any(retired =>
-                        NodeManagerGenerationRegistry.HasSameGenerationIdentity(
-                            retired.NodeManager,
-                            nodeManager));
+                return m_registrations.Values.Any(state => state.Registration.Identity.Represents(nodeManager)) ||
+                    m_reclaimer.Snapshot().Any(retired => retired.Generation.Represents(nodeManager));
             }
         }
 
@@ -929,6 +916,7 @@ namespace Opc.Ua.Server
         {
             MonitoredItemTransition monitoredItemTransition =
                 await PrepareMonitoredItemTransitionAsync(
+                    server,
                     nodeManager,
                     replacement: null,
                     CancellationToken.None).ConfigureAwait(false);
@@ -1004,13 +992,14 @@ namespace Opc.Ua.Server
             IAsyncNodeManager replacement)
         {
             if (!HasActiveMonitoredItems(server, retired) &&
-                !NodeManagerGenerationRegistry.GetOrCreate(retired).HasPendingSourceReleases)
+                !NodeManagerGenerationRegistry.Of(server).GetOrCreate(retired).HasPendingSourceReleases)
             {
                 return;
             }
 
             MonitoredItemTransition monitoredItemTransition =
                 await PrepareMonitoredItemTransitionAsync(
+                    server,
                     retired,
                     replacement,
                     CancellationToken.None).ConfigureAwait(false);
@@ -1042,12 +1031,13 @@ namespace Opc.Ua.Server
         /// </exception>
         private static async ValueTask<MonitoredItemTransition>
             PrepareMonitoredItemTransitionAsync(
+                IServerInternal server,
                 IAsyncNodeManager current,
                 IAsyncNodeManager? replacement,
                 CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(current);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(current);
             var ownedItems = new HashSet<IMonitoredItem>(generation.MonitoredItems.Keys.Where(item =>
                 (item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
                 item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true }),
@@ -1158,7 +1148,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(server));
             }
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(nodeManager);
             foreach (IMonitoredItem item in generation.MonitoredItems.Keys)
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
@@ -1186,31 +1176,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets the reconciler owned by the server's node-manager host.
+        /// Gets the dynamic host the server bound to <paramref name="server"/> when it created its
+        /// master NodeManager. The binding is explicit; it is only checked against the instance so a
+        /// stale binding from an earlier server start is never used.
         /// </summary>
-        /// <param name="server">The server that owns the generation bindings.</param>
-        /// <returns>The server-owned binding reconciler.</returns>
-        private static GenerationReconciler GetGenerationReconciler(IServerInternal server)
+        /// <param name="server">The server instance whose host is requested.</param>
+        /// <returns>The bound host, or null when the instance's master does not support live operations.</returns>
+        private IDynamicNodeManagerHost? GetBoundHost(IServerInternal server)
         {
-            return server.NodeManager is IDynamicNodeManagerHost host
-                ? host.GenerationReconciler
-                : throw new InvalidOperationException(
-                    "The NodeManager host does not provide generation binding reconciliation.");
-        }
-
-        private static NodeManagerGeneration GetCurrentGeneration(
-            IServerInternal server,
-            IAsyncNodeManager nodeManager)
-        {
-            if (server.NodeManager is MasterNodeManager master &&
-                master.TryGetCurrentGeneration(
-                    nodeManager,
-                    out NodeManagerGeneration? generation))
-            {
-                return generation!;
-            }
-            throw new InvalidOperationException(
-                "The NodeManager is not present in the current routing view.");
+            IDynamicNodeManagerHost? host = m_server.CurrentNodeManagerHost;
+            return host is not null && ReferenceEquals(server.NodeManager, host) ? host : null;
         }
 
         private static async ValueTask ValidateDataTypeCompatibilityAsync(
@@ -1873,7 +1848,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentException("A publication unit must contain at least one change.", nameof(changes));
             }
-            return PrepareChangesAsync(changes, null, CaptureLifecycleCallbackPermit(), cancellationToken);
+            return PrepareChangesAsync(changes, null, null, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -1901,9 +1876,8 @@ namespace Opc.Ua.Server
             {
                 ThrowIfDecisionCallbackActive(decision);
             }
-            NodeManagerCallbackPermit? permit = m_server.CurrentInstance.NodeManager is MasterNodeManager master
-                ? master.GetExplicitCallbackPermit(context)
-                : null;
+            NodeManagerCallbackPermit? permit = GetBoundHost(m_server.CurrentInstance)
+                ?.GetExplicitCallbackPermit(context);
             return PrepareChangesAsync(changes, null, permit, cancellationToken);
         }
 
@@ -1921,7 +1895,7 @@ namespace Opc.Ua.Server
                 throw new InvalidOperationException("The initializer is not active for this server.");
             }
             var prepared = (PreparedChanges)await PrepareChangesAsync(
-                changes, null, CaptureLifecycleCallbackPermit(), cancellationToken, readiness: readiness)
+                changes, null, null, cancellationToken, readiness: readiness)
                 .ConfigureAwait(false);
             await using (prepared.ConfigureAwait(false))
             {
@@ -2091,8 +2065,8 @@ namespace Opc.Ua.Server
                             ChangePreparer.ValidateHistorianReadiness(entry.Manager);
                             stagingServer.Attach(entry.Manager);
                             NodeManagerGeneration generation = current is null
-                                ? NodeManagerGenerationRegistry.CreateAddition(entry.Manager)
-                                : NodeManagerGenerationRegistry.CreateReplacement(
+                                ? NodeManagerGenerationRegistry.Of(stagingServer).CreateAddition(entry.Manager)
+                                : NodeManagerGenerationRegistry.Of(stagingServer).CreateReplacement(
                                     current.Registration.Identity, entry.Manager);
                             stagingServer.BindForwardedSource(generation);
                             entry.Prepared = await host.PrepareAsync(
@@ -2125,7 +2099,7 @@ namespace Opc.Ua.Server
                             var registration = new NodeManagerRegistration(
                                 current?.Registration.Id ?? Guid.NewGuid(),
                                 (current?.Registration.Generation ?? 0) + 1,
-                                entry.Manager);
+                                generation);
                             entry.Next = new RegistrationState(registration, entry.Prepared)
                             {
                                 ReadinessPending = NodeManagerReadiness.IsParticipant(entry.Manager)
@@ -2205,6 +2179,244 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The number of times a batch is rebased onto a newer serving view before the conflict is reported.
+        /// </summary>
+        private const int kMaxRebaseAttempts = 8;
+
+        /// <summary>
+        /// The attempt from which a rebased batch holds the rebase priority, so that other commits cannot keep
+        /// moving the view under its discovery.
+        /// </summary>
+        private const int kRebasePriorityAttempt = 2;
+
+        /// <summary>
+        /// Gets whether a rebased batch currently holds the rebase priority.
+        /// </summary>
+        internal bool IsRebasePriorityHeld => Volatile.Read(ref m_rebasePriority) is not null;
+
+        /// <summary>
+        /// Gets whether the current flow runs inside the reference discovery of a batch that holds the rebase
+        /// priority of any lifecycle. A commit there may be awaited by that holder, directly or through a holder
+        /// on another server, so it never waits for a priority: such a wait could close a cycle of holders that
+        /// await each other. It takes a priority only when that is free.
+        /// </summary>
+        private static bool RunsInsideRebasePriorityDiscovery()
+        {
+            return NodeManagerAmbientScope<bool>.GetValue(s_insideRebasePriorityDiscovery);
+        }
+
+        /// <summary>
+        /// Gets whether a batch is prepared from inside a manager callback. Such a batch can run inside the
+        /// discovery of the batch that holds the rebase priority, so it never waits for the priority; it takes the
+        /// priority only when that is free.
+        /// </summary>
+        private static bool IsNestedInCallback(NodeManagerCallbackPermit? permit)
+        {
+            for (; permit is not null; permit = permit.Previous)
+            {
+                if (permit.IsActive)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Takes the rebase priority when no batch holds it, without waiting.
+        /// </summary>
+        /// <returns>The priority, released with <see cref="ReleaseRebasePriority"/>, or null when it is held.</returns>
+        private TaskCompletionSource<bool>? TryAcquireRebasePriority()
+        {
+            var priority = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            return Interlocked.CompareExchange(ref m_rebasePriority, priority, null) is null ? priority : null;
+        }
+
+        /// <summary>
+        /// Takes the rebase priority. The caller holds neither the writer nor a host admission.
+        /// </summary>
+        /// <param name="cancellationToken">The token used to cancel the wait.</param>
+        /// <returns>The priority, released with <see cref="ReleaseRebasePriority"/>.</returns>
+        private async ValueTask<TaskCompletionSource<bool>> AcquireRebasePriorityAsync(
+            CancellationToken cancellationToken)
+        {
+            var priority = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            while (true)
+            {
+                TaskCompletionSource<bool>? holder =
+                    Interlocked.CompareExchange(ref m_rebasePriority, priority, null);
+                if (holder is null)
+                {
+                    return priority;
+                }
+                await holder.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Waits until no rebased batch holds the rebase priority. The caller holds neither the writer nor a host
+        /// admission.
+        /// </summary>
+        /// <param name="cancellationToken">The token used to cancel the wait.</param>
+        private async ValueTask WaitForRebasePriorityAsync(CancellationToken cancellationToken)
+        {
+            while (Volatile.Read(ref m_rebasePriority) is { } holder)
+            {
+                await holder.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Releases the rebase priority and resumes the commits that waited for it.
+        /// </summary>
+        /// <param name="priority">The priority returned by <see cref="AcquireRebasePriorityAsync"/>.</param>
+        private void ReleaseRebasePriority(TaskCompletionSource<bool> priority)
+        {
+            Interlocked.CompareExchange(ref m_rebasePriority, null, priority);
+            priority.TrySetResult(true);
+        }
+
+        /// <summary>
+        /// Gets whether a batch may move onto a newer serving view. Explicit captures
+        /// (<see cref="ILifecycleCapture"/>) and startup or shutdown publications require their exact view.
+        /// </summary>
+        private static bool CanRebase(PreparationPayload batch)
+        {
+            return batch.Publication is null && batch.Initial is null && batch.Shutdown is null;
+        }
+
+        /// <summary>
+        /// Keeps a prepared batch on the current serving view. The caller holds the lifecycle writer.
+        /// </summary>
+        /// <remarks>
+        /// The routing view moves on every commit. A batch depends on it only through the registrations it
+        /// replaces or removes; node ids are reserved during preparation, and namespaces, server URIs, types
+        /// and encodeable registrations are checked by their own revisions at publication. Reference discovery
+        /// and the conformance image are computed against the view the batch is rebased onto.
+        /// </remarks>
+        /// <param name="batch">The prepared batch.</param>
+        /// <param name="message">The diagnostic for a batch that cannot be rebased.</param>
+        /// <exception cref="NodeManagerRoutingConflictException">
+        /// A registration of the batch changed, or the batch requires its exact view.
+        /// </exception>
+        private void RebaseOrReject(PreparationPayload batch, string message)
+        {
+            foreach (BatchEntry entry in batch.Entries)
+            {
+                if (entry.Current is null)
+                {
+                    continue;
+                }
+                bool current;
+                lock (m_registrationLock)
+                {
+                    current = m_registrations.TryGetValue(entry.Current.Registration.Id, out RegistrationState? state) &&
+                        ReferenceEquals(state, entry.Current);
+                }
+                if (!current)
+                {
+                    throw new NodeManagerRoutingConflictException(
+                        "A registration changed while the batch was prepared.", batch.RoutingRevision);
+                }
+                _ = GetCurrentState(
+                    entry.Current.Registration,
+                    batch.Shutdown is not null,
+                    allowRemovalAfterFailedReadiness: entry.Change.Factory is null);
+            }
+            NodeManagerRoutingTable.RoutingSnapshot serving = batch.Host.RoutingRevision;
+            if (ReferenceEquals(serving, batch.RoutingRevision))
+            {
+                return;
+            }
+            if (!CanRebase(batch))
+            {
+                throw new NodeManagerRoutingConflictException(message, batch.RoutingRevision);
+            }
+            // Fails fast, before discovery runs again; publication checks the final tables authoritatively.
+            if (!IsPrefixConsistent(batch.Preparation.NamespaceUris, batch.Server.NamespaceUris) ||
+                !IsPrefixConsistent(batch.Preparation.ServerUris, batch.Server.ServerUris))
+            {
+                throw new NodeManagerRoutingConflictException(
+                    "A namespace or server URI index the batch assigned now identifies another URI.",
+                    batch.RoutingRevision);
+            }
+            // A read image bound for a live generation outside the batch replaces that owner's serving image: the
+            // owner must still be the same generation with the same serving image, or a newer image would be lost.
+            foreach (INodeManagerReadImage image in batch.ReadImages)
+            {
+                if (image?.Owner is not { } owner ||
+                    batch.Entries.Exists(entry => ReferenceEquals(entry.Manager, owner)))
+                {
+                    continue;
+                }
+                bool unchanged =
+                    batch.RoutingRevision.TryGetGeneration(owner, out NodeManagerGeneration? prepared) &&
+                    serving.TryGetGeneration(owner, out NodeManagerGeneration? current) &&
+                    ReferenceEquals(prepared, current) &&
+                    ReferenceEquals(
+                        batch.RoutingRevision.ReadImages.TryGetValue(owner, out INodeManagerReadImage? before)
+                            ? before : null,
+                        serving.ReadImages.TryGetValue(owner, out INodeManagerReadImage? after) ? after : null);
+                if (!unchanged)
+                {
+                    throw new NodeManagerRoutingConflictException(
+                        "A NodeManager whose read image the batch replaces changed after preparation.",
+                        batch.RoutingRevision);
+                }
+            }
+            batch.Rebase(serving);
+
+            static bool IsPrefixConsistent(StringTable prepared, StringTable serving)
+            {
+                string[] staged = prepared.ToArray();
+                string[] current = serving.ToArray();
+                int common = Math.Min(staged.Length, current.Length);
+                for (int index = 0; index < common; index++)
+                {
+                    if (!string.Equals(staged[index], current[index], StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Adds the diagnostics conformance image for the batch's current view to its read images.
+        /// </summary>
+        private static ArrayOf<INodeManagerReadImage> PrepareConformanceReadImages(
+            PreparationPayload batch,
+            Dictionary<NodeManagerGeneration, ConformanceUnitsManager.NodeManagerContribution>? stagedConformance)
+        {
+            ArrayOf<INodeManagerReadImage> readImages = batch.ReadImages;
+            if (batch.Entries.Count != 0 && stagedConformance is not null &&
+                batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
+                batch.Server.DiagnosticsNodeManager is DiagnosticsNodeManager diagnostics &&
+                batch.RoutingRevision.TryGetGeneration(diagnostics, out NodeManagerGeneration? diagnosticsOwner))
+            {
+                var retiringGenerations = new HashSet<NodeManagerGeneration>(RefEqualityComparer.Default);
+                foreach (BatchEntry entry in batch.Entries)
+                {
+                    if (entry.Current is { } current)
+                    {
+                        retiringGenerations.Add(current.Registration.Identity);
+                    }
+                }
+                if (diagnosticsOwner is not null && !retiringGenerations.Contains(diagnosticsOwner))
+                {
+                    readImages =
+                    [
+                        .. readImages,
+                        catalog.PrepareReadImage(diagnostics, batch.RoutingRevision,
+                            retiringGenerations, stagedConformance)
+                    ];
+                }
+            }
+            return readImages;
+        }
+
+        /// <summary>
         /// Validates or commits a prepared batch: switches routing to the prepared image, retires replaced generations,
         /// and reports cleanup failures after the commit.
         /// </summary>
@@ -2236,9 +2448,10 @@ namespace Opc.Ua.Server
             LifecycleCommit? committedLifecycle = null;
             NodeManagerSlot[] publishedSlots = [];
             ArrayOf<NodeManagerSlotSnapshot> publishedSlotSnapshots = [];
-            GenerationReconciler reconciler = GetGenerationReconciler(batch.Server);
+            GenerationReconciler reconciler = batch.Host.GenerationReconciler;
             GenerationReconciler.ReconciliationWork reconciliation =
-                reconciler.CreateReconciliation(() => EnterLifecycleOperation(), () => m_writer.IsShuttingDown);
+                reconciler.CreateReconciliation(
+                    () => EnterLifecycleOperation(), () => m_writer.IsShuttingDown, batch.Host);
             try
             {
                 EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
@@ -2260,24 +2473,9 @@ namespace Opc.Ua.Server
                         }
                     }
                 }
-                if (!ReferenceEquals(
-                    batch.Host.RoutingRevision, batch.RoutingRevision))
-                {
-                    throw new NodeManagerRoutingConflictException(
-                        "The address space changed while the batch was prepared.", batch.RoutingRevision);
-                }
+                RebaseOrReject(batch, "The address space changed while the batch was prepared.");
                 foreach (BatchEntry entry in batch.Entries)
                 {
-                    if (entry.Current is not null &&
-                        !ReferenceEquals(
-                            GetCurrentState(
-                                entry.Current.Registration,
-                                batch.Shutdown is not null,
-                                allowRemovalAfterFailedReadiness: entry.Change.Factory is null),
-                            entry.Current))
-                    {
-                        throw new InvalidOperationException("A registration changed while the batch was prepared.");
-                    }
                     if (entry.Current is not null)
                     {
                         NodeManagerGeneration generation = entry.Current.Registration.Identity;
@@ -2317,6 +2515,7 @@ namespace Opc.Ua.Server
                         if (!validationOnly)
                         {
                             MonitoredItemTransition transition = await PrepareMonitoredItemTransitionAsync(
+                                batch.Server,
                                 entry.Current.Prepared.NodeManager,
                                 entry.Change.TransitionMode == NodeManagerMonitoredItemTransitionMode.Migrate
                                     ? entry.Manager
@@ -2341,37 +2540,117 @@ namespace Opc.Ua.Server
                         batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: not null }
                             ? ConformanceUnitsManager.StageContributions(candidates)
                             : null;
-                ArrayOf<INodeManagerReadImage> readImages = batch.ReadImages;
-                if (batch.Entries.Count != 0 && stagedConformance is not null &&
-                    batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
-                    batch.Server.DiagnosticsNodeManager is DiagnosticsNodeManager diagnostics &&
-                    batch.RoutingRevision.TryGetGeneration(diagnostics, out NodeManagerGeneration? diagnosticsOwner))
+                // Reference discovery runs outside the writer, so a commit on other managers can move the serving
+                // view meanwhile. The batch is then rebased and discovery repeated against the newer view, which is the
+                // serial outcome. Only a change of the batch's own inputs is a conflict: its registrations, its namespace
+                // indexes, or an exact-revision capture.
+                // Every rebase is caused by another publication, so the server as a whole progresses, but a batch
+                // whose discovery keeps losing to other commits would exhaust its attempts. A batch that was rebased
+                // takes the rebase priority: later commits wait before discovery until it published.
+                ArrayOf<INodeManagerReadImage> readImages;
+                PreparedAddressSpaceReferences? preparedReferences = null;
+                INodeManagerBatchAdmission? acquiredAdmission = null;
+                TaskCompletionSource<bool>? rebasePriority = null;
+                try
                 {
-                    var retiringGenerations = new HashSet<NodeManagerGeneration>(RefEqualityComparer.Default);
-                    foreach (BatchEntry entry in batch.Entries)
+                    for (int attempt = 1; ; attempt++)
                     {
-                        if (entry.Current is { } current)
+                        if (rebasePriority is null)
                         {
-                            retiringGenerations.Add(current.Registration.Identity);
+                            // Evaluated per attempt: a commit detached from a holder's discovery, or from a callback,
+                            // waits like any other once that discovery or callback has ended.
+                            bool joinsRebasePriority =
+                                !IsNestedInCallback(batch.CallbackPermit) && !RunsInsideRebasePriorityDiscovery();
+                            if (attempt < kRebasePriorityAttempt)
+                            {
+                                if (joinsRebasePriority)
+                                {
+                                    await WaitForRebasePriorityAsync(cancellationToken).ConfigureAwait(false);
+                                }
+                            }
+                            else if (joinsRebasePriority)
+                            {
+                                rebasePriority = await AcquireRebasePriorityAsync(cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                // Never waits: the holder may be the caller, or await it.
+                                rebasePriority = TryAcquireRebasePriority();
+                            }
                         }
-                    }
-                    if (diagnosticsOwner is not null && !retiringGenerations.Contains(diagnosticsOwner))
-                    {
-                        readImages =
-                        [
-                            .. readImages,
-                            catalog.PrepareReadImage(diagnostics, batch.RoutingRevision,
-                                retiringGenerations, stagedConformance)
-                        ];
+                        try
+                        {
+                            readImages = PrepareConformanceReadImages(batch, stagedConformance);
+                            // Owner lookups during discovery may await a commit of their own: it must not wait
+                            // for the priority this batch holds, nor for one whose holder may await this batch.
+                            NodeManagerAmbientScope<bool>? discoveryScope = rebasePriority is not null
+                                ? new NodeManagerAmbientScope<bool>(s_insideRebasePriorityDiscovery, true)
+                                : null;
+                            try
+                            {
+                                preparedReferences = await batch.Host.PrepareReferencesAsync(
+                                    candidates,
+                                    removed,
+                                    batch.RoutingRevision,
+                                    cancellationToken,
+                                    batch.CallbackPermit).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                discoveryScope?.Dispose();
+                            }
+                            acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
+                                batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
+                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
+                            if (ReferenceEquals(batch.Host.RoutingRevision, batch.RoutingRevision))
+                            {
+                                break;
+                            }
+                            if (attempt >= kMaxRebaseAttempts)
+                            {
+                                throw new NodeManagerRoutingConflictException(
+                                    "The address space changed while transitions were prepared.", batch.RoutingRevision);
+                            }
+                            RebaseOrReject(batch, "The address space changed while transitions were prepared.");
+                        }
+                        catch (NodeManagerRoutingConflictException stale) when (
+                            stale.StaleDiscovery && acquiredAdmission is null)
+                        {
+                            // The host's own discovery observed a newer view (never a nested batch's conflict raised
+                            // inside an owner callback). Rebase under the writer and discover again.
+                            if (attempt >= kMaxRebaseAttempts || !CanRebase(batch))
+                            {
+                                throw new NodeManagerRoutingConflictException(stale.Message, batch.RoutingRevision);
+                            }
+                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            RebaseOrReject(batch, stale.Message);
+                        }
+                        catch
+                        {
+                            preparedReferences?.Dispose();
+                            acquiredAdmission?.Dispose();
+                            throw;
+                        }
+                        mutation.Dispose();
+                        preparedReferences?.Dispose();
+                        preparedReferences = null;
+                        acquiredAdmission?.Dispose();
+                        acquiredAdmission = null;
                     }
                 }
-                using PreparedAddressSpaceReferences references =
-                    await batch.Host.PrepareReferencesAsync(
-                        candidates,
-                        removed,
-                        batch.RoutingRevision,
-                        cancellationToken,
-                        batch.CallbackPermit).ConfigureAwait(false);
+                finally
+                {
+                    // On success the writer is held from here through publication, so no other commit can move the
+                    // view before this batch publishes.
+                    if (rebasePriority is not null)
+                    {
+                        ReleaseRebasePriority(rebasePriority);
+                    }
+                }
+                using PreparedAddressSpaceReferences references = preparedReferences!;
+                using INodeManagerBatchAdmission admission = acquiredAdmission!;
                 foreach (KeyValuePair<IAsyncNodeManager, List<LocalReference>> deferred in references.DeferredRemovals)
                 {
                     RetiredGeneration? retirement = retired.FirstOrDefault(item =>
@@ -2382,18 +2661,6 @@ namespace Opc.Ua.Server
                             "A deferred reference removal has no retiring NodeManager.");
                     }
                     retirement.PendingReferences.AddRange(deferred.Value);
-                }
-
-                using INodeManagerBatchAdmission admission =
-                    await batch.Host.AcquireCommitAdmissionAsync(
-                        batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
-                mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
-                EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
-                if (!ReferenceEquals(
-                    batch.Host.RoutingRevision, batch.RoutingRevision))
-                {
-                    throw new NodeManagerRoutingConflictException(
-                        "The address space changed while transitions were prepared.", batch.RoutingRevision);
                 }
                 foreach ((NodeManagerGeneration generation, int stripe) in preparationAdmissions)
                 {
@@ -2412,8 +2679,8 @@ namespace Opc.Ua.Server
                                 out RegistrationState? current) ||
                                 !ReferenceEquals(current, entry.Current)))
                         {
-                            throw new InvalidOperationException(
-                                "A registration changed while the batch was prepared.");
+                            throw new NodeManagerRoutingConflictException(
+                                "A registration changed while the batch was prepared.", batch.RoutingRevision);
                         }
                     }
 
@@ -2496,7 +2763,8 @@ namespace Opc.Ua.Server
                         References: references,
                         CallbackPermit: batch.CallbackPermit,
                         Admission: admission,
-                        Progress: batch.PublicationProgress);
+                        Progress: batch.PublicationProgress,
+                        Rebase: CanRebase(batch));
                     committedReferences = await batch.Host.CommitBatchAsync(context).ConfigureAwait(false);
                 }
                 catch (Exception failure) when (
@@ -2822,6 +3090,7 @@ namespace Opc.Ua.Server
                     throw new InvalidOperationException("A validation unit cannot publish.");
                 }
                 m_batch.Publication?.ValidateRevision(m_batch.Server);
+                m_batch.DecisionStarted = true;
                 if (m_decideAsync is not null)
                 {
                     await m_mutation.DecideAsync(m_decideAsync, reservation, cancellationToken)
@@ -2953,9 +3222,9 @@ namespace Opc.Ua.Server
                 if (entry.TakePrivateManager() is { } manager)
                 {
                     NodeManagerGeneration generation = entry.Prepared?.Generation ??
-                        (NodeManagerGenerationRegistry.TryGet(manager, out NodeManagerGeneration? reserved)
+                        (NodeManagerGenerationRegistry.Of(server).TryGet(manager, out NodeManagerGeneration? reserved)
                             ? reserved!
-                            : NodeManagerGenerationRegistry.CreateAddition(manager));
+                            : NodeManagerGenerationRegistry.Of(server).CreateAddition(manager));
                     candidates.Add(new PrivateCandidateCleanup(manager, entry.Prepared, generation));
                 }
             }
@@ -3592,6 +3861,12 @@ namespace Opc.Ua.Server
             public bool DecisionCommitted { get; set; }
 
             /// <summary>
+            /// Gets or sets whether the durable decision callback was invoked. Only conflicts the host detects
+            /// before this point are reported as a retryable <see cref="NodeManagerLifecycleConflictException"/>.
+            /// </summary>
+            public bool DecisionStarted { get; set; }
+
+            /// <summary>
             /// Gets the sole worker allowed to commit this replacement.
             /// </summary>
             public HandoffRequest? Handoff { get; init; }
@@ -3622,9 +3897,20 @@ namespace Opc.Ua.Server
             public int NamespaceCount { get; }
 
             /// <summary>
-            /// Gets the serving view that must remain current until publication admission.
+            /// Gets the serving view the batch is prepared against. It must be current at publication admission.
+            /// A batch whose own inputs did not change is rebased onto a newer view instead of being rejected.
             /// </summary>
-            public NodeManagerRoutingTable.RoutingSnapshot RoutingRevision { get; }
+            public NodeManagerRoutingTable.RoutingSnapshot RoutingRevision { get; private set; }
+
+            /// <summary>
+            /// Moves the batch onto a newer serving view. The caller holds the lifecycle writer and has verified
+            /// that every registration the batch replaces or removes is still current.
+            /// </summary>
+            /// <param name="current">The current serving view.</param>
+            public void Rebase(NodeManagerRoutingTable.RoutingSnapshot current)
+            {
+                RoutingRevision = current;
+            }
 
             /// <summary>
             /// Gets the private type tree image of the batch.
@@ -3889,7 +4175,8 @@ namespace Opc.Ua.Server
                 {
                     PreparationPayload payload = GetOpenPayload();
                     if (metadata.Owner is not { } owner ||
-                        !NodeManagerGenerationRegistry.TryGet(owner, out NodeManagerGeneration? generation) ||
+                        !NodeManagerGenerationRegistry.Of(payload.Server).TryGet(
+                            owner, out NodeManagerGeneration? generation) ||
                         generation is null ||
                         (slot is not null && !ReferenceEquals(generation.Slot, slot)))
                     {
@@ -4029,7 +4316,13 @@ namespace Opc.Ua.Server
                     }
                     catch (Exception failure) when (failure is not OutOfMemoryException)
                     {
-                        executionFailure = failure;
+                        // A stale type, factory, namespace or reference image the host found before invoking the
+                        // decision is the same retryable conflict as a stale routing view. Exceptions from the
+                        // decision callback itself pass through unchanged.
+                        executionFailure = failure is OptimisticPublicationConflictException &&
+                            !payload.DecisionStarted && !payload.IsCommitted
+                                ? new NodeManagerLifecycleConflictException(failure.Message, failure)
+                                : failure;
                     }
                     if (!payload.IsCommitted &&
                         !payload.DecisionCommitted &&
@@ -4412,9 +4705,8 @@ namespace Opc.Ua.Server
                 return Session.PrepareAsync(() =>
                 {
                     NodeManagerLifecycle owner = GetOwner();
-                    NodeManagerCallbackPermit? callbackPermit = owner.CaptureLifecycleCallbackPermit();
                     return owner.PrepareChangesAsync(
-                        capturedChanges, Session, callbackPermit, cancellationToken, capturedImages,
+                        capturedChanges, Session, null, cancellationToken, capturedImages,
                         validationOnly, readiness: readiness, bindReadiness: m_readiness is not null);
                 });
             }
@@ -4457,6 +4749,21 @@ namespace Opc.Ua.Server
         private readonly TimeProvider m_timeProvider;
 
         private readonly LifecycleWriter m_writer;
+        private TaskCompletionSource<bool>? m_rebasePriority;
+
+        /// <summary>
+        /// Whether this asynchronous flow runs inside the reference discovery of a batch that holds the rebase
+        /// priority of any lifecycle. Owner lookups run without a callback permit, so a commit they await is
+        /// recognized through this flow instead. The scope is revoked when that discovery ends, also in tasks and
+        /// execution contexts captured during it, so resumed work waits for later holders again; an enclosing
+        /// discovery that is still active stays visible.
+        /// </summary>
+        private static readonly AsyncLocal<NodeManagerAmbientScope<bool>?> s_insideRebasePriorityDiscovery = new();
+
+        /// <summary>
+        /// Gets whether the current flow runs inside the reference discovery of a rebase priority holder.
+        /// </summary>
+        internal static bool IsInsideRebasePriorityDiscovery => RunsInsideRebasePriorityDiscovery();
         private readonly Lock m_registrationLock = new();
         private Dictionary<Guid, RegistrationState> m_registrations = [];
 

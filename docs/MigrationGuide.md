@@ -33,6 +33,7 @@ covers cross-cutting changes.
 - [Awaiting custom node-manager cleanup](#awaiting-custom-node-manager-cleanup)
 - [Migrating custom NodeManager interfaces](#migrating-custom-nodemanager-interfaces)
 - [Migrating NodeManager registration and runtime creation](#migrating-nodemanager-registration-and-runtime-creation)
+- [Migrating synchronous StandardServer startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks)
 - [Migrating code that called IServerInternal.Set\* mutators](#migrating-code-that-called-iserverinternalset-mutators)
 - [Migrating IServerStartupTask implementations to IServerContext](#migrating-iserverstartuptask-implementations-to-iservercontext)
 - [Removed members on IServerInternal](#removed-members-on-iserverinternal)
@@ -594,9 +595,9 @@ The synchronous overload could not verify a user token that required
 decryption, so on a secure endpoint it failed closed and directed callers to
 the asynchronous path anyway.
 
-The history continuation points moved off `ISession` onto
-`ISession.ContinuationPoints`, and no longer pass `object`. `SaveHistory` and
-`RestoreHistory` use `IHistoryContinuationPoint`, which carries the point's own
+The history continuation points moved off `ISession`, no longer pass `object`,
+and are saved and restored through the `OperationContext` that the server
+passes to the node manager. `IHistoryContinuationPoint` carries the point's own
 `Guid Id` and extends `IDisposable`:
 
 ```csharp
@@ -604,10 +605,23 @@ The history continuation points moved off `ISession` onto
 session.SaveHistoryContinuationPoint(state.Id, state);
 object? restored = session.RestoreHistoryContinuationPoint(bytes);
 
-// now
-session.ContinuationPoints.SaveHistory(state);   // the point carries its Id
-IHistoryContinuationPoint? restored = session.ContinuationPoints.RestoreHistory(bytes);
+// now: context is the OperationContext passed to HistoryReadAsync
+context.SaveHistoryContinuationPoint(state);   // the point carries its Id
+IHistoryContinuationPoint? restored = context.RestoreHistoryContinuationPoint(bytes);
 ```
+
+The asynchronous `SaveHistoryContinuationPointAsync` and
+`RestoreHistoryContinuationPointAsync` also persist and claim portable points.
+One session can carry several concurrent HistoryRead requests. The context
+identifies the request a point belongs to, so the server can pin the point
+until the response returns it and keep the slot of a continued operation
+(Part 4 §7.9). The context-free `ISessionContinuationPoints.SaveHistory`,
+`SaveHistoryAsync`, `RestoreHistory` and `RestoreHistoryAsync` are obsolete and
+will be removed with the next breaking release. They know no request: a point
+they save is not pinned and can be evicted before the response returns it, its
+token binds to the returning callback only once, and a restore reserves no slot
+and returns null for the point of a resumed read. `ReleaseHistory` needs no
+request and is not obsolete.
 
 Implement `IHistoryContinuationPoint` on whatever type you store. The session
 previously disposed only those points that happened to implement `IDisposable`
@@ -653,8 +667,8 @@ node by reference, rather than calling its `Equals` method.
 `MasterNodeManager` constructors that accept preconstructed application
 managers are obsolete. `StandardServer` rejects those managers during startup
 because it cannot isolate their prior construction from serving metadata.
-Register application managers as factories instead. In `CreateMasterNodeManager`
-or `CreateMasterNodeManagerAsync` overrides, combine
+Register application managers as factories instead. In `CreateMasterNodeManagerAsync`
+(or obsolete `CreateMasterNodeManager`) overrides, combine
 `GetInitialNodeManagerFactories()` with factories for any additional models and
 pass the factories to the master constructor without invoking them. The obsolete
 constructors remain available for standalone dispatch. See
@@ -666,6 +680,62 @@ obsolete and does not run unresolved monitored-item recovery. The asynchronous
 method creates and indexes the nodes before recovery, so cancellation or a
 recovery failure can throw after the nodes exist. Check the address space before
 retrying.
+
+## Migrating synchronous StandardServer startup and reload hooks
+
+The startup of `StandardServer` no longer blocks a thread on asynchronous work:
+
+- **`CreateMasterNodeManagerAsync` is the hook the startup awaits**, with the
+  startup cancellation token. The synchronous `CreateMasterNodeManager` is
+  obsolete. A subclass that still overrides it keeps working: the startup calls
+  that override instead of the asynchronous hook. Move the body to a
+  `CreateMasterNodeManagerAsync` override and pass the token on.
+- **`SetServerStateAsync` and `SetServerErrorAsync`** take the server lock with
+  `WaitAsync`. The startup calls `SetServerStateAsync`; it still calls an
+  override of the synchronous `SetServerState`, so existing overrides keep
+  observing the state changes. `OnServerStarting` still holds the server lock
+  only around its own work, never while subclass code runs, so an override may
+  call `SetServerError` before or after calling the base.
+- **`OnConfigurationChangedAsync(object, ConfigurationWatcherEventArgs)` is
+  obsolete.** It was an `async void` event handler that raced the server stop
+  and lost its exceptions. Override
+  `OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken)`
+  instead: reloads run one at a time, the server stop cancels the running reload
+  and waits for it, and an exception is logged. A change raised after the stop is
+  dropped.
+- **`ShutDownDelay()` is obsolete.** It blocks with `Thread.Sleep`, and the
+  server no longer calls it: `StopAsync` runs the shutdown countdown without
+  blocking. Remove calls to it from subclasses.
+
+## AddPredefinedNodeAsync registration overload
+
+`AsyncCustomNodeManager` has a new protected virtual
+`AddPredefinedNodeAsync(ISystemContext, NodeState, PredefinedNodeRegistration, CancellationToken)`.
+The `PredefinedNodeRegistration` argument carries the state of the subtree
+registration the call belongs to: whether the node is a nested child
+(`IsNested`) and the NodeId an AddNodes request reserved (`ReservedNodeId`).
+The framework calls only this overload, including for every child of a
+subtree, which it registers with `registration.ForChild()`.
+
+The overload without the registration,
+`AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)`, is
+obsolete:
+
+- Override the new overload and pass `registration` to the base call
+  unchanged.
+- To start a registration, call the public
+  `AddPredefinedNodeAsync(NodeState, CancellationToken)`, which uses
+  `SystemContext`, or pass `PredefinedNodeRegistration.TopLevel` with another
+  context.
+
+An override of the obsolete overload still runs once for every node, but its
+base call registers the node without the state of the enclosing registration:
+every node of the subtree is announced to the local address space (also when
+the local address space drove the add and announces the root itself), and a
+subtree created by AddNodes can replace a node that took one of its
+identifiers after they were reserved. A registration started from inside
+another one for a node that is not its child is now a separate top-level
+registration and announces its node.
 
 ## Migrating code that called IServerInternal.Set* mutators
 
@@ -686,7 +756,7 @@ subsystem here:
 | `SetMonitoredItemQueueFactory` | `StandardServer.CreateMonitoredItemQueueFactory` | `IMonitoredItemQueueFactory` |
 | `SetSubscriptionStore` | `StandardServer.CreateSubscriptionStore` | `ISubscriptionStore` |
 | `SetMainNodeManagerFactory` | `StandardServer.CreateMainNodeManagerFactory` | — |
-| `SetNodeManager` | `StandardServer.CreateMasterNodeManager` | — |
+| `SetNodeManager` | `StandardServer.CreateMasterNodeManagerAsync` | — |
 | `SetSessionManager` | `StandardServer.CreateSessionManager` / `CreateSubscriptionManager` | `ISessionManager`, `ISubscriptionManager` |
 | `SetAggregateManager` | `StandardServer.CreateAggregateManagerAsync` | — |
 | `SetModellingRulesManager` | `StandardServer.CreateModellingRulesManagerAsync` | — |
@@ -1502,6 +1572,103 @@ and all deprecations above remain unchanged. For the classic engine, set
 individual data/event callback unless the application knows the entire message completed.
 
 See [Subscriptions: Acknowledgement providers](Subscriptions.md#acknowledgement-providers).
+
+## Event subscription overloads
+
+The server now passes the owner of an all-events subscription change as a
+parameter instead of through execution-context flow. Two members without that
+parameter are obsolete and will be removed with the next breaking release:
+
+| Obsolete | Replacement |
+| --- | --- |
+| `IAsyncNodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, ct)` | `IAllEventsSubscriptionAsyncNodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, binding, ct)` |
+| `AsyncCustomNodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, ct)` | the overload with `AllEventsBinding? binding` |
+| protected `AsyncCustomNodeManager.SubscribeToEventsAsync(context, source, monitoredItem, unsubscribe, ct)` | the overload with `AllEventsRootChange? rootChange` |
+
+`IAllEventsSubscriptionAsyncNodeManager` is an optional interface. The server
+checks every node manager for it and calls it instead of
+`IAsyncNodeManager.SubscribeToAllEventsAsync`. `AsyncCustomNodeManager` and
+the sync/async adapters implement it. A facade that forwards all-events calls to
+another node manager implements it too and passes the `AllEventsBinding`
+unchanged:
+
+```csharp
+public ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+    OperationContext context, uint subscriptionId, IEventMonitoredItem monitoredItem,
+    bool unsubscribe, AllEventsBinding? binding, CancellationToken ct = default)
+{
+    return m_inner.SubscribeToAllEventsAsync(
+        context, subscriptionId, monitoredItem, unsubscribe, binding, ct);
+}
+```
+
+An `AsyncCustomNodeManager` subclass overrides the new overloads and passes
+`binding` or `rootChange` to the base implementation. An override of only an
+obsolete overload is still called from both entry points, but without the
+binding or root change. Every change of one monitored item then counts as one
+owner. When two node manager generations share a physical event subscription,
+for example a facade and the manager it forwards to, releasing one can remove
+the links the other still needs. A facade that forwards only the obsolete
+member has the same limitation.
+
+
+## Master node manager callback and lookup overloads
+
+Three callbacks that a derived master node manager or a node manager can
+override now receive their state explicitly instead of through execution-context
+flow.
+
+**Session-closing callbacks.** `MasterNodeManager.SessionClosingAsync` passes
+each node manager an `OperationContext` that carries the closing admission for
+the duration of the callback. A callback that changes the address space or the
+lifecycle under that admission passes this context to the context-taking APIs,
+or copies it with `OperationContext.InheritNodeManagerAdmission`:
+
+```csharp
+public override async ValueTask SessionClosingAsync(
+    OperationContext context, NodeId sessionId, bool deleteSubscriptions, CancellationToken ct)
+{
+    // previously: lifecycle.PrepareAsync(changes, ct) found the admission through flow
+    await using IPreparedChanges prepared =
+        await lifecycle.PrepareFromCallbackAsync(changes, context, ct);
+    await prepared.CommitAsync(cancellationToken: ct);
+
+    addNodesContext.InheritNodeManagerAdmission(context);
+    await Server.NodeManager.AddNodesAsync(addNodesContext, items, ct);
+}
+```
+
+A context-free call made from the callback no longer borrows the closing
+admission. It waits for that admission like any other caller, so awaiting it
+inside the callback blocks until its cancellation token fires; started without
+awaiting, it runs after the close. Context-free reference changes made from
+released `IAsyncNodeManager` reference callbacks (`AddReferencesAsync`,
+`DeleteReferenceAsync`) likewise no longer borrow the caller's admission: a
+removal is deferred to the background reference drain, and an addition waits.
+
+**Handle lookup override.** Override
+`MasterNodeManager.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`.
+Service dispatch passes the operation's context, so a call to the base
+implementation resolves through the routing image the operation pinned and the
+readiness it carries; a null context resolves on live routing. Overriding the
+context-free `GetManagerHandleAsync(NodeId, CancellationToken)` is obsolete. Such
+an override is still called by service dispatch, but its base call resolves on
+live routing without the request's readiness, so a node manager whose
+initialization is still pending is not found. Dispatch still confines a managed
+owner to the pinned image. Callers keep using
+`IMasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)`, which
+reaches either override; code holding a `MasterNodeManager` reference calls the
+interface or the context overload.
+
+**Namespace getters.** `IAsyncNodeManager.NamespaceUris` is read synchronously
+while a lifecycle publication prepares its routes. A getter that registers or
+unregisters a serving namespace alias on the preparing thread is still rejected
+with `InvalidOperationException`; a getter that blocks on such a change made on
+another thread deadlocks the publication. Register aliases while the node
+manager is created, or after the publication has released its reservation. Do
+not await a conflicting alias registration from a durable-decision callback
+either: `ChangeNamespaceRegistrationAsync` waits until that publication is
+released, so the callback deadlocks.
 
 ## Migrating from 1.05.377 to 1.05.378
 

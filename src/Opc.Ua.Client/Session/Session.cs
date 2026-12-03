@@ -4043,7 +4043,8 @@ namespace Opc.Ua.Client
                 else
                 {
                     ITransportChannel newChannel;
-                    IServiceMessageContext messageContext = MessageContext;
+                    IServiceMessageContext messageContext = NullableTransportChannel?.MessageContext ??
+                        CreateMaintenanceRecoveryMessageContext();
 
                     if (connection != null)
                     {
@@ -4516,10 +4517,33 @@ namespace Opc.Ua.Client
         }
 
         /// <inheritdoc/>
-        public virtual async Task<StatusCode> CloseAsync(
+        public virtual Task<StatusCode> CloseAsync(
             int timeout,
             bool closeChannel,
             CancellationToken ct = default)
+        {
+            return CloseCoreAsync(timeout, closeChannel, drainPublishRequests: true, ct);
+        }
+
+        /// <summary>
+        /// Creates a raw channel context that shares the session's current address tables.
+        /// </summary>
+        private ServiceMessageContext CreateMaintenanceRecoveryMessageContext()
+        {
+            ServiceMessageContext context = m_configuration.CreateMessageContext(Factory);
+            context.NamespaceUris = NamespaceUris;
+            context.ServerUris = ServerUris;
+            return context;
+        }
+
+        /// <summary>
+        /// Closes the session, optionally waiting for pending Publish requests first.
+        /// </summary>
+        private async Task<StatusCode> CloseCoreAsync(
+            int timeout,
+            bool closeChannel,
+            bool drainPublishRequests,
+            CancellationToken ct)
         {
             // check if already called.
             if (Disposed)
@@ -4568,9 +4592,11 @@ namespace Opc.Ua.Client
                             using CancellationTokenSource timeoutCts =
                                 CreateCloseRequestCancellationTokenSource(timeout, ct);
 
-                            // Wait for or cancel outstanding publish requests before closing session.
-                            await WaitForOrCancelOutstandingPublishRequestsAsync(timeoutCts.Token)
-                                .ConfigureAwait(false);
+                            if (drainPublishRequests)
+                            {
+                                await WaitForOrCancelOutstandingPublishRequestsAsync(timeoutCts.Token)
+                                    .ConfigureAwait(false);
+                            }
 
                             // close the session and delete all subscriptions if specified.
                             var requestHeader = new RequestHeader
@@ -4631,6 +4657,41 @@ namespace Opc.Ua.Client
             finally
             {
                 Closing = false;
+            }
+        }
+
+        /// <summary>
+        /// Closes the server session and releases its channel while retaining local subscriptions for recovery.
+        /// </summary>
+        internal async Task WithdrawForMaintenanceAsync(CancellationToken ct)
+        {
+            if (m_engine is DefaultSubscriptionEngine engine &&
+                engine.SubscriptionManager is Subscriptions.SubscriptionManager manager)
+            {
+                manager.SetSessionRecoveryPaused(true);
+            }
+            else
+            {
+                m_engine.PausePublishing();
+            }
+            try
+            {
+                // CloseSession ends pending Publish requests without spending the close budget draining them.
+                await CloseCoreAsync(timeout: 2000, closeChannel: false, drainPublishRequests: false, ct)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                IManagedTransportChannel? managed = Interlocked.Exchange(ref m_managedChannel, null);
+                if (managed != null)
+                {
+                    ReleaseChannel();
+                    managed.Dispose();
+                }
+                else
+                {
+                    DisposeChannel();
+                }
             }
         }
 
@@ -7009,16 +7070,20 @@ namespace Opc.Ua.Client
                 }
             }
 
+            // Endpoints can share a URL and differ in their transport profile only, for
+            // example https-uabinary and https-uajson: prefer those with the profile of
+            // the current SecureChannel (OPC 10000-4 §5.7.2.2).
+            ArrayOf<EndpointDescription> channelEndpoints = ConfiguredEndpoint.FilterByTransportProfile(
+                serverEndpoints,
+                m_endpoint.Description.TransportProfileUri);
+
             // find the matching description (TBD - check domains against certificate).
             // could be a security risk.
-            EndpointDescription authenticatedEndpoint = (FindMatchingDescription(
-                serverEndpoints,
-                m_endpoint.Description,
-                true) ??
-                FindMatchingDescription(
-                    serverEndpoints,
-                    m_endpoint.Description,
-                    false)) ??
+            EndpointDescription authenticatedEndpoint =
+                FindMatchingDescription(channelEndpoints, m_endpoint.Description, true) ??
+                FindMatchingDescription(channelEndpoints, m_endpoint.Description, false) ??
+                FindMatchingDescription(serverEndpoints, m_endpoint.Description, true) ??
+                FindMatchingDescription(serverEndpoints, m_endpoint.Description, false) ??
                 throw ServiceResultException.Create(
                     StatusCodes.BadSecurityChecksFailed,
                     "Server did not return an EndpointDescription " +

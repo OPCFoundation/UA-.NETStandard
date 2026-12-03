@@ -1913,6 +1913,38 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// Endpoints that differ in their transport profile only: the session keeps
+        /// the profile of its channel, whatever the order of the ServerEndpoints.
+        /// </summary>
+        [TestCase(Profiles.HttpsJsonTransport, true)]
+        [TestCase(Profiles.HttpsJsonTransport, false)]
+        [TestCase(Profiles.HttpsBinaryTransport, true)]
+        [TestCase(Profiles.HttpsBinaryTransport, false)]
+        public async Task OpenAsyncKeepsTransportProfileOfChannelAsync(string profile, bool binaryFirst)
+        {
+            EndpointDescription binary = CreateSessionEndpointDescription("opc.https://localhost:4843");
+            binary.TransportProfileUri = Profiles.HttpsBinaryTransport;
+            EndpointDescription json = CreateSessionEndpointDescription("opc.https://localhost:4843");
+            json.TransportProfileUri = Profiles.HttpsJsonTransport;
+            EndpointDescription selected = CoreUtils.Clone(
+                profile == Profiles.HttpsJsonTransport ? json : binary)!;
+
+            using var sut = SessionMock.Create(selected);
+            ConfigureSuccessfulOpenResponses(
+                sut.Channel,
+                binaryFirst ? [binary, json] : [json, binary],
+                ByteString.From([1, 2, 3, 4]),
+                NodeId.Parse("s=cookie"));
+
+            await sut.OpenAsync("test", new UserIdentity(), CancellationToken.None)
+                .ConfigureAwait(false);
+
+            Assert.That(
+                sut.ConfiguredEndpoint.Description.TransportProfileUri,
+                Is.EqualTo(profile));
+        }
+
+        /// <summary>
         /// A changed CreateSession application URI is rejected before ActivateSession credentials are sent.
         /// </summary>
         [Test]

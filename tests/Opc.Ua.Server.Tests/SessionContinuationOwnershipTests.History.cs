@@ -15,6 +15,11 @@ namespace Opc.Ua.Server.Tests
 {
     public sealed partial class SessionContinuationOwnershipTests
     {
+        /// <summary>
+        /// Registry for generations bound explicitly to the standalone continuation point stores of these tests.
+        /// </summary>
+        private static readonly NodeManagerGenerationRegistry s_historyGenerations = new();
+
         [Test]
         public void HistoryOwnershipSurvivesCheckoutResaveAndSharedPointRelease()
         {
@@ -150,7 +155,7 @@ namespace Opc.Ua.Server.Tests
             successful.Ownership.Data = successfulData;
             holder.SaveHistory(first.Object);
             holder.SaveHistory(second.Object);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+            NodeManagerGeneration generation = s_historyGenerations.GetOrCreate(manager.Object);
             holder.BindHistoryGeneration(firstId.ToByteArray().ToByteString(), generation);
             holder.BindHistoryGeneration(secondId.ToByteArray().ToByteString(), generation);
             Assert.That(holder.HasHistoryForManager(manager.Object), Is.True);
@@ -707,7 +712,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(first.ContinuationPoint.IsEmpty, Is.False);
             holder.BindHistoryGeneration(
                 first.ContinuationPoint,
-                NodeManagerGenerationRegistry.GetOrCreate(Mock.Of<IAsyncNodeManager>()));
+                s_historyGenerations.GetOrCreate(Mock.Of<IAsyncNodeManager>()));
             using HistorianContinuationState captured = holder.RestoreHistory(first.ContinuationPoint)
                 as HistorianContinuationState ??
                 throw new AssertionException("The first page did not retain its original history state.");

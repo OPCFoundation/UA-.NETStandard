@@ -95,24 +95,35 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var callbackReturned = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var stillInWindow = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            // Schedule the independent probe before entering the reservation's compatibility scope.
+            // Schedule the independent probe before entering the reservation's route preparation.
             LifecycleWriter.Mutation.DecisionWindow? reservation = null;
             Task<bool> independent = Task.Run(async () =>
             {
                 await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                return reservation!.IsInCurrentFlow;
+                return reservation!.IsRoutePreparationThread;
             }, timeout.Token);
 
             Task<bool> descended;
             using (reservation = mutation.EnterDecisionWindow())
             {
-                Assert.That(reservation.IsInCurrentFlow, Is.False);
+                Assert.That(reservation.IsRoutePreparationThread, Is.False);
+                using (reservation.EnterRoutePreparation())
+                {
+                    Assert.That(reservation.IsRoutePreparationThread, Is.True);
+                    // Route preparation is synchronous, so the marker stays on this thread; probe another one.
+                    bool otherThread = true;
+                    var probe = new Thread(() => otherThread = reservation.IsRoutePreparationThread);
+                    probe.Start();
+                    probe.Join();
+                    Assert.That(otherThread, Is.False);
+                }
+                Assert.That(reservation.IsRoutePreparationThread, Is.False);
                 Task<bool>? captured = null;
                 await mutation.DecideAsync(async (decision, token) =>
                 {
                     entered.TrySetResult(true);
                     Assert.That(await independent.WaitAsync(token).ConfigureAwait(false), Is.False);
-                    Assert.That(reservation.IsInCurrentFlow, Is.False);
+                    Assert.That(reservation.IsRoutePreparationThread, Is.False);
                     Assert.That(reservation.Includes(decision), Is.True);
                     captured = Task.Run(async () =>
                     {
@@ -122,7 +133,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         return reservation.Includes(decision);
                     }, token);
                 }, reservation, timeout.Token).ConfigureAwait(false);
-                Assert.That(reservation.IsInCurrentFlow, Is.False);
+                Assert.That(reservation.IsRoutePreparationThread, Is.False);
                 callbackReturned.TrySetResult(true);
                 Assert.That(await stillInWindow.Task.WaitAsync(timeout.Token).ConfigureAwait(false), Is.True);
                 Assert.That(captured, Is.Not.Null);
@@ -249,14 +260,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Assert.That(first.IsCurrent, Is.True);
                 Assert.That(second.IsCurrent, Is.False);
-                Assert.Throws<InvalidOperationException>(() => second.ValidateRevision());
+                Assert.Throws<NodeManagerLifecycleConflictException>(() => second.ValidateRevision());
             }
             int preparations = 0;
             await Assert.ThatAsync(async () => await second.PrepareAsync(() =>
             {
                 preparations++;
                 return new ValueTask<PublicationCleanup>(new PublicationCleanup(() => { }));
-            }).ConfigureAwait(false), Throws.TypeOf<InvalidOperationException>()).ConfigureAwait(false);
+            }).ConfigureAwait(false), Throws.TypeOf<NodeManagerLifecycleConflictException>()).ConfigureAwait(false);
             Assert.That(preparations, Is.Zero);
             _ = await first.PrepareAsync(() =>
             {

@@ -47,7 +47,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     manager => manager.ReadinessCallback = async ct =>
                     {
                         Assert.That(ct.CanBeCanceled, Is.False);
-                        NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+                        NodeManagerGeneration generation = Generations.GetOrCreate(manager);
                         adopted = (MonitoredItem)generation.MonitoredItems.Keys.Single(item => item.Id == itemId);
                         sourceRevision = ((IMonitoredItemGenerationBinding)adopted).SourceRevision;
                         var sample = new DataValue(Variant.From(4242), StatusCodes.Good);

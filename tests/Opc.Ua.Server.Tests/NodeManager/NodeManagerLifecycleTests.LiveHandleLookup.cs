@@ -394,6 +394,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public IAsyncNodeManager? LookupManager { get; set; }
 
             public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+                OperationContext? context,
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
             {

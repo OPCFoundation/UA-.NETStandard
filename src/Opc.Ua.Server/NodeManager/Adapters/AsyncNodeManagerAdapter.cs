@@ -61,6 +61,7 @@ namespace Opc.Ua.Server
 #endif
     public class AsyncNodeManagerAdapter :
         IAsyncNodeManager,
+        IAllEventsSubscriptionAsyncNodeManager,
         IDisposable,
         IAsyncDisposable,
         INodeManagerMonitoredItemSource,
@@ -722,6 +723,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        [Obsolete(EventSubscriptionDeprecation.AllEventsWithoutBinding)]
         public ValueTask<ServiceResult> SubscribeToAllEventsAsync(
             OperationContext context,
             uint subscriptionId,
@@ -729,13 +731,38 @@ namespace Opc.Ua.Server
             bool unsubscribe,
             CancellationToken cancellationToken = default)
         {
-            if (SyncNodeManager is IAsyncNodeManager asyncNodeManager)
+            return SubscribeToAllEventsAsync(
+                context, subscriptionId, monitoredItem, unsubscribe, binding: null, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+            OperationContext context,
+            uint subscriptionId,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsBinding? binding,
+            CancellationToken cancellationToken = default)
+        {
+            if (SyncNodeManager is IAllEventsSubscriptionAsyncNodeManager target)
             {
-                return asyncNodeManager.SubscribeToAllEventsAsync(
+                return target.SubscribeToAllEventsAsync(
                     context,
                     subscriptionId,
                     monitoredItem,
                     unsubscribe,
+                    binding,
+                    cancellationToken);
+            }
+            if (SyncNodeManager is IAsyncNodeManager asyncNodeManager)
+            {
+                return AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                    asyncNodeManager,
+                    context,
+                    subscriptionId,
+                    monitoredItem,
+                    unsubscribe,
+                    binding,
                     cancellationToken);
             }
 

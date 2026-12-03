@@ -603,7 +603,7 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Combines reconstructed scalar declarations across readable and native partitions for residue checks.
+        /// Combines reconstructed value declarations and metadata across readable and native partitions for residue checks.
         /// </summary>
         private static UANodeSet CreateDocumentSetScalarContext(
             List<WotConversionResult<UANodeSet>> results,
@@ -625,6 +625,8 @@ namespace Opc.Ua.Wot
                         types.Add(new UADataType
                         {
                             NodeId = ConvertIdentity(type.NodeId),
+                            DisplayName = type.DisplayName,
+                            Description = type.Description,
                             Definition = type.Definition,
                             References = (type.References ?? []).Select(reference => new Reference
                             {

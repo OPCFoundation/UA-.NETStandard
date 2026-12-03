@@ -631,7 +631,7 @@ namespace Opc.Ua.Aot.Tests
                     UserAccessLevel = AccessLevels.CurrentRead,
                     Value = marker
                 };
-                await AddPredefinedNodeAsync(SystemContext, variable, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
 
             protected override void Dispose(bool disposing)
