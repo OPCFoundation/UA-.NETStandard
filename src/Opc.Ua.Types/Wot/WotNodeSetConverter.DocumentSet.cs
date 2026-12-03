@@ -372,7 +372,8 @@ namespace Opc.Ua.Wot
                 foreach (WotDiagnostic diagnostic in candidate.Diagnostics)
                 {
                     if (diagnostic.Code is WotDiagnosticCode.QuantityKindEnriched or
-                        WotDiagnosticCode.EngineeringUnitSemanticConflict)
+                        WotDiagnosticCode.EngineeringUnitSemanticConflict or
+                        WotDiagnosticCode.UnruledTypeAffordance)
                     {
                         diagnostics.Add(diagnostic);
                     }

@@ -134,6 +134,61 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
+        /// Reports missing modelling rules without changing the emitted Thing Model.
+        /// </summary>
+        /// <param name="summary">Whether warning summaries are enabled.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task UnruledTypePropertiesAreReportedByExporterAsync(bool summary)
+        {
+            const string xml = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <NamespaceUris><Uri>http://opcfoundation.org/UA/AMLLibs/</Uri></NamespaceUris>
+                  <Models><Model ModelUri="http://opcfoundation.org/UA/AMLLibs/" Version="1.00" /></Models>
+                  <UAObjectType NodeId="ns=1;i=263" BrowseName="AGV">
+                    <References>
+                      <Reference ReferenceType="i=45" IsForward="false">i=58</Reference>
+                      <Reference ReferenceType="i=46">ns=1;i=264</Reference>
+                      <Reference ReferenceType="i=46">ns=1;i=265</Reference>
+                    </References>
+                  </UAObjectType>
+                  <UAVariable NodeId="ns=1;i=264" BrowseName="ID" ParentNodeId="ns=1;i=263">
+                    <References><Reference ReferenceType="i=40">i=68</Reference></References>
+                  </UAVariable>
+                  <UAVariable NodeId="ns=1;i=265" BrowseName="Version" ParentNodeId="ns=1;i=263">
+                    <References><Reference ReferenceType="i=40">i=68</Reference></References>
+                  </UAVariable>
+                </UANodeSet>
+                """;
+            string path = Path.Combine(m_folder, "AGV.NodeSet2.xml");
+            await File.WriteAllTextAsync(path, xml).ConfigureAwait(false);
+            string[] arguments = summary ? [path, "--summary-warnings"] : [path];
+
+            int code = await m_command.RunAsync(arguments).ConfigureAwait(false);
+
+            Assert.That(code, Is.Zero, m_error.ToString());
+            string diagnostics = m_error.ToString();
+            Assert.That(diagnostics, Does.Contain("WOT6066"));
+            if (summary)
+            {
+                Assert.That(diagnostics, Does.Contain("2 warning(s) for UnruledTypeAffordance"));
+            }
+            else
+            {
+                Assert.That(diagnostics, Does.Contain("NodeId=ns=1;i=264"));
+                Assert.That(diagnostics, Does.Contain("NodeId=ns=1;i=265"));
+            }
+            string target = Path.Combine(m_folder, "out", "AGV.NodeSet2.xml", "model.TM.json");
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(target).ConfigureAwait(false));
+            Assert.Multiple(() =>
+            {
+                Assert.That(document.RootElement.GetProperty("properties").TryGetProperty("ID", out _), Is.True);
+                Assert.That(document.RootElement.GetProperty("properties").TryGetProperty("Version", out _), Is.True);
+                Assert.That(document.RootElement.TryGetProperty("tm:optional", out _), Is.False);
+            });
+        }
+
+        /// <summary>
         /// Exposes required fields of BACnet structure array arguments in the final exported payload schema.
         /// </summary>
         [TestCase("InputArguments", "input", false)]

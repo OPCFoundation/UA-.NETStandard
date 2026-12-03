@@ -352,16 +352,80 @@ namespace Opc.Ua.Types.Tests.Wot
                 new Reference { ReferenceType = "HasComponent", Value = method.NodeId }
             ];
 
-            using WotDocument document = WotNodeSetConverter.FromNodeSet(source);
+            WotConversionResult<WotDocument> result = WotNodeSetConverter.FromNodeSetResult(source);
+            using WotDocument document = result.Value!;
 
             Assert.That(document.RootElement.TryGetProperty("tm:optional", out JsonElement pointers),
                 Is.EqualTo(optional));
+            Assert.That(result.Diagnostics.Count(d => d.Code == WotDiagnosticCode.UnruledTypeAffordance),
+                Is.EqualTo(nodeId is null ? 2 : 0));
             if (optional)
             {
                 string[] expected = ["/properties/Speed", "/actions/Reset"];
                 Assert.That(pointers.EnumerateArray().Select(p => p.GetString()),
                     Is.EqualTo(expected));
             }
+        }
+
+        /// <summary>
+        /// Reports unruled type properties while preserving the default Thing Model and native source.
+        /// </summary>
+        [Test]
+        public async Task UnruledTypePropertiesAreReportedDuringVerifiedExportAsync()
+        {
+            UANodeSet source = NodeSetWithModellingRule("i=78");
+            UANode root = source.Items![0];
+            root.References =
+            [
+                .. root.References!,
+                new Reference { ReferenceType = "HasComponent", Value = "ns=1;i=6002" },
+                new Reference { ReferenceType = "HasComponent", Value = "ns=1;i=6003" }
+            ];
+            source.Items =
+            [
+                .. source.Items,
+                new UAVariable
+                {
+                    NodeId = "ns=1;i=6002",
+                    BrowseName = "1:ID",
+                    References = [new Reference { ReferenceType = "HasTypeDefinition", Value = "i=68" }]
+                },
+                new UAVariable
+                {
+                    NodeId = "ns=1;i=6003",
+                    BrowseName = "1:Version",
+                    References = [new Reference { ReferenceType = "HasTypeDefinition", Value = "i=68" }]
+                }
+            ];
+            var options = new WotNodeSetConverterOptions { PreservationMode = WotNodeSetPreservationMode.Always };
+
+            WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter.FromNodeSetDocumentsAsync(
+                source, "model.TM.json", options: options).ConfigureAwait(false);
+            using WotDocumentSet documents = result.Value!;
+
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+            WotDocument document = documents.Entries[0].Document;
+            WotDiagnostic[] warnings = result.Diagnostics
+                .Where(d => d.Code == WotDiagnosticCode.UnruledTypeAffordance)
+                .ToArray();
+            Assert.Multiple(() =>
+            {
+                Assert.That(document.Properties.ContainsKey("ID"), Is.True);
+                Assert.That(document.Properties.ContainsKey("Version"), Is.True);
+                Assert.That(document.RootElement.TryGetProperty("tm:optional", out _), Is.False);
+                Assert.That(warnings, Has.Length.EqualTo(2));
+                Assert.That(warnings.Select(d => d.Location?.NodeId), Does.Contain("ns=1;i=6002"));
+                Assert.That(warnings.Select(d => d.Location?.NodeId), Does.Contain("ns=1;i=6003"));
+                Assert.That(warnings.Select(d => d.Location?.JsonPointer), Does.Contain("/properties/ID"));
+                Assert.That(warnings.Select(d => d.Location?.JsonPointer), Does.Contain("/properties/Version"));
+                Assert.That(warnings.All(d => d.Location?.Reference == "model.TM.json"), Is.True);
+                Assert.That(warnings.All(d => d.Severity == WotDiagnosticSeverity.Warning), Is.True);
+            });
+            WotConversionResult<UANodeSet> restored = await WotNodeSetConverter.ToNodeSetAsync(documents, options)
+                .ConfigureAwait(false);
+            Assert.That(restored.Success, Is.True, string.Join("; ", restored.Diagnostics.Select(d => d.Message)));
+            NodeSetComparisonResult comparison = WotNodeSetConverter.CompareDocumentSet(source, restored.Value!, options);
+            Assert.That(comparison.AreEquivalent, Is.True, string.Join("; ", comparison.Differences));
         }
 
         /// <summary>
@@ -403,10 +467,17 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Does not add Thing Model optionality to a concrete Thing Description.
         /// </summary>
-        [Test]
-        public void ThingDescriptionDoesNotEmitOptionalPointers()
+        /// <param name="hasRule">Whether the instance member has a modelling rule.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ThingDescriptionDoesNotEmitOptionalPointers(bool hasRule)
         {
             UANodeSet source = NodeSetWithModellingRule("i=80");
+            if (!hasRule)
+            {
+                UAVariable variable = source.Items!.OfType<UAVariable>().Single();
+                variable.References = [.. variable.References!.Where(r => r.ReferenceType != "HasModellingRule")];
+            }
             source.Items![0] = new UAObject
             {
                 NodeId = source.Items[0].NodeId,
@@ -414,10 +485,12 @@ namespace Opc.Ua.Types.Tests.Wot
                 References = [.. source.Items[0].References!.Where(r => r.ReferenceType == "HasComponent")]
             };
 
-            using WotDocument document = WotNodeSetConverter.FromNodeSet(source);
+            WotConversionResult<WotDocument> result = WotNodeSetConverter.FromNodeSetResult(source);
+            using WotDocument document = result.Value!;
 
             Assert.That(document.Kind, Is.EqualTo(WotDocumentKind.ThingDescription));
             Assert.That(document.RootElement.TryGetProperty("tm:optional", out _), Is.False);
+            Assert.That(result.Diagnostics.Any(d => d.Code == WotDiagnosticCode.UnruledTypeAffordance), Is.False);
         }
 
         /// <summary>
