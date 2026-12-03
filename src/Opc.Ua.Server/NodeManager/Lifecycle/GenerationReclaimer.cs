@@ -391,7 +391,7 @@ namespace Opc.Ua.Server
                 retired.Generation.CleanupRecoveryGate.Restore();
                 recoveryAdmissionClosed = false;
 
-                InvalidateContinuationPoints(retired.Server, retired.Generation);
+                InvalidateContinuationPoints(retired.Generation);
                 await LifecycleWaitDiagnostics.WaitAsync(
                     retired.Generation.WaitForQuiescenceAsync(CancellationToken.None).AsTask(),
                     m_timeProvider,
@@ -647,27 +647,26 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Invalidates only continuation points owned by the exact retired generation.
         /// </summary>
-        /// <param name="server">The owning server instance.</param>
+        /// <remarks>
+        /// Only the holders that stored a point issued by this generation are visited, so retirement does not grow
+        /// with the number of open sessions. A closed session's holder has already released its points.
+        /// </remarks>
         /// <param name="generation">The generation whose saved continuations have expired.</param>
         /// <exception cref="AggregateException">
         /// Removing this generation's continuation points fails in more than one session.
         /// </exception>
-        private static void InvalidateContinuationPoints(IServerInternal server, NodeManagerGeneration generation)
+        private static void InvalidateContinuationPoints(NodeManagerGeneration generation)
         {
-            // A published initial generation can retire before startup installs the session manager.
-            if (server.SessionManager is not { } sessions)
+            if (generation.ContinuationHolders is not { Count: > 0 } holders)
             {
                 return;
             }
             List<Exception>? failures = null;
-            foreach (ISession session in sessions.GetSessions())
+            foreach (SessionContinuationPoints points in holders)
             {
                 try
                 {
-                    if (session.ContinuationPoints is SessionContinuationPoints points)
-                    {
-                        points.RemoveForGeneration(generation);
-                    }
+                    points.RemoveForGeneration(generation);
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
@@ -752,7 +751,7 @@ namespace Opc.Ua.Server
                     throw new InvalidOperationException(
                         "A retired NodeManager cannot be detached before its requests drain.");
                 }
-                InvalidateContinuationPoints(server, retired.Generation);
+                InvalidateContinuationPoints(retired.Generation);
 
                 // A migrating reload moves its items at commit, but a request routed before
                 // the commit can still create one on the retired generation afterwards. If

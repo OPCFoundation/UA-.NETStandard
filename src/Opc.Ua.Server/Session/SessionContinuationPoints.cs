@@ -190,6 +190,7 @@ namespace Opc.Ua.Server
                     entry.Available = true;
                     m_availableBrowse++;
                     m_browse.Add(entry);
+                    TrackOwner(continuationPoint.Generation);
                     admitted = true;
                 }
             }
@@ -561,6 +562,7 @@ namespace Opc.Ua.Server
                                 : null
                         };
                         m_checkedOutHistory.Add(entry);
+                        TrackOwner(entry.Generation);
                     }
                     entry.Value = point;
                     AdmitHistoryRead(entry);
@@ -623,6 +625,7 @@ namespace Opc.Ua.Server
                     return;
                 }
                 entry.Generation = generation.Reference;
+                TrackOwner(entry.Generation);
                 if (entry.GetValueOrNull() is Historian.HistorianContinuationState state)
                 {
                     state.Ownership.Generation = generation.Reference;
@@ -720,6 +723,7 @@ namespace Opc.Ua.Server
                     state.Ownership.Generation ??= generation.Reference;
                 }
                 entry.Generation ??= generation.Reference;
+                TrackOwner(entry.Generation);
                 return true;
             }
         }
@@ -1449,6 +1453,7 @@ namespace Opc.Ua.Server
                 !m_checkedOutHistory.Contains(entry))
             {
                 m_checkedOutHistory.Add(entry);
+                TrackOwner(entry.Generation);
             }
             if (callerOwned &&
                 entry.ActiveReads == 0 &&
@@ -1666,6 +1671,7 @@ namespace Opc.Ua.Server
                             : null
                     };
                     m_checkedOutHistory.Add(tracked);
+                    TrackOwner(tracked.Generation);
                 }
                 if (tracked.CleanupFailure is { } failure)
                 {
@@ -1738,6 +1744,7 @@ namespace Opc.Ua.Server
                         if (!m_checkedOutHistory.Contains(entry))
                         {
                             m_checkedOutHistory.Add(entry);
+                            TrackOwner(entry.Generation);
                         }
                         if (entry.Generation?.TryGetGeneration(out NodeManagerGeneration? generation) == true &&
                             generation is not null)
@@ -2195,6 +2202,7 @@ namespace Opc.Ua.Server
                         ? generationState.Ownership.Generation
                         : stored.Generation;
                     m_history.Add(stored);
+                    TrackOwner(stored.Generation);
                     if (continuationPoint is Historian.HistorianContinuationState savedState)
                     {
                         savedState.Saved = true;
@@ -3123,6 +3131,7 @@ namespace Opc.Ua.Server
                 }
                 m_mirroredBrowseOwners = null;
                 m_mirroredHistoryOwners = null;
+                ReleaseTrackedOwners();
             }
 
             List<Exception>? failures = null;
@@ -3738,6 +3747,67 @@ namespace Opc.Ua.Server
         private Dictionary<Guid, NodeId>? m_mirroredHistoryOwners;
         private int m_reservedHistory;
         private bool m_closed;
+
+        /// <summary>
+        /// The generations whose holder sets list this instance, so that closing the session leaves them.
+        /// </summary>
+        private List<NodeManagerGenerationReference>? m_trackedOwners;
+
+        /// <summary>
+        /// Lists this holder with the generation that issued a point it now stores, so retirement visits only the
+        /// holders of its own points instead of every session. The caller holds the lock.
+        /// </summary>
+        /// <param name="reference">The issuing generation recorded with the point, or null when none was.</param>
+        private void TrackOwner(NodeManagerGenerationReference? reference)
+        {
+            if (reference is null || m_closed)
+            {
+                return;
+            }
+            List<NodeManagerGenerationReference> owners = m_trackedOwners ??= [];
+            for (int ii = owners.Count - 1; ii >= 0; ii--)
+            {
+                if (ReferenceEquals(owners[ii], reference))
+                {
+                    return;
+                }
+                // Forget generations that are gone, so a long-lived session does not accumulate every reload.
+                if (!owners[ii].TryGetGeneration(out NodeManagerGeneration? owner) || owner is null)
+                {
+                    owners.RemoveAt(ii);
+                }
+                else if (owner.Gate.State is NodeManagerGenerationState.Disposed or NodeManagerGenerationState.Aborted)
+                {
+                    owner.RemoveContinuationHolder(this);
+                    owners.RemoveAt(ii);
+                }
+            }
+            if (!reference.TryGetGeneration(out NodeManagerGeneration? generation) || generation is null)
+            {
+                return;
+            }
+            owners.Add(reference);
+            generation.AddContinuationHolder(this);
+        }
+
+        /// <summary>
+        /// Leaves every generation's holder set when the session closes. The caller holds the lock.
+        /// </summary>
+        private void ReleaseTrackedOwners()
+        {
+            if (m_trackedOwners is not { } owners)
+            {
+                return;
+            }
+            foreach (NodeManagerGenerationReference reference in owners)
+            {
+                if (reference.TryGetGeneration(out NodeManagerGeneration? generation) && generation is not null)
+                {
+                    generation.RemoveContinuationHolder(this);
+                }
+            }
+            m_trackedOwners = null;
+        }
 
         /// <summary>
         /// Selects the continuation points of one owner: an exact generation, or every generation that a manager

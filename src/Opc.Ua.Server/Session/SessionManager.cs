@@ -3639,12 +3639,9 @@ namespace Opc.Ua.Server
         /// </summary>
         internal static bool ContainsRegisteredSession(ISessionManager manager, ISession session)
         {
-            if (manager is SessionManager stock &&
-                stock.GetType() == typeof(SessionManager) &&
-                session is Session stockSession &&
-                stockSession.GetType() == typeof(Session))
+            if (TryGetStockRegistration(manager, session, out bool registered))
             {
-                return stockSession.IsRegisteredWith(stock);
+                return registered;
             }
 
             // A custom manager may override GetSessions or register its sessions differently.
@@ -3655,6 +3652,31 @@ namespace Opc.Ua.Server
                     return true;
                 }
             }
+            return false;
+        }
+
+        /// <summary>
+        /// Checks the exact registration of a stock session in a stock manager by token lookup, without listing
+        /// the sessions.
+        /// </summary>
+        /// <param name="manager">The session manager.</param>
+        /// <param name="session">The session object to check.</param>
+        /// <param name="registered">Whether the session object is registered, when the check applies.</param>
+        /// <returns>
+        /// <c>false</c> when the manager or the session is a custom type, whose registration only its session list
+        /// can answer.
+        /// </returns>
+        internal static bool TryGetStockRegistration(ISessionManager manager, ISession session, out bool registered)
+        {
+            if (manager is SessionManager stock &&
+                stock.GetType() == typeof(SessionManager) &&
+                session is Session stockSession &&
+                stockSession.GetType() == typeof(Session))
+            {
+                registered = stockSession.IsRegisteredWith(stock);
+                return true;
+            }
+            registered = false;
             return false;
         }
 

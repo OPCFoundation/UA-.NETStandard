@@ -371,6 +371,39 @@ namespace Opc.Ua.Server
         internal ConcurrentDictionary<NodeId, GenerationSessionBindingRecord> SessionBindings { get; }
 
         /// <summary>
+        /// Gets the session continuation-point holders that recorded a point issued by this generation, or null
+        /// when none did. Retirement invalidates continuation points through these holders only.
+        /// </summary>
+        internal ICollection<SessionContinuationPoints>? ContinuationHolders
+            => Volatile.Read(ref m_continuationHolders)?.Keys;
+
+        /// <summary>
+        /// Records a holder that stores a continuation point issued by this generation.
+        /// </summary>
+        /// <param name="holder">The session continuation-point holder.</param>
+        internal void AddContinuationHolder(SessionContinuationPoints holder)
+        {
+            ConcurrentDictionary<SessionContinuationPoints, byte>? holders = Volatile.Read(ref m_continuationHolders);
+            if (holders is null)
+            {
+                holders = new ConcurrentDictionary<SessionContinuationPoints, byte>();
+                holders = Interlocked.CompareExchange(ref m_continuationHolders, holders, null) ?? holders;
+            }
+            holders.TryAdd(holder, 0);
+        }
+
+        /// <summary>
+        /// Forgets a holder whose session closed.
+        /// </summary>
+        /// <param name="holder">The session continuation-point holder.</param>
+        internal void RemoveContinuationHolder(SessionContinuationPoints holder)
+        {
+            Volatile.Read(ref m_continuationHolders)?.TryRemove(holder, out _);
+        }
+
+        private ConcurrentDictionary<SessionContinuationPoints, byte>? m_continuationHolders;
+
+        /// <summary>
         /// Gets the subscription-owned items bound to this exact generation.
         /// </summary>
         internal ConcurrentDictionary<IMonitoredItem, ISubscription> MonitoredItems { get; }

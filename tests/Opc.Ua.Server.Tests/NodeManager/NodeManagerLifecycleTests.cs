@@ -186,6 +186,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
+        /// <summary>
+        /// Reactivates the fixture's session so that every live generation binds it. Publication does not bind
+        /// sessions that are already open, so a test that observes a bound session's callbacks on a generation
+        /// published after setup binds the session first.
+        /// </summary>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        private async Task BindFixtureSessionAsync(CancellationToken cancellationToken = default)
+        {
+            IServerInternal server = m_server.CurrentInstance;
+            ISession session = RequireLifecycleValue(
+                server.SessionManager.GetSession(m_requestHeader.AuthenticationToken));
+            using var context = new OperationContext(session, DiagnosticsMasks.None);
+            await ((MasterNodeManager)server.NodeManager).SessionActivatedAsync(context, session.Id, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         [Test]
         [Category("NodeManagerLifecycle")]
         public async Task EmptyRetiredGenerationDrainDoesNotBlockShutdownAsync()
@@ -331,6 +347,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(
                 factory.Object), timeout.Token).ConfigureAwait(false);
             NodeManagerRegistration registration = RequireRegistration(publicationResult6.Registrations[0]);
+            // Retirement closes only sessions bound to the generation; bind the fixture session first.
+            await BindFixtureSessionAsync(timeout.Token).ConfigureAwait(false);
 
             await RemoveAndRetireAsync(m_server.NodeManagerLifecycle, registration, timeout.Token)
                 .ConfigureAwait(false);
@@ -6363,6 +6381,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(
                 factory.Object), CancellationToken.None).ConfigureAwait(false);
             NodeManagerRegistration registration = RequireRegistration(publicationResult86.Registrations[0]);
+            // Retirement closes only sessions bound to the generation; bind the fixture session first.
+            await BindFixtureSessionAsync().ConfigureAwait(false);
 
             Mock<IAsyncNodeManager> peerManager =
                 CreateLifecycleNodeManager(NamespaceUri);
@@ -6498,6 +6518,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(
                 originalFactory.Object), CancellationToken.None).ConfigureAwait(false);
             NodeManagerRegistration original = RequireRegistration(publicationResult87.Registrations[0]);
+            // Retirement closes only sessions bound to the generation; bind the fixture session first.
+            await BindFixtureSessionAsync().ConfigureAwait(false);
 
             Mock<IAsyncNodeManager> replacementManager =
                 CreateLifecycleNodeManager(NamespaceUri);
@@ -7366,7 +7388,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             await using IPreparedChanges prepared = await m_server.NodeManagerLifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory.Object)]).ConfigureAwait(false);
-            LifecycleResult exception = await prepared.CommitAsync().ConfigureAwait(false);
+            // Idle sessions are not replayed into published generations: the fixture session activates while the
+            // commit runs, so the committed bindings stage activates it on the new manager.
+            LifecycleResult exception = await prepared.CommitAsync(
+                async token => await BindFixtureSessionAsync(token).ConfigureAwait(false), CancellationToken.None)
+                .ConfigureAwait(false);
             Assert.That(prepared.IsCommitted, Is.True);
             Exception activationFailure = exception.Issues.ToList().Single(
                 issue => issue.Stage == NodeManagerReconciliationStage.Bindings).InitialFailure;

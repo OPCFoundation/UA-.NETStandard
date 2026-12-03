@@ -25,33 +25,53 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Binds a committed generation to the currently active sessions and all-events monitored items.
+        /// Binds a committed generation to the sessions activated concurrently with its commit and to the
+        /// all-events monitored items.
         /// Successful records remain authoritative if a later binding fails, allowing recovery without replay.
         /// </summary>
+        /// <remarks>
+        /// Idle sessions are not replayed into a new generation. A session binds to a generation when it is
+        /// activated or re-activated while the generation is live, or while the commit that publishes it is in
+        /// progress (<see cref="ObserveActivations"/>). The generation's binding records are the only sessions
+        /// that its reconciliation and retirement visit, so publication costs the same however many sessions are
+        /// open, and a manager receives <see cref="IAsyncNodeManager.SessionClosingAsync"/> at retirement exactly
+        /// for the sessions it received <see cref="IAsyncNodeManager.SessionActivatedAsync"/> for. Closing a
+        /// session still notifies every live manager.
+        /// </remarks>
         /// <param name="generation">The generation to bind.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <param name="activatedSessions">
+        /// The sessions whose activation overlapped the commit, from <see cref="ActivationObserver.Sessions"/>.
+        /// </param>
         /// <returns>The bindings successfully established for this generation.</returns>
         internal async ValueTask<Bindings> BindAsync(
             NodeManagerGeneration generation,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            IReadOnlyList<ISession>? activatedSessions = null)
         {
             var bindings = new Bindings();
-            foreach (ISession session in m_server.SessionManager.GetSessions())
+            if (activatedSessions is { Count: > 0 })
             {
-                if (generation.Gate.State != NodeManagerGenerationState.Live)
+                ISessionManager sessions = m_server.SessionManager;
+                foreach (ISession session in activatedSessions)
                 {
-                    break;
-                }
-                if (!session.Activated || SessionTermination.IsClosingOrClaimed(session))
-                {
-                    continue;
-                }
+                    if (generation.Gate.State != NodeManagerGenerationState.Live)
+                    {
+                        break;
+                    }
+                    if (!session.Activated ||
+                        SessionTermination.IsClosingOrClaimed(session) ||
+                        !SessionManager.ContainsRegisteredSession(sessions, session))
+                    {
+                        continue;
+                    }
 
-                SessionBinding? binding = await ActivateSessionAsync(
-                    generation, session, cancellationToken).ConfigureAwait(false);
-                if (binding is not null)
-                {
-                    bindings.Sessions[session.Id] = binding;
+                    SessionBinding? binding = await ActivateSessionAsync(
+                        generation, session, cancellationToken).ConfigureAwait(false);
+                    if (binding is not null)
+                    {
+                        bindings.Sessions[session.Id] = binding;
+                    }
                 }
             }
 
@@ -76,8 +96,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reconciles bindings after publication against the server's current session and item sets.
+        /// Reconciles bindings after publication: the generation's session records against the server's session
+        /// registry, and its all-events records against the current item set.
         /// </summary>
+        /// <remarks>
+        /// Only sessions that hold a binding record are visited, so reconciliation does not grow with idle
+        /// sessions. A recorded session that is no longer activated or registered is closed; one that still is gets
+        /// its identity refreshed when it changed.
+        /// </remarks>
         /// <param name="generation">The generation to reconcile.</param>
         /// <param name="bindings">The bindings established before publication.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
@@ -92,36 +118,37 @@ namespace Opc.Ua.Server
                 return;
             }
             IAsyncNodeManager nodeManager = generation.NodeManager;
-            ISession[] currentSessions =
-            [
-                .. m_server.SessionManager
-                    .GetSessions()
-                    .Where(session => session.Activated && !SessionTermination.IsClosingOrClaimed(session))
-            ];
-            Dictionary<NodeId, ISession> currentSessionsById = currentSessions.ToDictionary(session => session.Id);
-            foreach (KeyValuePair<NodeId, GenerationSessionBindingRecord> binding in
-                generation.SessionBindings.ToArray())
+            if (!generation.SessionBindings.IsEmpty)
             {
-                if (currentSessionsById.ContainsKey(binding.Key))
+                ISessionManager sessions = m_server.SessionManager;
+                Dictionary<NodeId, ISession>? customSessions = null;
+                foreach (KeyValuePair<NodeId, GenerationSessionBindingRecord> binding in
+                    generation.SessionBindings.ToArray())
                 {
-                    continue;
-                }
+                    if (generation.Gate.State != NodeManagerGenerationState.Live)
+                    {
+                        return;
+                    }
+                    // A record without a binding is still activating; that activation validates the session
+                    // itself after its callback returns.
+                    if (binding.Value.Binding?.Session is not { } recorded)
+                    {
+                        continue;
+                    }
+                    ISession? current = FindCurrentSession(sessions, recorded, binding.Key, ref customSessions);
+                    if (current is not null)
+                    {
+                        SessionBinding? refreshed = await ActivateSessionAsync(
+                            generation, current, cancellationToken).ConfigureAwait(false);
+                        if (refreshed is not null)
+                        {
+                            bindings.Sessions[binding.Key] = refreshed;
+                            continue;
+                        }
+                    }
 
-                await CloseSessionAsync(generation, binding.Key, cancellationToken).ConfigureAwait(false);
-                bindings.Sessions.Remove(binding.Key);
-            }
-
-            foreach (ISession session in currentSessions)
-            {
-                if (generation.Gate.State != NodeManagerGenerationState.Live)
-                {
-                    return;
-                }
-                SessionBinding? newBinding = await ActivateSessionAsync(
-                    generation, session, cancellationToken).ConfigureAwait(false);
-                if (newBinding is not null)
-                {
-                    bindings.Sessions[session.Id] = newBinding;
+                    await CloseSessionAsync(generation, binding.Key, cancellationToken).ConfigureAwait(false);
+                    bindings.Sessions.Remove(binding.Key);
                 }
             }
 
@@ -372,6 +399,45 @@ namespace Opc.Ua.Server
                     bindingRecord.Semaphore.Release();
                 }
             }
+        }
+
+        /// <summary>
+        /// Resolves the activated, registered session that a binding record still stands for.
+        /// </summary>
+        /// <param name="sessions">The server's session manager.</param>
+        /// <param name="recorded">The session object the record was bound with.</param>
+        /// <param name="sessionId">The record's session identifier.</param>
+        /// <param name="customSessions">
+        /// The current sessions of a custom manager, listed once on first use and shared across records.
+        /// </param>
+        /// <returns>The session to keep bound, or <c>null</c> when the record must be closed.</returns>
+        private static ISession? FindCurrentSession(
+            ISessionManager sessions,
+            ISession recorded,
+            NodeId sessionId,
+            ref Dictionary<NodeId, ISession>? customSessions)
+        {
+            if (SessionManager.TryGetStockRegistration(sessions, recorded, out bool registered))
+            {
+                return registered && recorded.Activated && !SessionTermination.IsClosingOrClaimed(recorded)
+                    ? recorded
+                    : null;
+            }
+
+            // A custom manager may override GetSessions or register its sessions differently, and may replace a
+            // session object under the same identifier.
+            if (customSessions is null)
+            {
+                customSessions = [];
+                foreach (ISession session in sessions.GetSessions())
+                {
+                    if (session.Activated && !SessionTermination.IsClosingOrClaimed(session))
+                    {
+                        customSessions[session.Id] = session;
+                    }
+                }
+            }
+            return customSessions.TryGetValue(sessionId, out ISession? current) ? current : null;
         }
 
         internal static async ValueTask<bool> CloseSessionAsync(
@@ -871,6 +937,133 @@ namespace Opc.Ua.Server
             internal NodeManagerGenerationReference Generation { get; }
         }
 
+        /// <summary>
+        /// Marks a session activation in progress until the returned scope is disposed. A commit observing
+        /// activations binds the session to the generations it publishes, so an activation that took its view of
+        /// the managers before the publication still reaches them.
+        /// </summary>
+        /// <param name="session">The session being activated.</param>
+        /// <returns>The scope that ends the activation.</returns>
+        internal ActivationScope BeginActivation(ISession session)
+        {
+            lock (m_activationLock)
+            {
+                m_activating.TryGetValue(session, out int count);
+                m_activating[session] = count + 1;
+                foreach (ActivationObserver observer in m_activationObservers)
+                {
+                    observer.Add(session);
+                }
+            }
+            return new ActivationScope(this, session);
+        }
+
+        /// <summary>
+        /// Starts recording the sessions whose activation is in progress now or starts before the observer is
+        /// disposed. A commit observes from before its publication until its bindings are established.
+        /// </summary>
+        /// <returns>The observer.</returns>
+        internal ActivationObserver ObserveActivations()
+        {
+            lock (m_activationLock)
+            {
+                var observer = new ActivationObserver(this, m_activating.Keys);
+                m_activationObservers.Add(observer);
+                return observer;
+            }
+        }
+
+        private void EndActivation(ISession session)
+        {
+            lock (m_activationLock)
+            {
+                if (m_activating.TryGetValue(session, out int count) && count > 1)
+                {
+                    m_activating[session] = count - 1;
+                }
+                else
+                {
+                    m_activating.Remove(session);
+                }
+            }
+        }
+
+        private void StopObserving(ActivationObserver observer)
+        {
+            lock (m_activationLock)
+            {
+                m_activationObservers.Remove(observer);
+            }
+        }
+
+        /// <summary>
+        /// Ends one session activation.
+        /// </summary>
+        internal readonly struct ActivationScope : IDisposable
+        {
+            internal ActivationScope(GenerationReconciler owner, ISession session)
+            {
+                m_owner = owner;
+                m_session = session;
+            }
+
+            /// <inheritdoc/>
+            public void Dispose()
+            {
+                m_owner?.EndActivation(m_session);
+            }
+
+            private readonly GenerationReconciler m_owner;
+            private readonly ISession m_session;
+        }
+
+        /// <summary>
+        /// Records the sessions activated while one commit is in progress.
+        /// </summary>
+        internal sealed class ActivationObserver : IDisposable
+        {
+            internal ActivationObserver(GenerationReconciler owner, IEnumerable<ISession> activating)
+            {
+                m_owner = owner;
+                m_sessions = [.. activating];
+            }
+
+            /// <summary>
+            /// Gets the recorded sessions. They remain readable after the observer is disposed, so a retried
+            /// binding step binds the same sessions.
+            /// </summary>
+            internal IReadOnlyList<ISession> Sessions
+            {
+                get
+                {
+                    lock (m_owner.m_activationLock)
+                    {
+                        return [.. m_sessions];
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Records a session; the caller holds the owner's activation lock.
+            /// </summary>
+            internal void Add(ISession session)
+            {
+                m_sessions.Add(session);
+            }
+
+            /// <inheritdoc/>
+            public void Dispose()
+            {
+                m_owner.StopObserving(this);
+            }
+
+            private readonly GenerationReconciler m_owner;
+            private readonly HashSet<ISession> m_sessions;
+        }
+
+        private readonly Lock m_activationLock = new();
+        private readonly Dictionary<ISession, int> m_activating = [];
+        private readonly List<ActivationObserver> m_activationObservers = [];
         private readonly IServerInternal m_server;
     }
 }

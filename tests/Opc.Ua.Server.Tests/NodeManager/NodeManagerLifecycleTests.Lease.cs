@@ -158,6 +158,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ISession session = m_server.CurrentInstance.SessionManager.GetSession(
                 m_requestHeader.AuthenticationToken)!;
             NodeId sessionId = session.Id;
+            Assert.That(manager.ActivatedSessionIds.ToArray(), Does.Not.Contain(sessionId),
+                "Publication does not replay activation for an idle session.");
+            await BindFixtureSessionAsync().ConfigureAwait(false);
             Assert.That(manager.ActivatedSessionIds.ToArray(), Does.Contain(sessionId));
             try
             {

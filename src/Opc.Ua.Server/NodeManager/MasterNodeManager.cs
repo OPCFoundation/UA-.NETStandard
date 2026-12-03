@@ -685,34 +685,46 @@ namespace Opc.Ua.Server
             ISession? protocolSession,
             CancellationToken cancellationToken)
         {
+            ISessionManager sessions = Server.SessionManager;
+            ISession? activatedSession;
+            if (protocolSession is not null)
+            {
+                if (SessionTermination.IsClosingOrClaimed(protocolSession) ||
+                    !SessionManager.ContainsRegisteredSession(sessions, protocolSession))
+                {
+                    return;
+                }
+                activatedSession = protocolSession;
+            }
+            else if (context.Session is { } contextSession &&
+                contextSession.Id == sessionId &&
+                SessionManager.TryGetStockRegistration(sessions, contextSession, out bool registered))
+            {
+                // The caller's own stock session resolves by token lookup instead of a session listing.
+                activatedSession = registered ? contextSession : null;
+            }
+            else
+            {
+                activatedSession = sessions.GetSessions().FirstOrDefault(current => current.Id == sessionId);
+            }
+            if (activatedSession is null &&
+                !sessionId.IsNull &&
+                context.ActivationTargetSessionId == sessionId)
+            {
+                // The protocol target was removed after StandardServer's activation check.
+                return;
+            }
+
+            // Mark the activation before taking the view of the managers: a commit that publishes a generation
+            // after this view binds the session to it, because publication does not visit idle sessions.
+            using GenerationReconciler.ActivationScope activation = activatedSession is not null
+                ? GenerationReconciler.BeginActivation(activatedSession)
+                : default;
             IAsyncNodeManager[] activeNodeManagers = [.. m_nodeManagers];
             NotificationDispatchLease[] dispatches =
                 GetSessionNotificationDispatches(activeNodeManagers);
             try
             {
-                ISessionManager sessions = Server.SessionManager;
-                ISession? activatedSession;
-                if (protocolSession is not null)
-                {
-                    if (SessionTermination.IsClosingOrClaimed(protocolSession) ||
-                        !SessionManager.ContainsRegisteredSession(sessions, protocolSession))
-                    {
-                        return;
-                    }
-                    activatedSession = protocolSession;
-                }
-                else
-                {
-                    activatedSession = sessions.GetSessions().FirstOrDefault(current => current.Id == sessionId);
-                }
-                if (activatedSession is null &&
-                    !sessionId.IsNull &&
-                    context.ActivationTargetSessionId == sessionId)
-                {
-                    // The protocol target was removed after StandardServer's activation check.
-                    return;
-                }
-
                 foreach (NotificationDispatchLease dispatch in dispatches)
                 {
                     try

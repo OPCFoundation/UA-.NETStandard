@@ -59,8 +59,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var generation = new NodeManagerGeneration(
                     new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
                 var reconciler = new GenerationReconciler(server.Object);
-                GenerationReconciler.Bindings bindings = await reconciler.BindAsync(
-                    generation, CancellationToken.None).ConfigureAwait(false);
+                var bindings = new GenerationReconciler.Bindings();
+                await reconciler.ActivateSessionAsync(generation, original.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
                 if (replaceSession)
                 {
                     currentSession = replacement.Object;
@@ -214,6 +215,69 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Publication neither lists nor binds the open sessions: a generation learns about a session when that
+        /// session activates, so binding and reconciliation cost does not grow with idle sessions.
+        /// </summary>
+        [Test]
+        public async Task PublicationDoesNotListOrBindIdleSessionsAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            using (var events = new EventManager(server.Object, 100, 100))
+            {
+                server.SetupGet(value => value.EventManager).Returns(events);
+                var idle = new Mock<ISession>();
+                idle.SetupGet(value => value.Id).Returns(new NodeId("IdleSession", 2));
+                idle.SetupGet(value => value.Activated).Returns(true);
+                idle.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
+                var active = new Mock<ISession>();
+                active.SetupGet(value => value.Id).Returns(new NodeId("ActivatedSession", 2));
+                active.SetupGet(value => value.Activated).Returns(true);
+                active.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns([idle.Object, active.Object]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var manager = new Mock<IAsyncNodeManager>();
+                var generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+
+                GenerationReconciler.Bindings bindings = await reconciler.BindAsync(
+                    generation, CancellationToken.None).ConfigureAwait(false);
+                await reconciler.ReconcileAsync(generation, bindings, CancellationToken.None).ConfigureAwait(false);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(bindings.Sessions, Is.Empty);
+                    Assert.That(generation.SessionBindings, Is.Empty);
+                    sessions.Verify(value => value.GetSessions(), Times.Never);
+                    manager.Verify(value => value.SessionActivatedAsync(
+                        It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<CancellationToken>()), Times.Never);
+                }
+
+                // A session activated while the generation is live binds, and only it is reconciled and retired.
+                await reconciler.ActivateSessionAsync(generation, active.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+                await reconciler.ReconcileAsync(generation, bindings, CancellationToken.None).ConfigureAwait(false);
+                generation.Gate.Retire();
+                await reconciler.UnbindRetiredAsync(generation, false, CancellationToken.None).ConfigureAwait(false);
+
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(generation.SessionBindings, Is.Empty);
+                    manager.Verify(value => value.SessionActivatedAsync(
+                        It.IsAny<OperationContext>(), active.Object.Id, It.IsAny<CancellationToken>()), Times.Once);
+                    manager.Verify(value => value.SessionClosingAsync(
+                        It.IsAny<OperationContext>(), active.Object.Id, false, It.IsAny<CancellationToken>()),
+                        Times.Once);
+                    manager.Verify(value => value.SessionClosingAsync(
+                        It.IsAny<OperationContext>(), idle.Object.Id, It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+                        Times.Never);
+                }
+            }
+        }
+
+        /// <summary>
         /// Reconciliation releases an existing binding once even while a claimed custom session remains registered.
         /// </summary>
         [Test]
@@ -235,8 +299,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var generation = new NodeManagerGeneration(
                     new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
                 var reconciler = new GenerationReconciler(server.Object);
-                GenerationReconciler.Bindings bindings = await reconciler.BindAsync(
-                    generation, CancellationToken.None).ConfigureAwait(false);
+                var bindings = new GenerationReconciler.Bindings();
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
                 Assert.That(generation.SessionBindings, Has.Count.EqualTo(1));
                 Assert.That(SessionTermination.TryClaimClose(session.Object), Is.True);
 
@@ -408,20 +473,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 session.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
                 var sessions = new Mock<ISessionManager>();
                 NodeManagerGeneration? generation = null;
-                bool retireOnEnumeration = retireDuringActivation;
-                sessions.Setup(value => value.GetSessions()).Returns(() =>
-                {
-                    if (retireOnEnumeration)
-                    {
-                        retireOnEnumeration = false;
-                        Assert.That(generation!.Gate.ActiveCount, Is.EqualTo(1),
-                            "Session lookup runs after this notification's generation admission.");
-                        generation.Gate.Retire();
-                    }
-                    return [session.Object];
-                });
+                sessions.Setup(value => value.GetSessions()).Returns(() => [session.Object]);
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 var manager = new Mock<IAsyncNodeManager>();
+                if (retireDuringActivation)
+                {
+                    manager.Setup(value => value.SessionActivatedAsync(
+                        It.IsAny<OperationContext>(), session.Object.Id, It.IsAny<CancellationToken>()))
+                        .Callback(() =>
+                        {
+                            Assert.That(generation!.Gate.ActiveCount, Is.EqualTo(1),
+                                "The activation callback runs inside this notification's generation admission.");
+                            generation.Gate.Retire();
+                        })
+                        .Returns(default(ValueTask));
+                }
                 await using MasterNodeManager master =
                     DeterministicServerMock.CreateMasterNodeManager(server, [manager.Object]);
                 generation = master.Generations.GetOrCreate(manager.Object);
@@ -951,6 +1017,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerGeneration original = routing.Generations.GetOrCreate(resource.Object);
                 var reconciler = new GenerationReconciler(server.Object);
                 await reconciler.BindAsync(original, CancellationToken.None).ConfigureAwait(false);
+                await reconciler.ActivateSessionAsync(original, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
 
                 routing.Add(facade.Object, [1]);
                 NodeManagerGeneration published = routing.Revision.GetGeneration(facade.Object);
@@ -961,6 +1029,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(published.ResourceOwnership, Is.SameAs(original.ResourceOwnership));
                 Assert.That(itemGeneration!.Gate, Is.Not.SameAs(published.Gate));
                 await reconciler.BindAsync(published, CancellationToken.None).ConfigureAwait(false);
+                await reconciler.ActivateSessionAsync(published, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
                 routing.Remove(facade.Object);
 
                 if (failFirstRelease)
