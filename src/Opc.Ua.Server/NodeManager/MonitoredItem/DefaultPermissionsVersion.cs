@@ -37,7 +37,14 @@ namespace Opc.Ua.Server
         /// Moves on every notification. A value read before a verdict was computed that still
         /// matches afterwards means no notification was raised in between.
         /// </summary>
-        public long Value => Interlocked.Read(ref m_value);
+        /// <remarks>
+        /// Every monitored item reads this for every notification and event, on every core.
+        /// Interlocked.Read is a locked compare-exchange that takes the shared cache line
+        /// exclusive, so the value is read plainly where a 64-bit read is atomic.
+        /// </remarks>
+        public long Value => IntPtr.Size == 8
+            ? Volatile.Read(ref m_value)
+            : Interlocked.Read(ref m_value);
 
         /// <summary>
         /// Returns the counter of the server's current configuration node manager, reusing
