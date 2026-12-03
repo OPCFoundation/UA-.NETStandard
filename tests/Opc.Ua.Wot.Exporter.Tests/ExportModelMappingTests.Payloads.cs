@@ -18,6 +18,79 @@ namespace Opc.Ua.Wot.Exporter.Tests
     public sealed partial class ExportModelMappingTests
     {
         /// <summary>
+        /// Keeps nested QoS array items open for concrete subtype fields and reports their incomplete value schema.
+        /// </summary>
+        [TestCase("Publisher", "Transmit", 23604, 3011)]
+        [TestCase("Subscriber", "Receive", 23608, 3012)]
+        public async Task SupportedQosItemsAdmitConcreteSubtypeFieldsAsync(
+            string capability, string direction, int qosId, int capabilityQosId)
+        {
+            UANodeSet source = Source($$"""
+                <UADataType NodeId="i=23603" BrowseName="QosDataType" IsAbstract="true">
+                  <References><Reference ReferenceType="i=45" IsForward="false">i=22</Reference></References>
+                  <Definition Name="QosDataType" />
+                </UADataType>
+                <UADataType NodeId="i={{qosId}}" BrowseName="{{direction}}QosDataType" IsAbstract="true">
+                  <References><Reference ReferenceType="i=45" IsForward="false">i=23603</Reference></References>
+                  <Definition Name="{{direction}}QosDataType" />
+                </UADataType>
+                <UADataType NodeId="ns=1;i={{capabilityQosId}}" BrowseName="1:{{capability}}QosDataType">
+                  <References><Reference ReferenceType="i=45" IsForward="false">i=22</Reference></References>
+                  <Definition Name="1:{{capability}}QosDataType">
+                    <Field Name="QosCategory" DataType="i=12" />
+                    <Field Name="DatagramQos" DataType="i={{qosId}}" ValueRank="1"
+                      ArrayDimensions="0" AllowSubTypes="true" />
+                  </Definition>
+                </UADataType>
+                """);
+            WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter
+                .FromNodeSetDocumentsAsync(source, "model").ConfigureAwait(false);
+            Assert.That(result.Success, Is.True, string.Join(Environment.NewLine, result.Diagnostics));
+            using WotDocumentSet documents = result.Value!;
+            var mapping = new ExportModelMapping([source], new ExportMetadata(), false);
+            mapping.AddDefinitions(documents);
+            var diagnostics = new List<string>();
+            using JsonDocument document = Apply(mapping, $$$"""
+                {"properties":{"SupportedQos":{
+                  "uav:mapToType":"nsu=https://models.example.com/pump;i={{{capabilityQosId}}}","uav:valueRank":1,
+                  "type":"array","items":{"type":"object","properties":{
+                    "DatagramQos":{"type":"array","items":{
+                      "type":"object","additionalProperties":false,"properties":{}
+                    }}
+                  }}
+                } } }
+                """, diagnostics);
+
+            JsonElement capabilitySchema = document.RootElement.GetProperty("properties").GetProperty("SupportedQos")
+                .GetProperty("items");
+            JsonElement field = capabilitySchema.GetProperty("properties").GetProperty("DatagramQos");
+            JsonElement item = field.GetProperty("items");
+            Assert.That(capabilitySchema.GetProperty("additionalProperties").GetBoolean(), Is.False,
+                "The concrete capability Structure must remain closed.");
+            Assert.That(field.GetProperty("uav:mapToType").GetString(),
+                Is.EqualTo("i=" + qosId.ToString(CultureInfo.InvariantCulture)));
+            Assert.That(field.GetProperty("uav:valueRank").GetInt32(), Is.EqualTo(1));
+            Assert.That(item.GetProperty("type").GetString(), Is.EqualTo("object"));
+            Assert.That(item.GetProperty("uav:typeName").GetString(),
+                Is.EqualTo("org.opcfoundation.UA." + direction + "QosDataType"));
+            Assert.That(item.GetProperty("additionalProperties").GetBoolean(), Is.True,
+                "Concrete QoS subtype fields such as PriorityLabel must not be forbidden by the empty abstract base.");
+            Assert.That(item.GetProperty("properties").EnumerateObject(), Is.Empty);
+            Assert.That(diagnostics, Has.Some.Contains("Incomplete generic WoT schema")
+                .And.Contains("model#/properties/SupportedQos/items/properties/DatagramQos/items")
+                .And.Contains("abstract Structure"));
+            Assert.That(diagnostics, Has.Some.Contains("Subtyped Structure field values"));
+
+            var reappliedDiagnostics = new List<string>();
+            using JsonDocument reapplied = Apply(mapping, document.RootElement.GetRawText(), reappliedDiagnostics);
+            Assert.That(reapplied.RootElement.GetProperty("properties").GetProperty("SupportedQos")
+                .GetProperty("items").GetProperty("properties").GetProperty("DatagramQos")
+                .GetProperty("items").GetProperty("additionalProperties").GetBoolean(), Is.True);
+            Assert.That(reappliedDiagnostics, Has.Some.Contains(
+                "model#/properties/SupportedQos/items/properties/DatagramQos/items"));
+        }
+
+        /// <summary>
         /// Leaves abstract Structure arguments open without opening concrete types that inherit abstract definitions.
         /// </summary>
         [TestCase("input", -1, true, false)]
