@@ -35,10 +35,12 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Creates the instruments on a meter of the server's telemetry.
         /// </summary>
-        /// <param name="telemetry">The server's telemetry context.</param>
-        public NodeManagerMetrics(ITelemetryContext telemetry)
+        /// <param name="telemetry">The server's telemetry context, or null for the default one.</param>
+        public NodeManagerMetrics(ITelemetryContext? telemetry)
         {
-            m_meter = telemetry.CreateMeter();
+            // The extension falls back to the default telemetry when the server (a test double,
+            // for example) has none; the interface method would throw.
+            m_meter = TelemetryExtensions.CreateMeter(telemetry);
             m_verdictReused = m_meter.CreateCounter<long>(
                 "opcua.server.monitored_item.read_verdict.reused",
                 description: "Exact-source read checks of monitored items answered from a cached verdict, by path.");
@@ -77,7 +79,7 @@ namespace Opc.Ua.Server
         {
             if (m_verdictReused.Enabled)
             {
-                m_verdictReused.Add(1, new KeyValuePair<string, object?>(kPathTag, path));
+                Add(m_verdictReused, kPathTag, path);
             }
         }
 
@@ -89,7 +91,7 @@ namespace Opc.Ua.Server
         {
             if (m_verdictValidated.Enabled)
             {
-                m_verdictValidated.Add(1, new KeyValuePair<string, object?>(kPathTag, path));
+                Add(m_verdictValidated, kPathTag, path);
             }
         }
 
@@ -101,9 +103,10 @@ namespace Opc.Ua.Server
         /// <param name="acquired">The <see cref="Stopwatch"/> timestamp after the wait.</param>
         public void RecordMutationWait(string operation, long start, long acquired)
         {
-            m_mutationWait.Record(
-                (double)(acquired - start) / Stopwatch.Frequency,
-                new KeyValuePair<string, object?>(kOperationTag, operation));
+            if (m_mutationWait.Enabled)
+            {
+                Record(m_mutationWait, (double)(acquired - start) / Stopwatch.Frequency, operation);
+            }
         }
 
         /// <summary>
@@ -113,9 +116,10 @@ namespace Opc.Ua.Server
         /// <param name="acquired">The <see cref="Stopwatch"/> timestamp of the acquisition.</param>
         public void RecordMutationHold(string operation, long acquired)
         {
-            m_mutationHold.Record(
-                (double)(Stopwatch.GetTimestamp() - acquired) / Stopwatch.Frequency,
-                new KeyValuePair<string, object?>(kOperationTag, operation));
+            if (m_mutationHold.Enabled)
+            {
+                Record(m_mutationHold, (double)(Stopwatch.GetTimestamp() - acquired) / Stopwatch.Frequency, operation);
+            }
         }
 
         /// <summary>
@@ -124,6 +128,39 @@ namespace Opc.Ua.Server
         public void Close()
         {
             m_meter.Dispose();
+        }
+
+        /// <summary>
+        /// Adds one to a counter. Listener callbacks run synchronously on the caller; a listener that
+        /// throws must not fail a read check, so its exception is dropped here.
+        /// </summary>
+        private static void Add(Counter<long> counter, string tagName, string tagValue)
+        {
+            try
+            {
+                counter.Add(1, new KeyValuePair<string, object?>(tagName, tagValue));
+            }
+            catch (Exception)
+            {
+                // a failing listener loses this measurement, nothing else
+            }
+        }
+
+        /// <summary>
+        /// Records a duration. Listener callbacks run synchronously on the caller; a listener that
+        /// throws must not leave the lifecycle mutation held or interrupt its release, so its
+        /// exception is dropped here.
+        /// </summary>
+        private static void Record(Histogram<double> histogram, double seconds, string operation)
+        {
+            try
+            {
+                histogram.Record(seconds, new KeyValuePair<string, object?>(kOperationTag, operation));
+            }
+            catch (Exception)
+            {
+                // a failing listener loses this measurement, nothing else
+            }
         }
 
         private const string kPathTag = "opcua.path";

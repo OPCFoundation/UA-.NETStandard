@@ -87,6 +87,49 @@ namespace Opc.Ua.Server.Tests.NodeManager
             metrics.Close();
         }
 
+        /// <summary>
+        /// A listener that throws neither fails the read check nor leaves the lifecycle mutation held.
+        /// </summary>
+        [Test]
+        public async Task ThrowingListenerDoesNotLeakMutationAsync()
+        {
+            string tag = "test-" + Guid.NewGuid().ToString("N");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var metrics = new NodeManagerMetrics(NUnitTelemetryContext.Create());
+            int calls = 0;
+            using MeterListener doubles = Listen<double>((name, value, t) =>
+            {
+                if (t == tag)
+                {
+                    Interlocked.Increment(ref calls);
+                    throw new InvalidOperationException("listener failure");
+                }
+            }, "opcua.operation");
+            using MeterListener longs = Listen<long>((name, value, t) =>
+            {
+                if (t == tag)
+                {
+                    Interlocked.Increment(ref calls);
+                    throw new InvalidOperationException("listener failure");
+                }
+            }, "opcua.path");
+            using var writer = new LifecycleWriter();
+            using LifecycleWriter.OperationLifetime lifetime = writer.EnterOperation();
+
+            Assert.DoesNotThrow(() => metrics.VerdictReused(tag));
+            Assert.DoesNotThrow(() => metrics.VerdictValidated(tag));
+            LifecycleWriter.Mutation first = await writer.BeginMutationAsync(metrics, tag, timeout.Token)
+                .ConfigureAwait(false);
+            Assert.DoesNotThrow(first.Dispose);
+
+            // the mutation was released: a second one is admitted at once
+            LifecycleWriter.Mutation second = await writer.BeginMutationAsync(metrics, tag, timeout.Token)
+                .ConfigureAwait(false);
+            second.Dispose();
+            Assert.That(Volatile.Read(ref calls), Is.EqualTo(6));
+            metrics.Close();
+        }
+
         private static MeterListener Listen<T>(Action<string, T, string?> onMeasurement, string tagName)
             where T : struct
         {
