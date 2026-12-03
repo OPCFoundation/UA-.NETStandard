@@ -158,6 +158,11 @@ authoritative. A schema that cannot be fully represented, such as a recursive
 Structure or an unresolved type, produces a diagnostic with the document and
 schema pointer. Include all required DataType models to reduce these gaps.
 
+Abstract Structure values keep an open object schema so concrete subtypes can
+add fields. Declared and inherited fields remain in the schema. The exporter
+reports the schema as incomplete at each affected value location because the
+abstract declaration does not identify the concrete result type.
+
 Integer-backed OptionSets use the full unsigned range of their concrete storage
 type. Subtypes of the structured `OptionSet` (`i=12755`) are not integer
 bitmasks: their native value carries both `Value` and `ValidBits`. This structured

@@ -18,6 +18,80 @@ namespace Opc.Ua.Wot.Exporter.Tests
     public sealed partial class ExportModelMappingTests
     {
         /// <summary>
+        /// Leaves abstract Structure arguments open without opening concrete types that inherit abstract definitions.
+        /// </summary>
+        [TestCase("input", -1, true, false)]
+        [TestCase("output", 1, true, false)]
+        [TestCase("output", 2, true, false)]
+        [TestCase("output", 1, true, true)]
+        [TestCase("output", 1, false, false)]
+        [TestCase("output", 1, false, true)]
+        public async Task StructureArgumentSchemasRespectDeclaredTypeAbstractnessAsync(
+            string member, int rank, bool isAbstract, bool inheritsDefinition)
+        {
+            string definition = inheritsDefinition ? string.Empty : "<Definition Name=\"1:ResultType\" />";
+            UANodeSet source = Source($$"""
+                <UADataType NodeId="ns=1;i=3001" BrowseName="1:ResultBase" IsAbstract="true">
+                  <References><Reference ReferenceType="i=45" IsForward="false">i=22</Reference></References>
+                  <Definition Name="1:ResultBase"><Field Name="Result" DataType="i=19" /></Definition>
+                </UADataType>
+                <UADataType NodeId="ns=1;i=3002" BrowseName="1:ResultType"
+                  IsAbstract="{{isAbstract.ToString().ToLowerInvariant()}}">
+                  <References><Reference ReferenceType="i=45" IsForward="false"
+                    >{{(inheritsDefinition ? "ns=1;i=3001" : "i=22")}}</Reference></References>
+                  {{definition}}
+                </UADataType>
+                <UADataType NodeId="ns=1;i=3003" BrowseName="1:ConcreteResultType">
+                  <References><Reference ReferenceType="i=45" IsForward="false">ns=1;i=3002</Reference></References>
+                  <Definition Name="1:ConcreteResultType"><Field Name="ChangesApplied" DataType="i=1" /></Definition>
+                </UADataType>
+                """);
+            WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter
+                .FromNodeSetDocumentsAsync(source, "model").ConfigureAwait(false);
+            Assert.That(result.Success, Is.True, string.Join(Environment.NewLine, result.Diagnostics));
+            using WotDocumentSet documents = result.Value!;
+            var mapping = new ExportModelMapping([source], new ExportMetadata(), false);
+            mapping.AddDefinitions(documents);
+            var diagnostics = new List<string>();
+            using JsonDocument document = Apply(mapping, $$$"""
+                {"actions":{"EstablishConnections":{"{{{member}}}":{"type":"object","uav:argumentLayout":"named",
+                  "uav:fieldOrder":["Results"],"properties":{"Results":{
+                    "uav:mapToType":"nsu=https://models.example.com/pump;i=3002","uav:valueRank":{{{rank}}}
+                  } } } } } }
+                """, diagnostics);
+
+            JsonElement schema = document.RootElement.GetProperty("actions").GetProperty("EstablishConnections")
+                .GetProperty(member).GetProperty("properties").GetProperty("Results");
+            Assert.That(schema.GetProperty("uav:mapToType").GetString(),
+                Is.EqualTo("nsu=https://models.example.com/pump;i=3002"));
+            string pointer = "/actions/EstablishConnections/" + member + "/properties/Results";
+            for (int dimension = 0; dimension < rank; dimension++)
+            {
+                schema = schema.GetProperty("items");
+                pointer += "/items";
+            }
+            Assert.That(schema.GetProperty("type").GetString(), Is.EqualTo("object"));
+            Assert.That(schema.GetProperty("additionalProperties").GetBoolean(), Is.EqualTo(isAbstract),
+                "Only an abstract declaration needs to admit fields from unknown concrete result types.");
+            Assert.That(schema.GetProperty("properties").EnumerateObject().Select(field => field.Name),
+                Is.EqualTo(inheritsDefinition ? ["Result"] : Array.Empty<string>()));
+            if (inheritsDefinition)
+            {
+                Assert.That(schema.GetProperty("required").EnumerateArray().Select(field => field.GetString()),
+                    Is.EqualTo(["Result"]));
+            }
+            if (isAbstract)
+            {
+                Assert.That(diagnostics, Has.Some.Contains("Incomplete generic WoT schema")
+                    .And.Contains("model#" + pointer).And.Contains("abstract"));
+            }
+            else
+            {
+                Assert.That(diagnostics, Is.Empty);
+            }
+        }
+
+        /// <summary>
         /// Leaves foreign or incomplete Range encodings in the native projection without inventing limits.
         /// </summary>
         [TestCase("i=99999", "<Range><Low>0</Low><High>3600</High></Range>")]
@@ -161,8 +235,8 @@ namespace Opc.Ua.Wot.Exporter.Tests
             Assert.That(choice.GetProperty("oneOf").GetArrayLength(), Is.EqualTo(3));
             Assert.That(choice.GetProperty("oneOf")[0].GetProperty("required")[0].GetString(), Is.EqualTo("Count"));
             Assert.That(choice.GetProperty("oneOf")[2].GetProperty("const").EnumerateObject(), Is.Empty);
-            Assert.That(diagnostics.Single(), Does.Contain("Recursive DataType")
-                .And.Contain("#/properties/tree/properties/Children/items"));
+            Assert.That(diagnostics, Has.Some.Contains("Recursive DataType")
+                .And.Contains("#/properties/tree/properties/Children/items"));
         }
 
         /// <summary>

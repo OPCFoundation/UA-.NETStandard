@@ -205,7 +205,18 @@ namespace Opc.Ua.Wot.Exporter
                 if (definition?["uav:fields"] is JsonArray structureFields)
                 {
                     schema["type"] = "object";
-                    schema["additionalProperties"] = false;
+                    bool isAbstract = m_nodes.TryGetValue(identity, out NativeNode? native)
+                        ? native.Node is Export.UADataType { IsAbstract: true }
+                        : m_definitions.TryGetValue(identity, out JsonObject? declared) &&
+                            declared["uav:isAbstract"]?.GetValue<bool>() == true;
+                    schema["additionalProperties"] = isAbstract;
+                    if (isAbstract)
+                    {
+                        Incomplete(
+                            $"The abstract Structure DataType '{identity}' requires a concrete subtype; " +
+                            "the open schema describes only its declared and inherited fields.",
+                            pointer, href, diagnostics);
+                    }
                     var properties = new JsonObject();
                     var required = new JsonArray();
                     var order = new JsonArray();
