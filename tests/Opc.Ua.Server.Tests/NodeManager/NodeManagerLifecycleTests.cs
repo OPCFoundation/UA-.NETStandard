@@ -917,8 +917,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             using var destroyed = new NodeManagementLifecycleNodeManager(
                 server, configuration!, m_logger, kModelNamespaceUri + ":DestroyedReferenceSource");
-            destroyed.GetRemovedExternalReferences().Add(
-                new LocalReference(source, ReferenceTypeIds.HasComponent, false, new NodeId(9903)));
+            destroyed.RetainRemovedExternalReferences(
+                [new LocalReference(source, ReferenceTypeIds.HasComponent, false, new NodeId(9903))]);
 
             await ((IDynamicNodeManagerHost)server.NodeManager).RemoveDestroyedExternalReferencesAsync(
                 destroyed, timeout.Token).ConfigureAwait(false);
