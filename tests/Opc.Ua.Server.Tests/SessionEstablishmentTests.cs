@@ -157,6 +157,63 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public async Task CreateSessionWhileNothingIsBoundFailsHaltedBeforeAdmissionAsync()
+        {
+            using var fixture = new Fixture();
+            fixture.Started = false;
+
+            ServiceResultException sre = await Assert.ThrowsAsync<ServiceResultException>(
+                () => fixture.CreateSessionAsync().AsTask());
+
+            Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadServerHalted));
+            Assert.That(fixture.Admission.Attempts, Is.Zero);
+            Assert.That(fixture.Host.CompletedRequests, Is.Zero);
+        }
+
+        [Test]
+        public async Task ActivateSessionWhileNothingIsBoundFailsHaltedAndCompletesTheRequestAsync()
+        {
+            using var fixture = new Fixture();
+            fixture.Started = false;
+
+            ServiceResultException sre = await Assert.ThrowsAsync<ServiceResultException>(
+                () => fixture.ActivateSessionAsync().AsTask());
+
+            Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadServerHalted));
+            Assert.That(fixture.Host.CompletedRequests, Is.EqualTo(1));
+            Assert.That(fixture.Admission.ReleasedLeases, Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task CreateSessionKeepsTheRuntimeItStartedWithAsync()
+        {
+            using var fixture = new Fixture();
+            var restarted = new Mock<IServerInternal>();
+            fixture.SessionManager
+                .Setup(NoCreateSession())
+                .Callback(() => fixture.Component.Bind(
+                    new SessionEstablishmentRuntime(restarted.Object, null, 1, Fixture.MinNonceLength)))
+                .ReturnsAsync(new CreateSessionResult
+                {
+                    Session = fixture.Session.Object,
+                    SessionId = Fixture.SessionId,
+                    AuthenticationToken = Fixture.AuthenticationToken,
+                    ServerNonce = ByteString.From(new byte[32]),
+                    RevisedSessionTimeout = 60000
+                });
+
+            CreateSessionResponse response = await fixture.CreateSessionAsync();
+
+            Assert.That(response.MaxRequestMessageSize, Is.EqualTo((uint)Fixture.MaxMessageSize));
+            Assert.That(fixture.Diagnostics.CurrentSessionCount, Is.EqualTo(1));
+            Assert.That(fixture.Diagnostics.CumulatedSessionCount, Is.EqualTo(1));
+            Assert.That(fixture.SingleAudit<AuditCreateSessionEventState>().Status!.Value, Is.True);
+            restarted.Verify(
+                s => s.UpdateServerDiagnostics(It.IsAny<Action<ServerDiagnosticsSummaryDataType>>()),
+                Times.Never);
+        }
+
+        [Test]
         public async Task CreateSessionOverTheSessionLimitIsRejectedAuditedAndCountedAsync()
         {
             using var fixture = new Fixture();
@@ -391,6 +448,7 @@ namespace Opc.Ua.Server.Tests
         private sealed class Fixture : IDisposable
         {
             public const int MaxMessageSize = 4 * 1024 * 1024;
+            public const int MinNonceLength = 32;
             public static readonly NodeId SessionId = new(Guid.NewGuid(), 1);
             public static readonly NodeId AuthenticationToken = new(Guid.NewGuid(), 0);
             public static readonly ArrayOf<string> LocaleIds = ["en-US"];
@@ -440,11 +498,8 @@ namespace Opc.Ua.Server.Tests
                     Admission,
                     m_endpointLock,
                     s_telemetry.CreateLogger<SessionEstablishmentTests>(),
-                    () => Started ? ServerInternal.Object : null,
-                    () => m_certificateManager,
-                    () => null,
-                    () => MaxMessageSize,
-                    () => 32);
+                    () => null);
+                Started = true;
             }
 
             public SessionEstablishment Component { get; }
@@ -456,7 +511,23 @@ namespace Opc.Ua.Server.Tests
             public Mock<ISession> Session { get; } = new();
             public ServerDiagnosticsSummaryDataType Diagnostics { get; } = new();
             public List<AuditEventState> Audits { get; } = [];
-            public bool Started { get; set; } = true;
+            public bool Started
+            {
+                get => m_started;
+                set
+                {
+                    m_started = value;
+                    if (value)
+                    {
+                        Component.Bind(new SessionEstablishmentRuntime(
+                            ServerInternal.Object, m_certificateManager, MaxMessageSize, MinNonceLength));
+                    }
+                    else
+                    {
+                        Component.Unbind();
+                    }
+                }
+            }
 
             public T SingleAudit<T>() where T : AuditEventState
             {
@@ -552,6 +623,7 @@ namespace Opc.Ua.Server.Tests
             private readonly CertificateManager m_certificateManager;
             private readonly SystemContext m_auditContext;
             private readonly SemaphoreSlim m_endpointLock = new(1, 1);
+            private bool m_started;
         }
 
         /// <summary>
@@ -664,12 +736,14 @@ namespace Opc.Ua.Server.Tests
         {
             public StatusCode Refusal { get; set; } = StatusCodes.Good;
             public int ReleasedLeases => m_released;
+            public int Attempts { get; private set; }
 
             public ValueTask<IDisposable?> BeginSessionEstablishmentOrThrowAsync(
                 SecureChannelContext channelContext,
                 NodeId authenticationToken,
                 RequestLifetime requestLifetime)
             {
+                Attempts++;
                 if (StatusCode.IsBad(Refusal))
                 {
                     throw new ServiceResultException(Refusal);

@@ -97,11 +97,7 @@ namespace Opc.Ua.Server
                 m_admission,
                 m_semaphoreSlim,
                 m_logger,
-                () => m_serverInternal,
-                () => CertificateManager,
-                () => SecurityPolicyRegistry,
-                () => MessageContext.MaxMessageSize,
-                () => m_minNonceLength);
+                () => SecurityPolicyRegistry);
             m_lifecycle = new ServerLifecycle(this);
             m_nodeManagerLifecycle = new NodeManagerLifecycle(this, TimeProvider, lifecycleWriterFactory);
             m_eventLogger = telemetry.CreateLogger(

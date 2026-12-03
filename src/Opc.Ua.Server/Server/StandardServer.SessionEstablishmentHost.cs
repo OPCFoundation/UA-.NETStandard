@@ -15,6 +15,21 @@ namespace Opc.Ua.Server
     /// </summary>
     public partial class StandardServer
     {
+        /// <summary>
+        /// Binds what this start created to session establishment: the server
+        /// internal data just created and the certificate manager, message size and
+        /// nonce length the server resolved before creating it.
+        /// </summary>
+        /// <param name="serverInternal">The server internal data of this start.</param>
+        private void BindSessionEstablishment(ServerInternalData serverInternal)
+        {
+            m_sessionEstablishment.Bind(new SessionEstablishmentRuntime(
+                serverInternal,
+                CertificateManager,
+                MessageContext.MaxMessageSize,
+                m_minNonceLength));
+        }
+
         /// <inheritdoc/>
         ValueTask<OperationContext> ISessionEstablishmentHost.ValidateRequestAsync(
             SecureChannelContext secureChannelContext,

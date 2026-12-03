@@ -22,10 +22,12 @@ namespace Opc.Ua.Server
     /// through <see cref="ISessionEstablishmentHost"/>, which
     /// <see cref="StandardServer"/> implements by forwarding to its protected
     /// virtual members, so derived servers keep overriding them there.
-    /// The services the component uses are handed in by the constructor. The ones
-    /// a server creates on each start (the server internal data, the certificate
-    /// manager, the security policy registry, the message size and nonce length)
-    /// are handed in as accessors, so the component always sees the current ones.
+    /// The services that live as long as the server are handed in by the
+    /// constructor. What one start of the server creates (the server internal data,
+    /// the certificate manager, the message size and nonce length) is bound as one
+    /// <see cref="SessionEstablishmentRuntime"/> while the server internal data
+    /// exists, and a request reads all of it from the same start. While nothing is
+    /// bound the services fail with Bad_ServerHalted.
     /// </remarks>
     internal sealed class SessionEstablishment
     {
@@ -38,42 +40,48 @@ namespace Opc.Ua.Server
         /// The lock under which the server certificate and the endpoints are read.
         /// </param>
         /// <param name="logger">The logger of the server.</param>
-        /// <param name="serverInternal">
-        /// The server internal data, or null while the server is not started.
-        /// </param>
-        /// <param name="certificateManager">The certificate manager of the server.</param>
         /// <param name="securityPolicyRegistry">The security policy registry of the server.</param>
-        /// <param name="maxMessageSize">The maximum message size of the server.</param>
-        /// <param name="minNonceLength">The minimum length of a client nonce.</param>
         public SessionEstablishment(
             ISessionEstablishmentHost host,
             ISessionEstablishmentAdmission admission,
             SemaphoreSlim endpointLock,
             ILogger logger,
-            Func<IServerInternal?> serverInternal,
-            Func<CertificateManager?> certificateManager,
-            Func<ISecurityPolicyRegistry?> securityPolicyRegistry,
-            Func<int> maxMessageSize,
-            Func<int> minNonceLength)
+            Func<ISecurityPolicyRegistry?> securityPolicyRegistry)
         {
             m_host = host ?? throw new ArgumentNullException(nameof(host));
             m_admission = admission ?? throw new ArgumentNullException(nameof(admission));
             m_endpointLock = endpointLock ?? throw new ArgumentNullException(nameof(endpointLock));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            m_serverInternal = serverInternal ?? throw new ArgumentNullException(nameof(serverInternal));
-            m_certificateManager = certificateManager ??
-                throw new ArgumentNullException(nameof(certificateManager));
             m_securityPolicyRegistry = securityPolicyRegistry ??
                 throw new ArgumentNullException(nameof(securityPolicyRegistry));
-            m_maxMessageSize = maxMessageSize ?? throw new ArgumentNullException(nameof(maxMessageSize));
-            m_minNonceLength = minNonceLength ?? throw new ArgumentNullException(nameof(minNonceLength));
         }
 
         /// <summary>
-        /// The server internal data; Bad_ServerHalted while the server is not started.
+        /// Binds what a start of the server created; the server calls it when it
+        /// creates its internal data.
         /// </summary>
-        private IServerInternal ServerInternal =>
-            m_serverInternal() ?? throw new ServiceResultException(StatusCodes.BadServerHalted);
+        /// <param name="runtime">What the start created.</param>
+        public void Bind(SessionEstablishmentRuntime runtime)
+        {
+            Volatile.Write(ref m_runtime, runtime ?? throw new ArgumentNullException(nameof(runtime)));
+        }
+
+        /// <summary>
+        /// Unbinds what a start of the server created; the server calls it when it
+        /// releases its internal data. The services fail with Bad_ServerHalted from
+        /// then on.
+        /// </summary>
+        public void Unbind()
+        {
+            Volatile.Write(ref m_runtime, null);
+        }
+
+        /// <summary>
+        /// What the current start of the server created; Bad_ServerHalted while
+        /// nothing is bound.
+        /// </summary>
+        private SessionEstablishmentRuntime Runtime =>
+            Volatile.Read(ref m_runtime) ?? throw new ServiceResultException(StatusCodes.BadServerHalted);
 
         /// <summary>
         /// Invokes the CreateSession service.
@@ -97,7 +105,7 @@ namespace Opc.Ua.Server
             ByteString serverNonce;
             ByteString serverCertificate = default;
             ArrayOf<EndpointDescription> serverEndpoints = default;
-            uint maxRequestMessageSize = (uint)m_maxMessageSize();
+            uint maxRequestMessageSize = (uint)Runtime.MaxMessageSize;
 
             // Admission control: reject with BadServerTooBusy before doing the
             // CPU-bound certificate validation / signing when at capacity. The
@@ -147,6 +155,7 @@ namespace Opc.Ua.Server
             bool clientCertificateErrorAccepted = false;
             try
             {
+                SessionEstablishmentRuntime runtime = Runtime;
                 // The serverUri is not checked: Part 4 5.7.2.2 says the parameter
                 // is no longer used and the Server shall ignore any value provided.
                 // A 1.04 Client behind a gateway still sends the underlying Server's
@@ -178,7 +187,7 @@ namespace Opc.Ua.Server
                             }
                             clientCertificateChain = Utils.ParseCertificateChainBlob(
                                 clientCertificate,
-                                ServerInternal.Telemetry);
+                                runtime.Server.Telemetry);
                             parsedClientCertificate = clientCertificateChain[0].AddRef();
                             clientCertificateThumbprint = parsedClientCertificate.Thumbprint;
 
@@ -201,7 +210,7 @@ namespace Opc.Ua.Server
                         {
                             try
                             {
-                                CertificateValidationResult clientCertResult = await m_certificateManager()!
+                                CertificateValidationResult clientCertResult = await runtime.CertificateManager!
                                     .ValidateAsync(
                                         clientCertificateChain,
                                         TrustListIdentifier.Peers,
@@ -222,7 +231,7 @@ namespace Opc.Ua.Server
                                 if (string.IsNullOrEmpty(applicationUri) ||
                                     !X509Utils.CompareApplicationUriWithCertificate(parsedClientCertificate!, applicationUri))
                                 {
-                                    ServerInternal?.ReportAuditCertificateDataMismatchEvent(
+                                    runtime.Server.ReportAuditCertificateDataMismatchEvent(
                                         parsedClientCertificate!,
                                         null,
                                         applicationUri,
@@ -267,7 +276,7 @@ namespace Opc.Ua.Server
                 // verify the nonce provided by the client.
                 if (context.SecurityPolicyUri != SecurityPolicies.None)
                 {
-                    if (clientNonce.Length < m_minNonceLength() || clientNonce.Length > 128)
+                    if (clientNonce.Length < runtime.MinNonceLength || clientNonce.Length > 128)
                     {
                         throw new ServiceResultException(StatusCodes.BadNonceInvalid);
                     }
@@ -287,7 +296,7 @@ namespace Opc.Ua.Server
                 // load the certificate for the security profile. The session
                 // takes its own ref-counted handle on the certificate, so the
                 // acquired entry is disposed when this scope exits.
-                CertificateManager certificates = m_certificateManager() ??
+                CertificateManager certificates = runtime.CertificateManager ??
                     throw ServiceResultException.ConfigurationError("CertificateManager has not been initialized.");
                 using CertificateEntry? instanceEntry = ServerBase.AcquireEndpointCertificate(
                     context.ChannelContext!.EndpointDescription!, certificates, m_securityPolicyRegistry());
@@ -296,7 +305,7 @@ namespace Opc.Ua.Server
                 // create the session. The session manager marks the Session as not
                 // validated before it publishes it, so nothing reads it as validated.
                 context.ClientCertificateErrorAccepted = clientCertificateErrorAccepted;
-                CreateSessionResult result = await ServerInternal.SessionManager.CreateSessionAsync(
+                CreateSessionResult result = await runtime.Server.SessionManager.CreateSessionAsync(
                         context,
                         instanceCertificate,
                         sessionName,
@@ -331,7 +340,7 @@ namespace Opc.Ua.Server
                 // CumulatedSessionCount counts established sessions and is only
                 // incremented on the success path below; a failure from here on
                 // closes the session and counts it as rejected (Part 5 12.9).
-                ServerInternal.UpdateServerDiagnostics(diagnostics => diagnostics.CurrentSessionCount++);
+                runtime.Server.UpdateServerDiagnostics(diagnostics => diagnostics.CurrentSessionCount++);
                 sessionId = result.SessionId;
                 authenticationToken = result.AuthenticationToken;
                 serverNonce = result.ServerNonce;
@@ -365,7 +374,7 @@ namespace Opc.Ua.Server
                     {
                         Debug.Assert(session != null);
                         m_logger.ServerClientConnectsWithAnEndpointUrlEndpointUrl(endpointUrl);
-                        ServerInternal.ReportAuditUrlMismatchEvent(
+                        runtime.Server.ReportAuditUrlMismatchEvent(
                             context.AuditEntryId!,
                             session!,
                             revisedSessionTimeout,
@@ -418,7 +427,7 @@ namespace Opc.Ua.Server
                 m_logger.ServerSESSIONCREATEDSessionIdSessionId(sessionId);
 
                 // report audit for successful create session
-                ServerInternal.ReportAuditCreateSessionEvent(
+                runtime.Server.ReportAuditCreateSessionEvent(
                     context.AuditEntryId!,
                     session!,
                     context.ChannelContext.SecureChannelId,
@@ -434,7 +443,7 @@ namespace Opc.Ua.Server
                     responseHeader.AdditionalHeader = new ExtensionObject(parameters);
                 }
 
-                ServerInternal.UpdateServerDiagnostics(diagnostics => diagnostics.CumulatedSessionCount++);
+                runtime.Server.UpdateServerDiagnostics(diagnostics => diagnostics.CumulatedSessionCount++);
 
                 return new CreateSessionResponse
                 {
@@ -461,7 +470,7 @@ namespace Opc.Ua.Server
 
                 // report the failed AuditCreateSessionEvent. The channel id and the
                 // request certificate are known even when no session was created.
-                ServerInternal.ReportAuditCreateSessionEvent(
+                Runtime.Server.ReportAuditCreateSessionEvent(
                     context.AuditEntryId!,
                     session,
                     context.ChannelContext?.SecureChannelId,
@@ -473,7 +482,7 @@ namespace Opc.Ua.Server
 
                 if (session != null)
                 {
-                    await ServerInternal.SessionManager.CloseSessionAsync(session.Id, CancellationToken.None)
+                    await Runtime.Server.SessionManager.CloseSessionAsync(session.Id, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
                 else
@@ -482,7 +491,7 @@ namespace Opc.Ua.Server
                     clientIssuerCertificates?.Dispose();
                 }
 
-                CountRejectedSession(ServerInternal, e.StatusCode);
+                CountRejectedSession(Runtime.Server, e.StatusCode);
 
                 throw m_host.TranslateException((DiagnosticsMasks)requestHeader.ReturnDiagnostics, [], e)!;
             }
@@ -530,7 +539,7 @@ namespace Opc.Ua.Server
         {
             // a server that is not started or already stopped has no diagnostics
             // to update; the original rejection is what the caller has to see.
-            IServerInternal? server = m_serverInternal();
+            IServerInternal? server = Volatile.Read(ref m_runtime)?.Server;
             if (server == null)
             {
                 return;
@@ -580,9 +589,9 @@ namespace Opc.Ua.Server
         /// Looks up a session whose activation committed; a session that was removed
         /// or started closing since then fails with Bad_SessionClosed.
         /// </summary>
-        private ISession GetActivatedSessionOrThrowClosed(NodeId authenticationToken)
+        private ISession GetActivatedSessionOrThrowClosed(IServerInternal server, NodeId authenticationToken)
         {
-            ISession? session = ServerInternal.SessionManager.GetSession(authenticationToken);
+            ISession? session = server.SessionManager.GetSession(authenticationToken);
             if (session == null || SessionTermination.IsClosingOrClaimed(session))
             {
                 throw new ServiceResultException(StatusCodes.BadSessionClosed);
@@ -622,8 +631,9 @@ namespace Opc.Ua.Server
 
             try
             {
-                (serverNonce, ServiceResult activationStatus) = await ActivateAndNotifyAsync().ConfigureAwait(false);
-                ISession session = GetActivatedSessionOrThrowClosed(requestHeader.AuthenticationToken);
+                SessionEstablishmentRuntime runtime = Runtime;
+                (serverNonce, ServiceResult activationStatus) = await ActivateAndNotifyAsync(runtime.Server).ConfigureAwait(false);
+                ISession session = GetActivatedSessionOrThrowClosed(runtime.Server, requestHeader.AuthenticationToken);
 
                 AdditionalParametersType? parameters = null;
                 try
@@ -647,7 +657,7 @@ namespace Opc.Ua.Server
                 // a close that started during the awaited callbacks above must not be
                 // reported as a successful activation of a closing or removed session.
                 if (!ReferenceEquals(
-                        GetActivatedSessionOrThrowClosed(requestHeader.AuthenticationToken),
+                        GetActivatedSessionOrThrowClosed(runtime.Server, requestHeader.AuthenticationToken),
                         session))
                 {
                     throw new ServiceResultException(StatusCodes.BadSessionClosed);
@@ -656,7 +666,7 @@ namespace Opc.Ua.Server
                 m_logger.ServerSESSIONACTIVATED(session.Id);
 
                 // report the audit event for session activate
-                ServerInternal.ReportAuditActivateSessionEvent(
+                runtime.Server.ReportAuditActivateSessionEvent(
                     m_logger,
                     context.AuditEntryId!,
                     session!);
@@ -686,11 +696,11 @@ namespace Opc.Ua.Server
                 // report the audit event for failed session activate. Every failure,
                 // including cancellation and unexpected exceptions, is audited and
                 // counted, not only ServiceResultExceptions.
-                ISession? session = ServerInternal.SessionManager
+                ISession? session = Runtime.Server.SessionManager
                     .GetSession(requestHeader.AuthenticationToken);
 
                 m_logger.ServerSESSIONACTIVATEFailedErrorMessage(session?.Id, e.Message);
-                ServerInternal.ReportAuditActivateSessionEvent(
+                Runtime.Server.ReportAuditActivateSessionEvent(
                     m_logger,
                     context.AuditEntryId!,
                     session!,
@@ -698,7 +708,7 @@ namespace Opc.Ua.Server
                     e);
 
                 var sre = e as ServiceResultException;
-                ServerInternal.UpdateServerDiagnostics(diagnostics =>
+                Runtime.Server.UpdateServerDiagnostics(diagnostics =>
                 {
                     diagnostics.RejectedSessionCount++;
                     diagnostics.RejectedRequestsCount++;
@@ -725,10 +735,11 @@ namespace Opc.Ua.Server
                 m_host.OnRequestComplete(context);
             }
 
-            async ValueTask<(ByteString ServerNonce, ServiceResult ActivationStatus)> ActivateAndNotifyAsync()
+            async ValueTask<(ByteString ServerNonce, ServiceResult ActivationStatus)> ActivateAndNotifyAsync(
+                IServerInternal server)
             {
                 (bool identityChanged, ByteString nonce, ServiceResult status) =
-                    await ServerInternal.SessionManager.ActivateSessionAsync(
+                    await server.SessionManager.ActivateSessionAsync(
                         context,
                         requestHeader.AuthenticationToken,
                         clientSignature,
@@ -736,15 +747,15 @@ namespace Opc.Ua.Server
                         userTokenSignature,
                         localeIds,
                         requestLifetime.CancellationToken).ConfigureAwait(false);
-                ISession activatedSession = GetActivatedSessionOrThrowClosed(requestHeader.AuthenticationToken);
+                ISession activatedSession = GetActivatedSessionOrThrowClosed(server, requestHeader.AuthenticationToken);
                 if (identityChanged)
                 {
                     try
                     {
-                        IMasterNodeManager managers = ServerInternal.NodeManager;
+                        IMasterNodeManager managers = server.NodeManager;
                         if (managers is MasterNodeManager master &&
                             master.GetType() == typeof(MasterNodeManager) &&
-                            ServerInternal.SessionManager.GetType() == typeof(SessionManager))
+                            server.SessionManager.GetType() == typeof(SessionManager))
                         {
                             await master.NotifyRegisteredSessionActivatedAsync(
                                 context, activatedSession, CancellationToken.None).ConfigureAwait(false);
@@ -868,10 +879,7 @@ namespace Opc.Ua.Server
         private readonly ISessionEstablishmentAdmission m_admission;
         private readonly SemaphoreSlim m_endpointLock;
         private readonly ILogger m_logger;
-        private readonly Func<IServerInternal?> m_serverInternal;
-        private readonly Func<CertificateManager?> m_certificateManager;
         private readonly Func<ISecurityPolicyRegistry?> m_securityPolicyRegistry;
-        private readonly Func<int> m_maxMessageSize;
-        private readonly Func<int> m_minNonceLength;
+        private SessionEstablishmentRuntime? m_runtime;
     }
 }

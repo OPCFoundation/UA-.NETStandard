@@ -86,6 +86,7 @@ namespace Opc.Ua.Server
                         CertificateValidator = m_server.CertificateManager,
                         NamespaceDefaultRolePermissions = m_server.NamespaceDefaultRolePermissions
                     };
+                    m_server.BindSessionEstablishment(m_server.m_serverInternal);
 
                     foreach (IUserTokenAuthenticator authenticator in m_server.m_preStartAuthenticators)
                     {
@@ -520,6 +521,7 @@ namespace Opc.Ua.Server
                     {
                         await RunShutdownStageAsync(failures, serverInternal.DisposeAsync).ConfigureAwait(false);
                         m_server.m_serverInternal = null;
+                        m_server.m_sessionEstablishment.Unbind();
                         ReleaseNodeManagerHost();
                     }
                 }
@@ -575,6 +577,7 @@ namespace Opc.Ua.Server
                             if (ReferenceEquals(m_server.m_serverInternal, serverInternal))
                             {
                                 m_server.m_serverInternal = null;
+                                m_server.m_sessionEstablishment.Unbind();
                                 ReleaseNodeManagerHost();
                             }
                         }
