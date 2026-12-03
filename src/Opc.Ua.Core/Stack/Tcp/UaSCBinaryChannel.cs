@@ -3047,10 +3047,14 @@ namespace Opc.Ua.Bindings
             /// The request id associated with the operation.
             /// </summary>
             /// <remarks>
-            /// A pooled operation changes it under its lock for each use, and to 0, which is
-            /// never a request id, while it is in the pool.
+            /// The operation's use id: a pooled operation changes it for each use, and to 0,
+            /// which is never a request id, while it is in the pool.
             /// </remarks>
-            public uint RequestId { get; set; }
+            public uint RequestId
+            {
+                get => UseId;
+                set => UseId = value;
+            }
 
             /// <summary>
             /// The body of the request or response associated with the operation.
@@ -3076,17 +3080,14 @@ namespace Opc.Ua.Bindings
             /// <returns><see langword="false"/> when the operation cannot be reused.</returns>
             internal bool TryRenew(uint requestId, long timeoutDeadline)
             {
-                lock (SyncRoot)
+                // the operation is not shared while it is renewed: the request is not sent yet
+                if (!TryRenewUse(requestId, timeoutDeadline))
                 {
-                    if (!TryReset(timeoutDeadline))
-                    {
-                        return false;
-                    }
-                    MessageBody = null;
-                    RequestId = requestId;
-                    Volatile.Write(ref m_holds, kWaitHold | kWriteHold);
-                    return true;
+                    return false;
                 }
+                MessageBody = null;
+                Volatile.Write(ref m_holds, kWaitHold | kWriteHold);
+                return true;
             }
 
             /// <summary>
@@ -3119,13 +3120,11 @@ namespace Opc.Ua.Bindings
                         {
                             return false;
                         }
-                        lock (SyncRoot)
-                        {
-                            // a completion that looked the operation up for its last request
-                            // finds another request id from here on.
-                            RequestId = 0;
-                            MessageBody = null;
-                        }
+                        // a completion that looked the operation up for its last request
+                        // finds another request id from here on, and so no longer stores
+                        // a response.
+                        EndUse();
+                        MessageBody = null;
                         return true;
                     }
                 }
@@ -3141,10 +3140,7 @@ namespace Opc.Ua.Bindings
                     return Fault(doNotBlock, error);
                 }
                 // a pooled operation has no callback, which would run under the lock
-                lock (SyncRoot)
-                {
-                    return RequestId == requestId && Fault(doNotBlock, error);
-                }
+                return TryFaultUse(requestId, doNotBlock, error);
             }
 
             /// <summary>
@@ -3157,15 +3153,11 @@ namespace Opc.Ua.Bindings
                     MessageBody = response;
                     return Complete(true, 0);
                 }
-                lock (SyncRoot)
-                {
-                    if (RequestId != requestId || IsCompleted)
-                    {
-                        return false;
-                    }
-                    MessageBody = response;
-                    return Complete(true, 0);
-                }
+                return TryCompleteUse(
+                    requestId,
+                    0,
+                    response,
+                    static (operation, body) => ((WriteOperation)operation).MessageBody = body);
             }
 
             /// <summary>
@@ -3180,10 +3172,7 @@ namespace Opc.Ua.Bindings
                 {
                     return TimeOutIfExpired(now);
                 }
-                lock (SyncRoot)
-                {
-                    return RequestId != requestId || TimeOutIfExpired(now);
-                }
+                return TimeOutUseIfExpired(requestId, now);
             }
 
             /// <summary>

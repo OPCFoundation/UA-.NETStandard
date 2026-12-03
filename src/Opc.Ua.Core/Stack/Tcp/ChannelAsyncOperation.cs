@@ -84,39 +84,122 @@ namespace Opc.Ua.Bindings
         internal long TimeoutDeadline { get; private set; }
 
         /// <summary>
-        /// The lock of the operation, for a derived operation that changes state of its
-        /// own together with completing it. Completing the operation takes it again.
+        /// Identifies the current use of an operation that is reused, such as the
+        /// request it serves; 0 while it serves none.
         /// </summary>
-        private protected Lock SyncRoot => m_lock;
+        /// <remarks>
+        /// An operation that is not reused sets it once, before it is shared. A reused
+        /// operation changes it only through <see cref="TryRenewUse"/> and
+        /// <see cref="EndUse"/>, and the completions that name a use
+        /// (<see cref="TryFaultUse"/>, <see cref="TryCompleteUse{TArg}"/> and
+        /// <see cref="TimeOutUseIfExpired"/>) check it under the operation's lock, so a
+        /// completion meant for an earlier use never completes a later one.
+        /// </remarks>
+        private protected uint UseId
+        {
+            get => Volatile.Read(ref m_useId);
+            set => Volatile.Write(ref m_useId, value);
+        }
 
         /// <summary>
-        /// Resets a finished operation for another use, with the caller holding
-        /// <see cref="SyncRoot"/>.
+        /// Resets a finished operation for another use.
         /// </summary>
+        /// <param name="useId">The new <see cref="UseId"/>, not 0.</param>
         /// <param name="timeoutDeadline">The new <see cref="TimeoutDeadline"/>.</param>
         /// <returns><see langword="false"/> when the operation cannot be reused: it has a
         /// callback or a timer, or a wait other than <see cref="WaitForCompletionAsync"/>
         /// or additional state was used, or its wait has not ended.</returns>
         /// <remarks>
-        /// The caller must make sure that nothing completes the previous use of the
-        /// operation any more, and that its wait was awaited.
+        /// The caller must have ended the previous use with <see cref="EndUse"/> and
+        /// awaited its wait.
         /// </remarks>
-        private protected bool TryReset(long timeoutDeadline)
+        private protected bool TryRenewUse(uint useId, long timeoutDeadline)
         {
-            if (m_callback != null || m_asyncState != null || m_timer != null || m_event != null ||
-                m_tcs != null || m_properties != null || m_waiting)
+            lock (m_lock)
             {
-                return false;
+                if (m_callback != null || m_asyncState != null || m_timer != null || m_event != null ||
+                    m_tcs != null || m_properties != null || m_waiting)
+                {
+                    return false;
+                }
+                m_completed = false;
+                m_response = default;
+                m_error = null;
+                m_waitRegistration = default;
+                m_waitResultSet = 0;
+                m_waitCore.Reset();
+                m_waitCore.RunContinuationsAsynchronously = true;
+                TimeoutDeadline = timeoutDeadline;
+                m_useId = useId;
+                return true;
             }
-            m_completed = false;
-            m_response = default;
-            m_error = null;
-            m_waitRegistration = default;
-            m_waitResultSet = 0;
-            m_waitCore.Reset();
-            m_waitCore.RunContinuationsAsynchronously = true;
-            TimeoutDeadline = timeoutDeadline;
-            return true;
+        }
+
+        /// <summary>
+        /// Ends the current use: a completion that names it does nothing from here on.
+        /// </summary>
+        private protected void EndUse()
+        {
+            lock (m_lock)
+            {
+                m_useId = 0;
+            }
+        }
+
+        /// <summary>
+        /// Faults the operation if it still serves <paramref name="useId"/>.
+        /// </summary>
+        /// <remarks>
+        /// Runs the completion under the operation's lock, so a reused operation must
+        /// have no callback.
+        /// </remarks>
+        private protected bool TryFaultUse(uint useId, bool doNotBlock, ServiceResult error)
+        {
+            lock (m_lock)
+            {
+                return m_useId == useId && Fault(doNotBlock, error);
+            }
+        }
+
+        /// <summary>
+        /// Completes the operation with <paramref name="response"/> if it still serves
+        /// <paramref name="useId"/> and is not completed yet.
+        /// </summary>
+        /// <typeparam name="TArg">The type of <paramref name="argument"/>.</typeparam>
+        /// <param name="useId">The use the completion is meant for.</param>
+        /// <param name="response">The response to complete with.</param>
+        /// <param name="argument">The argument of <paramref name="onCompleting"/>.</param>
+        /// <param name="onCompleting">Stores state of a derived operation that belongs
+        /// to the completion, under the operation's lock, just before it completes.</param>
+        private protected bool TryCompleteUse<TArg>(
+            uint useId,
+            T response,
+            TArg argument,
+            Action<ChannelAsyncOperation<T>, TArg> onCompleting)
+        {
+            lock (m_lock)
+            {
+                if (m_useId != useId || m_completed)
+                {
+                    return false;
+                }
+                onCompleting(this, argument);
+                return Complete(true, response);
+            }
+        }
+
+        /// <summary>
+        /// Times the operation out like <see cref="TimeOutIfExpired(long)"/> if it still
+        /// serves <paramref name="useId"/>.
+        /// </summary>
+        /// <returns><see langword="true"/> if the deadline has passed or the operation
+        /// no longer serves <paramref name="useId"/>.</returns>
+        private protected bool TimeOutUseIfExpired(uint useId, long now)
+        {
+            lock (m_lock)
+            {
+                return m_useId != useId || TimeOutIfExpired(now);
+            }
         }
 
         /// <summary>
@@ -684,6 +767,7 @@ namespace Opc.Ua.Bindings
             static state => ((ChannelAsyncOperation<T>)state!).OnTimeout(null);
         private static readonly object? s_boxedDefault = default(T);
         private readonly Lock m_lock = new();
+        private uint m_useId;
         private readonly AsyncCallback? m_callback;
         private readonly object? m_asyncState;
         private readonly bool m_synchronous;
