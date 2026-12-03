@@ -41,8 +41,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             metrics.VerdictReused(path);
             metrics.VerdictValidated(path);
 
-            Assert.That(counts.GetValueOrDefault("opcua.server.monitored_item.read_verdict.reused"), Is.EqualTo(2));
-            Assert.That(counts.GetValueOrDefault("opcua.server.monitored_item.read_verdict.validated"), Is.EqualTo(1));
+            Assert.That(counts.TryGetValue("opcua.server.monitored_item.read_verdict.reused", out long reused) ? reused : 0, Is.EqualTo(2));
+            Assert.That(counts.TryGetValue("opcua.server.monitored_item.read_verdict.validated", out long validated) ? validated : 0, Is.EqualTo(1));
             metrics.Close();
         }
 
