@@ -2245,7 +2245,7 @@ namespace Opc.Ua.Server
                     ignoreFilters,
                     initialValue: initialValue);
                 if (m_isDeleted &&
-                    m_server.NodeManager is MasterNodeManager master &&
+                    m_server.TryGetNodeManager() is MasterNodeManager master &&
                     !master.IsSourceEmissionAllowed(NodeManager))
                 {
                     QueueNodeIdUnknown();
@@ -2475,7 +2475,7 @@ namespace Opc.Ua.Server
                 EventFields = eventFieldValues
             };
             object? stamp = null;
-            EventManager? eventManager = m_server.EventManager;
+            EventManager? eventManager = m_server.TryGetEventManager();
             if (eventManager != null)
             {
                 // with a shared evaluation the stamp depends only on the event and the shared
@@ -2660,7 +2660,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            m_server.EventManager?.AdmitEvent(m_server.DefaultSystemContext, instance);
+            m_server.TryGetEventManager()?.AdmitEvent(m_server.DefaultSystemContext, instance);
 
             // the evaluation shared by the items with an equal filter, when the event
             // consumer offers one for this event.
@@ -2797,7 +2797,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            m_server.EventManager?.AdmitEventFields(fields);
+            m_server.TryGetEventManager()?.AdmitEventFields(fields);
             lock (m_lock)
             {
                 if (m_isDisposed)

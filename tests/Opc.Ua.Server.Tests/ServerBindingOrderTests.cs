@@ -107,6 +107,38 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// Code that may run before startup binds the address-space managers (startup
+        /// cleanup, generation retirement, node managers created before the master)
+        /// reads them through the tolerant readers and sees null, while a plain read
+        /// throws.
+        /// </summary>
+        [Test]
+        public async Task AddressSpaceManagersReadAsNullThroughTheTolerantReadersAsync()
+        {
+            await using ServerInternalData data = CreateData();
+            IServerInternal server = data;
+
+            Assert.Throws<InvalidOperationException>(() => _ = data.NodeManager);
+            Assert.Throws<InvalidOperationException>(() => _ = data.EventManager);
+            Assert.Throws<InvalidOperationException>(() => _ = data.ServerObject);
+            Assert.Throws<InvalidOperationException>(() => _ = data.ConformanceUnitsManager);
+            Assert.Multiple(() =>
+            {
+                Assert.That(server.TryGetNodeManager(), Is.Null);
+                Assert.That(server.TryGetEventManager(), Is.Null);
+                Assert.That(server.TryGetSubscriptionManager(), Is.Null);
+                Assert.That(server.TryGetDiagnosticsNodeManager(), Is.Null);
+                Assert.That(server.TryGetCoreNodeManager(), Is.Null);
+                Assert.That(server.TryGetConfigurationNodeManager(), Is.Null);
+                Assert.That(server.TryGetAggregateManager(), Is.Null);
+                Assert.That(server.TryGetServerObject(), Is.Null);
+                Assert.That(((IConformanceUnitsManagerProvider)data).ConformanceUnitsManager, Is.Null);
+                Assert.That(data.SubscriptionStore, Is.Null, "the store is optional, not guarded");
+                Assert.That(data.MonitoredItemQueueFactory, Is.Null, "the factory is optional, not guarded");
+            });
+        }
+
+        /// <summary>
         /// Reading a guarded manager after the server shut down throws
         /// ObjectDisposedException; the probes return null.
         /// </summary>

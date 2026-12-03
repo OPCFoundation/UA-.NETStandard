@@ -2171,7 +2171,7 @@ namespace Opc.Ua.Server
             {
                 return bound;
             }
-            if (server.NodeManager is MasterNodeManager master)
+            if (server.TryGetNodeManager() is MasterNodeManager master)
             {
                 return master.Generations;
             }

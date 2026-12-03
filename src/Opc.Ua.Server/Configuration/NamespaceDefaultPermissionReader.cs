@@ -104,7 +104,7 @@ namespace Opc.Ua.Server
             }
 
             OperationContext? operationContext = callerContext.OperationContext;
-            IConfigurationNodeManager? configuration = server.NodeManager?.ConfigurationNodeManager;
+            IConfigurationNodeManager? configuration = server.TryGetNodeManager()?.ConfigurationNodeManager;
             if (TryGetCached(operationContext, configuration, namespaceIndex, out NamespaceDefaultPermissions cached))
             {
                 return cached;
@@ -159,7 +159,7 @@ namespace Opc.Ua.Server
             }
 
             OperationContext? operationContext = callerContext.OperationContext;
-            IConfigurationNodeManager? configuration = server.NodeManager?.ConfigurationNodeManager;
+            IConfigurationNodeManager? configuration = server.TryGetNodeManager()?.ConfigurationNodeManager;
             if (TryGetCached(operationContext, configuration, namespaceIndex, out NamespaceDefaultPermissions cached))
             {
                 return cached;
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server
             out NamespaceMetadataNode? state)
         {
             state = null;
-            IConfigurationNodeManager? configuration = server.NodeManager?.ConfigurationNodeManager;
+            IConfigurationNodeManager? configuration = server.TryGetNodeManager()?.ConfigurationNodeManager;
             if (configuration == null)
             {
                 return true;

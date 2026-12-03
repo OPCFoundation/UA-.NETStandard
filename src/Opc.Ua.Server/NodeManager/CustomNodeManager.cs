@@ -1595,7 +1595,7 @@ namespace Opc.Ua.Server
             {
                 NodeStateLifecycle.CompleteForRegistration(context, activeNode, m_logger);
             }
-            if (Server.NodeManager is MasterNodeManager master)
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 master.IndexManagedNode(m_asyncNodeManager, SystemContext.NamespaceUris, PredefinedNodes, activeNode);
             }
@@ -5223,9 +5223,9 @@ namespace Opc.Ua.Server
 
                 // subscribe to existing events.
                 if (!SuppressExistingEventSubscriptions &&
-                    Server.EventManager != null)
+                    Server.TryGetEventManager() is { } eventManager)
                 {
-                    IList<IEventMonitoredItem> monitoredItems = Server.EventManager
+                    IList<IEventMonitoredItem> monitoredItems = eventManager
                         .GetMonitoredItems();
 
                     for (int ii = 0; ii < monitoredItems.Count; ii++)

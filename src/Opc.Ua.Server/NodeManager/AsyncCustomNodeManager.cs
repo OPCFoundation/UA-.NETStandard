@@ -849,7 +849,7 @@ namespace Opc.Ua.Server
                     return;
                 }
             }
-            if (Server.NodeManager is MasterNodeManager master &&
+            if (Server.TryGetNodeManager() is MasterNodeManager master &&
                 await master.TryAddManagedNodeReferenceAsync(this, target, reference, cancellationToken)
                     .ConfigureAwait(false))
             {
@@ -2417,7 +2417,7 @@ namespace Opc.Ua.Server
             }
 
             NodeId parentId = (node as BaseInstanceState)?.Parent?.NodeId ?? default;
-            MasterNodeManager? reservationOwner = Server.NodeManager as MasterNodeManager;
+            MasterNodeManager? reservationOwner = Server.TryGetNodeManager() as MasterNodeManager;
             var deletedNodes = new List<NodeState>();
             if (reservationOwner is not null)
             {
@@ -4438,7 +4438,7 @@ namespace Opc.Ua.Server
                     Server.TypeTree);
             }
 
-            if (Server.NodeManager is MasterNodeManager master)
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 master.IndexManagedNode(this, SystemContext.NamespaceUris, PredefinedNodes, activeNode, reservedNodeId);
             }
@@ -4610,7 +4610,7 @@ namespace Opc.Ua.Server
                 }
                 return;
             }
-            if (Server.NodeManager is MasterNodeManager master)
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 await master.RemoveManagedNodeReferencesAsync(this, references, null, cancellationToken)
                     .ConfigureAwait(false);
@@ -9074,15 +9074,15 @@ namespace Opc.Ua.Server
             // subscribe to existing events.
             ChangePreparer.StagingServer? staging = ChangePreparer.GetServer(this);
             bool canAttachExistingSubscriptions = staging is null ||
-                Server.NodeManager is not MasterNodeManager master ||
+                Server.TryGetNodeManager() is not MasterNodeManager master ||
                 master.GetPublishedRootNotifierOwner(this) is not null;
             if (!SuppressExistingEventSubscriptions &&
                 canAttachExistingSubscriptions &&
                 (staging is null ||
                     (!staging.IsStaging && !staging.IsDetached)) &&
-                Server.EventManager != null)
+                Server.TryGetEventManager() is { } eventManager)
             {
-                IList<IEventMonitoredItem> monitoredItems = Server.EventManager
+                IList<IEventMonitoredItem> monitoredItems = eventManager
                     .GetMonitoredItems();
 
                 for (int ii = 0; ii < monitoredItems.Count; ii++)
@@ -9169,7 +9169,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
-            if (stagingServer?.RegisteredFacade is { } facade && Server.NodeManager is MasterNodeManager master)
+            if (stagingServer?.RegisteredFacade is { } facade && Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 foreach (NodeId notifierId in stagingServer.GetWithdrawnRootNotifierReferences())
                 {
@@ -9204,7 +9204,7 @@ namespace Opc.Ua.Server
                 return true;
             }
 
-            if (Server.NodeManager is MasterNodeManager master)
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 IAsyncNodeManager? facade = master.GetPublishedRootNotifierOwner(this);
                 if (facade is not null)
@@ -9311,7 +9311,7 @@ namespace Opc.Ua.Server
                     stagingServer?.IsDetached != true &&
                     notifier.NodeId != ObjectIds.Server)
                 {
-                    if (stagingServer is not null && Server.NodeManager is MasterNodeManager master)
+                    if (stagingServer is not null && Server.TryGetNodeManager() is MasterNodeManager master)
                     {
                         await master.RemoveManagedNodeReferencesAsync(
                             this,
@@ -9322,7 +9322,7 @@ namespace Opc.Ua.Server
                             null,
                             cancellationToken).ConfigureAwait(false);
                     }
-                    else if (Server.ServerObject is { } serverObject &&
+                    else if (Server.TryGetServerObject() is { } serverObject &&
                         serverObject.ReferenceExists(
                             ReferenceTypeIds.HasNotifier,
                             false,
