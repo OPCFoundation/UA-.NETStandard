@@ -67,11 +67,6 @@ namespace Opc.Ua.Server
         /// <value>The node manager.</value>
         IMasterNodeManager NodeManager { get; }
 
-        /// <summary>
-        /// The internal node manager for the servers.
-        /// </summary>
-        /// <value>The core node manager.</value>
-        ICoreNodeManager CoreNodeManager { get; }
 
         /// <summary>
         /// Returns the node manager that managers the server diagnostics.

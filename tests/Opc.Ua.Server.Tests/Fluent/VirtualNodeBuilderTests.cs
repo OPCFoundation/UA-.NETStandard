@@ -1806,11 +1806,9 @@ namespace Opc.Ua.Server.Tests.Fluent
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(new Mock<IDiagnosticsNodeManager>().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(new Mock<ICoreNodeManager>().Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var master = new MasterNodeManager(server.Object,
-                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, null,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 externalManager == null ? [manager] : [manager, externalManager]);
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;

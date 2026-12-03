@@ -136,9 +136,7 @@ namespace Opc.Ua.Di.Tests
                     ApplicationUri = "urn:security:f22:server",
                     ServerConfiguration = new ServerConfiguration()
                 };
-                m_core = new CoreNodeManager(server.Object, configuration);
-                server.SetupGet(value => value.CoreNodeManager).Returns(m_core);
-                master.SetupGet(value => value.CoreNodeManager).Returns(m_core);
+                m_core = new BaseModelNodeManager(server.Object, configuration);
                 m_manager = new RoboticsNodeManager(
                     server.Object,
                     configuration,
@@ -197,10 +195,7 @@ namespace Opc.Ua.Di.Tests
                 var harness = new Harness();
                 try
                 {
-                    await harness.m_core.ImportNodesAsync(
-                        harness.m_core.SystemContext,
-                        new NodeStateCollection().AddOpcUa(harness.m_core.SystemContext),
-                        isInternal: true).ConfigureAwait(false);
+                    await harness.m_core.ImportBaseModelAsync().ConfigureAwait(false);
                     await harness.m_manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                         .ConfigureAwait(false);
                     IRoboticsBuildContext context = harness.m_manager.CreateRoboticsBuildContext();
@@ -273,13 +268,38 @@ namespace Opc.Ua.Di.Tests
             private readonly RoboticsNodeManager m_manager;
 
             /// <summary>The offline owner of the real OPC UA base model.</summary>
-            private readonly CoreNodeManager m_core;
+            private readonly BaseModelNodeManager m_core;
 
             /// <summary>The real sample configurator.</summary>
             private readonly global::Robotics.RobotCell m_cell;
 
             /// <summary>The test-owned monitored-item queue factory.</summary>
             private readonly MonitoredItemQueueFactory m_queues;
+        }
+
+        /// <summary>
+        /// Registers the OPC UA base model offline so its types reach the server's type tree.
+        /// </summary>
+        private sealed class BaseModelNodeManager : AsyncCustomNodeManager
+        {
+            /// <summary>
+            /// Creates a manager without any namespace of its own.
+            /// </summary>
+            public BaseModelNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+                : base(server, configuration, useSamplingGroups: true)
+            {
+            }
+
+            /// <summary>
+            /// Registers every namespace-0 node of the generated base model.
+            /// </summary>
+            public async ValueTask ImportBaseModelAsync()
+            {
+                foreach (NodeState node in new NodeStateCollection().AddOpcUa(SystemContext))
+                {
+                    await AddPredefinedNodeAsync(node).ConfigureAwait(false);
+                }
+            }
         }
     }
 }

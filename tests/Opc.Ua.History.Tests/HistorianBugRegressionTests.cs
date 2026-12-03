@@ -998,8 +998,6 @@ namespace Opc.Ua.History.Tests
                     .Returns(new ServerObjectState(null));
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(serverNodeManager.Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
                 Data.SetMainNodeManagerFactory(factory.Object);
                 Master = new MasterNodeManager(Data, configuration, new NodeManagerRoutingTable());
                 Data.SetNodeManager(Master);

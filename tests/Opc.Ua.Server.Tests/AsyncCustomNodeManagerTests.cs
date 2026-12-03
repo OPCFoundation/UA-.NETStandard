@@ -1333,11 +1333,9 @@ namespace Opc.Ua.Server.Tests
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(new Mock<ICoreNodeManager>().Object);
             m_mockServer.Setup(value => value.MainNodeManagerFactory).Returns(factory.Object);
-            using var master = new MasterNodeManager(
-                m_mockServer.Object, m_configuration, null, [manager, foreignManager.Object]);
+            IAsyncNodeManager[] managers = [manager, foreignManager.Object];
+            using var master = new MasterNodeManager(m_mockServer.Object, m_configuration, managers);
             m_mockServer.Setup(value => value.NodeManager).Returns(master);
             m_mockServer.Invocations.Clear();
 

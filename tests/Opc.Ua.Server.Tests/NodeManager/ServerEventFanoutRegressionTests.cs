@@ -51,7 +51,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var filter = new EventFilter();
                 filter.AddSelectClause(ObjectTypeIds.BaseEventType, QualifiedName.From(BrowseNames.Message));
                 var item = (MonitoredItem)events.CreateMonitoredItem(
-                    context, master.CoreNodeManager!, null!, 1, new MonitoredItemIdFactory(),
+                    context, master.DiagnosticsNodeManager!, null!, 1, new MonitoredItemIdFactory(),
                     TimestampsToReturn.Both, 1000,
                     new MonitoredItemCreateRequest
                     {
@@ -127,7 +127,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         foreign, []))
                     {
                         bool foreignAccepted = MasterNodeManager.TryCaptureSourceEmission(
-                            foreign.Object, foreignMaster.CoreNodeManager, out var foreignAdmission,
+                            foreign.Object, foreignMaster.DiagnosticsNodeManager, out var foreignAdmission,
                             isGlobalServerEventSink: true, context: provenance);
                         foreignAdmission?.Dispose();
                         Assert.Multiple(() =>
@@ -201,7 +201,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             generation.Gate.Retire();
                         }
                         admitted = MasterNodeManager.TryCaptureSourceEmission(
-                            server.Object, master.CoreNodeManager!, out child,
+                            server.Object, master.DiagnosticsNodeManager!, out child,
                             isGlobalServerEventSink: true, context: escaped);
                         return fail
                             ? new ValueTask(Task.FromException(new InvalidOperationException("Controlled report failure.")))
@@ -220,7 +220,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         await root.ReportEventAsync(original, new BaseEventState(null)).ConfigureAwait(false);
                     }
                     bool escapedAdmitted = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, master.CoreNodeManager!, out var escapedAdmission,
+                        server.Object, master.DiagnosticsNodeManager!, out var escapedAdmission,
                         isGlobalServerEventSink: true, context: escaped);
                     escapedAdmission?.Dispose();
                     Assert.Multiple(() =>
@@ -276,11 +276,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [registered]);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(registered);
                 var serverNode = new BaseObjectState(null) { NodeId = ObjectIds.Server };
-                Mock.Get(master.CoreNodeManager!).Setup(value => value.ValidateEventRolePermissionsAsync(
+                Mock.Get(master.DiagnosticsNodeManager!).Setup(value => value.ValidateEventRolePermissionsAsync(
                         It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
                     .Returns((IEventMonitoredItem _, IFilterTarget _, CancellationToken _) =>
                         new ValueTask<ServiceResult>(ServiceResult.Good));
-                await using var monitored = new MonitoredNode2(master.CoreNodeManager!, server.Object, serverNode);
+                await using var monitored = new MonitoredNode2(
+                    master.DiagnosticsNodeManager!, server.Object, serverNode);
                 var item = new Mock<IEventMonitoredItem>();
                 item.SetupGet(value => value.Id).Returns(42);
                 item.SetupGet(value => value.MonitoringAllEvents).Returns(true);
@@ -297,7 +298,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns((ISystemContext context, IFilterTarget target, CancellationToken cancellationToken) =>
                     {
                         bool admitted = MasterNodeManager.TryCaptureSourceEmission(
-                            server.Object, master.CoreNodeManager, out MasterNodeManager.SourceEmissionAdmission? child,
+                            server.Object, master.DiagnosticsNodeManager,
+                            out MasterNodeManager.SourceEmissionAdmission? child,
                             isGlobalServerEventSink: true, context: context);
                         propagatedGeneration = child?.Generation;
                         child?.Dispose();
@@ -358,7 +360,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var filter = new EventFilter();
                 filter.AddSelectClause(ObjectTypeIds.BaseEventType, QualifiedName.From(BrowseNames.Message));
                 var item = (MonitoredItem)events.CreateMonitoredItem(
-                    context, master.CoreNodeManager!, null!, 1, new MonitoredItemIdFactory(),
+                    context, master.DiagnosticsNodeManager!, null!, 1, new MonitoredItemIdFactory(),
                     TimestampsToReturn.Both, 1000,
                     new MonitoredItemCreateRequest
                     {
@@ -573,8 +575,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,
@@ -618,8 +618,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,
@@ -744,8 +742,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,
@@ -910,8 +906,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,
@@ -1316,8 +1310,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object, new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
@@ -1370,8 +1362,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object, new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
@@ -1586,7 +1576,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     first.Object, source.Object, out var reboundAdmission,
                     firstMaster.Generations.GetOrCreate(other.Object).Reference, context: context);
                 bool crossServer = MasterNodeManager.TryCaptureSourceEmission(
-                    second.Object, secondMaster.CoreNodeManager!, out var foreignAdmission,
+                    second.Object, secondMaster.DiagnosticsNodeManager!, out var foreignAdmission,
                     isGlobalServerEventSink: true, context: context);
                 ownAdmission?.Dispose();
                 unrelatedAdmission?.Dispose();
@@ -2104,8 +2094,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(new Mock<IDiagnosticsNodeManager>().Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 m_supported = CreateOwner(server.Object.NamespaceUris.GetString(0)!, StatusCodes.Good, cleanupFailure);
                 m_unsupported = CreateOwner("urn:tests:unsupported-events",
@@ -2141,7 +2129,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_master = new MasterNodeManager(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null,
                     owners);
             }
 

@@ -57,11 +57,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             data.SetUserManagement(users.Object);
 
             var configManager = new ClosingServerNodeManager(data, configuration);
-            var coreManager = new Mock<ICoreNodeManager>();
-            coreManager.SetupGet(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager()).Returns(configManager);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(coreManager.Object);
             data.SetMainNodeManagerFactory(factory.Object);
             using var abortDeadlock = new CancellationTokenSource();
             var master = new ClosingMasterNodeManager(data, configuration, configManager, abortDeadlock.Token);
@@ -137,8 +134,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<OperationContext>(), sessionId, true, CancellationToken.None), Times.Once);
                 sessions.Verify(value => value.CloseSessionAsync(sessionId, CancellationToken.None), Times.Once);
                 session.Verify(value => value.Dispose(), Times.Never);
-                coreManager.Verify(value => value.DeleteAddressSpaceAsync(CancellationToken.None),
-                    disposeMaster ? Times.Never() : Times.Once());
             }
             finally
             {
@@ -238,7 +233,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ApplicationConfiguration configuration,
                 ClosingServerNodeManager configManager,
                 CancellationToken abortDeadlock)
-                : base(server, configuration, null, Array.Empty<IAsyncNodeManager>())
+                : base(server, configuration, Array.Empty<IAsyncNodeManager>())
             {
                 m_configManager = configManager;
                 m_abortDeadlock = abortDeadlock;

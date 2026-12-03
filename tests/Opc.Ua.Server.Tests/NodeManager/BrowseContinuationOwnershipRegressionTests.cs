@@ -499,8 +499,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(new Mock<IDiagnosticsNodeManager>().Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var handle = new NodeHandle { NodeId = new NodeId(1, 1) };
                 Metadata = new NodeMetadata(handle, handle.NodeId) { NodeClass = NodeClass.Object };
@@ -518,7 +516,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                         ServerConfiguration = new ServerConfiguration { MaxBrowseContinuationPoints = maxPerBrowse }
                     },
-                    null,
                     Manager.Object);
                 Points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
                 var session = new Mock<ISession>();

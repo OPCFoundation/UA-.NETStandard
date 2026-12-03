@@ -49,13 +49,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             };
 
             var server = new Mock<IServerInternal>();
-            var coreNodeManager = new Mock<ICoreNodeManager>();
-            coreNodeManager.Setup(m => m.ImportNodesAsync(
-                It.IsAny<ISystemContext>(),
-                It.IsAny<IList<NodeState>>(),
-                It.IsAny<bool>(),
-                It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask());
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager.Setup(m => m.RemoveReferencesAsync(
                 It.IsAny<List<LocalReference>>(),
@@ -72,7 +65,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.ServerUris).Returns(serverUris);
             server.Setup(s => s.TypeTree).Returns(typeTree);
             server.Setup(s => s.MessageContext).Returns(messageContext);
-            server.Setup(s => s.CoreNodeManager).Returns(coreNodeManager.Object);
             server.Setup(s => s.NodeManager).Returns(masterNodeManager.Object);
             server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             server.Setup(s => s.ServerConfiguration).Returns(serverConfiguration.Object);

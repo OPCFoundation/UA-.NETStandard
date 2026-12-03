@@ -56,16 +56,13 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                 aliasNameOptions: null,
                 pushConfiguration: new PushConfigurationDependencies());
             m_customManager = new CredentialNodeManager(server.Object, configuration);
-            var core = new Mock<ICoreNodeManager>();
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager()).Returns(m_manager);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             server.SetupGet(value => value.DiagnosticsNodeManager).Returns(m_manager);
             server.SetupGet(value => value.ServerConfiguration).Returns(m_manager.ServerConfiguration);
             server.SetupGet(value => value.NamespaceMetadata).Returns(m_manager.NamespaceMetadata);
-            server.SetupGet(value => value.CoreNodeManager).Returns(core.Object);
-            m_master = new MasterNodeManager(server.Object, configuration, null, [m_customManager], null);
+            m_master = new MasterNodeManager(server.Object, configuration, [m_customManager], null);
             server.SetupGet(value => value.NodeManager).Returns(m_master);
 
             m_folder = new KeyCredentialConfigurationFolderState(null)

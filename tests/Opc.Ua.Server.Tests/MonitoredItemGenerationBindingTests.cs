@@ -580,7 +580,6 @@ namespace Opc.Ua.Server.Tests
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             Mock<IServerInternal> server = CreateServer(telemetry, queueFactory);
-            server.Setup(value => value.CoreNodeManager).Returns(new Mock<ICoreNodeManager>().Object);
             using MonitoredItem item = CreateItem(server);
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
@@ -824,7 +823,6 @@ namespace Opc.Ua.Server.Tests
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             Mock<IServerInternal> server = CreateServer(telemetry, queueFactory);
-            server.Setup(s => s.CoreNodeManager).Returns(new Mock<ICoreNodeManager>().Object);
             using MonitoredItem item = CreateItem(server);
             var lifecycle = (IMonitoredItemGenerationBinding)item;
             NodeManagerSlot slot = GetBoundGeneration(item).Slot;

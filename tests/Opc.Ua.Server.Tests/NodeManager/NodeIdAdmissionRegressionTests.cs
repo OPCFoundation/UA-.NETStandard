@@ -55,7 +55,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager).Slot.BindHost(recovery.Object);
                 master.SetupGet(value => value.DiagnosticsNodeManager)
                     .Returns(server.Object.NodeManager.DiagnosticsNodeManager);
-                master.SetupGet(value => value.CoreNodeManager).Returns(server.Object.CoreNodeManager);
                 server.SetupGet(value => value.NodeManager).Returns(master.Object);
                 recovery.Setup(value => value.ResolveUnresolvedSourcesAsync(
                         It.IsAny<IAsyncNodeManager>(), It.IsAny<IReadOnlyCollection<NodeId>>(),

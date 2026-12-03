@@ -1163,8 +1163,6 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     .Returns(new Mock<INamespaceMetadataService>().Object);
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(serverNodeManager.Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
                 Data.SetMainNodeManagerFactory(factory.Object);
                 var sessions = new Mock<ISessionManager>();
                 sessions.Setup(value => value.GetSessions()).Returns([]);
@@ -1174,7 +1172,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 // TODO: Replace this standalone fixture constructor when a hosted lifecycle test harness is available.
 #pragma warning disable CS0618
                 var master = new MasterNodeManager(
-                    Data, configuration, null, Array.Empty<IAsyncNodeManager>(), null);
+                    Data, configuration, Array.Empty<IAsyncNodeManager>(), null);
 #pragma warning restore CS0618
                 Data.SetNodeManager(master);
                 typeof(StandardServer).GetField("m_nodeManagerHost",

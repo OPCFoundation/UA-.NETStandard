@@ -249,7 +249,6 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     NamespaceUris = namespaces,
                     ServerUris = serverUris
                 });
-            server.Setup(instance => instance.CoreNodeManager).Returns(Mock.Of<ICoreNodeManager>());
             server.Setup(instance => instance.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
             server.Setup(instance => instance.SubscriptionManager).Returns(Mock.Of<ISubscriptionManager>());
             server.Setup(instance => instance.DefaultSystemContext)

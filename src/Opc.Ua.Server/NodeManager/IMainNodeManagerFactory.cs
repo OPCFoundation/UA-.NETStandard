@@ -16,11 +16,5 @@ namespace Opc.Ua.Server
         /// <returns>The server node manager.</returns>
         IDiagnosticsNodeManager CreateServerNodeManager();
 
-        /// <summary>
-        /// Creates the core node manager.
-        /// </summary>
-        /// <param name="dynamicNamespaceIndex">The namespace index of the dynamic namespace.</param>
-        /// <returns>The core node manager</returns>
-        ICoreNodeManager CreateCoreNodeManager(ushort dynamicNamespaceIndex);
     }
 }

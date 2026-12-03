@@ -783,8 +783,6 @@ namespace Opc.Ua.Server.Tests
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(Mock.Of<IDiagnosticsNodeManager>());
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(Mock.Of<ICoreNodeManager>());
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 Store = new Mock<ISubscriptionStore>();
                 setupStore(Store);
@@ -802,7 +800,6 @@ namespace Opc.Ua.Server.Tests
                 m_master = new MasterNodeManager(
                     server.Object,
                     configuration,
-                    null,
                     (nodeManager ?? createNodeManager?.Invoke(server.Object)) is IAsyncNodeManager owner
                         ? [owner]
                         : [],

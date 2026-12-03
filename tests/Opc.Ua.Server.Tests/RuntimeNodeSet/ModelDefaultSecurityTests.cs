@@ -154,8 +154,6 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         private MasterNodeManager CreateModelPolicyDispatcher(ITestNodeManager manager)
         {
-            var core = new Mock<ICoreNodeManager>();
-            core.Setup(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             var factory = new Mock<IMainNodeManagerFactory>();
             var namespaceMetadata = new Mock<INamespaceMetadataService>();
             NamespaceMetadataNode? noMetadata = null;
@@ -166,10 +164,9 @@ namespace Opc.Ua.Server.Tests
             serverNodeManager.Setup(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
             m_mockServer.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
             m_mockServer.Setup(server => server.NamespaceMetadata).Returns(namespaceMetadata.Object);
-            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, null, manager);
+            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, manager);
             m_mockServer.Setup(server => server.NodeManager).Returns(dispatcher);
             return dispatcher;
         }

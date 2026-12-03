@@ -48,16 +48,13 @@ namespace Opc.Ua.XRegistry.Tests
             var namespaceMetadata = new Mock<INamespaceMetadataService>();
             var configuration = new Mock<IDiagnosticsNodeManager>();
             configuration.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
-            var core = new Mock<ICoreNodeManager>();
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager()).Returns(configuration.Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             server.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
-            server.SetupGet(value => value.CoreNodeManager).Returns(core.Object);
 #pragma warning disable CS0618 // Standalone fixture; TODO: replace when the compatibility constructor is removed.
             var master = new MasterNodeManager(server.Object,
-                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, null, [owner]);
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, owner);
 #pragma warning restore CS0618
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;

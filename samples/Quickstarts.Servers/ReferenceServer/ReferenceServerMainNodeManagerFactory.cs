@@ -31,12 +31,6 @@ namespace Quickstarts.ReferenceServer
                 m_server, m_applicationConfiguration, m_serverConfigurationOptions);
         }
 
-        /// <inheritdoc/>
-        public ICoreNodeManager CreateCoreNodeManager(ushort dynamicNamespaceIndex)
-        {
-            return new CoreNodeManager(
-                m_server, m_applicationConfiguration, dynamicNamespaceIndex);
-        }
 
         private readonly ApplicationConfiguration m_applicationConfiguration;
         private readonly IServerInternal m_server;

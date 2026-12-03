@@ -315,9 +315,6 @@ namespace Opc.Ua.Server.Tests
             masterNodeManager
                 .SetupGet(manager => manager.DiagnosticsNodeManager)
                 .Returns(m_diagnosticsNodeManagerMock.Object);
-            masterNodeManager
-                .SetupGet(manager => manager.CoreNodeManager)
-                .Returns((ICoreNodeManager)null!);
             server.SetNodeManager(masterNodeManager.Object);
             server.SetMonitoredItemQueueFactory(m_queueFactoryMock.Object);
             return server;
@@ -1870,22 +1867,14 @@ namespace Opc.Ua.Server.Tests
             serverNodeManager
                 .SetupGet(nodeManager => nodeManager.NamespaceUris)
                 .Returns([]);
-            var coreNodeManager = new Mock<ICoreNodeManager>();
-            coreNodeManager
-                .SetupGet(nodeManager => nodeManager.NamespaceUris)
-                .Returns([]);
             var factory = new Mock<IMainNodeManagerFactory>();
             factory
                 .Setup(nodeManagerFactory => nodeManagerFactory.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);
-            factory
-                .Setup(nodeManagerFactory => nodeManagerFactory.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(coreNodeManager.Object);
             m_serverMock.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
             using var masterNodeManager = new MasterNodeManager(
                 m_serverMock.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                null,
                 itemOwner.Object);
             m_serverMock.Setup(server => server.NodeManager).Returns(masterNodeManager);
 
@@ -3342,7 +3331,6 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task FailedTransferRestoresDiagnosticsLinksAndSourcePermissionsAsync()
         {
-            m_serverMock.SetupGet(server => server.CoreNodeManager).Returns(Mock.Of<ICoreNodeManager>());
             m_serverMock.SetupGet(server => server.SubscriptionManager).Returns(Mock.Of<ISubscriptionManager>());
             m_serverMock.SetupGet(server => server.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
             using var diagnostics = new DiagnosticsNodeManager(m_serverMock.Object,

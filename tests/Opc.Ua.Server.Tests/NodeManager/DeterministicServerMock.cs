@@ -42,7 +42,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns(mockNamespaceMetadata.Object);
             mockDiagnosticsNodeManager.Setup(manager => manager.ServerConfiguration)
                 .Returns((IServerConfigurationService?)null);
-            var mockCoreNodeManager = new Mock<ICoreNodeManager>();
 
             var namespaceTable = new NamespaceTable();
             namespaceTable.Append(TestNamespaceUri);
@@ -52,15 +51,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockServer.Setup(s => s.CoreNodeManager).Returns(mockCoreNodeManager.Object);
             mockServer.Setup(s => s.IsRunning).Returns(true);
             mockServer.Setup(s => s.DiagnosticsNodeManager).Returns(mockDiagnosticsNodeManager.Object);
             mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
             mockServer.Setup(s => s.ServerConfiguration).Returns((IServerConfigurationService?)null);
             mockMasterNodeManager.Setup(m => m.DiagnosticsNodeManager)
                 .Returns(mockDiagnosticsNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.CoreNodeManager)
-                .Returns(mockCoreNodeManager.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
@@ -94,13 +90,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(server.Object.NodeManager.DiagnosticsNodeManager!);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(server.Object.CoreNodeManager);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var master = new MasterNodeManager(
                 server.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                null,
                 managers.ToList(),
                 null);
             server.SetupGet(value => value.NodeManager).Returns(master);
@@ -117,9 +110,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var master = (MasterNodeManager)server.NodeManager;
             if (!MasterNodeManager.TryCaptureSourceEmission(
-                server, master.CoreNodeManager!, out var probe, isGlobalServerEventSink: true))
+                server, master.DiagnosticsNodeManager!, out var probe, isGlobalServerEventSink: true))
             {
-                throw new InvalidOperationException("The serving core event source unexpectedly refused the probe.");
+                throw new InvalidOperationException("The serving server event source unexpectedly refused the probe.");
             }
             using var admission = probe;
             return ReferenceEquals(probe?.Generation.NodeManager, source);
@@ -205,7 +198,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             server.SetupGet(s => s.IsRunning).Returns(() => template.IsRunning);
             server.SetupGet(s => s.Auditing).Returns(() => template.Auditing);
             server.SetupGet(s => s.NodeManager).Returns(() => manager!);
-            server.SetupGet(s => s.CoreNodeManager).Returns(() => manager?.CoreNodeManager!);
             server.SetupGet(s => s.ServerConfiguration)
                 .Returns(() => manager?.DiagnosticsNodeManager?.ServerConfiguration);
             server.SetupGet(s => s.NamespaceMetadata)
@@ -240,7 +232,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             configure?.Invoke(server);
 
             manager = new MasterNodeManager(
-                server.Object, configuration, null,
+                server.Object, configuration,
                 additionalAsyncManagers.ToArray(), additionalManagers.ToArray());
             return manager;
         }

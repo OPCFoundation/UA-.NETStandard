@@ -210,7 +210,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the CoreNodeManager and
+        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (DiagnosticsNodeManager) and
         /// should have a reference to the root folder node(s) exposed by this node manager.
         /// </remarks>
         public override async ValueTask CreateAddressSpaceAsync(
@@ -218,15 +218,6 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-
-            // The nodes are loaded by the DiagnosticsNodeManager from the
-            // output by the Source Generator. These nodes are added to the CoreNodeManager
-            // via the ImportNodes() method.
-            await Server.CoreNodeManager.ImportNodesAsync(
-                SystemContext,
-                PredefinedNodes.Values,
-                true,
-                cancellationToken).ConfigureAwait(false);
 
             // OPC UA Part 17 — wire the standard well-known Aliases /
             // TagVariables / Topics methods through the server-wide

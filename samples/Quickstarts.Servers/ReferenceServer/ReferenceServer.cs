@@ -53,7 +53,7 @@ namespace Quickstarts.ReferenceServer
         {
             m_masterNodeManagerFactory = masterNodeManagerFactory ??
                 (static (server, configuration, factories) =>
-                    new MasterNodeManager(server, configuration, null, factories));
+                    new MasterNodeManager(server, configuration, factories));
             m_telemetry = telemetry;
             // Each server owns its database; only the demo users' password verifiers are
             // shared, so later user changes stay private to this instance.
@@ -144,7 +144,8 @@ namespace Quickstarts.ReferenceServer
         /// </summary>
         /// <remarks>
         /// This method allows the sub-class create any additional node managers which it uses. The SDK
-        /// always creates a CoreNodeManager which handles the built-in nodes defined by the specification.
+        /// always creates the server node manager (DiagnosticsNodeManager), which owns the built-in nodes
+        /// defined by the specification.
         /// Any additional NodeManagers are expected to handle application specific nodes.
         /// </remarks>
         protected override ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(

@@ -193,9 +193,7 @@ namespace Opc.Ua.Di.Tests
                     ApplicationUri = "urn:security:r17",
                     ServerConfiguration = new ServerConfiguration()
                 };
-                m_core = new CoreNodeManager(m_server.Object, configuration);
-                m_server.SetupGet(value => value.CoreNodeManager).Returns(m_core);
-                master.SetupGet(value => value.CoreNodeManager).Returns(m_core);
+                m_core = new StandardModelNodeManager(m_server.Object, configuration);
                 Manager = new DiNodeManager(m_server.Object, configuration);
                 Store = new Mock<ISoftwarePackageStore>(MockBehavior.Strict);
                 Store.Setup(value => value.AddAsync(
@@ -243,9 +241,10 @@ namespace Opc.Ua.Di.Tests
                 var harness = new Harness();
                 try
                 {
-                    await harness.m_core.ImportNodesAsync(
-                        harness.m_core.SystemContext,
-                        new NodeStateCollection().AddOpcUa(harness.m_core.SystemContext), true).ConfigureAwait(false);
+                    foreach (NodeState node in new NodeStateCollection().AddOpcUa(harness.m_core.SystemContext))
+                    {
+                        await harness.m_core.AddPredefinedNodeAsync(node).ConfigureAwait(false);
+                    }
                     await harness.Manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                         .ConfigureAwait(false);
                     harness.Transfer = harness.Manager.SystemContext.CreateInstanceOfTemporaryFileTransferType(
@@ -356,10 +355,24 @@ namespace Opc.Ua.Di.Tests
             }
 
             private readonly Mock<IServerInternal> m_server;
-            private readonly CoreNodeManager m_core;
+            private readonly StandardModelNodeManager m_core;
             private readonly MonitoredItemQueueFactory m_queues;
             private readonly List<OperationContext> m_operations = [];
             private SoftwareUpdateFileTransferManager? m_transfer;
+        }
+
+        /// <summary>
+        /// Offline owner of the imported standard namespace 0 nodes, which registers their types in the type tree.
+        /// </summary>
+        private sealed class StandardModelNodeManager : AsyncCustomNodeManager
+        {
+            /// <summary>
+            /// Creates a manager without namespace registrations of its own.
+            /// </summary>
+            public StandardModelNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+                : base(server, configuration, useSamplingGroups: true)
+            {
+            }
         }
     }
 }

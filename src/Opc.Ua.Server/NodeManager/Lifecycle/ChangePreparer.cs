@@ -437,8 +437,6 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public IMasterNodeManager NodeManager => m_server.NodeManager;
 
-            /// <inheritdoc/>
-            public ICoreNodeManager CoreNodeManager => m_server.CoreNodeManager;
 
             /// <inheritdoc/>
             public IDiagnosticsNodeManager DiagnosticsNodeManager => m_server.DiagnosticsNodeManager;

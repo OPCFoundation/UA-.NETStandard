@@ -3557,7 +3557,7 @@ namespace Opc.Ua.Server
             MasterNodeManager? master = null;
             try
             {
-                master = new MasterNodeManager(server, configuration, null, initialFactories);
+                master = new MasterNodeManager(server, configuration, initialFactories);
                 IMasterNodeManager result = await new ValueTask<IMasterNodeManager>(master)
                     .ConfigureAwait(false);
                 master = null;

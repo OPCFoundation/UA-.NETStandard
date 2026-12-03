@@ -208,18 +208,14 @@ namespace Opc.Ua.Server.Tests
             using var resources = new ResourceManager(m_configuration);
             m_mockServer.Setup(server => server.ResourceManager).Returns(resources);
             ITestNodeManager manager = CreateManager(asynchronousLegacyCall: true);
-            var core = new Mock<ICoreNodeManager>();
-            core.Setup(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
             serverNodeManager.Setup(value => value.NamespaceMetadata)
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(core.Object);
             m_mockServer.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
-            await using var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, null, manager);
+            await using var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, manager);
             m_mockServer.Setup(server => server.NodeManager).Returns(dispatcher);
             ushort ns = manager.NamespaceIndexes[0];
             var owner = new BaseObjectState(null)

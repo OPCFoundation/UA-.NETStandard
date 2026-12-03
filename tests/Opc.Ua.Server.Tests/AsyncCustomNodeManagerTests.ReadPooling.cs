@@ -202,16 +202,12 @@ namespace Opc.Ua.Server.Tests
         {
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
             m_mockServer.Setup(server => server.ResourceManager).Returns(new ResourceManager(m_configuration));
-            var core = new Mock<ICoreNodeManager>();
-            core.Setup(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             var factory = new Mock<IMainNodeManagerFactory>();
             var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
             serverNodeManager.Setup(value => value.NamespaceMetadata)
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(core.Object);
             m_mockServer.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
 
             await using var overriding = new ReadOverridingMasterNodeManager(
@@ -243,7 +239,7 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 ITestNodeManager manager)
-                : base(server, configuration, null, manager)
+                : base(server, configuration, manager)
             {
             }
 
@@ -267,7 +263,7 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 ITestNodeManager manager)
-                : base(server, configuration, null, manager)
+                : base(server, configuration, manager)
             {
             }
         }

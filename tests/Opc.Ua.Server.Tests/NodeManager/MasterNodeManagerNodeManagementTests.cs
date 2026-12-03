@@ -3299,13 +3299,9 @@ namespace Opc.Ua.Server.Tests
                 var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
                 serverNodeManager.Setup(manager => manager.NamespaceMetadata)
                     .Returns(namespaceMetadata.Object);
-                var coreNodeManager = new Mock<ICoreNodeManager>();
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(managerFactory => managerFactory.CreateServerNodeManager())
                     .Returns(serverNodeManager.Object);
-                factory.Setup(managerFactory =>
-                        managerFactory.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(coreNodeManager.Object);
 
                 var server = new Mock<IServerInternal>();
                 server.Setup(instance => instance.Telemetry)
@@ -3433,11 +3429,8 @@ namespace Opc.Ua.Server.Tests
                 Sut = new MasterNodeManager(
                     server.Object,
                     configuration,
-                    null,
-                    [
-                        SourceManager.Object,
-                        TargetManager.Object
-                    ]);
+                    SourceManager.Object,
+                    TargetManager.Object);
                 server.Setup(instance => instance.NodeManager).Returns(Sut);
             }
 

@@ -57,8 +57,6 @@ namespace Quickstarts.ReferenceServer
             ushort diagnosticsNamespaceIndex = Server.NamespaceUris
                 .GetIndexOrAppend(ReferenceServer.DiagnosticsNamespaceUri);
 
-            var addedNodes = new List<NodeState>();
-
             // CTT: populate RolePermissions / UserRolePermissions /
             // AccessRestrictions on the Server node so clients that read
             // those optional attributes (per Part 5 §6.2) get a defined
@@ -146,7 +144,6 @@ namespace Quickstarts.ReferenceServer
                 addIn.AddReference(ReferenceTypeIds.HasAddIn, true, serverNode.NodeId);
                 await AddPredefinedNodeAsync(addIn, cancellationToken)
                     .ConfigureAwait(false);
-                addedNodes.Add(addIn);
             }
 
             // CTT: declare the optional EngineeringUnits property on
@@ -181,7 +178,6 @@ namespace Quickstarts.ReferenceServer
                 analogItemType.AddChild(euProperty);
                 await AddPredefinedNodeAsync(euProperty, cancellationToken)
                     .ConfigureAwait(false);
-                addedNodes.Add(euProperty);
             }
 
             await RemovePubSubKeyServiceFoldersAsync(cancellationToken).ConfigureAwait(false);
@@ -190,21 +186,7 @@ namespace Quickstarts.ReferenceServer
             // every alias under Topics (i=23488) to reference a
             // PublishedDataSetType instance. Create the datasets first, then
             // materialize the alias nodes that point at them.
-            addedNodes.AddRange(await AddConformanceDataSetsAsync(cancellationToken)
-                .ConfigureAwait(false));
-
-            // Push any newly added namespace-0 nodes into the CoreNodeManager
-            // so they are reachable via Browse from the standard address
-            // space (base.CreateAddressSpaceAsync already performed the bulk
-            // import; this top-up handles the CTT-only nodes).
-            if (addedNodes.Count > 0)
-            {
-                await Server.CoreNodeManager.ImportNodesAsync(
-                    SystemContext,
-                    addedNodes,
-                    true,
-                    cancellationToken).ConfigureAwait(false);
-            }
+            await AddConformanceDataSetsAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

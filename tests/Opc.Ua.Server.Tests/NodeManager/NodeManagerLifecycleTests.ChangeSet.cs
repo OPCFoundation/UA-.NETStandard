@@ -2224,11 +2224,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns(new ServerObjectState(null));
                 mainFactory.Setup(value => value.CreateServerNodeManager())
                     .Returns(serverNodeManager.Object);
-                mainFactory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
                 Data.SetMainNodeManagerFactory(mainFactory.Object);
                 ServingManager = CreateManager(DeterministicServerMock.TestNamespaceUri);
-                Master = new MasterNodeManager(Data, configuration, null, [ServingManager.Object], null);
+                Master = new MasterNodeManager(Data, configuration, [ServingManager.Object], null);
                 Data.SetNodeManager(Master);
                 var host = new Mock<INodeManagerLifecycleHost>(MockBehavior.Strict);
                 m_host = host;

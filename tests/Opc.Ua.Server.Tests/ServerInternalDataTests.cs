@@ -216,7 +216,6 @@ namespace Opc.Ua.Server.Tests
             using ServerInternalData data = CreateServerInternalData();
             var mockNodeManager = new Mock<IMasterNodeManager>();
             mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
 
             data.SetNodeManager(mockNodeManager.Object);
 
@@ -270,7 +269,6 @@ namespace Opc.Ua.Server.Tests
         {
             var mock = new Mock<IMasterNodeManager>();
             mock.Setup(m => m.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
-            mock.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
             mock.Setup(m => m.AsyncNodeManagers).Returns(asyncNodeManagers);
             mock.Setup(m => m.NodeManagers).Returns(nodeManagers);
             return mock.Object;
@@ -752,13 +750,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void CoreNodeManagerIsNullBeforeSetup()
-        {
-            using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.CoreNodeManager, Is.Null);
-        }
-
-        [Test]
         public void DiagnosticsNodeManagerIsNullBeforeSetup()
         {
             using ServerInternalData data = CreateServerInternalData();
@@ -829,25 +820,10 @@ namespace Opc.Ua.Server.Tests
             var mockDiag = new Mock<IDiagnosticsNodeManager>();
             var mockNodeManager = new Mock<IMasterNodeManager>();
             mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns(mockDiag.Object);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
 
             data.SetNodeManager(mockNodeManager.Object);
 
             Assert.That(data.DiagnosticsNodeManager, Is.SameAs(mockDiag.Object));
-        }
-
-        [Test]
-        public void SetNodeManagerStoresCoreNodeManager()
-        {
-            using ServerInternalData data = CreateServerInternalData();
-            var mockCore = new Mock<ICoreNodeManager>();
-            var mockNodeManager = new Mock<IMasterNodeManager>();
-            mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns(mockCore.Object);
-
-            data.SetNodeManager(mockNodeManager.Object);
-
-            Assert.That(data.CoreNodeManager, Is.SameAs(mockCore.Object));
         }
 
         [Test]
@@ -861,7 +837,6 @@ namespace Opc.Ua.Server.Tests
             mockDiag.Setup(m => m.NamespaceMetadata).Returns(mockMetadata.Object);
             var mockNodeManager = new Mock<IMasterNodeManager>();
             mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns(mockDiag.Object);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
 
             data.SetNodeManager(mockNodeManager.Object);
 
@@ -1051,7 +1026,6 @@ namespace Opc.Ua.Server.Tests
         {
             var mockNodeManager = new Mock<IMasterNodeManager>();
             mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
             data.SetNodeManager(mockNodeManager.Object);
 
             var mockSessionManager = new Mock<ISessionManager>();
@@ -1072,7 +1046,6 @@ namespace Opc.Ua.Server.Tests
 
             var mockNodeManager = new Mock<IMasterNodeManager>();
             mockNodeManager.Setup(manager => manager.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
-            mockNodeManager.Setup(manager => manager.CoreNodeManager).Returns((ICoreNodeManager)null!);
             mockNodeManager.As<IDisposable>().Setup(manager => manager.Dispose()).Callback(() => counts.NodeManager++);
             data.SetNodeManager(mockNodeManager.Object);
 
@@ -1108,7 +1081,6 @@ namespace Opc.Ua.Server.Tests
                 data.DiagnosticsNodeManager == null,
                 data.ServerConfiguration == null,
                 data.NamespaceMetadata == null,
-                data.CoreNodeManager == null,
                 data.SessionManager == null,
                 data.SubscriptionManager == null,
                 data.MonitoredItemQueueFactory == null,

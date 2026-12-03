@@ -260,13 +260,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var nodeManagerFactory = new Mock<IMainNodeManagerFactory>();
             var serverNodeManager = new Mock<IDiagnosticsNodeManager>();
             serverNodeManager.Setup(n => n.NamespaceUris).Returns([]);
-            var coreNodeManager = new Mock<ICoreNodeManager>();
             nodeManagerFactory
                 .Setup(f => f.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);
-            nodeManagerFactory
-                .Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(coreNodeManager.Object);
             server.Setup(s => s.MainNodeManagerFactory).Returns(nodeManagerFactory.Object);
             return new MasterNodeManager(
                 server.Object,
@@ -276,8 +272,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     {
                         MaxBrowseContinuationPoints = 10
                     }
-                },
-                null);
+                });
         }
     }
 }

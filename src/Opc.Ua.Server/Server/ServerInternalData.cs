@@ -280,7 +280,6 @@ namespace Opc.Ua.Server
             DiagnosticsNodeManager = null!;
             ServerConfiguration = null;
             NamespaceMetadata = null;
-            CoreNodeManager = null!;
             SessionManager?.Dispose();
             SessionManager = null!;
             if (SubscriptionManager is IAsyncDisposable asyncSubscriptionManager)
@@ -495,25 +494,23 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Stores the MasterNodeManager, the DiagnosticsNodeManager and the CoreNodeManager
+        /// Stores the MasterNodeManager and the DiagnosticsNodeManager
         /// </summary>
         /// <remarks>
-        /// Binding the master node manager also binds the three managers it owns, because
+        /// Binding the master node manager also binds the server node manager and its components, because
         /// they are reached through it and have no independent lifetime.
         /// </remarks>
         /// <param name="nodeManager">The node manager.</param>
         [MemberNotNull(
             nameof(NodeManager),
-            nameof(DiagnosticsNodeManager),
-            nameof(CoreNodeManager))]
+            nameof(DiagnosticsNodeManager))]
         public void SetNodeManager(IMasterNodeManager nodeManager)
         {
             ThrowIfBindPhaseComplete();
             NodeManager = nodeManager;
             DiagnosticsNodeManager = nodeManager.DiagnosticsNodeManager!;
-            ServerConfiguration = DiagnosticsNodeManager.ServerConfiguration;
-            NamespaceMetadata = DiagnosticsNodeManager.NamespaceMetadata;
-            CoreNodeManager = nodeManager.CoreNodeManager!;
+            ServerConfiguration = nodeManager.DiagnosticsNodeManager?.ServerConfiguration;
+            NamespaceMetadata = nodeManager.DiagnosticsNodeManager?.NamespaceMetadata;
         }
 
         /// <summary>
@@ -892,11 +889,6 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public IMainNodeManagerFactory MainNodeManagerFactory { get; private set; } = null!;
 
-        /// <summary>
-        /// The internal node manager for the servers.
-        /// </summary>
-        /// <value>The core node manager.</value>
-        public ICoreNodeManager CoreNodeManager { get; private set; } = null!;
 
         /// <summary>
         /// Returns the node manager that managers the server diagnostics.

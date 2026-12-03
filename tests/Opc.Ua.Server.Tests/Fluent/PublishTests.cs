@@ -1322,8 +1322,6 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             var clock = new DeadlineObservingClock();
             m_timeProvider = clock;
-            m_mockMasterNodeManager.SetupGet(value => value.CoreNodeManager)
-                .Returns(Mock.Of<ICoreNodeManager>());
             await using TestablePublishManager manager = CreateManager();
             BaseObjectState source = await MakeReadinessNotifierAsync(manager, "CompensatedSource")
                 .ConfigureAwait(false);

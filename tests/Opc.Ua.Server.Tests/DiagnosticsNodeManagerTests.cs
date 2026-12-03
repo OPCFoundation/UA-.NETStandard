@@ -23,7 +23,6 @@ namespace Opc.Ua.Server.Tests
         private static readonly string[] s_declaredProfiles = ["urn:profile:declared"];
 
         private Mock<IServerInternal> m_serverMock = null!;
-        private Mock<ICoreNodeManager> m_coreNodeManagerMock = null!;
         private Mock<ISubscriptionManager> m_subscriptionManagerMock = null!;
 
         private void SetupServerMock()
@@ -40,14 +39,6 @@ namespace Opc.Ua.Server.Tests
                 ServerUris = serverUris
             };
 
-            m_coreNodeManagerMock = new Mock<ICoreNodeManager>();
-            m_coreNodeManagerMock.Setup(m => m.ImportNodesAsync(
-                It.IsAny<ISystemContext>(),
-                It.IsAny<IList<NodeState>>(),
-                It.IsAny<bool>(),
-                It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask());
-
             m_subscriptionManagerMock = new Mock<ISubscriptionManager>();
 
             var masterNodeManagerMock = new Mock<IMasterNodeManager>();
@@ -60,7 +51,6 @@ namespace Opc.Ua.Server.Tests
             m_serverMock.Setup(s => s.ServerUris).Returns(serverUris);
             m_serverMock.Setup(s => s.TypeTree).Returns(typeTree);
             m_serverMock.Setup(s => s.MessageContext).Returns(messageContext);
-            m_serverMock.Setup(s => s.CoreNodeManager).Returns(m_coreNodeManagerMock.Object);
             m_serverMock.Setup(s => s.NodeManager).Returns(masterNodeManagerMock.Object);
             m_serverMock.Setup(s => s.NamespaceMetadata).Returns(Mock.Of<INamespaceMetadataService>());
             m_serverMock.Setup(s => s.SubscriptionManager).Returns(m_subscriptionManagerMock.Object);

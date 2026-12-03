@@ -25,6 +25,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IMasterNodeManager master = m_server.CurrentInstance.NodeManager;
             var host = (IDynamicNodeManagerHost)master;
 
+            // The server NodeManager is the single system manager.
+            Assert.That(host.SystemSlots.Count, Is.EqualTo(1));
             foreach (NodeManagerSlot system in host.SystemSlots)
             {
                 Assert.That(system.Host, Is.SameAs(host));

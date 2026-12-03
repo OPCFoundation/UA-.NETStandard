@@ -108,7 +108,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGenerationRegistry.Of(h.MockServer.Object)
                 .GetOrCreate(h.Manager.ToAsyncNodeManager()).Slot.BindHost(recovery.Object);
             master.SetupGet(value => value.DiagnosticsNodeManager).Returns(previous.DiagnosticsNodeManager);
-            master.SetupGet(value => value.CoreNodeManager).Returns(previous.CoreNodeManager);
             h.MockServer.SetupGet(value => value.NodeManager).Returns(master.Object);
             using var cancellation = new CancellationTokenSource();
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

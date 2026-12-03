@@ -115,8 +115,6 @@ namespace Opc.Ua.Server.Tests.FileSystem
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(new Mock<IDiagnosticsNodeManager>().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(new Mock<ICoreNodeManager>().Object);
             m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             m_server.Object.TypeTree.AddReferenceSubtype(
                 ReferenceTypeIds.References, NodeId.Null, new QualifiedName(BrowseNames.References));
@@ -128,7 +126,6 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 {
                     ServerConfiguration = new ServerConfiguration { MaxBrowseContinuationPoints = 10 }
                 },
-                null,
                 m_manager);
             var points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
             var session = new Mock<ISession>();
@@ -1041,8 +1038,6 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(m_server.Object.NodeManager.DiagnosticsNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(m_server.Object.CoreNodeManager);
                 m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 routingOwner = new MasterNodeManager(
                     m_server.Object,
@@ -1288,8 +1283,6 @@ namespace Opc.Ua.Server.Tests.FileSystem
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(new Mock<IDiagnosticsNodeManager>().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(new Mock<ICoreNodeManager>().Object);
             m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             m_server.Object.TypeTree.AddReferenceSubtype(
                 ReferenceTypeIds.References, NodeId.Null, new QualifiedName(BrowseNames.References));
@@ -1301,7 +1294,6 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 {
                     ServerConfiguration = new ServerConfiguration { MaxBrowseContinuationPoints = 10 }
                 },
-                null,
                 m_manager);
             var points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
             var session = new Mock<ISession>();

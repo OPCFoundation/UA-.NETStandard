@@ -35,7 +35,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IAsyncNodeManager source = Mock.Of<IAsyncNodeManager>();
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source]);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
-                NodeManagerGeneration core = master.Generations.GetOrCreate(master.CoreNodeManager!);
+                NodeManagerGeneration serverGeneration =
+                    master.Generations.GetOrCreate(master.DiagnosticsNodeManager!);
                 Assert.That(MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, source, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
                 using MasterNodeManager.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
@@ -45,11 +46,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ExecutionContext.Run(ExecutionContext.Capture()!, _ =>
                 {
                     bool explicitSource = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, master.CoreNodeManager,
+                        server.Object, master.DiagnosticsNodeManager,
                         out MasterNodeManager.SourceEmissionAdmission? explicitAdmission,
                         isGlobalServerEventSink: true, context: context);
                     bool implicitSource = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, master.CoreNodeManager,
+                        server.Object, master.DiagnosticsNodeManager,
                         out MasterNodeManager.SourceEmissionAdmission? implicitAdmission,
                         isGlobalServerEventSink: true);
                     try
@@ -59,9 +60,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             Assert.That(explicitSource, Is.True);
                             Assert.That(explicitAdmission?.Generation, Is.SameAs(generation));
                             Assert.That(implicitSource, Is.True);
-                            Assert.That(implicitAdmission?.Generation, Is.SameAs(core));
+                            Assert.That(implicitAdmission?.Generation, Is.SameAs(serverGeneration));
                             Assert.That(generation.Gate.ActiveCount, Is.EqualTo(2));
-                            Assert.That(core.Gate.ActiveCount, Is.EqualTo(1));
+                            Assert.That(serverGeneration.Gate.ActiveCount, Is.EqualTo(1));
                         });
                     }
                     finally
@@ -72,7 +73,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }, null);
 
                 Assert.That(generation.Gate.ActiveCount, Is.EqualTo(1));
-                Assert.That(core.Gate.ActiveCount, Is.Zero);
+                Assert.That(serverGeneration.Gate.ActiveCount, Is.Zero);
             }
         }
 
