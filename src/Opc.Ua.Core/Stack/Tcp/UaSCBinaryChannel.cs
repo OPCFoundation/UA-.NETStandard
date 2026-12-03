@@ -1761,7 +1761,7 @@ namespace Opc.Ua.Bindings
             var failure = ServiceResult.Create(
                 StatusCodes.BadTcpNotEnoughResources,
                 "The peer does not read the responses queued for it.");
-            _ = Task.Run(() => OnTransportError(transport, failure, CancellationToken.None));
+            ReportTransportErrorOnPool(transport, failure);
         }
 
         /// <summary>
@@ -1802,15 +1802,36 @@ namespace Opc.Ua.Bindings
             // it up as soon as it returns to the pool (typically to await the
             // response), like the task continuation this replaces did.
 #if NETCOREAPP3_0_OR_GREATER
-            ThreadPool.UnsafeQueueUserWorkItem(s_runWrites, this, preferLocal: true);
+            // the channel's own work item: queueing a delegate with a state allocates a
+            // work item for every batch.
+            WriterWorkItem workItem = m_writerWorkItem ??= new WriterWorkItem(this);
+            ThreadPool.UnsafeQueueUserWorkItem(workItem, preferLocal: true);
 #else
             ThreadPool.UnsafeQueueUserWorkItem(s_runWrites, this);
 #endif
         }
 
 #if NETCOREAPP3_0_OR_GREATER
-        private static readonly Action<UaSCUaBinaryChannel> s_runWrites =
-            static channel => _ = channel.RunWritesAsync();
+        /// <summary>
+        /// Starts the writer of a channel; one per channel, queued again for every batch.
+        /// </summary>
+        /// <remarks>
+        /// At most one is queued at a time, since the writer is started only when it is
+        /// not running.
+        /// </remarks>
+        private sealed class WriterWorkItem(UaSCUaBinaryChannel channel) : IThreadPoolWorkItem
+        {
+            /// <inheritdoc/>
+            public void Execute()
+            {
+                _ = channel.RunWritesAsync();
+            }
+        }
+
+        /// <summary>
+        /// The work item that starts the writer, created when it is first queued.
+        /// </summary>
+        private WriterWorkItem? m_writerWorkItem;
 #else
         private static readonly WaitCallback s_runWrites =
             static state => _ = ((UaSCUaBinaryChannel)state!).RunWritesAsync();
@@ -2148,7 +2169,19 @@ namespace Opc.Ua.Bindings
             }
 
             m_sequenceFailure = null;
-            IUaSCByteTransport transport = m_sequenceBrokenTransport!;
+            ReportTransportErrorOnPool(m_sequenceBrokenTransport!, failure);
+        }
+
+        /// <summary>
+        /// Reports a transport error on the thread pool.
+        /// </summary>
+        /// <remarks>
+        /// A method of its own: a lambda that captures the locals of its caller makes the
+        /// compiler allocate the closure on every call of that caller, also when it
+        /// reports nothing. The writer checks for a failure after every batch.
+        /// </remarks>
+        private void ReportTransportErrorOnPool(IUaSCByteTransport transport, ServiceResult failure)
+        {
             _ = Task.Run(() => OnTransportError(transport, failure, CancellationToken.None));
         }
 
@@ -3000,14 +3033,162 @@ namespace Opc.Ua.Bindings
             }
 
             /// <summary>
+            /// Creates an operation that its channel reuses for later requests once
+            /// <see cref="TryRelease"/> released both of its holds. Use
+            /// <see cref="TryRenew"/> to start each use.
+            /// </summary>
+            internal WriteOperation(ILogger logger, TimeProvider timeProvider)
+                : base(null, null, logger, timeProvider, long.MaxValue)
+            {
+                IsPooled = true;
+            }
+
+            /// <summary>
             /// The request id associated with the operation.
             /// </summary>
-            public uint RequestId { get; set; }
+            /// <remarks>
+            /// The operation's use id: a pooled operation changes it for each use, and to 0,
+            /// which is never a request id, while it is in the pool.
+            /// </remarks>
+            public uint RequestId
+            {
+                get => UseId;
+                set => UseId = value;
+            }
 
             /// <summary>
             /// The body of the request or response associated with the operation.
             /// </summary>
             public IEncodeable? MessageBody { get; set; }
+
+            /// <summary>
+            /// Whether the channel reuses the operation once it is released.
+            /// </summary>
+            /// <remarks>
+            /// A channel looks up a pending operation by its request id and may complete
+            /// it after the operation's request has ended (a response or timeout that races
+            /// a cancelled wait). A pooled operation may serve another request by then, so
+            /// those completions name the request id they are for: see
+            /// <see cref="TryFault"/>, <see cref="TryCompleteResponse"/> and
+            /// <see cref="TimeOutIfExpired(uint, long)"/>.
+            /// </remarks>
+            internal bool IsPooled { get; }
+
+            /// <summary>
+            /// Starts a use of a pooled operation for a request; both holds are taken.
+            /// </summary>
+            /// <returns><see langword="false"/> when the operation cannot be reused.</returns>
+            internal bool TryRenew(uint requestId, long timeoutDeadline)
+            {
+                // the operation is not shared while it is renewed: the request is not sent yet
+                if (!TryRenewUse(requestId, timeoutDeadline))
+                {
+                    return false;
+                }
+                MessageBody = null;
+                Volatile.Write(ref m_holds, kWaitHold | kWriteHold);
+                return true;
+            }
+
+            /// <summary>
+            /// Releases the hold of the waiter (<see cref="kWaitHold"/>), once it has read
+            /// the result, or of the write (<see cref="kWriteHold"/>), once its completion
+            /// was reported. Releasing a hold again does nothing.
+            /// </summary>
+            /// <returns><see langword="true"/> when this released the last hold of a pooled
+            /// operation: it no longer serves its request and may go back to the pool.</returns>
+            /// <remarks>
+            /// A write whose completion is never reported keeps its hold, and the operation is
+            /// left to the garbage collector.
+            /// </remarks>
+            internal bool TryRelease(int hold)
+            {
+                if (!IsPooled)
+                {
+                    return false;
+                }
+                while (true)
+                {
+                    int holds = Volatile.Read(ref m_holds);
+                    if ((holds & hold) == 0)
+                    {
+                        return false;
+                    }
+                    if (Interlocked.CompareExchange(ref m_holds, holds & ~hold, holds) == holds)
+                    {
+                        if (holds != hold)
+                        {
+                            return false;
+                        }
+                        // a completion that looked the operation up for its last request
+                        // finds another request id from here on, and so no longer stores
+                        // a response.
+                        EndUse();
+                        MessageBody = null;
+                        return true;
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Faults the operation if it still serves the request.
+            /// </summary>
+            internal bool TryFault(uint requestId, bool doNotBlock, ServiceResult error)
+            {
+                if (!IsPooled)
+                {
+                    return Fault(doNotBlock, error);
+                }
+                // a pooled operation has no callback, which would run under the lock
+                return TryFaultUse(requestId, doNotBlock, error);
+            }
+
+            /// <summary>
+            /// Completes the operation with its response if it still serves the request.
+            /// </summary>
+            internal bool TryCompleteResponse(uint requestId, IEncodeable response)
+            {
+                if (!IsPooled)
+                {
+                    MessageBody = response;
+                    return Complete(true, 0);
+                }
+                return TryCompleteUse(
+                    requestId,
+                    0,
+                    response,
+                    static (operation, body) => ((WriteOperation)operation).MessageBody = body);
+            }
+
+            /// <summary>
+            /// Times the operation out like <see cref="ChannelAsyncOperation{T}.TimeOutIfExpired"/>
+            /// if it still serves the request.
+            /// </summary>
+            /// <returns><see langword="true"/> if the deadline has passed or the operation
+            /// no longer serves the request.</returns>
+            internal bool TimeOutIfExpired(uint requestId, long now)
+            {
+                if (!IsPooled)
+                {
+                    return TimeOutIfExpired(now);
+                }
+                return TimeOutUseIfExpired(requestId, now);
+            }
+
+            /// <summary>
+            /// The hold of the request's waiter.
+            /// </summary>
+            internal const int kWaitHold = 1;
+
+            /// <summary>
+            /// The hold of the request's write.
+            /// </summary>
+            internal const int kWriteHold = 2;
+
+            /// <summary>
+            /// The holds not released yet, while the operation serves a request.
+            /// </summary>
+            private int m_holds;
         }
 
         /// <summary>
