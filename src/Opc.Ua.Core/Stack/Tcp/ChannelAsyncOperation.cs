@@ -81,7 +81,43 @@ namespace Opc.Ua.Bindings
         /// <see cref="long.MaxValue"/> when the operation has a timer of its
         /// own or no timeout.
         /// </summary>
-        internal long TimeoutDeadline { get; }
+        internal long TimeoutDeadline { get; private set; }
+
+        /// <summary>
+        /// The lock of the operation, for a derived operation that changes state of its
+        /// own together with completing it. Completing the operation takes it again.
+        /// </summary>
+        private protected Lock SyncRoot => m_lock;
+
+        /// <summary>
+        /// Resets a finished operation for another use, with the caller holding
+        /// <see cref="SyncRoot"/>.
+        /// </summary>
+        /// <param name="timeoutDeadline">The new <see cref="TimeoutDeadline"/>.</param>
+        /// <returns><see langword="false"/> when the operation cannot be reused: it has a
+        /// callback or a timer, or a wait other than <see cref="WaitForCompletionAsync"/>
+        /// or additional state was used, or its wait has not ended.</returns>
+        /// <remarks>
+        /// The caller must make sure that nothing completes the previous use of the
+        /// operation any more, and that its wait was awaited.
+        /// </remarks>
+        private protected bool TryReset(long timeoutDeadline)
+        {
+            if (m_callback != null || m_asyncState != null || m_timer != null || m_event != null ||
+                m_tcs != null || m_properties != null || m_waiting)
+            {
+                return false;
+            }
+            m_completed = false;
+            m_response = default;
+            m_error = null;
+            m_waitRegistration = default;
+            m_waitResultSet = 0;
+            m_waitCore.Reset();
+            m_waitCore.RunContinuationsAsynchronously = true;
+            TimeoutDeadline = timeoutDeadline;
+            return true;
+        }
 
         /// <summary>
         /// Completes the operation with BadRequestTimeout if
