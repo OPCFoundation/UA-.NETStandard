@@ -96,8 +96,7 @@ namespace Opc.Ua.Server
                 this,
                 m_admission,
                 m_semaphoreSlim,
-                m_logger,
-                () => SecurityPolicyRegistry);
+                m_logger);
             m_lifecycle = new ServerLifecycle(this);
             m_nodeManagerLifecycle = new NodeManagerLifecycle(this, TimeProvider, lifecycleWriterFactory);
             m_eventLogger = telemetry.CreateLogger(

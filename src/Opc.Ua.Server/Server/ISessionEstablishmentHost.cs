@@ -87,5 +87,13 @@ namespace Opc.Ua.Server
         /// Returns the endpoints of the server that match the endpoint url.
         /// </summary>
         ArrayOf<EndpointDescription> GetEndpointDescriptions(string? endpointUrl);
+
+        /// <summary>
+        /// The security policy registry the server advertises its endpoints with.
+        /// It is read on each request, like the endpoints, so the certificate
+        /// CreateSession returns for a None endpoint is the one its user token
+        /// policies advertise.
+        /// </summary>
+        ISecurityPolicyRegistry? SecurityPolicyRegistry { get; }
     }
 }

@@ -116,5 +116,8 @@ namespace Opc.Ua.Server
         {
             return GetEndpointDescriptions(endpointUrl, BaseAddresses, default);
         }
+
+        /// <inheritdoc/>
+        ISecurityPolicyRegistry? ISessionEstablishmentHost.SecurityPolicyRegistry => SecurityPolicyRegistry;
     }
 }

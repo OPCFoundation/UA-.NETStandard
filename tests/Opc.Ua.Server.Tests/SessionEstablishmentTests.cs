@@ -497,8 +497,7 @@ namespace Opc.Ua.Server.Tests
                     Host,
                     Admission,
                     m_endpointLock,
-                    s_telemetry.CreateLogger<SessionEstablishmentTests>(),
-                    () => null);
+                    s_telemetry.CreateLogger<SessionEstablishmentTests>());
                 Started = true;
             }
 
@@ -727,6 +726,8 @@ namespace Opc.Ua.Server.Tests
                 EndpointUrls.Add(endpointUrl);
                 return [];
             }
+
+            public ISecurityPolicyRegistry? SecurityPolicyRegistry => null;
         }
 
         /// <summary>

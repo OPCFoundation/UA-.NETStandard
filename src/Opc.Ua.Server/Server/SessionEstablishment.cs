@@ -40,20 +40,16 @@ namespace Opc.Ua.Server
         /// The lock under which the server certificate and the endpoints are read.
         /// </param>
         /// <param name="logger">The logger of the server.</param>
-        /// <param name="securityPolicyRegistry">The security policy registry of the server.</param>
         public SessionEstablishment(
             ISessionEstablishmentHost host,
             ISessionEstablishmentAdmission admission,
             SemaphoreSlim endpointLock,
-            ILogger logger,
-            Func<ISecurityPolicyRegistry?> securityPolicyRegistry)
+            ILogger logger)
         {
             m_host = host ?? throw new ArgumentNullException(nameof(host));
             m_admission = admission ?? throw new ArgumentNullException(nameof(admission));
             m_endpointLock = endpointLock ?? throw new ArgumentNullException(nameof(endpointLock));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            m_securityPolicyRegistry = securityPolicyRegistry ??
-                throw new ArgumentNullException(nameof(securityPolicyRegistry));
         }
 
         /// <summary>
@@ -299,7 +295,7 @@ namespace Opc.Ua.Server
                 CertificateManager certificates = runtime.CertificateManager ??
                     throw ServiceResultException.ConfigurationError("CertificateManager has not been initialized.");
                 using CertificateEntry? instanceEntry = ServerBase.AcquireEndpointCertificate(
-                    context.ChannelContext!.EndpointDescription!, certificates, m_securityPolicyRegistry());
+                    context.ChannelContext!.EndpointDescription!, certificates, m_host.SecurityPolicyRegistry);
                 Certificate instanceCertificate = instanceEntry?.Certificate!;
 
                 // create the session. The session manager marks the Session as not
@@ -879,7 +875,6 @@ namespace Opc.Ua.Server
         private readonly ISessionEstablishmentAdmission m_admission;
         private readonly SemaphoreSlim m_endpointLock;
         private readonly ILogger m_logger;
-        private readonly Func<ISecurityPolicyRegistry?> m_securityPolicyRegistry;
         private SessionEstablishmentRuntime? m_runtime;
     }
 }
