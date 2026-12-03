@@ -61,6 +61,9 @@ namespace Opc.Ua.Server
                 // The managers belong to the datastore once registered with it; until then a
                 // failed startup must release them itself.
                 ISessionManager? unregisteredSessionManager = null;
+                // bound to the datastore before the node managers start; a failed
+                // startup still has to shut it down.
+                ISessionManager? boundSessionManager = null;
                 ISubscriptionManager? unregisteredSubscriptionManager = null;
                 NodeManagerLifecycle.InitialPublication? initialPublication = null;
                 try
@@ -144,6 +147,23 @@ namespace Opc.Ua.Server
                         throw new NotSupportedException("The server factory does not support prepared publication.");
                     }
 
+                    // start the session manager and bind it before any node manager is
+                    // created, so node manager constructors and startup callbacks see a
+                    // bound SessionManager. It does not depend on the address space.
+                    m_server.m_logger.ServerCreateSessionManager();
+                    ISessionManager sessionManager = m_server.CreateSessionManager(
+                        m_server.m_serverInternal,
+                        configuration);
+                    unregisteredSessionManager = sessionManager;
+                    await sessionManager.StartupAsync(cancellationToken)
+                        .ConfigureAwait(false);
+
+                    // use event to trigger channel that should not be closed.
+                    sessionManager.SessionChannelKeepAlive += m_server.SessionChannelKeepAliveEvent;
+                    m_server.m_serverInternal.BindSessionManager(sessionManager);
+                    boundSessionManager = sessionManager;
+                    unregisteredSessionManager = null;
+
                     // create the manager responsible for providing localized string resources.
                     m_server.m_logger.ServerCreateResourceManager();
                     ResourceManager resourceManager = m_server.CreateResourceManager(
@@ -155,6 +175,9 @@ namespace Opc.Ua.Server
                     RequestManager requestManager = m_server.CreateRequestManager(
                         m_server.m_serverInternal,
                         configuration);
+
+                    // bound before the node managers are created, like the session manager.
+                    m_server.m_serverInternal.BindRequestManagers(resourceManager, requestManager);
 
                     //create the main node manager factory
                     IMainNodeManagerFactory mainNodeManagerFactory = m_server.CreateMainNodeManagerFactory(m_server.m_serverInternal, configuration);
@@ -247,18 +270,6 @@ namespace Opc.Ua.Server
                     await m_server.PublishNamespaceMetadataAsync(m_server.m_serverInternal, cancellationToken)
                         .ConfigureAwait(false);
 
-                    // start the session manager.
-                    m_server.m_logger.ServerCreateSessionManager();
-                    ISessionManager sessionManager = m_server.CreateSessionManager(
-                        m_server.m_serverInternal,
-                        configuration);
-                    unregisteredSessionManager = sessionManager;
-                    await sessionManager.StartupAsync(cancellationToken)
-                        .ConfigureAwait(false);
-
-                    // use event to trigger channel that should not be closed.
-                    sessionManager.SessionChannelKeepAlive += m_server.SessionChannelKeepAliveEvent;
-
                     //create the MonitoredItemQueueFactory
                     IMonitoredItemQueueFactory? monitoredItemQueueFactory
                         = m_server.CreateMonitoredItemQueueFactory(
@@ -298,9 +309,9 @@ namespace Opc.Ua.Server
                     await subscriptionManager.StartupAsync(cancellationToken)
                         .ConfigureAwait(false);
 
-                    // add the session manager to the datastore.
+                    // add the subscription manager to the datastore, next to the session manager.
                     m_server.m_serverInternal.SetSessionManager(sessionManager, subscriptionManager);
-                    unregisteredSessionManager = null;
+                    boundSessionManager = null;
                     unregisteredSubscriptionManager = null;
 
                     // every subsystem is bound; refuse any further binding so nothing can
@@ -323,6 +334,7 @@ namespace Opc.Ua.Server
                     Exception? publicationFailure = await CleanupFailedStartupAsync(
                         initialPublication,
                         unregisteredSessionManager,
+                        boundSessionManager,
                         unregisteredSubscriptionManager).ConfigureAwait(false);
                     if (publicationFailure is not null)
                     {
@@ -338,6 +350,7 @@ namespace Opc.Ua.Server
                     Exception? publicationFailure = await CleanupFailedStartupAsync(
                         initialPublication,
                         unregisteredSessionManager,
+                        boundSessionManager,
                         unregisteredSubscriptionManager).ConfigureAwait(false);
                     Exception failure = publicationFailure is null
                         ? e
@@ -498,6 +511,7 @@ namespace Opc.Ua.Server
             private async ValueTask<Exception?> CleanupFailedStartupAsync(
                 NodeManagerLifecycle.InitialPublication? initialPublication,
                 ISessionManager? sessionManager,
+                ISessionManager? boundSessionManager,
                 ISubscriptionManager? subscriptionManager)
             {
                 var failures = new List<Exception>();
@@ -507,6 +521,21 @@ namespace Opc.Ua.Server
                     failures.Add(publicationFailure);
                 }
                 await DisposeUnregisteredManagersAsync(sessionManager, subscriptionManager, failures).ConfigureAwait(false);
+                if (boundSessionManager is not null)
+                {
+                    // bound before the node managers started, but the startup failed before the
+                    // subscription manager joined it: the datastore disposes it, the startup stops it.
+                    boundSessionManager.SessionChannelKeepAlive -= m_server.SessionChannelKeepAliveEvent;
+                    try
+                    {
+                        await boundSessionManager.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception e) when (e is not OutOfMemoryException)
+                    {
+                        m_server.m_logger.ReleasingManagerOfFailedStartupFailed(e);
+                        failures.Add(e);
+                    }
+                }
                 ServerInternalData? serverInternal = m_server.m_serverInternal;
                 if (serverInternal is not null)
                 {
@@ -640,7 +669,7 @@ namespace Opc.Ua.Server
                 }).ConfigureAwait(false);
                 await RunShutdownStageOnceAsync(progress, ShutdownStage.Sessions, failures, async () =>
                 {
-                    if (serverInternal.SessionManager is { } sessionManager)
+                    if (serverInternal.BoundSessionManager is { } sessionManager)
                     {
                         sessionManager.SessionChannelKeepAlive -= m_server.SessionChannelKeepAliveEvent;
                         await sessionManager.ShutdownAsync(cancellationToken).ConfigureAwait(false);
