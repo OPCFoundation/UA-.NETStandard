@@ -814,6 +814,10 @@ namespace Opc.Ua.Client.TestFramework
                 };
                 subscription.NotificationMessageHandler = new NotificationMessageCallback(n =>
                 {
+                    if (!NotificationMessageCallback.HasDataChange(n))
+                    {
+                        return;
+                    }
                     TestContext.Out.WriteLine(
                         $"FastDataChangeHandlerOrigin: {subscription.Id}-" +
                         $"{NotificationMessageCallback.SequenceNumber(n)}-{NotificationMessageCallback.DataChangeCount(n)}");

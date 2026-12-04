@@ -377,6 +377,10 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
                 subscription.Handle = ii;
                 subscription.NotificationMessageHandler = new NotificationMessageCallback(notification =>
                 {
+                    if (!NotificationMessageCallback.HasDataChange(notification))
+                    {
+                        return;
+                    }
                     TestContext.Out.WriteLine(
                         "FastDataChangeHandlerTarget: {0}-{1}-{2}",
                         subscription.Id,

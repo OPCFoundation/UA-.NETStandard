@@ -3726,11 +3726,13 @@ namespace Opc.Ua.Client
                                 Session?.SessionId);
                         }
                     }
+                }
 
-                    if (publishStateChangedMask != PublishStateChangedMask.None)
-                    {
-                        PublishingStateChanged(callback, publishStateChangedMask);
-                    }
+                // Report the publish state also for a batch of keep-alives only,
+                // so a keep-alive raises PublishStatusChanged with KeepAlive set.
+                if (publishStateChangedMask != PublishStateChangedMask.None)
+                {
+                    PublishingStateChanged(callback, publishStateChangedMask);
                 }
 
                 if (messagesEvicted)

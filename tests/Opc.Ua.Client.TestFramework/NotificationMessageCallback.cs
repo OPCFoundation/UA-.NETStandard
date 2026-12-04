@@ -32,6 +32,22 @@ namespace Opc.Ua.Client.TestFramework
         }
 
         /// <summary>
+        /// Gets whether a message carries a data change notification, the
+        /// messages the removed classic fast data change callback received.
+        /// </summary>
+        public static bool HasDataChange(SubscriptionNotificationMessage message)
+        {
+            foreach (SubscriptionNotificationPayload payload in message.Notifications)
+            {
+                if (payload.Kind == SubscriptionNotificationKind.DataChange)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Counts the data changes of a message.
         /// </summary>
         public static int DataChangeCount(SubscriptionNotificationMessage message)

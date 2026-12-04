@@ -264,6 +264,10 @@ namespace Opc.Ua.Sessions.Tests
                 subscription.Handle = ii;
                 subscription.NotificationMessageHandler = new NotificationMessageCallback(n =>
                 {
+                    if (!NotificationMessageCallback.HasDataChange(n))
+                    {
+                        return;
+                    }
                     TestContext.Out.WriteLine(
                         $"FastDataChangeHandlerTarget: {subscription.Id}-{n.Acknowledgement.SequenceNumber}-{NotificationMessageCallback.DataChangeCount(n)}");
                     targetSubscriptionFastDataCounters[(int)subscription.Handle]++;
