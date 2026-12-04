@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Threading;
 
 namespace Opc.Ua.Server
 {
@@ -14,11 +15,17 @@ namespace Opc.Ua.Server
     /// for and hold the lifecycle mutation.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// One instance belongs to each <see cref="MasterNodeManager"/>, which closes it when it is disposed.
     /// Monitored nodes and sampling groups only reference it.
-    /// An instrument without a listener returns from <c>Add</c> or <c>Record</c> after one check, so
-    /// the per-sample and per-notification counters cost nothing measurable unless a listener
-    /// (<c>dotnet-counters</c>, an OpenTelemetry exporter, a <see cref="MeterListener"/>) enables them.
+    /// </para>
+    /// <para>
+    /// No listener callback runs on the caller's thread. The verdict counters are observable: the
+    /// caller adds to a striped count, and a listener reads the counts when it collects. The mutation
+    /// histograms are recorded on the thread pool. Listener code therefore never runs inside a
+    /// permission check or while lifecycle admission, the mutation or rebase priority is held.
+    /// Without a listener every call returns after one field read.
+    /// </para>
     /// </remarks>
     internal sealed class NodeManagerMetrics
     {
@@ -40,22 +47,29 @@ namespace Opc.Ua.Server
         {
             // The extension falls back to the default telemetry when the server (a test double,
             // for example) has none; the interface method would throw.
-            m_meter = TelemetryExtensions.CreateMeter(telemetry);
-            m_verdictReused = m_meter.CreateCounter<long>(
+            Meter = TelemetryExtensions.CreateMeter(telemetry);
+            m_verdictReused = Meter.CreateObservableCounter(
                 "opcua.server.monitored_item.read_verdict.reused",
+                () => Observe(kReused),
                 description: "Exact-source read checks of monitored items answered from a cached verdict, by path.");
-            m_verdictValidated = m_meter.CreateCounter<long>(
+            m_verdictValidated = Meter.CreateObservableCounter(
                 "opcua.server.monitored_item.read_verdict.validated",
+                () => Observe(kValidated),
                 description: "Exact-source read checks of monitored items computed again (cache miss), by path.");
-            m_mutationWait = m_meter.CreateHistogram<double>(
+            m_mutationWait = Meter.CreateHistogram<double>(
                 "opcua.server.lifecycle.mutation.wait",
                 unit: "s",
                 description: "Time a lifecycle operation waited for the lifecycle mutation, by operation.");
-            m_mutationHold = m_meter.CreateHistogram<double>(
+            m_mutationHold = Meter.CreateHistogram<double>(
                 "opcua.server.lifecycle.mutation.hold",
                 unit: "s",
                 description: "Time a lifecycle operation held the lifecycle mutation, by operation.");
         }
+
+        /// <summary>
+        /// The meter of the instruments.
+        /// </summary>
+        internal Meter Meter { get; }
 
         /// <summary>
         /// Gets the instruments of the server that hosts the supplied server context, or null when
@@ -79,7 +93,7 @@ namespace Opc.Ua.Server
         {
             if (m_verdictReused.Enabled)
             {
-                Add(m_verdictReused, kPathTag, path);
+                Count(kReused, path);
             }
         }
 
@@ -91,13 +105,12 @@ namespace Opc.Ua.Server
         {
             if (m_verdictValidated.Enabled)
             {
-                Add(m_verdictValidated, kPathTag, path);
+                Count(kValidated, path);
             }
         }
 
         /// <summary>
-        /// Records the wait for and the hold of one lifecycle mutation. Call it after the mutation
-        /// is released: listener callbacks run synchronously on the caller.
+        /// Records the wait for and the hold of one lifecycle mutation on the thread pool.
         /// </summary>
         /// <param name="operation">The operation tag.</param>
         /// <param name="start">The <see cref="Stopwatch"/> timestamp before the wait.</param>
@@ -105,13 +118,16 @@ namespace Opc.Ua.Server
         /// <param name="released">The <see cref="Stopwatch"/> timestamp just before the release.</param>
         public void RecordMutation(string operation, long start, long acquired, long released)
         {
-            if (m_mutationWait.Enabled)
+            if (m_mutationWait.Enabled || m_mutationHold.Enabled)
             {
-                Record(m_mutationWait, (double)(acquired - start) / Stopwatch.Frequency, operation);
-            }
-            if (m_mutationHold.Enabled)
-            {
-                Record(m_mutationHold, (double)(released - acquired) / Stopwatch.Frequency, operation);
+                // lifecycle operations are rare: one work item each is cheap
+                ThreadPool.UnsafeQueueUserWorkItem(
+                    static state => ((MutationSample)state!).Record(),
+                    new MutationSample(
+                        this,
+                        operation,
+                        (double)(acquired - start) / Stopwatch.Frequency,
+                        (double)(released - acquired) / Stopwatch.Frequency));
             }
         }
 
@@ -120,47 +136,78 @@ namespace Opc.Ua.Server
         /// </summary>
         public void Close()
         {
-            m_meter.Dispose();
+            Meter.Dispose();
         }
 
         /// <summary>
-        /// Adds one to a counter. Listener callbacks run synchronously on the caller; a listener that
-        /// throws must not fail a read check, so its exception is dropped here.
+        /// Adds one to the count of a kind and path on the caller's stripe.
         /// </summary>
-        private static void Add(Counter<long> counter, string tagName, string tagValue)
+        private void Count(int kind, string path)
         {
-            try
-            {
-                counter.Add(1, new KeyValuePair<string, object?>(tagName, tagValue));
-            }
-            catch (Exception)
-            {
-                // a failing listener loses this measurement, nothing else
-            }
+            int slot = (kind * 2) + (path == SampledPath ? 0 : 1);
+            int stripe = Environment.CurrentManagedThreadId & (kStripes - 1);
+            Interlocked.Increment(ref m_counts[((stripe * kSlots) + slot) * kPadding]);
         }
 
         /// <summary>
-        /// Records a duration. Listener callbacks run synchronously on the caller; a listener that
-        /// throws must not leave the lifecycle mutation held or interrupt its release, so its
-        /// exception is dropped here.
+        /// The cumulative counts of a kind, one measurement per path.
         /// </summary>
-        private static void Record(Histogram<double> histogram, double seconds, string operation)
+        private Measurement<long>[] Observe(int kind)
         {
-            try
+            return
+            [
+                new Measurement<long>(Sum((kind * 2) + 0), new KeyValuePair<string, object?>(kPathTag, SampledPath)),
+                new Measurement<long>(Sum((kind * 2) + 1), new KeyValuePair<string, object?>(kPathTag, ReportedPath))
+            ];
+        }
+
+        private long Sum(int slot)
+        {
+            long sum = 0;
+            for (int stripe = 0; stripe < kStripes; stripe++)
             {
-                histogram.Record(seconds, new KeyValuePair<string, object?>(kOperationTag, operation));
+                sum += Volatile.Read(ref m_counts[((stripe * kSlots) + slot) * kPadding]);
             }
-            catch (Exception)
+            return sum;
+        }
+
+        /// <summary>
+        /// One lifecycle mutation's durations, recorded on the thread pool.
+        /// </summary>
+        private sealed class MutationSample(
+            NodeManagerMetrics owner,
+            string operation,
+            double waitSeconds,
+            double holdSeconds)
+        {
+            public void Record()
             {
-                // a failing listener loses this measurement, nothing else
+                try
+                {
+                    var tag = new KeyValuePair<string, object?>(kOperationTag, operation);
+                    owner.m_mutationWait.Record(waitSeconds, tag);
+                    owner.m_mutationHold.Record(holdSeconds, tag);
+                }
+                catch (Exception)
+                {
+                    // a failing listener loses this measurement; it must not fault a pool thread
+                }
             }
         }
 
         private const string kPathTag = "opcua.path";
         private const string kOperationTag = "opcua.operation";
-        private readonly Meter m_meter;
-        private readonly Counter<long> m_verdictReused;
-        private readonly Counter<long> m_verdictValidated;
+        private const int kReused = 0;
+        private const int kValidated = 1;
+        // stripes of the verdict counts, so that sampling threads do not share a counter
+        private const int kStripes = 16;
+        // reused and validated, by sampled and reported path
+        private const int kSlots = 4;
+        // one counter per cache line
+        private const int kPadding = 8;
+        private readonly long[] m_counts = new long[kStripes * kSlots * kPadding];
+        private readonly ObservableCounter<long> m_verdictReused;
+        private readonly ObservableCounter<long> m_verdictValidated;
         private readonly Histogram<double> m_mutationWait;
         private readonly Histogram<double> m_mutationHold;
     }

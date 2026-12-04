@@ -263,12 +263,14 @@ The request queue publishes these metrics in every isolation profile, on the met
 ### Node manager metrics
 
 The node manager layer publishes these metrics on the meter named after the `Opc.Ua.Server`
-assembly. Without a listener each one costs a single check per sample or notification.
+assembly. Without a listener each one costs a single check per sample or notification. No listener
+callback runs on a server thread: the verdict counters are observable (a listener reads them when it
+collects), and the mutation durations are recorded on the thread pool after the release.
 
 | Instrument | Type | Meaning |
 |---|---|---|
-| `opcua.server.monitored_item.read_verdict.reused` | counter, `opcua.path` | Read-permission checks of a sampled (`sampled`) or reported (`reported`) data change that reused the item's cached verdict. |
-| `opcua.server.monitored_item.read_verdict.validated` | counter, `opcua.path` | The same checks computed again because no cached verdict was current. A falling hit rate (reused over reused plus validated) means something keeps retiring the verdicts, for example frequent `AddNodes`/`DeleteNodes` or role-permission changes. |
+| `opcua.server.monitored_item.read_verdict.reused` | observable counter, `opcua.path` | Read-permission checks of a sampled (`sampled`) or reported (`reported`) data change that reused the item's cached verdict. |
+| `opcua.server.monitored_item.read_verdict.validated` | observable counter, `opcua.path` | The same checks computed again because no cached verdict was current. A falling hit rate (reused over reused plus validated) means something keeps retiring the verdicts, for example frequent `AddNodes`/`DeleteNodes` or role-permission changes. |
 | `opcua.server.lifecycle.mutation.wait` | histogram, s, `opcua.operation` | Time a NodeManager lifecycle operation (`prepare`, `commit`, `rebase`, `complete`, `migrate`) waited for the lifecycle mutation. |
 | `opcua.server.lifecycle.mutation.hold` | histogram, s, `opcua.operation` | Time that operation held the lifecycle mutation. Lifecycle operations run one at a time while they hold it. |
 

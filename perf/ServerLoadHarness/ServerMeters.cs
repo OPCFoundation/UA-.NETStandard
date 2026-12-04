@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Globalization;
-using System.Threading;
 
 namespace Opc.Ua.Perf.ServerLoadHarness
 {
@@ -16,9 +15,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
     /// per path, and the wait for and hold of the lifecycle mutation per operation.
     /// </summary>
     /// <remarks>
-    /// Without a listener those instruments return after one check. The listener makes each
-    /// measurement call back here, so it is off by default and a run that reports it measures the
-    /// listener's cost too. The counts are striped by thread so the callback does not contend.
+    /// Without a listener those instruments return after one check. With it the server counts each
+    /// verdict on a striped counter, so the option is off by default and a run that reports it
+    /// measures that cost too. The verdict counters are observable: they are read here at the mark
+    /// and at the report. The mutation durations arrive from the thread pool.
     /// </remarks>
     internal sealed class ServerMeters : IDisposable
     {
@@ -48,7 +48,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         /// </summary>
         public void Mark()
         {
-            Array.Clear(m_counts);
+            m_base = Collect();
             lock (m_durations)
             {
                 m_durations.Clear();
@@ -63,10 +63,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         public string Report()
         {
             var report = new List<string>();
+            long[] counts = Collect();
             for (int path = 0; path < s_paths.Length; path++)
             {
-                long reused = Sum(path * 2);
-                long validated = Sum((path * 2) + 1);
+                long reused = counts[path * 2] - m_base[path * 2];
+                long validated = counts[(path * 2) + 1] - m_base[(path * 2) + 1];
                 double rate = reused + validated == 0 ? 0 : 100.0 * reused / (reused + validated);
                 report.Add(FormattableString.Invariant(
                     $"verdict{s_paths[path]}Reused={reused} verdict{s_paths[path]}Validated={validated} verdict{s_paths[path]}Hit%={rate:F1}"));
@@ -96,9 +97,22 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             {
                 return;
             }
+            // cumulative values, one per path and instrument; summed over meters (servers)
             int slot = (path * 2) + (instrument.Name.EndsWith(".reused", StringComparison.Ordinal) ? 0 : 1);
-            int stripe = Environment.CurrentManagedThreadId & (kStripes - 1);
-            Interlocked.Add(ref m_counts[((stripe * kSlots) + slot) * kPadding], value);
+            m_collected[slot] += value;
+        }
+
+        /// <summary>
+        /// Reads the cumulative verdict counts of the observable counters.
+        /// </summary>
+        private long[] Collect()
+        {
+            lock (m_collected)
+            {
+                Array.Clear(m_collected);
+                m_listener.RecordObservableInstruments();
+                return (long[])m_collected.Clone();
+            }
         }
 
         private void OnDuration(Instrument instrument, double seconds, ReadOnlySpan<KeyValuePair<string, object?>> tags, object? state)
@@ -117,16 +131,6 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 }
                 values.Add(seconds * 1000);
             }
-        }
-
-        private long Sum(int slot)
-        {
-            long sum = 0;
-            for (int stripe = 0; stripe < kStripes; stripe++)
-            {
-                sum += Volatile.Read(ref m_counts[((stripe * kSlots) + slot) * kPadding]);
-            }
-            return sum;
         }
 
         private static string? Tag(ReadOnlySpan<KeyValuePair<string, object?>> tags, string name)
@@ -150,11 +154,9 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         private static readonly string[] s_pathTags = ["sampled", "reported"];
         private static readonly string[] s_paths = ["Sampled", "Reported"];
 
-        private const int kStripes = 64;
-        private const int kSlots = 4;
-        // one counter per cache line
-        private const int kPadding = 8;
-        private readonly long[] m_counts = new long[kStripes * kSlots * kPadding];
+        // reused and validated, by sampled and reported path
+        private readonly long[] m_collected = new long[4];
+        private long[] m_base = new long[4];
         private readonly Dictionary<string, List<double>> m_durations = new(StringComparer.Ordinal);
         private readonly MeterListener m_listener;
     }

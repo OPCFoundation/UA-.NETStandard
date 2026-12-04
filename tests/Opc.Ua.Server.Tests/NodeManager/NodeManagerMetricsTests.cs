@@ -20,127 +20,132 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed class NodeManagerMetricsTests
     {
         /// <summary>
-        /// Reused and validated verdicts are counted per path tag.
+        /// Reused and validated verdicts are counted per path, and only a collection reads them:
+        /// counting never calls the listener.
         /// </summary>
         [Test]
-        public void VerdictCountersCountPerPath()
+        public void VerdictCountersCountPerPathWithoutCallingTheListener()
         {
-            // a tag value of this test alone: other tests' servers report the real paths concurrently
-            string path = "test-" + Guid.NewGuid().ToString("N");
             var metrics = new NodeManagerMetrics(NUnitTelemetryContext.Create());
             var counts = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
-            using MeterListener listener = Listen<long>((name, value, tag) =>
-            {
-                if (tag == path)
-                {
-                    counts.AddOrUpdate(name, value, (_, current) => current + value);
-                }
-            }, "opcua.path");
+            using MeterListener listener = Listen<long>(metrics, (name, value, path) =>
+                counts[name + "|" + path] = value);
 
-            metrics.VerdictReused(path);
-            metrics.VerdictReused(path);
-            metrics.VerdictValidated(path);
+            metrics.VerdictReused(NodeManagerMetrics.SampledPath);
+            metrics.VerdictReused(NodeManagerMetrics.SampledPath);
+            metrics.VerdictValidated(NodeManagerMetrics.SampledPath);
+            metrics.VerdictReused(NodeManagerMetrics.ReportedPath);
+            Assert.That(counts, Is.Empty);
 
-            Assert.That(counts.TryGetValue("opcua.server.monitored_item.read_verdict.reused", out long reused) ? reused : 0, Is.EqualTo(2));
-            Assert.That(counts.TryGetValue("opcua.server.monitored_item.read_verdict.validated", out long validated) ? validated : 0, Is.EqualTo(1));
+            listener.RecordObservableInstruments();
+            Assert.That(counts["opcua.server.monitored_item.read_verdict.reused|sampled"], Is.EqualTo(2));
+            Assert.That(counts["opcua.server.monitored_item.read_verdict.validated|sampled"], Is.EqualTo(1));
+            Assert.That(counts["opcua.server.monitored_item.read_verdict.reused|reported"], Is.EqualTo(1));
+            Assert.That(counts["opcua.server.monitored_item.read_verdict.validated|reported"], Is.Zero);
             metrics.Close();
         }
 
         /// <summary>
-        /// A timed mutation records its wait when acquired and its hold when released, once.
+        /// Without a listener the counters count nothing.
         /// </summary>
         [Test]
-        public async Task MutationRecordsWaitAndHoldOnceAsync()
+        public void VerdictCountersAreOffWithoutListener()
         {
-            string operation = "test-" + Guid.NewGuid().ToString("N");
+            var metrics = new NodeManagerMetrics(NUnitTelemetryContext.Create());
+            metrics.VerdictReused(NodeManagerMetrics.SampledPath);
+
+            var counts = new ConcurrentDictionary<string, long>(StringComparer.Ordinal);
+            using MeterListener listener = Listen<long>(metrics, (name, value, path) =>
+                counts[name + "|" + path] = value);
+            listener.RecordObservableInstruments();
+            Assert.That(counts["opcua.server.monitored_item.read_verdict.reused|sampled"], Is.Zero);
+            metrics.Close();
+        }
+
+        /// <summary>
+        /// A timed mutation records its wait and its hold once, after the release and off the
+        /// releasing thread; an untimed mutation records nothing.
+        /// </summary>
+        [Test]
+        public async Task MutationRecordsWaitAndHoldOnceAfterReleaseAsync()
+        {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var metrics = new NodeManagerMetrics(NUnitTelemetryContext.Create());
-            var recorded = new ConcurrentQueue<(string Name, double Seconds)>();
-            using MeterListener listener = Listen<double>((name, value, tag) =>
+            var recorded = new ConcurrentQueue<(string Name, double Seconds, string? Operation)>();
+            using var bothRecorded = new SemaphoreSlim(0);
+            using MeterListener listener = Listen<double>(metrics, (name, value, operation) =>
             {
-                if (tag == operation)
-                {
-                    recorded.Enqueue((name, value));
-                }
+                recorded.Enqueue((name, value, operation));
+                bothRecorded.Release();
             }, "opcua.operation");
             using var writer = new LifecycleWriter();
             using LifecycleWriter.OperationLifetime lifetime = writer.EnterOperation();
 
-            LifecycleWriter.Mutation mutation = await writer.BeginMutationAsync(metrics, operation, timeout.Token)
+            using (await writer.BeginMutationAsync(timeout.Token).ConfigureAwait(false))
+            {
+            }
+            LifecycleWriter.Mutation mutation = await writer.BeginMutationAsync(metrics, "commit", timeout.Token)
                 .ConfigureAwait(false);
-            // nothing is recorded while the mutation is held
             Assert.That(recorded, Is.Empty);
 
             mutation.Dispose();
             mutation.Dispose();
-            Assert.That(recorded, Has.Count.EqualTo(2));
-            (string Name, double Seconds) wait = recorded.ToArray()[0];
-            Assert.That(wait.Name, Is.EqualTo("opcua.server.lifecycle.mutation.wait"));
-            Assert.That(wait.Seconds, Is.GreaterThanOrEqualTo(0));
-            (string Name, double Seconds) hold = recorded.ToArray()[1];
-            Assert.That(hold.Name, Is.EqualTo("opcua.server.lifecycle.mutation.hold"));
-            Assert.That(hold.Seconds, Is.GreaterThanOrEqualTo(0));
-
-            // an untimed mutation records nothing
-            using (await writer.BeginMutationAsync(timeout.Token).ConfigureAwait(false))
-            {
-            }
-            Assert.That(recorded, Has.Count.EqualTo(2));
+            await bothRecorded.WaitAsync(timeout.Token).ConfigureAwait(false);
+            await bothRecorded.WaitAsync(timeout.Token).ConfigureAwait(false);
+            (string Name, double Seconds, string? Operation)[] values = recorded.ToArray();
+            Assert.That(values, Has.Length.EqualTo(2));
+            Assert.That(values[0].Name, Is.EqualTo("opcua.server.lifecycle.mutation.wait"));
+            Assert.That(values[1].Name, Is.EqualTo("opcua.server.lifecycle.mutation.hold"));
+            Assert.That(values[0].Operation, Is.EqualTo("commit"));
+            Assert.That(values[0].Seconds, Is.GreaterThanOrEqualTo(0));
+            Assert.That(values[1].Seconds, Is.GreaterThanOrEqualTo(0));
             metrics.Close();
         }
 
         /// <summary>
-        /// A listener that throws neither fails the read check nor leaves the lifecycle mutation held.
+        /// A listener that blocks or throws neither holds up the release nor keeps the mutation held.
         /// </summary>
         [Test]
-        public async Task ThrowingListenerDoesNotLeakMutationAsync()
+        public async Task BlockingThrowingListenerDoesNotHoldMutationAsync()
         {
-            string tag = "test-" + Guid.NewGuid().ToString("N");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var metrics = new NodeManagerMetrics(NUnitTelemetryContext.Create());
-            int calls = 0;
-            using MeterListener doubles = Listen<double>((name, value, t) =>
+            using var unblock = new ManualResetEventSlim();
+            using var entered = new SemaphoreSlim(0);
+            using MeterListener listener = Listen<double>(metrics, (name, value, operation) =>
             {
-                if (t == tag)
-                {
-                    Interlocked.Increment(ref calls);
-                    throw new InvalidOperationException("listener failure");
-                }
+                entered.Release();
+                // a listener that waits for lifecycle work would deadlock if it ran on the releasing thread
+                unblock.Wait(TimeSpan.FromSeconds(10));
+                throw new InvalidOperationException("listener failure");
             }, "opcua.operation");
-            using MeterListener longs = Listen<long>((name, value, t) =>
-            {
-                if (t == tag)
-                {
-                    Interlocked.Increment(ref calls);
-                    throw new InvalidOperationException("listener failure");
-                }
-            }, "opcua.path");
             using var writer = new LifecycleWriter();
             using LifecycleWriter.OperationLifetime lifetime = writer.EnterOperation();
 
-            Assert.DoesNotThrow(() => metrics.VerdictReused(tag));
-            Assert.DoesNotThrow(() => metrics.VerdictValidated(tag));
-            LifecycleWriter.Mutation first = await writer.BeginMutationAsync(metrics, tag, timeout.Token)
+            LifecycleWriter.Mutation first = await writer.BeginMutationAsync(metrics, "commit", timeout.Token)
                 .ConfigureAwait(false);
-            Assert.DoesNotThrow(first.Dispose);
+            first.Dispose();
+            await entered.WaitAsync(timeout.Token).ConfigureAwait(false);
 
-            // the mutation was released: a second one is admitted at once
-            LifecycleWriter.Mutation second = await writer.BeginMutationAsync(metrics, tag, timeout.Token)
-                .ConfigureAwait(false);
+            // the listener is still blocked, and the mutation is admitted again at once
+            LifecycleWriter.Mutation second = await writer.BeginMutationAsync(timeout.Token).ConfigureAwait(false);
             second.Dispose();
-            Assert.That(Volatile.Read(ref calls), Is.EqualTo(6));
+            unblock.Set();
             metrics.Close();
         }
 
-        private static MeterListener Listen<T>(Action<string, T, string?> onMeasurement, string tagName)
+        private static MeterListener Listen<T>(
+            NodeManagerMetrics metrics,
+            Action<string, T, string?> onMeasurement,
+            string tagName = "opcua.path")
             where T : struct
         {
             var listener = new MeterListener
             {
+                // only this test's meter: other tests' servers publish the same instrument names
                 InstrumentPublished = (instrument, l) =>
                 {
-                    if (instrument.Name.StartsWith("opcua.server.monitored_item.read_verdict.", StringComparison.Ordinal) ||
-                        instrument.Name.StartsWith("opcua.server.lifecycle.mutation.", StringComparison.Ordinal))
+                    if (ReferenceEquals(instrument.Meter, metrics.Meter))
                     {
                         l.EnableMeasurementEvents(instrument);
                     }
