@@ -24,7 +24,7 @@ namespace Opc.Ua.WotCon.Server
         internal INodeManagerReadImage PrepareReadImage(
             WotRegistrySnapshot previous, WotRegistrySnapshot intended)
         {
-            if (m_manager.Server.NodeManager is not INodeManagerReadImageSource)
+            if (m_manager.Server.TryGetNodeManager() is not INodeManagerReadImageSource)
             {
                 throw new NotSupportedException("The native host cannot retain captured registry read images.");
             }
@@ -151,7 +151,7 @@ namespace Opc.Ua.WotCon.Server
         private RegistryReadImage? GetCapturedReadImage(ISystemContext context)
         {
             if (context is not ServerSystemContext { OperationContext: { } operation } ||
-                m_manager.Server.NodeManager is not INodeManagerReadImageSource images)
+                m_manager.Server.TryGetNodeManager() is not INodeManagerReadImageSource images)
             {
                 return null;
             }
