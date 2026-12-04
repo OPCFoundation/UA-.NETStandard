@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -167,9 +164,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(true)]
         public async Task DisposedChangesSnapshotDoesNotRebindToReusedCandidateSlotAsync(bool registerNewCandidate)
         {
-            INodeManager resource = Mock.Of<INodeManager>();
-            IAsyncNodeManager manager = CreateResourceFacade(resource);
-            IAsyncNodeManager nextManager = CreateResourceFacade(resource);
+            IAsyncNodeManager manager = Mock.Of<IAsyncNodeManager>();
+            IAsyncNodeManager nextManager = Mock.Of<IAsyncNodeManager>();
             var registry = new NodeManagerGenerationRegistry();
             NodeManagerGeneration originalGeneration = registry.CreateAddition(manager);
             NodeManagerGeneration newGeneration = registry.CreateAddition(nextManager);
@@ -193,7 +189,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(newGeneration.Slot, Is.Not.SameAs(snapshot.Slot));
             Assert.That(newGeneration.Number, Is.EqualTo(snapshot.Generation));
             Assert.That(newGeneration.NodeManager, Is.SameAs(nextManager));
-            Assert.That(newGeneration.ResourceOwnership, Is.SameAs(oldGeneration.ResourceOwnership));
 
             NodeManagerRegistration? newRegistration = registerNewCandidate
                 ? new NodeManagerRegistration(
@@ -251,8 +246,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(replacement.Slot, Is.SameAs(snapshot.Slot));
             Assert.That(replacement.Number, Is.EqualTo(snapshot.Generation));
             Assert.That(replacement.NodeManager, Is.Not.SameAs(manager));
-            Assert.That(replacement.ResourceOwnership, Is.SameAs(original!.ResourceOwnership));
-            Assert.That(original.Gate.State, Is.EqualTo(NodeManagerGenerationState.Aborted));
+            Assert.That(original!.Gate.State, Is.EqualTo(NodeManagerGenerationState.Aborted));
             Assert.That(replacement.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
             Assert.That(snapshot.TryGetNodeManager(out IAsyncNodeManager? acquiredManager), Is.True);
             Assert.That(acquiredManager, Is.SameAs(manager));
@@ -309,9 +303,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public void SnapshotReturnsRetainedOriginalRegistrationAfterCandidateReuse()
         {
-            INodeManager resource = Mock.Of<INodeManager>();
-            IAsyncNodeManager manager = CreateResourceFacade(resource);
-            IAsyncNodeManager nextManager = CreateResourceFacade(resource);
+            IAsyncNodeManager manager = Mock.Of<IAsyncNodeManager>();
+            IAsyncNodeManager nextManager = Mock.Of<IAsyncNodeManager>();
             var registry = new NodeManagerGenerationRegistry();
             NodeManagerGeneration original = registry.CreateAddition(manager);
             var originalRegistration = new NodeManagerRegistration(
@@ -332,7 +325,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(replacement.Slot, Is.Not.SameAs(original.Slot));
                 Assert.That(replacement.Number, Is.EqualTo(original.Number));
                 Assert.That(replacement.NodeManager, Is.SameAs(nextManager));
-                Assert.That(replacement.ResourceOwnership, Is.SameAs(original.ResourceOwnership));
                 Assert.That(replacementId, Is.Not.EqualTo(snapshot.Id));
                 Assert.That(recovered, Is.SameAs(originalRegistration));
                 Assert.That(recovered!.Slot, Is.SameAs(snapshot.Slot));
@@ -726,7 +718,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Prepares two independent facades over one resource with matching slot and number metadata.
+        /// Prepares two independent managers with matching slot and number metadata.
         /// Retaining the original registration is distinct from retaining only its manager and exact tombstone.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -746,7 +738,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var snapshot = new NodeManagerRegistrationSnapshot(registration);
             var registrationReference = new WeakReference<NodeManagerRegistration>(registration);
             var generationReference = new WeakReference<NodeManagerGeneration>(original);
-            IAsyncNodeManager replacementManager = CreateResourceFacade(new SyncNodeManagerAdapter(manager));
+            IAsyncNodeManager replacementManager = Mock.Of<IAsyncNodeManager>();
             NodeManagerGeneration replacement = registry.CreateReplacement(
                 current, replacementManager);
             original.Gate.Abort();
@@ -754,16 +746,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Throws.InvalidOperationException);
             return (snapshot, registrationReference, generationReference, retainOriginal ? registration : null,
                 replacement);
-        }
-
-        /// <summary>
-        /// Creates an opaque logical facade without making it a transparent alias of its physical resource.
-        /// </summary>
-        private static IAsyncNodeManager CreateResourceFacade(INodeManager resource)
-        {
-            var manager = new Mock<IAsyncNodeManager>();
-            manager.SetupGet(value => value.SyncNodeManager).Returns(resource);
-            return manager.Object;
         }
 
         /// <summary>

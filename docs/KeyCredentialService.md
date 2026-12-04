@@ -201,7 +201,7 @@ Set the `KeyCredentialRequestStore` property on the
 or a custom server):
 
 ```csharp
-// In your INodeManagerFactory or server setup:
+// In your IAsyncNodeManagerFactory or server setup:
 var appNodeManager = new ApplicationsNodeManager(server, configuration, ...);
 appNodeManager.KeyCredentialRequestStore =
     new InMemoryKeyCredentialRequestStore(mySecretStore);

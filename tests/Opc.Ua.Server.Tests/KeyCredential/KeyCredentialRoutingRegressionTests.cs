@@ -57,7 +57,7 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             server.SetupGet(value => value.ConfigurationNodeManager).Returns(m_manager);
             server.SetupGet(value => value.CoreNodeManager).Returns(core.Object);
-            m_master = new MasterNodeManager(server.Object, configuration, null, [m_customManager], null);
+            m_master = new MasterNodeManager(server.Object, configuration, null, m_customManager);
             server.SetupGet(value => value.NodeManager).Returns(m_master);
 
             m_folder = new KeyCredentialConfigurationFolderState(null)

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
+#pragma warning disable CS0618 // Covers the obsolete standalone MasterNodeManager constructor and synchronous handle lookup.
 
 using System;
 using System.Collections.Generic;
@@ -185,7 +185,7 @@ namespace Opc.Ua.Server.Tests
                     null!,
                     m_fixture.Config,
                     null,
-                    Array.Empty<INodeManager>()),
+                    Array.Empty<IAsyncNodeManager>()),
                 Throws.TypeOf<ArgumentNullException>()
                     .With.Property("ParamName").EqualTo("server"));
         }
@@ -198,7 +198,7 @@ namespace Opc.Ua.Server.Tests
                     m_server.CurrentInstance,
                     null!,
                     null,
-                    Array.Empty<INodeManager>()),
+                    Array.Empty<IAsyncNodeManager>()),
                 Throws.TypeOf<ArgumentNullException>()
                     .With.Property("ParamName").EqualTo("configuration"));
         }
@@ -209,7 +209,6 @@ namespace Opc.Ua.Server.Tests
             using MasterNodeManager sut = CreateMasterNodeManager();
 
             Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(2));
-            Assert.That(sut.NodeManagers, Has.Count.EqualTo(2));
         }
 
         /// <summary>
@@ -226,7 +225,7 @@ namespace Opc.Ua.Server.Tests
             var nodeId = new NodeId(1, ns);
             if (synchronous)
             {
-                object? handle = manager.GetManagerHandle(nodeId, out INodeManager? owner);
+                object? handle = manager.GetManagerHandle(nodeId, out IAsyncNodeManager? owner);
                 Assert.That(handle, Is.Null);
                 Assert.That(owner, Is.Null);
             }
@@ -1896,7 +1895,7 @@ namespace Opc.Ua.Server.Tests
             using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
                 m_server.CurrentInstance,
                 m_fixture.Config,
-                additionalAsyncManagers: [owner.Object, laterOwner.Object]);
+                additionalManagers: [owner.Object, laterOwner.Object]);
             using MonitoredItem item = CreateMonitoredItem(owner.Object, sourceSession.Object, 2, 3, 42);
             using MonitoredItem laterItem = CreateMonitoredItem(laterOwner.Object, sourceSession.Object, 4, 5, 84);
 
@@ -2020,7 +2019,7 @@ namespace Opc.Ua.Server.Tests
             using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
                 m_server.CurrentInstance,
                 m_fixture.Config,
-                additionalAsyncManagers: [firstOwner.Object, secondOwner.Object]);
+                additionalManagers: [firstOwner.Object, secondOwner.Object]);
             using MonitoredItem firstItem = CreateMonitoredItem(firstOwner.Object, sourceSession.Object, 6, 7, 126);
             using MonitoredItem secondItem = CreateMonitoredItem(secondOwner.Object, sourceSession.Object, 8, 9, 168);
             var errors = new List<ServiceResult> { null!, null! };

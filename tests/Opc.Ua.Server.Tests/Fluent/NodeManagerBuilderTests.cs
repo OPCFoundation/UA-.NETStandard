@@ -425,7 +425,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             (NodeManagerBuilder b, BaseObjectState root, _, _) = CreateBuilderWithGraph();
 
-            // Simulate prior wiring (e.g. by CustomNodeManager2 for root notifiers).
+            // Simulate prior wiring (e.g. by the node manager for root notifiers).
             root.OnReportEvent = (c, n, e) => { };
 
             ServiceResultException ex = Assert.Throws<ServiceResultException>(

@@ -1,14 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server;
+using Opc.Ua.Tests;
 using Opc.Ua.WotCon.Server.Materialization;
 
 namespace Opc.Ua.WotCon.Tests.Materialization
@@ -27,13 +25,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [TestCase(true)]
         public async Task ExclusionMatchesExactLiveSourceAsync(bool excludeLiveOwner)
         {
-            IAsyncNodeManager live = new EqualSourceNodeManager(new Mock<INodeManager>().Object);
-            IAsyncNodeManager distinct = new EqualSourceNodeManager(new Mock<INodeManager>().Object);
+            using var live = new EqualSourceNodeManager(CreateManagerServer().Object);
+            using var distinct = new EqualSourceNodeManager(CreateManagerServer().Object);
             var handle = new object();
             var nodeId = new NodeId(42);
             var master = new Mock<IMasterNodeManager>();
             master.Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<(object?, IAsyncNodeManager?)>((handle, live)));
+                .Returns(new ValueTask<(object?, IAsyncNodeManager?)>((handle, (IAsyncNodeManager)live)));
             var server = new Mock<IServerInternal>();
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
             var image = new WotPreparedSourceImage();
@@ -48,15 +46,32 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Provides equal-valued sources backed by distinct synchronous managers.
+        /// Creates a minimal server that can host a node manager.
         /// </summary>
-        private sealed class EqualSourceNodeManager : AsyncNodeManagerAdapter
+        private static Mock<IServerInternal> CreateManagerServer()
+        {
+            var namespaceUris = new NamespaceTable();
+            var server = new Mock<IServerInternal>();
+            server.Setup(value => value.NamespaceUris).Returns(namespaceUris);
+            server.Setup(value => value.ServerUris).Returns(new StringTable());
+            server.Setup(value => value.TypeTree).Returns(new TypeTable(namespaceUris));
+            server.Setup(value => value.Factory).Returns(EncodeableFactory.Create());
+            server.Setup(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
+            server.Setup(value => value.NodeManager).Returns(new Mock<IMasterNodeManager>().Object);
+            server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
+            return server;
+        }
+
+        /// <summary>
+        /// Provides equal-valued sources backed by distinct manager instances.
+        /// </summary>
+        private sealed class EqualSourceNodeManager : AsyncCustomNodeManager
         {
             /// <summary>
-            /// Creates an equal-valued source for the synchronous manager.
+            /// Creates an equal-valued source hosted by the server.
             /// </summary>
-            public EqualSourceNodeManager(INodeManager manager)
-                : base(manager)
+            public EqualSourceNodeManager(IServerInternal server)
+                : base(server, "urn:wot:equal-source")
             {
             }
 

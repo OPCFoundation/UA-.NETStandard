@@ -32,8 +32,8 @@ namespace Opc.Ua.Perf.ServerLoadHarness
     /// one subscription with a monitored item per counter (queue size one); every item must
     /// reach 99% of the samples its sampling interval calls for.
     /// The server is the harness child in contract mode (<c>server --contract 1</c>), configured as the
-    /// benchmark's .NET worker for UA-.NETStandard 2.0.1 is: <see cref="AsyncCustomNodeManager"/> node managers
-    /// (<c>--async-node-manager 0</c> for <see cref="CustomNodeManager2"/>), counters incremented under a lock
+    /// benchmark's .NET worker for UA-.NETStandard 2.0.1 is: <see cref="AsyncCustomNodeManager"/> node managers,
+    /// counters incremented under a lock
     /// (<c>--counter-lock 0</c> for an interlocked increment), Server GC, and a request queue of
     /// clients x in flight + 3. Or the server is any
     /// executable given by <c>--server-exe</c>/<c>--server-args</c>, for example the open62541
@@ -389,7 +389,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                         FormattableString.Invariant(
                         $"--counters {(counters ? Program.Arg("nodes", "1") : "0")} --sampling {Program.Arg("sampling", "10")} ") +
                         FormattableString.Invariant(
-                        $"--counter-lock {Program.Arg("counter-lock", "1")} --async-node-manager {Program.Arg("async-node-manager", "1")} ") +
+                        $"--counter-lock {Program.Arg("counter-lock", "1")} ") +
                         FormattableString.Invariant(
                         $"--isolation {Program.Arg("isolation", "default")} --owner-share {Program.Arg("owner-share", "1")}"),
                         // the benchmark's .NET workers run with Server GC; SERVER_DOTNET_gcServer=0 overrides it
@@ -772,52 +772,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
     /// <summary>
     /// The address space of the benchmark servers: 100 writable Int32 variables
-    /// ns=1;i=1001..1100 in the namespace of the server URI.
-    /// </summary>
-#pragma warning disable CS0618, UA0031 // Benchmarks the legacy base class against AsyncBenchmarkContractNodeManager.
-    internal sealed class BenchmarkContractNodeManager : CustomNodeManager2
-#pragma warning restore CS0618, UA0031
-    {
-        public BenchmarkContractNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-            : base(server, configuration, NativeWorkerBenchmark.ContractServerUri)
-        {
-        }
-
-        public override void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
-        {
-            if (!externalReferences.TryGetValue(ObjectIds.ObjectsFolder, out IList<IReference>? references))
-            {
-                externalReferences[ObjectIds.ObjectsFolder] = references = new List<IReference>();
-            }
-            for (int i = 0; i < NativeWorkerBenchmark.NodeCount; i++)
-            {
-                uint id = NativeWorkerBenchmark.FirstNodeId + (uint)i;
-                string name = "Value" + id.ToString(CultureInfo.InvariantCulture);
-                var node = new BaseDataVariableState(null)
-                {
-                    NodeId = new NodeId(id, NamespaceIndex),
-                    BrowseName = new QualifiedName(name, NamespaceIndex),
-                    DisplayName = new LocalizedText(name),
-                    TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
-                    ReferenceTypeId = ReferenceTypeIds.Organizes,
-                    DataType = DataTypeIds.Int32,
-                    ValueRank = ValueRanks.Scalar,
-                    AccessLevel = AccessLevels.CurrentReadOrWrite,
-                    UserAccessLevel = AccessLevels.CurrentReadOrWrite,
-                    Value = new Variant(i),
-                    StatusCode = StatusCodes.Good,
-                    Timestamp = DateTimeUtc.Now
-                };
-                node.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
-                references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, node.NodeId));
-                AddPredefinedNode(SystemContext, node);
-            }
-        }
-    }
-
-    /// <summary>
-    /// The benchmark contract on <see cref="AsyncCustomNodeManager"/>, the node manager base
-    /// without the node manager lock on the read path.
+    /// ns=1;i=1001..1100 in the namespace of the server URI, on <see cref="AsyncCustomNodeManager"/>.
     /// </summary>
     internal sealed class AsyncBenchmarkContractNodeManager : AsyncCustomNodeManager
     {
@@ -866,10 +821,9 @@ namespace Opc.Ua.Perf.ServerLoadHarness
     /// </summary>
     internal sealed class BenchmarkContractServer : StandardServer, IAsyncNodeManagerFactory
     {
-        public BenchmarkContractServer(ITelemetryContext telemetry, bool asyncNodeManager)
+        public BenchmarkContractServer(ITelemetryContext telemetry)
             : base(telemetry)
         {
-            m_asyncNodeManager = asyncNodeManager;
             AddNodeManager(this);
         }
 
@@ -878,22 +832,15 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
         /// <inheritdoc/>
         // TODO: Remove when CA2000 recognizes lifecycle ownership through ValueTask<IAsyncNodeManager>.
-#pragma warning disable CA2000 // Canonical lifecycle preparation takes ownership of the manager and adapter.
+#pragma warning disable CA2000 // Canonical lifecycle preparation takes ownership of the manager.
         ValueTask<IAsyncNodeManager> IAsyncNodeManagerFactory.CreateAsync(
             IServerInternal server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            IAsyncNodeManager manager = m_asyncNodeManager
-                ? new AsyncBenchmarkContractNodeManager(server, configuration)
-#pragma warning disable CS0618, UA0031 // Benchmarks the legacy base class against AsyncBenchmarkContractNodeManager.
-                : new BenchmarkContractNodeManager(server, configuration).ToAsyncNodeManager();
-#pragma warning restore CS0618, UA0031
-            return new ValueTask<IAsyncNodeManager>(manager);
+            return new ValueTask<IAsyncNodeManager>(new AsyncBenchmarkContractNodeManager(server, configuration));
         }
 #pragma warning restore CA2000
-
-        private readonly bool m_asyncNodeManager;
     }
 }

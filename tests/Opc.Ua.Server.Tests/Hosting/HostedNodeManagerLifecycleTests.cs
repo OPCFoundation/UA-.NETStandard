@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -291,41 +289,6 @@ namespace Opc.Ua.Server.Tests.Hosting
             prepared.Verify(owner => owner.DisposeAsync(), Times.Once);
             writer.Verify(owner => owner.DisposeAsync(), Times.Once);
             inner.VerifyAll();
-        }
-
-        [TestCase("Add")]
-        [TestCase("Reload")]
-        [TestCase("Shadow")]
-        [TestCase("Immediate")]
-        public async Task SyncCompatibilityAdaptersRetainFactoryNamespacesAndCreationAsync(string operation)
-        {
-            IServerInternal server = Mock.Of<IServerInternal>();
-            var configuration = new ApplicationConfiguration();
-            INodeManager manager = Mock.Of<INodeManager>();
-            var factory = new Mock<INodeManagerFactory>(MockBehavior.Strict);
-            factory.SetupGet(owner => owner.NamespacesUris).Returns(["urn:sync:adapter"]);
-            factory.Setup(owner => owner.Create(server, configuration)).Returns(manager);
-            IAsyncNodeManagerFactory adapter = factory.Object.AsAsync();
-            NodeManagerRegistration registration = NewRegistration();
-            LifecycleChange change = operation == "Add" ? LifecycleChange.Add(adapter) :
-                LifecycleChange.Replace(registration.Slot, adapter, operation == "Immediate"
-                    ? NodeManagerMonitoredItemTransitionMode.Invalidate
-                    : NodeManagerMonitoredItemTransitionMode.Migrate);
-            Assert.That(change.Factory, Is.SameAs(adapter));
-            Assert.That(change.Slot, Is.SameAs(operation == "Add" ? null : registration.Slot));
-            Assert.That(change.TransitionMode, Is.EqualTo(operation == "Immediate"
-                ? NodeManagerMonitoredItemTransitionMode.Invalidate : NodeManagerMonitoredItemTransitionMode.Migrate));
-            Assert.That(adapter.NamespacesUris, Is.EqualTo(new ArrayOf<string>(["urn:sync:adapter"])));
-            using var canceled = new CancellationTokenSource();
-            canceled.Cancel();
-            await Assert.ThrowsAsync<OperationCanceledException>(
-                async () => await adapter.CreateAsync(server, configuration, canceled.Token).ConfigureAwait(false))
-                .ConfigureAwait(false);
-            factory.Verify(owner => owner.Create(server, configuration), Times.Never);
-            IAsyncNodeManager actual = await adapter.CreateAsync(server, configuration).ConfigureAwait(false);
-            Assert.That(actual.SyncNodeManager, Is.SameAs(manager));
-            factory.Verify(owner => owner.Create(server, configuration), Times.Once);
-            factory.VerifyAll();
         }
 
         [TestCase(false)]

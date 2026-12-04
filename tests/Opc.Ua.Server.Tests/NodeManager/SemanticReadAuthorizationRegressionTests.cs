@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -22,33 +20,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed class SemanticReadAuthorizationRegressionTests
     {
         /// <summary>
-        /// A permitted property write cannot force a revoked parent value into the synchronous item's queue.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public Task SecurityR08SyncSemanticWriteCannotResampleRevokedValueAsync(bool samplingGroups)
-        {
-            return VerifyRevocationAsync(synchronous: true, samplingGroups);
-        }
-
-        /// <summary>
         /// A permitted property write cannot force a revoked parent value into the asynchronous item's queue.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public Task SecurityR29AsyncSemanticWriteCannotResampleRevokedValueAsync(bool samplingGroups)
         {
-            return VerifyRevocationAsync(synchronous: false, samplingGroups);
-        }
-
-        /// <summary>
-        /// An authorized synchronous subscriber retains forced delivery and the SemanticsChanged flag.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public Task SecurityR08SyncAuthorizedSemanticChangePreservesValueAndStatusAsync(bool samplingGroups)
-        {
-            return VerifyAuthorizedAsync(synchronous: true, samplingGroups);
+            return VerifyRevocationAsync(samplingGroups);
         }
 
         /// <summary>
@@ -58,20 +36,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(true)]
         public Task SecurityR29AuthorizedSemanticResamplePreservesValueAndFlagAsync(bool samplingGroups)
         {
-            return VerifyAuthorizedAsync(synchronous: false, samplingGroups);
+            return VerifyAuthorizedAsync(samplingGroups);
         }
 
         /// <summary>
         /// A lookup replacement cannot supply a retained item's forced semantic sample.
         /// </summary>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public async Task SecurityR29RetainedSemanticSourceCannotReadReplacementAsync(
-            bool synchronous, bool samplingGroups)
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task SecurityR29RetainedSemanticSourceCannotReadReplacementAsync(bool samplingGroups)
         {
-            await using var harness = new Harness(synchronous, samplingGroups);
+            await using var harness = new Harness(samplingGroups);
             await harness.InitializeAsync().ConfigureAwait(false);
             harness.Node.Value = 99;
             int replacementReads = 0;
@@ -90,14 +65,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 replacementReads++;
                 return ServiceResult.Good;
             };
-            if (synchronous)
-            {
-                harness.Synchronous!.ReplaceLookup(replacement);
-            }
-            else
-            {
-                harness.Asynchronous!.ReplaceLookup(replacement);
-            }
+            harness.Manager.ReplaceLookup(replacement);
 
             await harness.WriteRangeAsync(200).ConfigureAwait(false);
 
@@ -106,39 +74,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(value.StatusCode.SemanticsChanged, Is.True);
             Assert.That(harness.ValueReads, Is.EqualTo(1));
             Assert.That(replacementReads, Is.Zero);
-        }
-
-        /// <summary>
-        /// Synchronous semantic rereads honor the subscriber's channel and existing virtual policy.
-        /// </summary>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public async Task SecurityR08SyncSemanticResampleRevalidatesCurrentSubscriberAsync(
-            bool denyVirtualPolicy, bool samplingGroups)
-        {
-            await using var harness = new Harness(synchronous: true, samplingGroups);
-            await harness.InitializeAsync().ConfigureAwait(false);
-            harness.Node.Value = 99;
-            if (denyVirtualPolicy)
-            {
-                harness.Synchronous!.Policy = StatusCodes.BadUserAccessDenied;
-            }
-            else
-            {
-                harness.Node.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
-                harness.Endpoint.SecurityMode = MessageSecurityMode.Sign;
-            }
-
-            await harness.WriteRangeAsync(200).ConfigureAwait(false);
-            DataValue value = harness.PublishSingle();
-
-            Assert.That(value.WrappedValue.IsNull, Is.True);
-            Assert.That(value.StatusCode.Code,
-                Is.EqualTo(denyVirtualPolicy
-                    ? StatusCodes.BadUserAccessDenied : StatusCodes.BadSecurityModeInsufficient));
-            Assert.That(harness.ValueReads, Is.Zero);
         }
 
         /// <summary>
@@ -155,13 +90,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task SecurityR29SemanticReadRevalidatesRolesChannelAndAuthorizerLeaseAsync(
             string change, bool samplingGroups)
         {
-            await using var harness = new Harness(synchronous: false, samplingGroups);
+            await using var harness = new Harness(samplingGroups);
             await harness.InitializeAsync().ConfigureAwait(false);
             harness.Node.Value = 99;
             harness.Node.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using IDisposable registration = harness.Asynchronous!.RegisterValueReadAuthorization(
+            using IDisposable registration = harness.Manager.RegisterValueReadAuthorization(
                 harness.Node, async (_, ct) =>
                 {
                     entered.TrySetResult(true);
@@ -214,9 +149,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Verifies denied and authorized neighbors independently on the same semantic-change operation.
         /// </summary>
-        private static async Task VerifyRevocationAsync(bool synchronous, bool samplingGroups)
+        private static async Task VerifyRevocationAsync(bool samplingGroups)
         {
-            await using var harness = new Harness(synchronous, samplingGroups);
+            await using var harness = new Harness(samplingGroups);
             await harness.InitializeAsync().ConfigureAwait(false);
             MonitoredItem neighbor = await harness.AddAuthorizedNeighborAsync().ConfigureAwait(false);
             harness.RevokeRead();
@@ -237,9 +172,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Unchanged properties do not reread, while changed and forced reports bypass the unchanged-value filter.
         /// </summary>
-        private static async Task VerifyAuthorizedAsync(bool synchronous, bool samplingGroups)
+        private static async Task VerifyAuthorizedAsync(bool samplingGroups)
         {
-            await using var harness = new Harness(synchronous, samplingGroups);
+            await using var harness = new Harness(samplingGroups);
             await harness.InitializeAsync().ConfigureAwait(false);
             await harness.WriteRangeAsync(100).ConfigureAwait(false);
             Assert.That(harness.ValueReads, Is.Zero);
@@ -265,29 +200,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private sealed class Harness : IAsyncDisposable
         {
             /// <summary>
-            /// Creates the selected real node-manager implementation and a separately authorized semantic property.
+            /// Creates the real node manager and a separately authorized semantic property.
             /// </summary>
-            public Harness(bool synchronous, bool samplingGroups)
+            public Harness(bool samplingGroups)
             {
                 Server = DeterministicServerMock.Create(out m_queues, new FakeTimeProvider());
                 var types = (TypeTable)Server.Object.TypeTree;
                 types.AddSubtype(DataTypeIds.BaseDataType, NodeId.Null);
                 types.AddSubtype(DataTypeIds.Structure, DataTypeIds.BaseDataType);
                 types.AddSubtype(DataTypeIds.Range, DataTypeIds.Structure);
-                if (synchronous)
-                {
-                    Synchronous = new SynchronousManager(Server.Object, samplingGroups);
-                    Manager = Synchronous.ToAsyncNodeManager();
-                    Context = Synchronous.SystemContext;
-                    m_namespaceIndex = Synchronous.NamespaceIndex;
-                }
-                else
-                {
-                    Asynchronous = new AsynchronousManager(Server.Object, samplingGroups);
-                    Manager = Asynchronous;
-                    Context = Asynchronous.SystemContext;
-                    m_namespaceIndex = Asynchronous.NamespaceIndexes[0];
-                }
+                Manager = new AsynchronousManager(Server.Object, samplingGroups);
+                Context = Manager.SystemContext;
+                m_namespaceIndex = Manager.NamespaceIndexes[0];
                 Node = new AnalogItemState(null)
                 {
                     NodeId = new NodeId("SemanticValue", m_namespaceIndex),
@@ -322,30 +246,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
                             id == Node.NodeId ? (new NodeHandle(id, Node), Manager) :
                             id == Range.NodeId ? (new NodeHandle(id, Range), Manager) : (null, null)));
-                Mock.Get(Server.Object.NodeManager)
-                    .Setup(master => master.GetManagerHandle(It.IsAny<NodeId>(), out It.Ref<INodeManager?>.IsAny))
-                    .Returns((NodeId id, out INodeManager? manager) =>
-                    {
-                        manager = Synchronous;
-                        return id == Node.NodeId ? new NodeHandle(id, Node) :
-                            id == Range.NodeId ? new NodeHandle(id, Range) : null;
-                    });
             }
 
             /// <summary>
-            /// Gets the asynchronous implementation, when selected.
+            /// Gets the node manager used for the actual services.
             /// </summary>
-            public AsynchronousManager? Asynchronous { get; }
-
-            /// <summary>
-            /// Gets the synchronous implementation, when selected.
-            /// </summary>
-            public SynchronousManager? Synchronous { get; }
-
-            /// <summary>
-            /// Gets the operation adapter used for the actual services.
-            /// </summary>
-            public IAsyncNodeManager Manager { get; }
+            public AsynchronousManager Manager { get; }
 
             /// <summary>
             /// Gets the trusted context used for server-side changes.
@@ -387,14 +293,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public async Task InitializeAsync()
             {
-                if (Synchronous != null)
-                {
-                    Synchronous.Register(Node);
-                }
-                else
-                {
-                    await Asynchronous!.RegisterAsync(Node).ConfigureAwait(false);
-                }
+                await Manager.RegisterAsync(Node).ConfigureAwait(false);
                 Item = await CreateItemAsync(m_session).ConfigureAwait(false);
                 Assert.That(PublishSingle().WrappedValue.GetInt32(), Is.EqualTo(42));
                 Node.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
@@ -426,7 +325,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Writes a valid Range through the node-manager service adapter and awaits its tracked notifications.
+            /// Writes a valid Range through the node-manager service and awaits its tracked notifications.
             /// </summary>
             public async Task WriteRangeAsync(double high)
             {
@@ -452,14 +351,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public void ReportSemanticChange()
             {
-                if (Synchronous != null)
-                {
-                    Synchronous.ReportSemanticChange(Context, Range);
-                }
-                else
-                {
-                    Asynchronous!.ReportSemanticChange(Context, Range);
-                }
+                Manager.ReportSemanticChange(Context, Range);
             }
 
             /// <summary>
@@ -468,14 +360,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public async Task WaitAsync()
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                if (Synchronous != null)
-                {
-                    await Synchronous.WaitAsync(timeout.Token).ConfigureAwait(false);
-                }
-                else
-                {
-                    await Asynchronous!.WaitAsync(timeout.Token).ConfigureAwait(false);
-                }
+                await Manager.WaitAsync(timeout.Token).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -496,14 +381,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public async ValueTask DisposeAsync()
             {
-                if (Synchronous != null)
-                {
-                    await Synchronous.DisposeAsync().ConfigureAwait(false);
-                }
-                else
-                {
-                    await Asynchronous!.DisposeAsync().ConfigureAwait(false);
-                }
+                await Manager.DisposeAsync().ConfigureAwait(false);
                 m_queues.Dispose();
             }
 
@@ -580,60 +458,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Exposes the synchronous manager's exact notification consumer and existing virtual permission hook.
-        /// </summary>
-        private sealed class SynchronousManager : CustomNodeManager2
-        {
-            /// <summary>
-            /// Creates the real synchronous manager with report-by-exception monitoring.
-            /// </summary>
-            public SynchronousManager(IServerInternal server, bool samplingGroups)
-                : base(
-                    server,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    samplingGroups, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
-            {
-            }
-
-            /// <summary>
-            /// Gets or sets an additional application policy.
-            /// </summary>
-            public ServiceResult Policy { get; set; } = ServiceResult.Good;
-
-            /// <summary>
-            /// Registers an exact source and its semantic property.
-            /// </summary>
-            public void Register(NodeState node)
-            {
-                AddPredefinedNode(SystemContext, node);
-            }
-
-            /// <summary>
-            /// Replaces lookup without rebinding or retiring the original monitored source.
-            /// </summary>
-            public void ReplaceLookup(NodeState node)
-            {
-                PredefinedNodes[node.NodeId] = node;
-            }
-
-            /// <summary>
-            /// Gets the real queue consumer for deterministic fences.
-            /// </summary>
-            public ValueTask WaitAsync(CancellationToken cancellationToken)
-            {
-                return m_monitoredItemManager.WaitForPendingSemanticResamplesAsync(cancellationToken);
-            }
-
-            /// <inheritdoc/>
-            public override ServiceResult ValidateRolePermissions(
-                OperationContext operationContext, NodeId nodeId, PermissionType requestedPermission)
-            {
-                return ServiceResult.IsBad(Policy) ? Policy : base.ValidateRolePermissions(
-                    operationContext, nodeId, requestedPermission);
-            }
-        }
-
-        /// <summary>
         /// Exposes the asynchronous manager's exact notification consumer.
         /// </summary>
         private sealed class AsynchronousManager : AsyncCustomNodeManager
@@ -654,7 +478,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public ValueTask RegisterAsync(NodeState node)
             {
-                return AddPredefinedNodeAsync(SystemContext, node);
+                return AddPredefinedNodeAsync(node);
             }
 
             /// <summary>

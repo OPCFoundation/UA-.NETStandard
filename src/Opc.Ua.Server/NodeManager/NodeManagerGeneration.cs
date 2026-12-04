@@ -2203,13 +2203,6 @@ namespace Opc.Ua.Server
                 server = custom.Server;
                 return server is not null;
             }
-#pragma warning disable CS0618, UA0031 // The synchronous base class still exposes its server.
-            if (owner.SyncNodeManager is CustomNodeManager2 synchronous)
-            {
-                server = synchronous.Server;
-                return server is not null;
-            }
-#pragma warning restore CS0618, UA0031
             server = null;
             return false;
         }
@@ -2504,36 +2497,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Creates a generation-lookup key, normalizing stack adapters but not other custom facades.
+        /// Creates a generation-lookup key: the manager instance itself.
         /// </summary>
         /// <param name="nodeManager">The manager to normalize for generation lookup.</param>
         /// <returns>The normalized lookup key.</returns>
         internal static IAsyncNodeManager GetGenerationIdentity(IAsyncNodeManager nodeManager)
         {
-            if (!IsStandardAdapter(nodeManager))
-            {
-                return nodeManager;
-            }
-            // TODO: Remove legacy adapter normalization when synchronous managers are removed.
-#pragma warning disable CS0618, UA0031 // Normalize transparent legacy adapters without changing the generation key.
-            var adapter = (AsyncNodeManagerAdapter)nodeManager;
-            if (adapter.SyncNodeManager.GetType() == typeof(SyncNodeManagerAdapter))
-            {
-                var synchronous = (SyncNodeManagerAdapter)adapter.SyncNodeManager;
-                return GetGenerationIdentity(synchronous.AsyncNodeManager);
-            }
-            return adapter.SyncNodeManager.ToAsyncNodeManager();
-#pragma warning restore CS0618, UA0031
-        }
-
-        /// <summary>
-        /// Identifies the stack's transparent async adapter without treating subclasses as aliases.
-        /// </summary>
-        internal static bool IsStandardAdapter(IAsyncNodeManager nodeManager)
-        {
-#pragma warning disable CS0618, UA0031 // Only the exact legacy stack adapter is transparent.
-            return nodeManager.GetType() == typeof(AsyncNodeManagerAdapter);
-#pragma warning restore CS0618, UA0031
+            return nodeManager;
         }
 
         /// <summary>
@@ -2550,40 +2520,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets whether a manager is the owner of its physical resource itself, or a transparent stack adapter of
-        /// that owner, rather than a custom facade over a resource another object owns.
+        /// Gets the canonical resource key of a manager: the manager instance itself.
         /// </summary>
-        /// <param name="nodeManager">The manager to test.</param>
-        /// <returns><c>true</c> when the manager normalizes to its canonical resource.</returns>
-        internal static bool IsResourceOwner(IAsyncNodeManager nodeManager)
-        {
-            return ReferenceEquals(
-                GetGenerationIdentity(nodeManager),
-                GetGenerationIdentity(GetIdentity(nodeManager)));
-        }
-
-        /// <summary>
-        /// Uses one resource identity for standard and custom facades without replacing the generation owner.
-        /// </summary>
-        /// <param name="nodeManager">The facade supplied by the owner.</param>
+        /// <param name="nodeManager">The manager supplied by the owner.</param>
         /// <returns>The canonical resource key.</returns>
-#pragma warning disable CS0618, UA0031 // Unwraps legacy adapters to one canonical identity.
         internal static IAsyncNodeManager GetIdentity(IAsyncNodeManager nodeManager)
         {
-            return s_resourceIdentities.GetValue(nodeManager, static manager =>
-            {
-                if (manager.SyncNodeManager is not { } resource)
-                {
-                    return manager;
-                }
-                if (resource is SyncNodeManagerAdapter synchronous)
-                {
-                    return ReferenceEquals(synchronous.AsyncNodeManager, manager)
-                        ? manager
-                        : GetIdentity(synchronous.AsyncNodeManager);
-                }
-                return resource.ToAsyncNodeManager();
-            });
+            return nodeManager;
         }
 
         /// <summary>
@@ -3221,7 +3164,6 @@ namespace Opc.Ua.Server
             /// <summary>Records disposal without removing the physical resource's terminal tombstone.</summary>
             private bool m_cleanupDisposed;
         }
-#pragma warning restore CS0618, UA0031
 
         /// <summary>Serializes generation identity changes on writer paths.</summary>
         private readonly Lock m_lock = new();
@@ -3237,25 +3179,6 @@ namespace Opc.Ua.Server
 
         /// <summary>Records whether any generation, resource or ownerless slot was handed out.</summary>
         private bool m_used;
-
-        /// <summary>
-        /// Fixes each facade's resource identity at its first lookup without extending its lifetime. This only
-        /// memoizes the stack adapters' normalization; it holds no generation or server state.
-        /// </summary>
-        /// <remarks>
-        /// Process-wide on purpose. The memo guarantees that a facade's <see cref="IAsyncNodeManager.SyncNodeManager"/>
-        /// getter, which is application code, runs once, during preparation and never after a publication
-        /// decision. The identity is a property of the facade object, not of a server, and it is derived from
-        /// <see cref="AsyncNodeManagerAdapterFactory.ToAsyncNodeManager"/>, whose adapter cache is process-wide
-        /// public behaviour anyway. A per-server memo would have to be threaded through every static caller,
-        /// including the staging and validation paths, without isolating anything.
-        /// </remarks>
-#if NET8_0_OR_GREATER
-        private static readonly ConditionalWeakTable<IAsyncNodeManager, IAsyncNodeManager> s_resourceIdentities = [];
-#else
-        private static readonly ConditionalWeakTable<IAsyncNodeManager, IAsyncNodeManager> s_resourceIdentities =
-            new();
-#endif
 
         /// <summary>Serializes the cleanup of generations that no server registry associates.</summary>
         private static readonly Lock s_isolatedCleanupLock = new();

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
+#pragma warning disable CS0618 // Standalone dispatch uses the obsolete preconstructed-manager MasterNodeManager constructor.
 
 using System;
 using System.Collections.Generic;
@@ -250,7 +250,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task AddNodesAsyncRequestedIdInOptedOutNamespaceReturnsBadNodeIdRejectedAsync()
         {
-            Mock<INodeManagerWithNodeManagement> manager = CreateNodeManagementManager(false);
+            Mock<IAsyncNodeManager> manager = CreateNodeManagementManager(false);
             using MasterNodeManager sut = CreateMasterNodeManager(manager.Object);
             ushort namespaceIndex = GetTestNamespaceIndex();
             var item = new AddNodesItem
@@ -274,7 +274,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task AddNodesAsyncRequestedIdInSupportedNamespaceIsDispatchedAsync()
         {
-            Mock<INodeManagerWithNodeManagement> manager = CreateNodeManagementManager(true);
+            Mock<IAsyncNodeManager> manager = CreateNodeManagementManager(true);
             using MasterNodeManager sut = CreateMasterNodeManager(manager.Object);
             ushort namespaceIndex = GetTestNamespaceIndex();
             NodeId parentNodeId = ConfigureParent(manager, namespaceIndex);
@@ -662,7 +662,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task AddNodesAsyncAuthorizationFailureFromOwnerIsPreservedAsync()
         {
-            Mock<INodeManagerWithNodeManagement> manager = CreateNodeManagementManager(true);
+            Mock<IAsyncNodeManager> manager = CreateNodeManagementManager(true);
             using MasterNodeManager sut = CreateMasterNodeManager(manager.Object);
             ushort namespaceIndex = GetTestNamespaceIndex();
             NodeId parentNodeId = ConfigureParent(manager, namespaceIndex);
@@ -720,7 +720,7 @@ namespace Opc.Ua.Server.Tests
             ValidReferenceKind referenceKind,
             NodeClass nodeClass)
         {
-            Mock<INodeManagerWithNodeManagement> manager = CreateNodeManagementManager(true);
+            Mock<IAsyncNodeManager> manager = CreateNodeManagementManager(true);
             using MasterNodeManager sut = CreateMasterNodeManager(manager.Object);
             ushort namespaceIndex = GetTestNamespaceIndex();
             NodeId parentNodeId = ConfigureParent(manager, namespaceIndex);
@@ -2142,7 +2142,7 @@ namespace Opc.Ua.Server.Tests
             ushort namespaceIndex = GetTestNamespaceIndex();
             var sourceNodeId = new NodeId("Source", namespaceIndex);
             var targetNodeId = new NodeId("Target", namespaceIndex);
-            Mock<INodeManagerWithNodeManagement> manager = CreateSameManagerNodeManagementManager(
+            Mock<IAsyncNodeManager> manager = CreateSameManagerNodeManagementManager(
                 namespaceIndex,
                 sourceNodeId,
                 targetNodeId);
@@ -2418,7 +2418,7 @@ namespace Opc.Ua.Server.Tests
             ushort namespaceIndex = GetTestNamespaceIndex();
             var sourceNodeId = new NodeId("Source", namespaceIndex);
             var targetNodeId = new NodeId("Target", namespaceIndex);
-            Mock<INodeManagerWithNodeManagement> manager = CreateSameManagerNodeManagementManager(
+            Mock<IAsyncNodeManager> manager = CreateSameManagerNodeManagementManager(
                 namespaceIndex,
                 sourceNodeId,
                 targetNodeId);
@@ -2660,7 +2660,7 @@ namespace Opc.Ua.Server.Tests
                 E2eNamespaceUri);
 #pragma warning restore CA2000
             using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
-                m_server.CurrentInstance, m_fixture.Config, additionalAsyncManagers: [manager]);
+                m_server.CurrentInstance, m_fixture.Config, additionalManagers: [manager]);
 
             ServerSystemContext ctx = manager.SystemContext;
             ushort ns = manager.NamespaceIndexes[0];
@@ -2977,7 +2977,7 @@ namespace Opc.Ua.Server.Tests
                 E2eNamespaceUri + "N6/");
 #pragma warning restore CA2000
             using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
-                m_server.CurrentInstance, m_fixture.Config, additionalAsyncManagers: [manager]);
+                m_server.CurrentInstance, m_fixture.Config, additionalManagers: [manager]);
             ServerSystemContext ctx = manager.SystemContext;
             ushort ns = manager.NamespaceIndexes[0];
 
@@ -3136,7 +3136,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
         }
 
-        private MasterNodeManager CreateMasterNodeManager(params INodeManager[] additional)
+        private MasterNodeManager CreateMasterNodeManager(params IAsyncNodeManager[] additional)
         {
             return DeterministicServerMock.CreateIsolatedMasterNodeManager(
                 m_server.CurrentInstance, m_fixture.Config, additional.ToArrayOf());
@@ -3149,41 +3149,47 @@ namespace Opc.Ua.Server.Tests
             return checked((ushort)namespaceIndex);
         }
 
-        private static Mock<INodeManagerWithNodeManagement> CreateNodeManagementManager(
+        private static Mock<IAsyncNodeManager> CreateNodeManagementManager(
             bool allowNodeManagement)
         {
-            var manager = new Mock<INodeManagerWithNodeManagement>();
+            var manager = new Mock<IAsyncNodeManager>();
             manager.Setup(m => m.NamespaceUris).Returns([TestNamespaceUri]);
             manager.Setup(m => m.AllowNodeManagement).Returns(allowNodeManagement);
             return manager;
         }
 
-        private static Mock<INodeManagerWithNodeManagement> CreateSameManagerNodeManagementManager(
+        private static Mock<IAsyncNodeManager> CreateSameManagerNodeManagementManager(
             ushort namespaceIndex,
             NodeId sourceNodeId,
             NodeId targetNodeId)
         {
-            Mock<INodeManagerWithNodeManagement> manager = CreateNodeManagementManager(true);
+            Mock<IAsyncNodeManager> manager = CreateNodeManagementManager(true);
             object sourceHandle = new();
             object targetHandle = new();
 
-            manager.Setup(m => m.GetManagerHandle(sourceNodeId)).Returns(sourceHandle);
-            manager.Setup(m => m.GetManagerHandle(targetNodeId)).Returns(targetHandle);
             manager
-                .Setup(m => m.GetNodeMetadata(
+                .Setup(m => m.GetManagerHandleAsync(sourceNodeId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(sourceHandle);
+            manager
+                .Setup(m => m.GetManagerHandleAsync(targetNodeId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(targetHandle);
+            manager
+                .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
                     sourceHandle,
-                    BrowseResultMask.NodeClass))
-                .Returns(new NodeMetadata(sourceHandle, sourceNodeId)
+                    BrowseResultMask.NodeClass,
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new NodeMetadata(sourceHandle, sourceNodeId)
                 {
                     NodeClass = NodeClass.Object
                 });
             manager
-                .Setup(m => m.GetNodeMetadata(
+                .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
                     targetHandle,
-                    BrowseResultMask.NodeClass))
-                .Returns(new NodeMetadata(targetHandle, targetNodeId)
+                    BrowseResultMask.NodeClass,
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new NodeMetadata(targetHandle, targetNodeId)
                 {
                     NodeClass = NodeClass.Object
                 });
@@ -3203,18 +3209,21 @@ namespace Opc.Ua.Server.Tests
         }
 
         private static NodeId ConfigureParent(
-            Mock<INodeManagerWithNodeManagement> manager,
+            Mock<IAsyncNodeManager> manager,
             ushort namespaceIndex)
         {
             var parentNodeId = new NodeId("Parent", namespaceIndex);
             object parentHandle = new();
-            manager.Setup(m => m.GetManagerHandle(parentNodeId)).Returns(parentHandle);
             manager
-                .Setup(m => m.GetNodeMetadata(
+                .Setup(m => m.GetManagerHandleAsync(parentNodeId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(parentHandle);
+            manager
+                .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
                     parentHandle,
-                    BrowseResultMask.NodeClass))
-                .Returns(new NodeMetadata(parentHandle, parentNodeId)
+                    BrowseResultMask.NodeClass,
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new NodeMetadata(parentHandle, parentNodeId)
                 {
                     NodeClass = NodeClass.Object
                 });
@@ -3239,11 +3248,6 @@ namespace Opc.Ua.Server.Tests
             return new OperationContext(
                 requestHeader, null!, RequestType.AddNodes, RequestLifetime.None, session.Object);
         }
-
-        /// <summary>
-        /// Combines the legacy manager contract with the asynchronous NodeManagement facet.
-        /// </summary>
-        public interface INodeManagerWithNodeManagement : INodeManager, INodeManagementAsyncNodeManager;
 
         /// <summary>
         /// Standard concrete hierarchical references used by the valid-semantics test.

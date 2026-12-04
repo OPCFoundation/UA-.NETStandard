@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
+#pragma warning disable CS0618 // Covers the deprecated synchronous node manager API on purpose.
 
 // CA2007: tests run without a SynchronizationContext; ConfigureAwait(false)
 // adds noise without a behavioural benefit. Disabled file-level for the suite.
@@ -1614,7 +1614,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(value => value.Factory).Returns(m_messageContext.Factory);
             server.Setup(value => value.TypeTree).Returns(new TypeTable(m_systemContext.NamespaceUris));
             var master = new Mock<IMasterNodeManager>();
-            master.Setup(value => value.NodeManagers).Returns([]);
+            master.Setup(value => value.AsyncNodeManagers).Returns([]);
             master.Setup(value => value.ConfigurationNodeManager).Returns(Mock.Of<IConfigurationNodeManager>());
             server.Setup(value => value.NodeManager).Returns(master.Object);
             server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));

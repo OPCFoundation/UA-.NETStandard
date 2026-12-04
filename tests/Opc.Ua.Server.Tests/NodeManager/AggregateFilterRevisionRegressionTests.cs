@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Globalization;
 using System.Threading.Tasks;
@@ -15,7 +13,7 @@ using Opc.Ua.Tests;
 namespace Opc.Ua.Server.Tests.NodeManager
 {
     /// <summary>
-    /// Verifies bounded aggregate retention arithmetic in synchronous and asynchronous node-manager filter revision.
+    /// Verifies bounded aggregate retention arithmetic in asynchronous node-manager filter revision.
     /// </summary>
     [TestFixture]
     [Category("NodeManager")]
@@ -44,17 +42,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = DeterministicServerMock.Create(
                 out MonitoredItemQueueFactory queues, time);
             using (queues)
-            using (var synchronous = new SyncHooks(server.Object))
             using (var asynchronous = new AsyncHooks(server.Object))
             {
                 using var aggregates = new AggregateManager(server.Object);
                 server.SetupGet(value => value.AggregateManager).Returns(aggregates);
-                var syncFilter = new ServerAggregateFilter
-                {
-                    ProcessingInterval = interval,
-                    StartTime = DateTimeUtc.MinValue,
-                    AggregateConfiguration = new AggregateConfiguration()
-                };
                 var asyncFilter = new ServerAggregateFilter
                 {
                     ProcessingInterval = interval,
@@ -68,11 +59,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 StatusCode asyncStatus = await asynchronous.ReviseAsync(queueSize, asyncFilter).ConfigureAwait(false);
                 Assert.That(asyncStatus, Is.EqualTo(StatusCodes.Good));
                 Assert.That(asyncFilter.StartTime, Is.EqualTo(expectedStart));
-
-                StatusCode syncStatus = synchronous.Revise(queueSize, syncFilter);
-                Assert.That(syncStatus, Is.EqualTo(StatusCodes.Good));
-                Assert.That(syncFilter.StartTime, Is.EqualTo(expectedStart));
-                Assert.That(syncFilter.ProcessingInterval, Is.EqualTo(asyncFilter.ProcessingInterval));
             }
         }
 
@@ -93,37 +79,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = DeterministicServerMock.Create(
                 out MonitoredItemQueueFactory queues, time);
             using (queues)
-            using (var synchronous = new SyncHooks(server.Object))
             using (var asynchronous = new AsyncHooks(server.Object))
             {
                 using var aggregates = new AggregateManager(server.Object) { MinimumProcessingInterval = 0 };
                 server.SetupGet(value => value.AggregateManager).Returns(aggregates);
-                var syncFilter = new ServerAggregateFilter
-                {
-                    ProcessingInterval = interval,
-                    AggregateConfiguration = new AggregateConfiguration()
-                };
                 var asyncFilter = new ServerAggregateFilter
                 {
                     ProcessingInterval = interval,
                     AggregateConfiguration = new AggregateConfiguration()
                 };
 
-                Assert.That(synchronous.Revise(1, syncFilter), Is.EqualTo(StatusCodes.Good));
                 Assert.That(
                     await asynchronous.ReviseAsync(1, asyncFilter).ConfigureAwait(false),
                     Is.EqualTo(StatusCodes.Good));
 
-                foreach (ServerAggregateFilter revised in new[] { syncFilter, asyncFilter })
-                {
-                    Assert.That(revised.ProcessingInterval.IsFinite(), Is.True);
-                    Assert.That(
-                        revised.ProcessingInterval * TimeSpan.TicksPerMillisecond,
-                        Is.GreaterThanOrEqualTo(1));
-                    Assert.That(
-                        CountProcessedValues(revised.StartTime, revised.ProcessingInterval),
-                        Is.LessThan(kProcessedValueCap));
-                }
+                Assert.That(asyncFilter.ProcessingInterval.IsFinite(), Is.True);
+                Assert.That(
+                    asyncFilter.ProcessingInterval * TimeSpan.TicksPerMillisecond,
+                    Is.GreaterThanOrEqualTo(1));
+                Assert.That(
+                    CountProcessedValues(asyncFilter.StartTime, asyncFilter.ProcessingInterval),
+                    Is.LessThan(kProcessedValueCap));
             }
         }
 
@@ -145,7 +121,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         /// <summary>
         /// Verifies that the revised processing interval is at least twice the revised sampling interval
-        /// (Part 4 §7.22.4 AggregateFilterResult, M5-4) in both node-manager implementations.
+        /// (Part 4 §7.22.4 AggregateFilterResult, M5-4) in the asynchronous node-manager implementation.
         /// </summary>
         [TestCase(1500.0, 2000.0, 4000.0)]
         [TestCase(5000.0, 2000.0, 5000.0)]
@@ -159,27 +135,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = DeterministicServerMock.Create(
                 out MonitoredItemQueueFactory queues, time);
             using (queues)
-            using (var synchronous = new SyncHooks(server.Object))
             using (var asynchronous = new AsyncHooks(server.Object))
             {
                 using var aggregates = new AggregateManager(server.Object);
                 server.SetupGet(value => value.AggregateManager).Returns(aggregates);
-                var syncFilter = new ServerAggregateFilter
-                {
-                    ProcessingInterval = requested,
-                    AggregateConfiguration = new AggregateConfiguration()
-                };
                 var asyncFilter = new ServerAggregateFilter
                 {
                     ProcessingInterval = requested,
                     AggregateConfiguration = new AggregateConfiguration()
                 };
 
-                Assert.That(synchronous.Revise(1, syncFilter, samplingInterval), Is.EqualTo(StatusCodes.Good));
                 Assert.That(
                     await asynchronous.ReviseAsync(1, asyncFilter, samplingInterval).ConfigureAwait(false),
                     Is.EqualTo(StatusCodes.Good));
-                Assert.That(syncFilter.ProcessingInterval, Is.EqualTo(expected));
                 Assert.That(asyncFilter.ProcessingInterval, Is.EqualTo(expected));
             }
         }
@@ -197,18 +165,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = DeterministicServerMock.Create(
                 out MonitoredItemQueueFactory queues, time);
             using (queues)
-            using (var synchronous = new SyncHooks(server.Object))
             using (var asynchronous = new AsyncHooks(server.Object))
             {
                 using var aggregates = new AggregateManager(server.Object);
                 server.SetupGet(value => value.AggregateManager).Returns(aggregates);
                 var requestedStart = new DateTimeUtc(new DateTime(2024, 1, 1, 8, 0, 0, DateTimeKind.Utc));
-                var syncFilter = new ServerAggregateFilter
-                {
-                    StartTime = requestedStart,
-                    ProcessingInterval = 60000,
-                    AggregateConfiguration = new AggregateConfiguration()
-                };
                 var asyncFilter = new ServerAggregateFilter
                 {
                     StartTime = requestedStart,
@@ -216,7 +177,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     AggregateConfiguration = new AggregateConfiguration()
                 };
 
-                Assert.That(synchronous.Revise(queueSize, syncFilter), Is.EqualTo(StatusCodes.Good));
                 Assert.That(
                     await asynchronous.ReviseAsync(queueSize, asyncFilter).ConfigureAwait(false),
                     Is.EqualTo(StatusCodes.Good));
@@ -225,7 +185,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     expected,
                     CultureInfo.InvariantCulture,
                     DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal));
-                Assert.That(syncFilter.StartTime, Is.EqualTo(expectedStart));
                 Assert.That(asyncFilter.StartTime, Is.EqualTo(expectedStart));
             }
         }
@@ -277,29 +236,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Exposes synchronous aggregate-filter revision for comparison with the asynchronous implementation.
-        /// </summary>
-        private sealed class SyncHooks : CustomNodeManager2
-        {
-            /// <summary>
-            /// Creates a synchronous node manager using the deterministic server's aggregate services and clock.
-            /// </summary>
-            public SyncHooks(IServerInternal server)
-                : base(server, NullLogger.Instance, "urn:tests:sync-aggregate-revision")
-            {
-            }
-
-            /// <summary>
-            /// Revises aggregate retention for the supplied queue size and mutable filter.
-            /// </summary>
-            public StatusCode Revise(uint queueSize, ServerAggregateFilter filter, double samplingInterval = 0)
-            {
-                return ReviseAggregateFilter(SystemContext, CreateHandle(), samplingInterval, queueSize, filter);
-            }
-        }
-
-        /// <summary>
-        /// Exposes asynchronous aggregate-filter revision for comparison with the synchronous implementation.
+        /// Exposes asynchronous aggregate-filter revision for the tests.
         /// </summary>
         private sealed class AsyncHooks : AsyncCustomNodeManager
         {

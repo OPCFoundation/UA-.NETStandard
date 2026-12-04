@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
+#pragma warning disable CS0618 // Tests may exercise obsolete server APIs that are still supported.
 
 using System;
 using System.Collections.Generic;
@@ -174,13 +174,9 @@ namespace Opc.Ua.Server.Tests.AliasNames
         /// Private preparation rejects replacing a legacy claim but allows a first alias manager in an older slot.
         /// </summary>
         /// <param name="replacesAlias">Whether the previous generation owns a registered alias store.</param>
-        /// <param name="adapted">Whether the managers are hosted through an asynchronous/synchronous round trip.</param>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        [TestCase(true, true)]
-        public async Task LegacyRegistryValidatesReplacementDuringPrivatePreparationAsync(
-            bool replacesAlias, bool adapted)
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LegacyRegistryValidatesReplacementDuringPrivatePreparationAsync(bool replacesAlias)
         {
             using var backing = new AliasNameStoreRegistry();
             using var previousStore = new InMemoryAliasNameStore([]);
@@ -196,10 +192,6 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 m_mockServer.Object, m_configuration, previousStore,
                 new AliasNameNodeManagerOptions { NamespaceUri = c_namespaceUri, RefreshAliasNodesOnChange = false });
             IAsyncNodeManager previous = replacesAlias ? previousAlias : Mock.Of<IAsyncNodeManager>();
-            if (replacesAlias && adapted)
-            {
-                previous = new AsyncNodeManagerAdapter(previousAlias.SyncNodeManager);
-            }
             if (replacesAlias)
             {
                 await previous.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
@@ -218,10 +210,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     MaterializeAliasNodes = false,
                     RefreshAliasNodesOnChange = false
                 });
-            IAsyncNodeManager hostedCandidate = adapted
-                ? new AsyncNodeManagerAdapter(candidate.SyncNodeManager)
-                : candidate;
-            NodeManagerGeneration next = generations.CreateReplacement(original, hostedCandidate);
+            NodeManagerGeneration next = generations.CreateReplacement(original, candidate);
             facade.Attach(candidate);
             try
             {
@@ -231,7 +220,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     Throws.TypeOf<InvalidOperationException>());
                 if (replacesAlias)
                 {
-                    await Assert.ThatAsync(() => hostedCandidate.CreateAddressSpaceAsync(
+                    await Assert.ThatAsync(() => ((IAsyncNodeManager)candidate).CreateAddressSpaceAsync(
                         new Dictionary<NodeId, IList<IReference>>()).AsTask(),
                         Throws.TypeOf<NotSupportedException>()).ConfigureAwait(false);
                     Assert.That(facade.IsStaging, Is.True);
@@ -241,12 +230,12 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 }
                 else
                 {
-                    await hostedCandidate.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
+                    await ((IAsyncNodeManager)candidate).CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                         .ConfigureAwait(false);
                     Assert.That(facade.IsStaging, Is.True);
                     Assert.That(backing.Stores, Is.Empty);
                     facade.Bind();
-                    await ((INodeManagerReadinessNotification)hostedCandidate).OnServerReadyAsync()
+                    await ((INodeManagerReadinessNotification)candidate).OnServerReadyAsync()
                         .ConfigureAwait(false);
                     Assert.That(backing.Stores, Is.EqualTo(new[] { m_store }));
                 }

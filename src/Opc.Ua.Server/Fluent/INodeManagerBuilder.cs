@@ -11,7 +11,7 @@ namespace Opc.Ua.Server.Fluent
     /// per node manager activation by the source-generated
     /// <c>NodeManagerBase.Configure</c> hook (or supplied directly to
     /// hand-written managers via
-    /// <c>CustomNodeManager2.Configure(Action&lt;INodeManagerBuilder&gt;)</c>).
+    /// <c>AsyncCustomNodeManager.Configure(Action&lt;INodeManagerBuilder&gt;)</c>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -53,9 +53,7 @@ namespace Opc.Ua.Server.Fluent
         /// The node manager whose graph is being wired. Exposed to support
         /// rare cases that need direct access (e.g. registering a
         /// dynamically generated node) without breaking out of the fluent
-        /// chain. Use <see cref="IAsyncNodeManager.SyncNodeManager"/> to
-        /// obtain the synchronous <see cref="INodeManager"/> facade when
-        /// needed (e.g. when interacting with legacy callers).
+        /// chain.
         /// </summary>
         IAsyncNodeManager NodeManager { get; }
 

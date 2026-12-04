@@ -278,19 +278,9 @@ namespace Opc.Ua.Server
 
             foreach (IAsyncNodeManager nodeManager in m_server.NodeManager.AsyncNodeManagers)
             {
-                // A sync-native manager (CustomNodeManager2) exposes its
-                // user-authored type through SyncNodeManager, while its async
-                // facade is a framework wrapper. An async-native manager
-                // (AsyncCustomNodeManager) is the reverse: it is the
-                // user-authored type, and its SyncNodeManager is the framework
-                // wrapper. Scanning both assemblies finds the assembly that
-                // carries the ModelDependency attribute regardless of shape.
+                // The node manager is the user-authored type, so its assembly
+                // carries the ModelDependency attribute.
                 ScanAssembly(nodeManager.GetType().Assembly, visited, models);
-                object? sync = nodeManager.SyncNodeManager;
-                if (sync != null)
-                {
-                    ScanAssembly(sync.GetType().Assembly, visited, models);
-                }
             }
 
             return models;

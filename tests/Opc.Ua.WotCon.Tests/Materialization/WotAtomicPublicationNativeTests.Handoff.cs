@@ -1172,7 +1172,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 // TODO: Replace this standalone fixture constructor when a hosted lifecycle test harness is available.
 #pragma warning disable CS0618
                 var master = new MasterNodeManager(
-                    Data, configuration, null, Array.Empty<IAsyncNodeManager>(), null);
+                    Data, configuration, null, Array.Empty<IAsyncNodeManager>());
 #pragma warning restore CS0618
                 Data.SetNodeManager(master);
                 typeof(StandardServer).GetField("m_nodeManagerHost",

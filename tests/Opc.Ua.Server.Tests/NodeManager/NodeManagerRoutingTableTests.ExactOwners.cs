@@ -1,12 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Collections.Generic;
-using Moq;
 using NUnit.Framework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
@@ -21,8 +17,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void BatchRetirementKeepsDistinctEqualManager(bool removeFirst)
         {
             var table = new NodeManagerRoutingTable();
-            IAsyncNodeManager first = CreateEqualRoutingManager();
-            IAsyncNodeManager second = CreateEqualRoutingManager();
+            IAsyncNodeManager first = CreateEqualManager();
+            IAsyncNodeManager second = CreateEqualManager();
             table.Add(first, BatchNamespaceIndexes);
             table.Add(second, BatchNamespaceIndexes);
             NodeManagerGeneration firstGeneration = table.GetGeneration(first);
@@ -53,8 +49,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void BatchRejectsStaleEqualRetirement()
         {
             var table = new NodeManagerRoutingTable();
-            IAsyncNodeManager registered = CreateEqualRoutingManager();
-            IAsyncNodeManager stale = CreateEqualRoutingManager();
+            IAsyncNodeManager registered = CreateEqualManager();
+            IAsyncNodeManager stale = CreateEqualManager();
             table.Add(registered, BatchNamespaceIndexes);
             NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
             NodeManagerGeneration generation = table.GetGeneration(registered);
@@ -75,175 +71,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A transparent adapter resolves to the exact registered owner for retirement.
-        /// </summary>
-        [Test]
-        public void BatchRetiresRegisteredStandardAdapterUsingAlias()
-        {
-            var table = new NodeManagerRoutingTable();
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager registered = new AsyncNodeManagerAdapter(synchronous);
-            IAsyncNodeManager alias = new AsyncNodeManagerAdapter(synchronous);
-            table.Add(registered, BatchNamespaceIndexes);
-            NodeManagerGeneration generation = table.GetGeneration(registered);
-
-            using NodeManagerRoutingTable.PreparedRoutes routes = PrepareExactOwnerBatch(table, [], [alias]);
-            routes.Reserve();
-            routes.Publish();
-
-            Assert.That(table.Revision.NodeManagers, Is.Empty);
-            Assert.That(table.NamespaceManagers, Is.Empty);
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-        }
-
-        /// <summary>
-        /// Two transparent adapters of an unregistered manager share one route-only owner, so routing both
-        /// for a namespace adds one route and unregistering either alias removes it.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void RouteOnlyAdapterAliasesShareOneRoute(bool unregisterFirst)
-        {
-            var table = new NodeManagerRoutingTable();
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager first = new AsyncNodeManagerAdapter(synchronous);
-            IAsyncNodeManager second = new AsyncNodeManagerAdapter(synchronous);
-
-            table.RegisterNamespace(2, first);
-            table.RegisterNamespace(2, second);
-
-            AssertSingleManagerRoute(table.NamespaceManagers, 2, first);
-
-            Assert.That(table.UnregisterNamespace(2, unregisterFirst ? first : second, null), Is.True);
-            Assert.That(table.NamespaceManagers, Is.Empty);
-        }
-
-        /// <summary>
-        /// An async manager and its transparent round-trip adapter identify the same registered owner.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void BatchRetiresAsyncOwnerUsingRoundTripAdapter(bool registerAdapter)
-        {
-            var table = new NodeManagerRoutingTable();
-            var manager = new Mock<IAsyncNodeManager>();
-            var synchronous = new SyncNodeManagerAdapter(manager.Object);
-            manager.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-            var adapter = new AsyncNodeManagerAdapter(synchronous);
-            IAsyncNodeManager registered = registerAdapter ? adapter : manager.Object;
-            IAsyncNodeManager alias = registerAdapter ? manager.Object : adapter;
-            table.Add(registered, BatchNamespaceIndexes);
-            NodeManagerGeneration generation = table.GetGeneration(registered);
-
-            using NodeManagerRoutingTable.PreparedRoutes routes = PrepareExactOwnerBatch(table, [], [alias]);
-            routes.Reserve();
-            routes.Publish();
-
-            Assert.That(table.Revision.NodeManagers, Is.Empty);
-            Assert.That(table.NamespaceManagers, Is.Empty);
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-        }
-
-        /// <summary>
-        /// A transparent predecessor adapter replaces the owner at its original routing position.
-        /// </summary>
-        [Test]
-        public void BatchReplacesRegisteredStandardAdapterUsingAlias()
-        {
-            var table = new NodeManagerRoutingTable();
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager registered = new AsyncNodeManagerAdapter(synchronous);
-            IAsyncNodeManager alias = new AsyncNodeManagerAdapter(synchronous);
-            IAsyncNodeManager survivor = CreateEqualRoutingManager();
-            IAsyncNodeManager replacement = CreateEqualRoutingManager();
-            table.Add(registered, BatchNamespaceIndexes);
-            table.Add(survivor, BatchNamespaceIndexes);
-            NodeManagerGeneration oldGeneration = table.GetGeneration(registered);
-            NodeManagerGeneration newGeneration = table.Generations.CreateReplacement(
-                oldGeneration, replacement);
-            var prepared = new PreparedNodeManager(replacement, [], newGeneration, alias);
-
-            using NodeManagerRoutingTable.PreparedRoutes routes = PrepareExactOwnerBatch(table, [prepared], []);
-            routes.Reserve();
-            routes.Publish();
-
-            IReadOnlyList<IAsyncNodeManager> ordered = table.NamespaceManagers[2];
-            Assert.That(ordered, Has.Count.EqualTo(2));
-            Assert.That(ordered[0], Is.SameAs(replacement));
-            Assert.That(ordered[1], Is.SameAs(survivor));
-            Assert.That(table.GetGeneration(replacement), Is.SameAs(newGeneration));
-            Assert.That(oldGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-            Assert.That(table.GetGeneration(survivor).Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-        }
-
-        /// <summary>
-        /// A custom facade and a standard adapter over the same physical manager are not interchangeable owners.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void BatchRejectsDifferentFacadeOverSameResource(bool registerStandardAdapter)
-        {
-            var table = new NodeManagerRoutingTable();
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager standard = new AsyncNodeManagerAdapter(synchronous);
-            IAsyncNodeManager custom = new EqualRoutingNodeManager(synchronous);
-            IAsyncNodeManager registered = registerStandardAdapter ? standard : custom;
-            IAsyncNodeManager other = registerStandardAdapter ? custom : standard;
-            table.Add(registered, BatchNamespaceIndexes);
-            NodeManagerGeneration generation = table.GetGeneration(registered);
-            NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
-            NodeManagerRoutingTable.PreparedRoutes? unexpected = null;
-            try
-            {
-                Assert.Throws<InvalidOperationException>(() => unexpected = PrepareExactOwnerBatch(table, [], [other]));
-            }
-            finally
-            {
-                unexpected?.Dispose();
-            }
-
-            Assert.That(table.Revision, Is.SameAs(before));
-            AssertSingleManagerRoute(table.NamespaceManagers, 2, registered);
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-        }
-
-        /// <summary>
-        /// Sharing a physical manager does not make two custom facades the same retirement owner.
-        /// </summary>
-        [Test]
-        public void BatchRejectsDifferentCustomFacadeOverSameResource()
-        {
-            var table = new NodeManagerRoutingTable();
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager registered = new EqualRoutingNodeManager(synchronous);
-            IAsyncNodeManager other = new EqualRoutingNodeManager(synchronous);
-            table.Add(registered, BatchNamespaceIndexes);
-            NodeManagerGeneration generation = table.GetGeneration(registered);
-            NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
-            NodeManagerRoutingTable.PreparedRoutes? unexpected = null;
-            try
-            {
-                Assert.Throws<InvalidOperationException>(() => unexpected = PrepareExactOwnerBatch(table, [], [other]));
-            }
-            finally
-            {
-                unexpected?.Dispose();
-            }
-
-            Assert.That(table.Revision, Is.SameAs(before));
-            AssertSingleManagerRoute(table.NamespaceManagers, 2, registered);
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-        }
-
-        /// <summary>
         /// A distinct equal candidate remains eligible for publication.
         /// </summary>
         [Test]
         public void BatchAddsDistinctEqualCandidate()
         {
             var table = new NodeManagerRoutingTable();
-            IAsyncNodeManager registered = CreateEqualRoutingManager();
-            IAsyncNodeManager candidate = CreateEqualRoutingManager();
+            IAsyncNodeManager registered = CreateEqualManager();
+            IAsyncNodeManager candidate = CreateEqualManager();
             table.Add(registered, BatchNamespaceIndexes);
             NodeManagerGeneration generation = table.Generations.CreateAddition(candidate);
             var prepared = new PreparedNodeManager(candidate, [], generation);
@@ -262,57 +97,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Publishing and retiring one shared facade preserves every other exact owner and namespace route.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void BatchSharedResourceFacadesKeepIndependentRoutesAndRetirement(bool registerRawResource)
-        {
-            var table = new NodeManagerRoutingTable();
-            var resource = new Mock<IAsyncNodeManager>();
-            var synchronous = new SyncNodeManagerAdapter(resource.Object);
-            resource.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-            IAsyncNodeManager first = new EqualRoutingNodeManager(synchronous);
-            IAsyncNodeManager second = new EqualRoutingNodeManager(synchronous);
-            if (registerRawResource)
-            {
-                table.Add(resource.Object, BatchNamespaceIndexes);
-            }
-            table.Add(first, BatchNamespaceIndexes);
-            NodeManagerGeneration original = table.GetGeneration(first);
-            NodeManagerGeneration added = table.Generations.CreateAddition(second);
-            var prepared = new PreparedNodeManager(second, [], added);
-            using (NodeManagerRoutingTable.PreparedRoutes publication = PrepareExactOwnerBatch(table, [prepared], []))
-            {
-                publication.Reserve();
-                publication.Publish();
-            }
-            Assert.That(table.GetGeneration(first), Is.SameAs(original));
-            Assert.That(table.GetGeneration(second), Is.SameAs(added));
-            Assert.That(added, Is.Not.SameAs(original));
-            Assert.That(table.NamespaceManagers[2], Has.Count.EqualTo(registerRawResource ? 3 : 2));
-            Assert.That(table.Revision.TryGetSourceGeneration(resource.Object, out _), Is.False);
-
-            using (NodeManagerRoutingTable.PreparedRoutes retirement = PrepareExactOwnerBatch(table, [], [first]))
-            {
-                retirement.Reserve();
-                retirement.Publish();
-            }
-            Assert.That(table.Contains(first), Is.False);
-            Assert.That(table.Contains(second), Is.True);
-            Assert.That(table.NamespaceManagers[2], Has.Count.EqualTo(registerRawResource ? 2 : 1));
-            Assert.That(table.NamespaceManagers[2][registerRawResource ? 1 : 0], Is.SameAs(second));
-            Assert.That(original.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-            Assert.That(added.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-            if (registerRawResource)
-            {
-                Assert.That(table.NamespaceManagers[2][0], Is.SameAs(resource.Object));
-                Assert.That(table.GetGeneration(resource.Object).Gate.State,
-                    Is.EqualTo(NodeManagerGenerationState.Live));
-            }
-        }
-
-        /// <summary>
         /// A publication cannot contain the same prepared manager twice.
         /// </summary>
         [TestCase(false)]
@@ -320,45 +104,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void BatchRejectsDuplicateExactCandidate(bool separatePreparedHandles)
         {
             var table = new NodeManagerRoutingTable();
-            IAsyncNodeManager manager = CreateEqualRoutingManager();
+            IAsyncNodeManager manager = CreateEqualManager();
             NodeManagerGeneration generation = table.Generations.CreateAddition(manager);
             var first = new PreparedNodeManager(manager, [], generation);
             PreparedNodeManager second = separatePreparedHandles
                 ? new PreparedNodeManager(manager, [], generation)
                 : first;
-            NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
-            NodeManagerRoutingTable.PreparedRoutes? unexpected = null;
-            try
-            {
-                Assert.That(
-                    () => unexpected = PrepareExactOwnerBatch(table, [first, second], []),
-                    Throws.InvalidOperationException.With.Message.EqualTo(
-                        "A batch candidate was supplied more than once."));
-            }
-            finally
-            {
-                unexpected?.Dispose();
-            }
-
-            Assert.That(table.Revision, Is.SameAs(before));
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
-            Assert.DoesNotThrow(first.ValidateForPublication);
-            Assert.DoesNotThrow(second.ValidateForPublication);
-        }
-
-        /// <summary>
-        /// Transparent aliases cannot publish the same prepared manager twice.
-        /// </summary>
-        [Test]
-        public void BatchRejectsDuplicateStandardAdapterCandidates()
-        {
-            var table = new NodeManagerRoutingTable();
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager firstManager = new AsyncNodeManagerAdapter(synchronous);
-            IAsyncNodeManager secondManager = new AsyncNodeManagerAdapter(synchronous);
-            NodeManagerGeneration generation = table.Generations.CreateAddition(firstManager);
-            var first = new PreparedNodeManager(firstManager, [], generation);
-            var second = new PreparedNodeManager(secondManager, [], generation);
             NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
             NodeManagerRoutingTable.PreparedRoutes? unexpected = null;
             try
@@ -386,11 +137,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void BatchRejectsDuplicateReplacementPredecessor()
         {
             var table = new NodeManagerRoutingTable();
-            IAsyncNodeManager predecessor = CreateEqualRoutingManager();
+            IAsyncNodeManager predecessor = CreateEqualManager();
             table.Add(predecessor, BatchNamespaceIndexes);
             NodeManagerGeneration current = table.GetGeneration(predecessor);
-            IAsyncNodeManager firstManager = CreateEqualRoutingManager();
-            IAsyncNodeManager secondManager = CreateEqualRoutingManager();
+            IAsyncNodeManager firstManager = CreateEqualManager();
+            IAsyncNodeManager secondManager = CreateEqualManager();
             NodeManagerGeneration firstGeneration = table.Generations.CreateReplacement(current, firstManager);
             NodeManagerGeneration secondGeneration =
                 table.Generations.CreateReplacement(current, secondManager);
@@ -424,10 +175,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void BatchReplacesDistinctEqualManagersInTheirOwnRoutePositions()
         {
             var table = new NodeManagerRoutingTable();
-            IAsyncNodeManager first = CreateEqualRoutingManager();
-            IAsyncNodeManager second = CreateEqualRoutingManager();
-            IAsyncNodeManager firstReplacement = CreateEqualRoutingManager();
-            IAsyncNodeManager secondReplacement = CreateEqualRoutingManager();
+            IAsyncNodeManager first = CreateEqualManager();
+            IAsyncNodeManager second = CreateEqualManager();
+            IAsyncNodeManager firstReplacement = CreateEqualManager();
+            IAsyncNodeManager secondReplacement = CreateEqualManager();
             table.Add(first, BatchNamespaceIndexes);
             table.Add(second, BatchNamespaceIndexes);
             NodeManagerGeneration firstGeneration = table.GetGeneration(first);
@@ -461,10 +212,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void BatchOrdersReplacementBeforeDistinctEqualSurvivors()
         {
             var table = new NodeManagerRoutingTable();
-            IAsyncNodeManager first = CreateEqualRoutingManager();
-            IAsyncNodeManager second = CreateEqualRoutingManager();
-            IAsyncNodeManager third = CreateEqualRoutingManager();
-            IAsyncNodeManager replacement = CreateEqualRoutingManager();
+            IAsyncNodeManager first = CreateEqualManager();
+            IAsyncNodeManager second = CreateEqualManager();
+            IAsyncNodeManager third = CreateEqualManager();
+            IAsyncNodeManager replacement = CreateEqualManager();
             table.Add(first, BatchNamespaceIndexes);
             table.Add(second, BatchNamespaceIndexes);
             table.Add(third, BatchNamespaceIndexes);
@@ -491,37 +242,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             return table.PrepareBatch(
                 candidates, removed, _ => BatchNamespaceIndexes,
                 new TypeTable(new NamespaceTable()), (EncodeableFactory)EncodeableFactory.Create());
-        }
-
-        private static EqualRoutingNodeManager CreateEqualRoutingManager()
-        {
-            return new EqualRoutingNodeManager(new Mock<INodeManager>().Object);
-        }
-
-        /// <summary>
-        /// Supplies equal-valued facades backed by distinct synchronous managers.
-        /// </summary>
-        private sealed class EqualRoutingNodeManager : AsyncNodeManagerAdapter
-        {
-            /// <summary>
-            /// Creates an equal-valued facade for a synchronous manager.
-            /// </summary>
-            public EqualRoutingNodeManager(INodeManager manager)
-                : base(manager)
-            {
-            }
-
-            /// <inheritdoc/>
-            public override bool Equals(object? other)
-            {
-                return other is EqualRoutingNodeManager;
-            }
-
-            /// <inheritdoc/>
-            public override int GetHashCode()
-            {
-                return 1;
-            }
         }
     }
 }

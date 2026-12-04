@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
+#pragma warning disable CS0618 // Standalone dispatch uses the obsolete preconstructed-manager MasterNodeManager constructor.
 
 using System;
 using System.Threading;
@@ -103,7 +103,7 @@ namespace Opc.Ua.Server.Tests
                     Is.EqualTo(ObjectTypeIds.BaseObjectType));
 
                 using (var secondary = new MasterNodeManager(
-                    server.CurrentInstance, fixture.Config, null, Array.Empty<INodeManager>()))
+                    server.CurrentInstance, fixture.Config, null, Array.Empty<IAsyncNodeManager>()))
                 {
                     Assert.That(GetRoutingImage(secondary), Is.Not.SameAs(types));
                     Assert.That(GetRoutingImage(secondary).FindSuperType(ObjectTypeIds.FolderType),
@@ -140,7 +140,7 @@ namespace Opc.Ua.Server.Tests
                 var privateType = new NodeId(987654, ns);
                 TypeTable canonicalImage = GetRoutingImage(server.CurrentInstance.NodeManager);
                 using (var secondary = new MasterNodeManager(
-                    server.CurrentInstance, fixture.Config, null, Array.Empty<INodeManager>()))
+                    server.CurrentInstance, fixture.Config, null, Array.Empty<IAsyncNodeManager>()))
                 {
                     var preparation = new ChangePreparer(server.CurrentInstance);
                     using ChangePreparer.StagingServer staging = preparation.CreateServer();
@@ -358,7 +358,7 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 IAsyncNodeManager manager)
-                : base(server, configuration, null, [manager], null)
+                : base(server, configuration, null, manager)
             {
             }
         }
@@ -385,7 +385,7 @@ namespace Opc.Ua.Server.Tests
                 ApplicationConfiguration configuration,
                 IAsyncNodeManager manager,
                 object handle)
-                : base(server, configuration, null, [manager], null)
+                : base(server, configuration, null, manager)
             {
                 Manager = manager;
                 Handle = handle;

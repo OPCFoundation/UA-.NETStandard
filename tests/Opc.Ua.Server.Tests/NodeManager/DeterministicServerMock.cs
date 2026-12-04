@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -89,12 +87,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
                 .Returns(server.Object.CoreNodeManager);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
+#pragma warning disable CS0618 // Standalone dispatch over preconstructed managers is the scenario under test.
             var master = new MasterNodeManager(
                 server.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 null,
-                managers.ToList(),
-                null);
+                managers.ToArray() ?? []);
+#pragma warning restore CS0618
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;
         }
@@ -118,7 +117,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Makes the same namespace policy available to synchronous and asynchronous node-manager paths.
+        /// Makes the same namespace policy available to the snapshot and asynchronous metadata lookups.
         /// </summary>
         public static void SetNamespaceMetadata(
             Mock<IServerInternal> server,
@@ -143,8 +142,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public static MasterNodeManager CreateIsolatedMasterNodeManager(
             IServerInternal template,
             ApplicationConfiguration configuration,
-            ArrayOf<INodeManager> additionalManagers = default,
-            ArrayOf<IAsyncNodeManager> additionalAsyncManagers = default,
+            ArrayOf<IAsyncNodeManager> additionalManagers = default,
             Action<Mock<IServerInternal>>? configure = null)
         {
             _ = template ?? throw new ArgumentNullException(nameof(template));
@@ -228,9 +226,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     template.ReportAuditEvent(context, notification));
             configure?.Invoke(server);
 
+#pragma warning disable CS0618 // Standalone dispatch over preconstructed managers is the scenario under test.
             manager = new MasterNodeManager(
-                server.Object, configuration, null,
-                additionalAsyncManagers.ToArray(), additionalManagers.ToArray());
+                server.Object, configuration, null, additionalManagers.ToArray() ?? []);
+#pragma warning restore CS0618
             return manager;
         }
     }

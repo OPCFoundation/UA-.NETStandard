@@ -140,7 +140,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
         private async Task SetupSubscriptionCoreAsync(ISession session, int first)
         {
-            ushort namespaceIndex = (ushort)session.NamespaceUris.GetIndex(CounterNodeManager.Namespace);
+            ushort namespaceIndex = (ushort)session.NamespaceUris.GetIndex(AsyncCounterNodeManager.Namespace);
             if (session is ManagedSession managed)
             {
                 await SetupManagedAsync(managed, namespaceIndex, first).ConfigureAwait(false);

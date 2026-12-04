@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -233,12 +231,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         /// <summary>
         /// Readiness runs on the published manager, can register a real child, and remains
-        /// part of the Add operation even when a synchronous factory exposes both adapters.
+        /// part of the Add operation.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
+        [Test]
         [Category("NodeManagerReadiness")]
-        public async Task AddAsyncReadinessPublishesAndAwaitsNestedRegistrationAsync(bool synchronousFactory)
+        public async Task AddAsyncReadinessPublishesAndAwaitsNestedRegistrationAsync()
         {
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             using var timeout = new CancellationTokenSource(s_readinessTimeout);
@@ -252,7 +249,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> addTask = StartReadinessChangeAsync(
                 ReadinessChange.Add,
                 null,
-                synchronousFactory,
                 kGeneration1Value,
                 manager =>
                 {
@@ -262,7 +258,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(ct.CanBeCanceled, Is.False);
                         observed = FindReadinessRegistration();
                         Assert.That(observed.Generation, Is.EqualTo(1));
-                        AssertReadinessManager(observed, manager, synchronousFactory);
+                        AssertReadinessManager(observed, manager);
                         await AssertReadinessValueAsync(kModelNamespaceUri, kGeneration1Value, readiness)
                             .ConfigureAwait(false);
 
@@ -313,7 +309,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(participant.ReadinessCompletedCount, Is.EqualTo(1));
             await AssertReadinessValueAsync(kModelNamespaceUri, kGeneration1Value).ConfigureAwait(false);
             await RemoveReadinessRegistrationAsync(child).ConfigureAwait(false);
-            await RemoveReadinessRegistrationAsync(added, participant, synchronousFactory).ConfigureAwait(false);
+            await RemoveReadinessRegistrationAsync(added).ConfigureAwait(false);
             Assert.That(childManager.DeleteAddressSpaceCount, Is.EqualTo(1));
             Assert.That(childManager.DisposeCount, Is.EqualTo(1));
             Assert.That(participant.DeleteAddressSpaceCount, Is.EqualTo(1));
@@ -326,16 +322,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// All replacement-factory overloads run readiness on committed gen2, not on a
         /// prepared candidate. The old manager is deliberately an async reload participant.
         /// </summary>
-        [TestCase(ReadinessChange.Reload, false)]
-        [TestCase(ReadinessChange.Reload, true)]
-        [TestCase(ReadinessChange.ShadowReload, false)]
-        [TestCase(ReadinessChange.ShadowReload, true)]
-        [TestCase(ReadinessChange.ImmediateReload, false)]
-        [TestCase(ReadinessChange.ImmediateReload, true)]
+        [TestCase(ReadinessChange.Reload)]
+        [TestCase(ReadinessChange.ShadowReload)]
+        [TestCase(ReadinessChange.ImmediateReload)]
         [Category("NodeManagerReadiness")]
         public async Task ReloadReadinessObservesCommittedGenerationAndAwaitsNestedRegistrationAsync(
-            ReadinessChange change,
-            bool synchronousFactory)
+            ReadinessChange change)
         {
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             using var timeout = new CancellationTokenSource(s_readinessTimeout);
@@ -356,7 +348,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> reloadTask = StartReadinessChangeAsync(
                 change,
                 original,
-                synchronousFactory,
                 kGeneration2Value,
                 manager =>
                 {
@@ -368,7 +359,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(observed.Id, Is.EqualTo(original.Id));
                         Assert.That(observed.Generation, Is.EqualTo(2));
                         Assert.That(observed, Is.Not.SameAs(original));
-                        AssertReadinessManager(observed, manager, synchronousFactory);
+                        AssertReadinessManager(observed, manager);
                         await AssertReadinessValueAsync(kModelNamespaceUri, kGeneration2Value, readiness)
                             .ConfigureAwait(false);
                         LifecycleResult publicationResult4 = await readiness.PublishAsync(
@@ -423,7 +414,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(originalManager.DisposeCount, Is.EqualTo(1));
             await AssertReadinessValueAsync(kModelNamespaceUri, kGeneration2Value).ConfigureAwait(false);
             await RemoveReadinessRegistrationAsync(child).ConfigureAwait(false);
-            await RemoveReadinessRegistrationAsync(next, participant, synchronousFactory).ConfigureAwait(false);
+            await RemoveReadinessRegistrationAsync(next).ConfigureAwait(false);
             Assert.That(childManager.DeleteAddressSpaceCount, Is.EqualTo(1));
             Assert.That(childManager.DisposeCount, Is.EqualTo(1));
             Assert.That(participant.DeleteAddressSpaceCount, Is.EqualTo(1));
@@ -459,7 +450,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> operation = StartReadinessChangeAsync(
                 reload ? ReadinessChange.Reload : ReadinessChange.Add,
                 original,
-                synchronousFactory: false,
                 kGeneration2Value,
                 manager =>
                 {
@@ -514,7 +504,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> operation = StartReadinessChangeAsync(
                 ReadinessChange.Add,
                 null,
-                synchronousFactory: false,
                 kGeneration1Value,
                 manager =>
                 {
@@ -571,7 +560,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> operation = StartReadinessChangeAsync(
                 ReadinessChange.Add,
                 null,
-                synchronousFactory: false,
                 kGeneration1Value,
                 manager =>
                 {
@@ -637,7 +625,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             LifecycleResult publicationResult6 = await StartReadinessChangeAsync(
                 ReadinessChange.Reload,
                 RequireRegistration(failure.Registrations[0]),
-                synchronousFactory: false,
                 kGeneration2Value,
                 manager =>
                 {
@@ -678,7 +665,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(serving.Providers.Contains(replacementCandidate.NodeProvider), Is.True);
             }
 
-            await RemoveReadinessRegistrationAsync(replacement, replacementManager).ConfigureAwait(false);
+            await RemoveReadinessRegistrationAsync(replacement).ConfigureAwait(false);
 
             Assert.That(serving.Resolve(candidate.ExactNode), Is.SameAs(candidate.BaselineExactProvider));
             Assert.That(serving.Resolve(candidate.NamespaceNode), Is.SameAs(candidate.BaselineNamespaceProvider));
@@ -722,7 +709,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> operation = StartReadinessChangeAsync(
                 ReadinessChange.Add,
                 null,
-                synchronousFactory: false,
                 kGeneration1Value,
                 manager =>
                 {
@@ -881,7 +867,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 LifecycleResult publicationResult7 = await StartReadinessChangeAsync(
                     ReadinessChange.Add,
                     null,
-                    synchronousFactory: false,
                     kGeneration1Value,
                     ownerManager => ((IHistorianRegistryProvider)ownerManager.SystemContext.Server)
                             .HistorianRegistry.RegisterDefault(provider),
@@ -1007,7 +992,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             LifecycleResult publicationResult10 = await StartReadinessChangeAsync(
                 ReadinessChange.Add,
                 null,
-                synchronousFactory: false,
                 kGeneration1Value,
                 manager =>
                 {
@@ -1022,7 +1006,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> replacementTask = StartReadinessChangeAsync(
                 ReadinessChange.ImmediateReload,
                 original,
-                synchronousFactory: false,
                 kGeneration2Value,
                 manager =>
                 {
@@ -1103,7 +1086,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> operation = StartReadinessChangeAsync(
                 ReadinessChange.Add,
                 null,
-                synchronousFactory: false,
                 kGeneration1Value,
                 manager =>
                 {
@@ -1146,7 +1128,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await retry.WaitAsync(s_readinessTimeout).ConfigureAwait(false);
             Assert.That(result.Issues.ToArray(), Is.Empty);
             await RemoveReadinessRegistrationAsync(
-                RequireRegistration(failure.Registrations[0]), participant).ConfigureAwait(false);
+                RequireRegistration(failure.Registrations[0])).ConfigureAwait(false);
             Assert.That(participant!.DeleteAddressSpaceCount, Is.EqualTo(1));
             Assert.That(participant.DisposeCount, Is.EqualTo(1));
         }
@@ -1165,7 +1147,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             LifecycleResult publicationResult12 = await StartReadinessChangeAsync(
                 ReadinessChange.Add,
                 null,
-                synchronousFactory: false,
                 kGeneration1Value,
                 manager =>
                 {
@@ -1183,7 +1164,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             LifecycleResult publicationResult13 = await StartReadinessChangeAsync(
                 ReadinessChange.Reload,
                 registration,
-                synchronousFactory: false,
                 kGeneration2Value,
                 manager =>
                 {
@@ -1227,7 +1207,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> operation = StartReadinessChangeAsync(
                 ReadinessChange.Add,
                 null,
-                synchronousFactory: false,
                 kGeneration1Value,
                 manager =>
                 {
@@ -1362,7 +1341,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> operation = StartReadinessChangeAsync(
                 change,
                 original,
-                synchronousFactory: false,
                 kGeneration2Value,
                 manager =>
                 {
@@ -1458,7 +1436,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> operation = StartReadinessChangeAsync(
                 change,
                 original,
-                synchronousFactory: false,
                 kGeneration2Value,
                 manager =>
                 {
@@ -1472,7 +1449,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 },
                 timeout.Token);
             var asyncReplacement = new Mock<IAsyncNodeManagerFactory>(MockBehavior.Strict);
-            var syncReplacement = new Mock<INodeManagerFactory>(MockBehavior.Strict);
             NodeManagerRegistration? completed = null;
 
             try
@@ -1490,7 +1466,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(removeFailure.Message, Does.Contain("completing readiness"));
 
                 asyncReplacement.SetupGet(factory => factory.NamespacesUris).Returns([]);
-                syncReplacement.SetupGet(factory => factory.NamespacesUris).Returns([]);
                 ReadinessChange[] reloads =
                 [
                     ReadinessChange.Reload,
@@ -1508,21 +1483,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                                 asyncReplacement.Object,
                                 timeout.Token).AsTask()).ConfigureAwait(false);
                     Assert.That(reloadFailure.Message, Does.Contain("completing readiness"));
-
-                    // One held Add covers the sync competitor overloads too; the other
-                    // cases focus on ownership of each distinct reload operation.
-                    if (change == ReadinessChange.Add)
-                    {
-                        InvalidOperationException syncFailure =
-                            await ExpectReadinessExceptionAsync<InvalidOperationException>(
-                                InvokeReadinessChangeAsync(
-                                    lifecycle,
-                                    reload,
-                                    observed,
-                                    syncReplacement.Object,
-                                    timeout.Token).AsTask()).ConfigureAwait(false);
-                        Assert.That(syncFailure.Message, Does.Contain("completing readiness"));
-                    }
                 }
 
                 asyncReplacement.Verify(
@@ -1530,11 +1490,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<IServerInternal>(),
                         It.IsAny<ApplicationConfiguration>(),
                         It.IsAny<CancellationToken>()),
-                    Times.Never);
-                syncReplacement.Verify(
-                    factory => factory.Create(
-                        It.IsAny<IServerInternal>(),
-                        It.IsAny<ApplicationConfiguration>()),
                     Times.Never);
                 Assert.That(participant.DeleteAddressSpaceCount, Is.Zero);
                 Assert.That(participant.DisposeCount, Is.Zero);
@@ -1606,7 +1561,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             LifecycleResult publicationResult17 = await StartReadinessChangeAsync(
                 ReadinessChange.Add,
                 null,
-                synchronousFactory: false,
                 kGeneration1Value,
                 manager =>
                 {
@@ -1777,9 +1731,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await AssertReadinessNodeUnknownAsync(kModelNamespaceUri).ConfigureAwait(false);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ExplicitReadinessReadsAndPublishesWithoutAmbientAdmissionAsync(bool synchronousFactory)
+        [Test]
+        public async Task ExplicitReadinessReadsAndPublishesWithoutAmbientAdmissionAsync()
         {
             using var timeout = new CancellationTokenSource(s_readinessTimeout);
             NodeManagerReadinessContext? captured = null;
@@ -1809,10 +1762,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             }
 
-            var sync = new Mock<INodeManagerFactory>();
-            sync.Setup(factory => factory.Create(It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration) =>
-                    new SyncNodeManagerAdapter(Create(server, configuration)));
             var asynchronous = new Mock<IAsyncNodeManagerFactory>();
             asynchronous.Setup(factory => factory.CreateAsync(
                     It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
@@ -1820,7 +1769,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new ValueTask<IAsyncNodeManager>(Create(server, configuration)));
             LifecycleResult result = await InvokeReadinessChangeAsync(
                 m_server.NodeManagerLifecycle, ReadinessChange.Add, null,
-                synchronousFactory ? sync.Object.AsAsync() : asynchronous.Object, timeout.Token).ConfigureAwait(false);
+                asynchronous.Object, timeout.Token).ConfigureAwait(false);
             NodeManagerRegistration parent = RequireRegistration(result.Registrations[0]);
             try
             {
@@ -1844,7 +1793,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private Task<LifecycleResult> StartReadinessChangeAsync(
             ReadinessChange change,
             NodeManagerRegistration? original,
-            bool synchronousFactory,
             int value,
             Action<ReadinessLifecycleNodeManager> configure,
             CancellationToken cancellationToken)
@@ -1863,32 +1811,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
-            if (synchronousFactory)
-            {
-                var factory = new Mock<INodeManagerFactory>();
-                factory.Setup(candidate => candidate.Create(
-                    It.IsAny<IServerInternal>(),
-                    It.IsAny<ApplicationConfiguration>()))
-                    .Returns((IServerInternal server, ApplicationConfiguration configuration) =>
-                        new SyncNodeManagerAdapter(CreateManager(server, configuration)));
-                return RunWithoutExecutionContext(() => InvokeReadinessChangeAsync(
-                    lifecycle, change, original, factory.Object, cancellationToken).AsTask());
-            }
-            else
-            {
-                var factory = new Mock<IAsyncNodeManagerFactory>();
-                factory.Setup(candidate => candidate.CreateAsync(
-                    It.IsAny<IServerInternal>(),
-                    It.IsAny<ApplicationConfiguration>(),
-                    It.IsAny<CancellationToken>()))
-                    .Returns((
-                        IServerInternal server,
-                        ApplicationConfiguration configuration,
-                        CancellationToken _) => new ValueTask<IAsyncNodeManager>(
-                            CreateManager(server, configuration)));
-                return RunWithoutExecutionContext(() => InvokeReadinessChangeAsync(
-                    lifecycle, change, original, factory.Object, cancellationToken).AsTask());
-            }
+            var factory = new Mock<IAsyncNodeManagerFactory>();
+            factory.Setup(candidate => candidate.CreateAsync(
+                It.IsAny<IServerInternal>(),
+                It.IsAny<ApplicationConfiguration>(),
+                It.IsAny<CancellationToken>()))
+                .Returns((
+                    IServerInternal server,
+                    ApplicationConfiguration configuration,
+                    CancellationToken _) => new ValueTask<IAsyncNodeManager>(
+                        CreateManager(server, configuration)));
+            return RunWithoutExecutionContext(() => InvokeReadinessChangeAsync(
+                lifecycle, change, original, factory.Object, cancellationToken).AsTask());
         }
 
         private static async ValueTask<LifecycleResult> InvokeReadinessChangeAsync(
@@ -1914,16 +1848,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await using IPreparedChanges prepared = await writer.PrepareAsync([unit], cancellationToken)
                 .ConfigureAwait(false);
             return await prepared.CommitAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-
-        private static ValueTask<LifecycleResult> InvokeReadinessChangeAsync(
-            INodeManagerLifecycle lifecycle,
-            ReadinessChange change,
-            NodeManagerRegistration? original,
-            INodeManagerFactory factory,
-            CancellationToken cancellationToken)
-        {
-            return InvokeReadinessChangeAsync(lifecycle, change, original, factory.AsAsync(), cancellationToken);
         }
 
         private NodeManagerRegistration FindReadinessRegistration()
@@ -2060,18 +1984,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         private static void AssertReadinessManager(
             NodeManagerRegistration registration,
-            ReadinessLifecycleNodeManager participant,
-            bool synchronousFactory)
+            ReadinessLifecycleNodeManager participant)
         {
-            if (synchronousFactory)
-            {
-                Assert.That(registration.NodeManager, Is.TypeOf<AsyncNodeManagerAdapter>());
-                Assert.That(registration.NodeManager.SyncNodeManager, Is.TypeOf<SyncNodeManagerAdapter>());
-            }
-            else
-            {
-                Assert.That(registration.NodeManager, Is.SameAs(participant));
-            }
+            Assert.That(registration.NodeManager, Is.SameAs(participant));
         }
 
         private static async Task<TException> ExpectReadinessExceptionAsync<TException>(Task operation)
@@ -2105,20 +2020,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
-        private async Task RemoveReadinessRegistrationAsync(
-            NodeManagerRegistration registration,
-            ReadinessLifecycleNodeManager? participant = null,
-            bool synchronousFactory = false)
+        private async Task RemoveReadinessRegistrationAsync(NodeManagerRegistration registration)
         {
             using var timeout = new CancellationTokenSource(s_readinessTimeout);
             await RemoveAndRetireAsync(m_server.NodeManagerLifecycle, registration, timeout.Token)
                 .WaitAsync(s_readinessTimeout).ConfigureAwait(false);
-            if (synchronousFactory)
-            {
-                // The legacy sync facade does not own disposal of its underlying async
-                // manager. Release that test-owned resource only after real removal.
-                RequireLifecycleValue(participant).Dispose();
-            }
         }
 
         private async Task AssertReadinessCleanupAndRecoveryAsync(

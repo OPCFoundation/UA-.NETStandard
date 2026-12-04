@@ -23,7 +23,7 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// This node manager is a base class used in multiple samples. It implements the IAsyncNodeManager
     /// interface and allows sub-classes to override only the methods that they need. This example
-    /// is not part of the SDK because most real implementations of a INodeManager will need to
+    /// is not part of the SDK because most real implementations of a IAsyncNodeManager will need to
     /// modify the behavior of the base class.
     /// </remarks>
     public partial class AsyncCustomNodeManager :
@@ -161,10 +161,6 @@ namespace Opc.Ua.Server
             // nodes created at runtime get a deterministic NodeId derived
             // from their browse path unless a sub-class picks another rule.
             m_nodeIdFactory = ResolveNodeIdFactory(server, DefaultNamespaceIndex);
-
-#pragma warning disable CS0618, UA0031 // Creates the legacy SyncNodeManager view.
-            m_syncNodeManager = (INodeManager3)this.ToSyncNodeManager();
-#pragma warning restore CS0618, UA0031
 
             // create a monitored item manager that owns sampling groups / monitoredNodes
             if (useSamplingGroups)
@@ -1723,11 +1719,6 @@ namespace Opc.Ua.Server
             m_monitoredItemManager.Dispose();
             m_monitoredItemManager = replacement;
         }
-
-        /// <inheritdoc/>
-#pragma warning disable CS0618, UA0031 // Implements IAsyncNodeManager.SyncNodeManager, still needed by the runtime.
-        public INodeManager SyncNodeManager => m_syncNodeManager;
-#pragma warning restore CS0618, UA0031
 
         /// <summary>
         /// Marks a node for dynamic scaling of event consumer tasks. When a
@@ -4568,7 +4559,7 @@ namespace Opc.Ua.Server
             // remove from type table.
 
             if (node is BaseTypeState type && registrationVersion != 0 &&
-                !IsTypeOwnedByAnotherNodeManager(type.NodeId))
+                !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
             {
                 MasterNodeManager.RemoveTypeRegistration(
                     Server, typeTree, type.NodeId, registrationVersion, stagingServer, wasServing);
@@ -4680,16 +4671,17 @@ namespace Opc.Ua.Server
             return new ValueTask();
         }
 
-        private bool IsTypeOwnedByAnotherNodeManager(NodeId typeId)
+        private async ValueTask<bool> IsTypeOwnedByAnotherNodeManagerAsync(
+            NodeId typeId,
+            CancellationToken cancellationToken)
         {
             foreach (IAsyncNodeManager nodeManager in Server.NodeManager.AsyncNodeManagers)
             {
-                if (ReferenceEquals(nodeManager, this) ||
-                    ReferenceEquals(nodeManager.SyncNodeManager, SyncNodeManager))
+                if (ReferenceEquals(nodeManager, this))
                 {
                     continue;
                 }
-                if (nodeManager.SyncNodeManager.GetManagerHandle(typeId) is not null)
+                if (await nodeManager.GetManagerHandleAsync(typeId, cancellationToken).ConfigureAwait(false) is not null)
                 {
                     return true;
                 }
@@ -5010,7 +5002,7 @@ namespace Opc.Ua.Server
                 DisposeValueReadAuthorization(node);
                 await OnNodeRemovedAsync(node, cancellationToken).ConfigureAwait(false);
                 if (node is BaseTypeState type && registrationVersion != 0 &&
-                    !IsTypeOwnedByAnotherNodeManager(type.NodeId))
+                    !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
                 {
                     MasterNodeManager.RemoveTypeRegistration(
                         Server, typeTree, type.NodeId, registrationVersion, stagingServer, wasServing);
@@ -13150,13 +13142,6 @@ namespace Opc.Ua.Server
         // Ambient (keep): re-entrant calls from overrides and NodeState callbacks join the admitted operation; the
         // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();
-        /// <summary>
-        /// the sync NodeManager adapter
-        /// </summary>
-#pragma warning disable CS0618, UA0031 // Backing field of the legacy SyncNodeManager view.
-        protected INodeManager3 m_syncNodeManager;
-#pragma warning restore CS0618, UA0031
-
         /// <summary>
         /// The synchronaization primitive used to synchronize write operations;
         /// </summary>

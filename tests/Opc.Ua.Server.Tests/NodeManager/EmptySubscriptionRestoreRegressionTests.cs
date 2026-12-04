@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -75,7 +76,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         MaxDurableSubscriptionLifetimeInHours = 24
                     }
                 };
-                using var master = new MasterNodeManager(server.Object, configuration, null, [], null);
+                using var master = new MasterNodeManager(server.Object, configuration, null, Array.Empty<IAsyncNodeManager>());
                 server.SetupGet(value => value.NodeManager).Returns(master);
                 using var manager = new SubscriptionManager(server.Object, configuration, new FakeTimeProvider());
 

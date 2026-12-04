@@ -15,7 +15,7 @@ namespace Opc.Ua.Server.Tests
     {
         /// <summary>
         /// A node manager created without a logger logs under its concrete
-        /// type, not under the deprecated <c>CustomNodeManager2</c> category.
+        /// type.
         /// </summary>
         [Test]
         public void LoggerlessConstructorUsesConcreteTypeCategory()
@@ -38,7 +38,6 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(manager.Logger, Is.Not.Null);
             Assert.That(categories, Does.Contain(typeof(TestableAsyncCustomNodeManager).FullName));
-            Assert.That(categories, Has.None.Contains("CustomNodeManager2"));
         }
     }
 }

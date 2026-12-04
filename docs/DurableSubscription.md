@@ -22,10 +22,10 @@ TransferSubscriptions service to retrieve missed notifications.
 
 ## Fix an existing server with minimal changes
 
-- If you implement a custom `INodeManager` or override
-  `CreateMonitoredItems`, add the `createDurable` parameter. You can ignore
+- If you implement a custom `IAsyncNodeManager` or override
+  `CreateMonitoredItemsAsync`, add the `createDurable` parameter. You can ignore
   it while durable subscriptions are disabled in the server configuration.
-- Implement `INodeManager.RestoreMonitoredItems`. The server calls this
+- Implement `IAsyncNodeManager.RestoreMonitoredItemsAsync`. The server calls this
   method only when durable subscriptions are enabled.
 - If you implement a custom `IMonitoredItem`, set `IsDurable` to `false`
   and implement `Dispose`.
@@ -95,8 +95,8 @@ Typically the following porting steps are necessary:
   a monitored item restored outside of it, e.g. by calling
   `Subscription.RestoreAsync` or the restoring `MonitoredItem` constructor
   directly, writes its queue to storage at once, as before.
-- If you implement a custom `INodeManager` or override
-  `CreateMonitoredItems`, add the `createDurable` parameter and pass it to
+- If you implement a custom `IAsyncNodeManager` or override
+  `CreateMonitoredItemsAsync`, add the `createDurable` parameter and pass it to
   the `MonitoredItem` constructor. When you check queue length for a durable
   subscription, compare it with the durable queue limit in
   `ServerConfiguration`.
@@ -132,5 +132,5 @@ Configure durable subscriptions in `ServerConfiguration`:
   after restart. The store removes user-name passwords before persistence.
   It does not persist issued-token subscriptions because their bearer token
   is their identity.
-- **Breaking change:** The `INodeManager` and `IMonitoredItem` interfaces
+- **Breaking change:** The `IAsyncNodeManager` and `IMonitoredItem` interfaces
   were extended to support durable subscriptions.

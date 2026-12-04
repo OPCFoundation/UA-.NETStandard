@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -16,7 +16,7 @@ namespace Opc.Ua.Server.Tests
     /// encodeables from their <c>DataTypeDefinition</c> attributes. This is the
     /// integration fixture for the server side complex type system.
     /// </summary>
-    internal sealed class ServerComplexTypesTestNodeManager : CustomNodeManager2
+    internal sealed class ServerComplexTypesTestNodeManager : AsyncCustomNodeManager
     {
         /// <summary>
         /// The namespace URI of the runtime-loaded test model.
@@ -77,7 +77,15 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <inheritdoc/>
-        protected override NodeStateCollection LoadPredefinedNodes(ISystemContext context)
+        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
+            ISystemContext context,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ValueTask<NodeStateCollection>(LoadNodeSet(context));
+        }
+
+        private static NodeStateCollection LoadNodeSet(ISystemContext context)
         {
             var predefinedNodes = new NodeStateCollection();
 

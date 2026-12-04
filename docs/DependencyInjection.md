@@ -423,14 +423,12 @@ builder.Services
         o.AutoAcceptUntrustedCertificates = false;
         o.EndpointUrls.Add("opc.tcp://localhost:51210/MyServer");
     })
-    .AddNodeManager<MyNodeManagerFactory>()       // IAsyncNodeManagerFactory
-    .AddSyncNodeManager<LegacyNodeManagerFactory>(); // INodeManagerFactory
+    .AddNodeManager<MyNodeManagerFactory>(); // IAsyncNodeManagerFactory
 
 await builder.Build().RunAsync();
 ```
 
-`.AddNodeManager(...)`, `.AddNodeManagers(...)`, and
-`.AddSyncNodeManager<T>()` register factories under an
+`.AddNodeManager(...)` and `.AddNodeManagers(...)` register factories under an
 `OpcUaServerNodeManagerRegistration` wrapper that is
 **scoped to the regular server feature**. Node managers registered this
 way are **not** visible to the GDS / LDS hosted services running in the
@@ -545,12 +543,10 @@ identity comes from the loaded configuration, including any
 ### Node-manager factories
 
 Use `AddNodeManager<TFactory>()` for an `IAsyncNodeManagerFactory` resolved
-from dependency injection, or the existing `AddSyncNodeManager<TFactory>()`
-for an `INodeManagerFactory`. Generic factories are resolved lazily, after
+from dependency injection. Generic factories are resolved lazily, after
 the effective application configuration has been loaded or built.
 Already-constructed instances are also supported through
-`AddNodeManager(IAsyncNodeManagerFactory)` and
-`AddNodeManager(INodeManagerFactory)`.
+`AddNodeManager(IAsyncNodeManagerFactory)`.
 
 Configuration-dependent constructors should use
 `AddNodeManagers(Func<IServiceProvider, ApplicationConfiguration, ArrayOf<IAsyncNodeManagerFactory>>)`.

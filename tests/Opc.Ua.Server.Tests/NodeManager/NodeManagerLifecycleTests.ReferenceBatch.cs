@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
+#pragma warning disable CS0618 // Test managers call the obsolete AddPredefinedNodeAsync(context, node) overload.
 
 using System;
 using System.Collections.Concurrent;
@@ -1914,53 +1914,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Reference preparation resolves a standard retirement alias to its exact contribution owner.
-        /// </summary>
-        /// <exception cref="InvalidOperationException"></exception>
-        [Test]
-        [Category("Integration")]
-        public async Task StandardRetirementAliasRemovesOnlyItsReferenceContributionsAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            var firstFactory = new CountingNodeManagerFactory(
-                [kModelNamespaceUri],
-                (server, configuration, _) => new ValueTask<IAsyncNodeManager>(
-                    new ReferenceSynchronousNodeManager(server, configuration).ToAsyncNodeManager()));
-            var secondFactory = new CountingNodeManagerFactory(
-                [kSecondModelNamespaceUri],
-                (server, configuration, _) => new ValueTask<IAsyncNodeManager>(
-                    new NodeManagementLifecycleNodeManager(server, configuration, m_logger, kSecondModelNamespaceUri)));
-            LifecycleResult publicationResult17 = await CommitChangeAsync(
-                m_server.NodeManagerLifecycle, LifecycleChange.Add(firstFactory), timeout.Token).ConfigureAwait(false);
-            NodeManagerRegistration first = RequireRegistration(publicationResult17.Registrations[0]);
-            LifecycleResult publicationResult18 = await CommitChangeAsync(
-                m_server.NodeManagerLifecycle, LifecycleChange.Add(secondFactory), timeout.Token).ConfigureAwait(false);
-            NodeManagerRegistration second = RequireRegistration(publicationResult18.Registrations[0]);
-            INodeManager synchronous = first.NodeManager.SyncNodeManager ??
-                throw new InvalidOperationException("The first manager has no synchronous resource.");
-            var alias = new AsyncNodeManagerAdapter(synchronous);
-            var host = (IDynamicNodeManagerBatchHost)m_server.CurrentInstance.NodeManager;
-            NodeManagerRoutingTable.RoutingSnapshot view = host.RoutingRevision;
-            ushort firstNamespace = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri);
-            ushort secondNamespace = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kSecondModelNamespaceUri);
-            var firstRoot = new NodeId(kRootNodeId, firstNamespace);
-            var secondRoot = new NodeId(kRootNodeId, secondNamespace);
-            NodeState objects = await GetObjectsReferenceOwnerAsync(timeout.Token).ConfigureAwait(false);
-
-            using PreparedAddressSpaceReferences references = await host.PrepareReferencesAsync(
-                [], [alias], view, timeout.Token).ConfigureAwait(false);
-
-            Assert.That(references.Previous.Keys.Any(owner => ReferenceEquals(owner, first.NodeManager)), Is.True);
-            Assert.That(references.Previous.Keys.Any(owner => ReferenceEquals(owner, second.NodeManager)), Is.True);
-            Assert.That(references.Next.Keys.Any(owner => ReferenceEquals(owner, first.NodeManager)), Is.False);
-            Assert.That(references.Next.Keys.Any(owner => ReferenceEquals(owner, second.NodeManager)), Is.True);
-            Assert.That(references.Owners, Is.Not.Empty);
-            Assert.That(objects.ReferenceExists(ReferenceTypeIds.Organizes, false, firstRoot), Is.True);
-            Assert.That(objects.ReferenceExists(ReferenceTypeIds.Organizes, false, secondRoot), Is.True);
-            Assert.That(host.RoutingRevision, Is.SameAs(view));
-        }
-
-        /// <summary>
         /// Holds a separate cleanup admission for each exact source owner despite custom equality.
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
@@ -2342,52 +2295,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await exactWriter13.DisposeAsync().ConfigureAwait(false);
                 Assert.That(node.ReferenceExists(ReferenceTypeIds.HasComponent, false, sourceRoot), Is.False);
             }
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
-        [Category("Integration")]
-        [Category("NativeTcp")]
-        public async Task PreparedBatchReferencesUseAdaptedSynchronousOwnersAsync(bool publish)
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            var factory = new Mock<IAsyncNodeManagerFactory>();
-            factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
-                    new ValueTask<IAsyncNodeManager>(
-                        new ReferenceSynchronousNodeManager(server, configuration).ToAsyncNodeManager()));
-            RequireRegistration(
-                (await CommitChangeAsync(
-                m_server.NodeManagerLifecycle, LifecycleChange.Add(
-                factory.Object), timeout.Token).ConfigureAwait(false)).Registrations[0]);
-            NodeId parent = new(kRootNodeId,
-                (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri));
-            ushort candidateNamespace =
-                m_server.CurrentInstance.NamespaceUris.GetIndexOrAppend(kSecondModelNamespaceUri);
-            NodeId root = new(kRootNodeId, candidateNamespace);
-            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
-            await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
-            using Opc.Ua.Client.ISession session = await client.ConnectAsync(
-                new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
-                .ConfigureAwait(false);
-            await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
-                [LifecycleChange.Add(CreateTrackingNodeManagementFactory(
-                    kSecondRegistrationValue, _ => { }, kSecondModelNamespaceUri, parent))], timeout.Token)
-                .ConfigureAwait(false))
-            {
-                await AssertNativeReferenceAsync(
-                    session, parent, root, ReferenceTypeIds.HasComponent, false, timeout.Token).ConfigureAwait(false);
-                if (publish)
-                {
-                    Assert.That((await prepared.CommitAsync(_ => default, timeout.Token).ConfigureAwait(false))
-                        .CleanupFailure, Is.Null);
-                }
-            }
-            await AssertNativeReferenceAsync(
-                session, parent, root, ReferenceTypeIds.HasComponent, publish, timeout.Token).ConfigureAwait(false);
-            await session.CloseAsync(timeout.Token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2785,30 +2692,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             private readonly ArrayOf<LocalReference> m_references;
-        }
-
-        private sealed partial class ReferenceSynchronousNodeManager : CustomNodeManager2
-        {
-            public ReferenceSynchronousNodeManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-                : base(server, configuration, kModelNamespaceUri)
-            {
-            }
-
-            public override void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
-            {
-                var root = new BaseObjectState(null)
-                {
-                    NodeId = new NodeId(kRootNodeId, NamespaceIndexes[0]),
-                    BrowseName = new QualifiedName(kRootBrowseName, NamespaceIndexes[0]),
-                    DisplayName = LocalizedText.From(kRootBrowseName)
-                };
-                root.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
-                AddPredefinedNode(SystemContext, root);
-                MasterNodeManager.CreateExternalReference(
-                    externalReferences, ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, root.NodeId);
-            }
         }
     }
 }

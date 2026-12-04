@@ -1,14 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Moq;
 using NUnit.Framework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
@@ -99,8 +96,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase("RegisterHiddenNamespace", true)]
         [TestCase("UnregisterNamespace", false)]
         [TestCase("UnregisterNamespace", true)]
-        [TestCase("UnregisterSyncNamespace", false)]
-        [TestCase("UnregisterSyncNamespace", true)]
         [TestCase("RemoveNamespaceManager", false)]
         [TestCase("RemoveNamespaceManager", true)]
         [TestCase("SetVisible", false)]
@@ -111,8 +106,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             NodeManagerRoutingTable table = CreateTable(
                 out IAsyncNodeManager firstPermanent, out IAsyncNodeManager secondPermanent);
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager original = CreateManagerWithSync(synchronous);
+            IAsyncNodeManager original = CreateManager();
             IAsyncNodeManager writer = CreateManager();
             IAsyncNodeManager candidate = CreateManager();
             IAsyncNodeManager unrelatedHidden = CreateManager();
@@ -181,7 +175,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(table.Contains(writer), Is.False);
                     break;
                 case "UnregisterNamespace":
-                case "UnregisterSyncNamespace":
                     Assert.That(table.NamespaceManagers.ContainsKey(3), Is.False);
                     Assert.That(table.Revision.NamespaceManagers[2], Does.Contain(original));
                     break;
@@ -236,10 +229,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         table.RegisterNamespace(9, writer, visible: mutation == "RegisterNamespace");
                         break;
                     case "UnregisterNamespace":
-                        Assert.That(table.UnregisterNamespace(3, original, null), Is.True);
-                        break;
-                    case "UnregisterSyncNamespace":
-                        Assert.That(table.UnregisterNamespace(3, null, synchronous), Is.True);
+                        Assert.That(table.UnregisterNamespace(3, original), Is.True);
                         break;
                     case "RemoveNamespaceManager":
                         table.RemoveNamespaceManager(original);
@@ -390,13 +380,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             stale.Dispose();
             NodeManagerGeneration generation = table.Generations.GetOrCreate(candidate);
             Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
-            Assert.Throws<InvalidOperationException>(() => table.UnregisterNamespace(9, writer, null));
+            Assert.Throws<InvalidOperationException>(() => table.UnregisterNamespace(9, writer));
             current.Publish();
             Assert.That(table.GetGeneration(candidate), Is.SameAs(generation));
             Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
             current.Dispose();
             AssertSingleManagerRoute(table.NamespaceManagers, 9, writer);
-            Assert.That(table.UnregisterNamespace(9, writer, null), Is.True);
+            Assert.That(table.UnregisterNamespace(9, writer), Is.True);
             Assert.That(table.NamespaceManagers.ContainsKey(9), Is.False);
             Assert.That(previous.NamespaceManagers.ContainsKey(9), Is.False);
         }

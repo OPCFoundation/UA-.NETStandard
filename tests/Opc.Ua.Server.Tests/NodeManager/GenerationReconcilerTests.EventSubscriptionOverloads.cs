@@ -122,7 +122,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IEventMonitoredItem item = CreateAllEventsItem(events, raw, context);
                 var facade = new Mock<IAsyncNodeManager>();
                 facade.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
-                facade.SetupGet(value => value.SyncNodeManager).Returns(raw.SyncNodeManager);
                 facade.Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<uint>(),

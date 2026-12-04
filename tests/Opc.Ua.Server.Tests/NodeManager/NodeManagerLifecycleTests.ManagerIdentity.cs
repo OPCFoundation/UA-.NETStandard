@@ -129,67 +129,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Publishes an external reference to both direct and adapted copies of a source, or to neither on abort.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task PreparedReferenceBatchUpdatesDirectAndAdaptedOwnersTogetherAsync(bool publish)
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            CancellationToken ct = timeout.Token;
-            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
-            string sourceNamespace = kModelNamespaceUri + ":mixed-source";
-            var directFactory = new EqualSharedSourceFactory(kModelNamespaceUri + ":mixed-direct", sourceNamespace);
-            var adaptedFactory = new EqualSharedSourceFactory(
-                kModelNamespaceUri + ":mixed-adapted", sourceNamespace, adapted: true);
-            var owned = new List<NodeManagerRegistration>();
-            try
-            {
-                owned.Add(await AddIdentityManagerAsync(lifecycle, directFactory, ct).ConfigureAwait(false));
-                owned.Add(await AddIdentityManagerAsync(lifecycle, adaptedFactory, ct).ConfigureAwait(false));
-                FolderState direct = RequireLifecycleValue(directFactory.Created).Source;
-                FolderState adapted = RequireLifecycleValue(adaptedFactory.Created).Source;
-                Assert.That(adapted, Is.Not.SameAs(direct));
-                Assert.That(adapted.NodeId, Is.EqualTo(direct.NodeId));
-                IAsyncNodeManagerFactory contributor = CreateReferenceContributorFactory(
-                    kModelNamespaceUri + ":mixed-contributor",
-                    [new LocalReference(direct.NodeId, ReferenceTypeIds.Organizes, false, ObjectIds.Server)]);
-                await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
-                    [LifecycleChange.Add(contributor)], ct).ConfigureAwait(false);
-                int decisions = 0;
-                ValueTask DecideAsync(CancellationToken token)
-                {
-                    token.ThrowIfCancellationRequested();
-                    decisions++;
-                    AssertSharedSourceReference(direct, ObjectIds.Server, expected: false);
-                    AssertSharedSourceReference(adapted, ObjectIds.Server, expected: false);
-                    return publish ? default : new ValueTask(Task.FromException(new InvalidOperationException(
-                        "Declined the mixed-owner publication.")));
-                }
-
-                if (publish)
-                {
-                    LifecycleResult result = await prepared.CommitAsync(DecideAsync, ct).ConfigureAwait(false);
-                    owned.Add(RequireRegistration(result.Registrations[0]));
-                    Assert.That(result.CleanupFailure, Is.Null);
-                }
-                else
-                {
-                    await Assert.ThatAsync(() => prepared.CommitAsync(DecideAsync, ct).AsTask(),
-                        Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(
-                            "Declined the mixed-owner publication.")).ConfigureAwait(false);
-                }
-                Assert.That(decisions, Is.EqualTo(1));
-                AssertSharedSourceReference(direct, ObjectIds.Server, expected: publish);
-                AssertSharedSourceReference(adapted, ObjectIds.Server, expected: publish);
-            }
-            finally
-            {
-                await RemoveIdentityRegistrationsAsync(lifecycle, owned).ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
         /// Keeps live contributions separate when equal managers own copies of the same source node.
         /// </summary>
         [Test]
@@ -1386,8 +1325,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private sealed class EqualSharedSourceFactory(
             string namespaceUri,
-            string sourceNamespaceUri,
-            bool adapted = false)
+            string sourceNamespaceUri)
             : IAsyncNodeManagerFactory
         {
             /// <summary>
@@ -1406,10 +1344,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Created = new EqualSharedSourceManager(server, configuration, namespaceUri, sourceNamespaceUri);
-#pragma warning disable CS0618, UA0031 // Exercises the legacy adapter until synchronous managers are removed.
-                return new ValueTask<IAsyncNodeManager>(
-                    adapted ? new AsyncNodeManagerAdapter(Created.SyncNodeManager) : Created);
-#pragma warning restore CS0618, UA0031
+                return new ValueTask<IAsyncNodeManager>(Created);
             }
         }
 

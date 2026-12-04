@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
+#pragma warning disable CS0618 // The overriding master uses the obsolete preconstructed-manager MasterNodeManager constructor.
 
 using System;
 using System.Threading;
@@ -306,7 +306,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Legacy proxy owners stay authoritative, but a newly published managed owner cannot replace a pinned view.
+        /// Externally overridden proxy owners stay authoritative, but a newly published managed owner cannot replace a pinned view.
         /// </summary>
         [TestCase(false, false)]
         [TestCase(false, true)]
@@ -377,7 +377,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             public OverridingMasterNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, null, Array.Empty<INodeManager>())
+                : base(server, configuration, null, Array.Empty<IAsyncNodeManager>())
             {
             }
 

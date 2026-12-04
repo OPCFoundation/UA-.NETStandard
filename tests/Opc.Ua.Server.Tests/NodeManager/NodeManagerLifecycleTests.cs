@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -5748,13 +5746,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IDisposable> nodeManagerAsDisposable = nodeManager.As<IDisposable>();
             nodeManagerAsDisposable.Setup(manager => manager.Dispose())
                 .Callback(() => disposalCompleted.TrySetResult(true));
-            var syncNodeManager = new Mock<INodeManager>();
             nodeManager
                 .Setup(m => m.NamespaceUris)
                 .Returns([NamespaceUri]);
-            nodeManager
-                .Setup(m => m.SyncNodeManager)
-                .Returns(syncNodeManager.Object);
             nodeManager
                 .Setup(m => m.CreateAddressSpaceAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
@@ -7336,13 +7330,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 "urn:opcfoundation.org:Tests:NodeManagerLifecycle:ActivationFailure";
             const string ExpectedMessage = "SessionActivatedAsync failed.";
             var nodeManager = new Mock<IAsyncNodeManager>();
-            var syncNodeManager = new Mock<INodeManager>();
             nodeManager
                 .Setup(manager => manager.NamespaceUris)
                 .Returns([NamespaceUri]);
-            nodeManager
-                .Setup(manager => manager.SyncNodeManager)
-                .Returns(syncNodeManager.Object);
             nodeManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
@@ -8790,7 +8780,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             string namespaceUri)
         {
             var nodeManager = new Mock<IAsyncNodeManager>();
-            var syncNodeManager = new Mock<INodeManager>();
             if (namespaceUri is null)
             {
                 nodeManager
@@ -8803,9 +8792,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Setup(manager => manager.NamespaceUris)
                     .Returns([namespaceUri]);
             }
-            nodeManager
-                .Setup(manager => manager.SyncNodeManager)
-                .Returns(syncNodeManager.Object);
             nodeManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(),

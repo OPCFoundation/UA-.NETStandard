@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -209,7 +206,7 @@ namespace Opc.Ua.Server.Tests
                 //-- Arrange
                 const string ns = "http://test.org/UA/Data/";
 
-                var nodeManager = new Mock<INodeManager>();
+                var nodeManager = new Mock<IAsyncNodeManager>();
                 nodeManager.Setup(x => x.NamespaceUris).Returns([]);
 
                 //-- Act
@@ -227,7 +224,7 @@ namespace Opc.Ua.Server.Tests
                     server.CurrentInstance.NamespaceUris.GetIndex(ns)
                 ]];
                 Assert.That(registeredManagers, Has.Length.EqualTo(1));
-                Assert.Contains(nodeManager.Object, registeredManagers.Select(m => m.SyncNodeManager).ToList());
+                Assert.Contains(nodeManager.Object, registeredManagers);
             }
             finally
             {
@@ -251,10 +248,10 @@ namespace Opc.Ua.Server.Tests
                 const string ns = "http://test.org/UA/Data/";
                 var namespaceUris = new List<string> { ns };
 
-                var originalNodeManager = new Mock<INodeManager>();
+                var originalNodeManager = new Mock<IAsyncNodeManager>();
                 originalNodeManager.Setup(x => x.NamespaceUris).Returns(namespaceUris);
 
-                var newNodeManager = new Mock<INodeManager>();
+                var newNodeManager = new Mock<IAsyncNodeManager>();
                 newNodeManager.Setup(x => x.NamespaceUris).Returns(namespaceUris);
 
                 //-- Act
@@ -272,8 +269,8 @@ namespace Opc.Ua.Server.Tests
                     server.CurrentInstance.NamespaceUris.GetIndex(ns)
                 ]];
                 Assert.That(registeredManagers, Has.Length.EqualTo(2));
-                Assert.Contains(originalNodeManager.Object, registeredManagers.Select(m => m.SyncNodeManager).ToList());
-                Assert.Contains(newNodeManager.Object, registeredManagers.Select(m => m.SyncNodeManager).ToList());
+                Assert.Contains(originalNodeManager.Object, registeredManagers);
+                Assert.Contains(newNodeManager.Object, registeredManagers);
             }
             finally
             {
@@ -302,16 +299,16 @@ namespace Opc.Ua.Server.Tests
                 const string ns = "http://test.org/UA/Data/";
                 var namespaceUris = new List<string> { ns };
 
-                var additionalManagers = new INodeManager[totalManagers];
+                var additionalManagers = new IAsyncNodeManager[totalManagers];
                 for (int ii = 0; ii < totalManagers; ii++)
                 {
-                    var nodeManager = new Mock<INodeManager>();
+                    var nodeManager = new Mock<IAsyncNodeManager>();
                     nodeManager.Setup(x => x.NamespaceUris).Returns(namespaceUris);
 
                     additionalManagers[ii] = nodeManager.Object;
                 }
 
-                INodeManager nodeManagerToRemove = additionalManagers[indexToRemove];
+                IAsyncNodeManager nodeManagerToRemove = additionalManagers[indexToRemove];
 
                 //-- Act
                 StandardServer server = await fixture.StartAsync()
@@ -329,7 +326,7 @@ namespace Opc.Ua.Server.Tests
                     server.CurrentInstance.NamespaceUris.GetIndex(ns)
                 ]];
                 Assert.That(registeredManagers, Has.Length.EqualTo(totalManagers - 1));
-                Assert.That(registeredManagers.Select(m => m.SyncNodeManager).ToList(), Has.No.Member(nodeManagerToRemove));
+                Assert.That(registeredManagers, Has.No.Member(nodeManagerToRemove));
             }
             finally
             {
@@ -353,13 +350,13 @@ namespace Opc.Ua.Server.Tests
                 const string ns = "http://test.org/UA/Data/";
                 var namespaceUris = new List<string> { ns };
 
-                var firstNodeManager = new Mock<INodeManager>();
+                var firstNodeManager = new Mock<IAsyncNodeManager>();
                 firstNodeManager.Setup(x => x.NamespaceUris).Returns(namespaceUris);
 
-                var secondNodeManager = new Mock<INodeManager>();
+                var secondNodeManager = new Mock<IAsyncNodeManager>();
                 secondNodeManager.Setup(x => x.NamespaceUris).Returns(namespaceUris);
 
-                var thirdNodeManager = new Mock<INodeManager>();
+                var thirdNodeManager = new Mock<IAsyncNodeManager>();
                 thirdNodeManager.Setup(x => x.NamespaceUris).Returns(namespaceUris);
 
                 //-- Act
@@ -379,8 +376,8 @@ namespace Opc.Ua.Server.Tests
                     server.CurrentInstance.NamespaceUris.GetIndex(ns)
                 ]];
                 Assert.That(registeredManagers, Has.Length.EqualTo(2));
-                Assert.Contains(firstNodeManager.Object, registeredManagers.Select(m => m.SyncNodeManager).ToList());
-                Assert.Contains(thirdNodeManager.Object, registeredManagers.Select(m => m.SyncNodeManager).ToList());
+                Assert.Contains(firstNodeManager.Object, registeredManagers);
+                Assert.Contains(thirdNodeManager.Object, registeredManagers);
             }
             finally
             {
@@ -404,11 +401,11 @@ namespace Opc.Ua.Server.Tests
                 //-- Arrange
                 const string originalNs = "http://test.org/UA/Data/";
 
-                var originalNodeManager = new Mock<INodeManager>();
+                var originalNodeManager = new Mock<IAsyncNodeManager>();
                 originalNodeManager.Setup(x => x.NamespaceUris).Returns([originalNs]);
 
                 const string newNs = "http://test.org/UA/Data/Instance";
-                var newNodeManager = new Mock<INodeManager>();
+                var newNodeManager = new Mock<IAsyncNodeManager>();
                 newNodeManager.Setup(x => x.NamespaceUris).Returns([originalNs, newNs]);
 
                 //-- Act
@@ -430,7 +427,7 @@ namespace Opc.Ua.Server.Tests
                     server.CurrentInstance.NamespaceUris.GetIndex(originalNs)
                 ]];
                 Assert.That(registeredManagers, Has.Length.EqualTo(1));
-                Assert.Contains(originalNodeManager.Object, registeredManagers.Select(m => m.SyncNodeManager).ToList());
+                Assert.Contains(originalNodeManager.Object, registeredManagers);
             }
             finally
             {

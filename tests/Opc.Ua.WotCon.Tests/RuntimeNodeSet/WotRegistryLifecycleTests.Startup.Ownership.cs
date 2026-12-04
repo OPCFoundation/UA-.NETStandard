@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -30,14 +28,8 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         /// <summary>
         /// Verifies that initial and runtime managers at running transition receive readiness once.
         /// </summary>
-        /// <param name="synchronousInitialFactory">The synchronous-initial-factory flag for this test case.</param>
-        /// <param name="synchronousRuntimeFactory">The synchronous-runtime-factory flag for this test case.</param>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public async Task InitialAndRuntimeManagersAtRunningTransitionReceiveReadinessOnceAsync(
-            bool synchronousInitialFactory, bool synchronousRuntimeFactory)
+        [Test]
+        public async Task InitialAndRuntimeManagersAtRunningTransitionReceiveReadinessOnceAsync()
         {
             await CloseActiveSessionAsync().ConfigureAwait(false);
             await m_fixture.StopAsync().ConfigureAwait(false);
@@ -47,16 +39,8 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             initial.Release.TrySetResult(true);
             m_fixture = new ServerFixture<ReferenceServer>(telemetry =>
             {
-                var server = new StartupMembershipServer(
-                    telemetry, runtime, synchronousRuntimeFactory, cancellation.Token);
-                if (synchronousInitialFactory)
-                {
-                    server.AddNodeManager((INodeManagerFactory)initial);
-                }
-                else
-                {
-                    server.AddNodeManager((IAsyncNodeManagerFactory)initial);
-                }
+                var server = new StartupMembershipServer(telemetry, runtime, cancellation.Token);
+                server.AddNodeManager(initial);
                 m_server = server;
                 return server;
             })
@@ -138,14 +122,6 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 {
                     await CloseActiveSessionAsync().ConfigureAwait(false);
                     await m_fixture.StopAsync().ConfigureAwait(false);
-                    if (synchronousRuntimeFactory)
-                    {
-                        runtime.Manager?.Dispose();
-                    }
-                    if (synchronousInitialFactory)
-                    {
-                        initial.Manager?.Dispose();
-                    }
                 }
             }
         }
@@ -158,7 +134,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         }
 
         private sealed class StartupMembershipProbe(string namespaceUri, uint identifier, int value) :
-            IAsyncNodeManagerFactory, INodeManagerFactory
+            IAsyncNodeManagerFactory
         {
             /// <summary>
             /// Gets the namespace URI for <c>StartupMembershipProbe</c>.
@@ -190,11 +166,6 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             public Task<LifecycleResult>? AddTask { get; set; }
 
             /// <summary>
-            /// Gets or sets the manager for <c>StartupMembershipProbe</c>.
-            /// </summary>
-            public StartupMembershipNodeManager? Manager { get; private set; }
-
-            /// <summary>
             /// Gets or sets the published at hook return for <c>StartupMembershipProbe</c>.
             /// </summary>
             public bool PublishedAtHookReturn { get; set; }
@@ -224,16 +195,6 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             }
 
             /// <summary>
-            /// Creates the synchronous adapter over the node manager.
-            /// </summary>
-            /// <param name="server">The server internal.</param>
-            /// <param name="configuration">The application configuration.</param>
-            public INodeManager Create(IServerInternal server, ApplicationConfiguration configuration)
-            {
-                return new SyncNodeManagerAdapter(CreateManager(server, configuration));
-            }
-
-            /// <summary>
             /// Counts the readiness call and waits until the test releases it.
             /// </summary>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
@@ -249,8 +210,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 IServerInternal server, ApplicationConfiguration configuration)
             {
                 Interlocked.Increment(ref m_factoryCalls);
-                Manager = new StartupMembershipNodeManager(server, configuration, this, value);
-                return Manager;
+                return new StartupMembershipNodeManager(server, configuration, this, value);
             }
 
             private int m_factoryCalls;
@@ -299,7 +259,6 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         private sealed class StartupMembershipServer(
             ITelemetryContext telemetry,
             StartupMembershipProbe runtime,
-            bool synchronousFactory,
             CancellationToken cancellationToken) : ReferenceServer(telemetry)
         {
             protected override void SetServerState(ServerState state)
@@ -307,11 +266,8 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 base.SetServerState(state);
                 if (state == ServerState.Running && runtime.AddTask is null)
                 {
-                    IAsyncNodeManagerFactory factory = synchronousFactory
-                        ? ((INodeManagerFactory)runtime).AsAsync()
-                        : runtime;
                     runtime.AddTask = NodeManagerLifecycle.ApplyAsync(
-                        [LifecycleChange.Add(factory)], cancellationToken).AsTask();
+                        [LifecycleChange.Add(runtime)], cancellationToken).AsTask();
                     runtime.PublishedAtHookReturn = NodeManagerLifecycle.Registrations.Find(
                         registration => registration.NamespaceUris.Contains(runtime.NamespaceUri)) is not null;
                 }

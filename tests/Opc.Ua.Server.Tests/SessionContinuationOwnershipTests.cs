@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
+#pragma warning disable CS0618 // Tests may exercise obsolete server APIs that are still supported.
 
 using System;
 using System.IO;
@@ -137,7 +137,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(holder.RestoreBrowse(token), Is.Null);
             Assert.That(holder.HasBrowseForManager(manager.Object), Is.True);
             Assert.That(holder.HasBrowseForManager(unrelated.Object), Is.False,
-                "Two pure async managers with no synchronous wrapper are still distinct owners.");
+                "Two distinct managers are distinct owners.");
             Assert.That(released, Is.Zero);
             point.Dispose();
             point.Dispose();
@@ -244,11 +244,8 @@ namespace Opc.Ua.Server.Tests
         public void ContinuationOwnershipUsesExactGenerationIdentity()
         {
             var holder = new SessionContinuationPoints(() => new NodeId(1), 1, 2, null);
-            var sync = new Mock<INodeManager>();
             var creating = new Mock<IAsyncNodeManager>();
             var lookup = new Mock<IAsyncNodeManager>();
-            creating.SetupGet(manager => manager.SyncNodeManager).Returns(sync.Object);
-            lookup.SetupGet(manager => manager.SyncNodeManager).Returns(sync.Object);
             using ContinuationPoint point = CreatePoint(creating.Object);
             holder.SaveBrowse(point);
             Assert.That(holder.HasBrowseForManager(lookup.Object), Is.False);

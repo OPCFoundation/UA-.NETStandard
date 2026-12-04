@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Reference cleanup keeps the CustomNodeManager2 storage fast path.
 
 using System;
 using System.Collections.Generic;
@@ -225,15 +224,8 @@ namespace Opc.Ua.Server
         /// </summary>
         private static bool UsesDirectReferenceStorage(IAsyncNodeManager owner)
         {
-            if (owner is AsyncCustomNodeManager asynchronous)
-            {
-                return UsesDirectReferenceStorage(asynchronous);
-            }
-            if (owner.SyncNodeManager is CustomNodeManager2 synchronous)
-            {
-                return UsesDirectReferenceStorage(synchronous);
-            }
-            return false;
+            return owner is AsyncCustomNodeManager asynchronous &&
+                UsesDirectReferenceStorage(asynchronous);
         }
 
         /// <summary>
@@ -244,13 +236,6 @@ namespace Opc.Ua.Server
             return owner.GetType() == typeof(AsyncCustomNodeManager);
         }
 
-        /// <summary>
-        /// Uses direct edits only when the base implementation is not overridden.
-        /// </summary>
-        private static bool UsesDirectReferenceStorage(CustomNodeManager2 owner)
-        {
-            return owner.GetType() == typeof(CustomNodeManager2);
-        }
 
         /// <summary>
         /// Retains only unfinished callbacks and their exact owner admissions after reference storage changes.

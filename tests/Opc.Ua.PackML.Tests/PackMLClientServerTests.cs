@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Legacy adapter coverage; TODO: remove with synchronous manager support.
+#pragma warning disable CS0618 // Tests exercise obsolete server members kept for compatibility.
 
 using System;
 using System.Collections.Generic;
@@ -3008,12 +3008,8 @@ namespace Opc.Ua.PackML.Tests
         /// <summary>
         /// Attaches existing Server-event subscribers when a prepared PackML manager is published.
         /// </summary>
-        /// <param name="facade">The facade returned by the candidate factory.</param>
-        [TestCase(ManagerFacadeKind.Direct)]
-        [TestCase(ManagerFacadeKind.Adapted)]
-        [TestCase(ManagerFacadeKind.Forwarded)]
-        public async Task PreparedPackMLRootAttachesExistingServerSubscribersAfterPublication(
-            ManagerFacadeKind facade)
+        [Test]
+        public async Task PreparedPackMLRootAttachesExistingServerSubscribersAfterPublication()
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
@@ -3021,7 +3017,7 @@ namespace Opc.Ua.PackML.Tests
             uint subscriptionId = await SubscribeToServerEventsAsync(ct).ConfigureAwait(false);
             try
             {
-                var factory = new PreparedPackMLManagerFactory(failFirstUnit: false, facade: facade);
+                var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
                 await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                     [LifecycleChange.Add(factory)], ct).ConfigureAwait(false);
                 PreparedPackMLManager candidate = factory.Manager
@@ -3087,11 +3083,8 @@ namespace Opc.Ua.PackML.Tests
         /// <summary>
         /// Keeps aborted prepared units detached from existing Server-event subscribers.
         /// </summary>
-        /// <param name="facade">The facade returned by the candidate factory.</param>
-        [TestCase(ManagerFacadeKind.Direct)]
-        [TestCase(ManagerFacadeKind.Adapted)]
-        [TestCase(ManagerFacadeKind.Forwarded)]
-        public async Task AbortedPreparedPackMLRootsDoNotAttachExistingServerSubscribers(ManagerFacadeKind facade)
+        [Test]
+        public async Task AbortedPreparedPackMLRootsDoNotAttachExistingServerSubscribers()
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
@@ -3099,7 +3092,7 @@ namespace Opc.Ua.PackML.Tests
             uint subscriptionId = await SubscribeToServerEventsAsync(ct).ConfigureAwait(false);
             try
             {
-                var factory = new PreparedPackMLManagerFactory(failFirstUnit: false, facade: facade);
+                var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
                 Unit[] units;
                 await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
                     [LifecycleChange.Add(factory)], ct).ConfigureAwait(false))
@@ -3387,16 +3380,10 @@ namespace Opc.Ua.PackML.Tests
         /// Removes a later unit's external references when its manager is retired.
         /// </summary>
         /// <param name="deleteBeforeAddressSpace">Whether teardown deletes the unit before the address space.</param>
-        /// <param name="facade">The facade returned by the candidate factory.</param>
-        [TestCase(false, ManagerFacadeKind.Direct)]
-        [TestCase(true, ManagerFacadeKind.Direct)]
-        [TestCase(false, ManagerFacadeKind.Adapted)]
-        [TestCase(true, ManagerFacadeKind.Adapted)]
-        [TestCase(false, ManagerFacadeKind.Forwarded)]
-        [TestCase(true, ManagerFacadeKind.Forwarded)]
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task PublishedPackMLUnitReferencesAreRemovedOnRetirement(
-            bool deleteBeforeAddressSpace,
-            ManagerFacadeKind facade)
+            bool deleteBeforeAddressSpace)
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
@@ -3407,7 +3394,7 @@ namespace Opc.Ua.PackML.Tests
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
             NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
-            var factory = new PreparedPackMLManagerFactory(failFirstUnit: false, facade: facade);
+            var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory)], ct).ConfigureAwait(false);
             LifecycleResult committed = await prepared.CommitAsync(_ => default, ct).ConfigureAwait(false);
@@ -3415,12 +3402,7 @@ namespace Opc.Ua.PackML.Tests
             PreparedPackMLManager candidate = factory.Manager
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
             Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? registered), Is.True);
-            Assert.That(registered, Is.SameAs(factory.RegisteredManager));
-            Assert.That(ReferenceEquals(factory.RegisteredManager, candidate),
-                Is.EqualTo(facade == ManagerFacadeKind.Direct));
-            Assert.That(factory.RegisteredManager is AsyncNodeManagerAdapter,
-                Is.EqualTo(facade == ManagerFacadeKind.Adapted));
-            Assert.That(factory.RegisteredManager!.SyncNodeManager, Is.SameAs(candidate.SyncNodeManager));
+            Assert.That(registered, Is.SameAs(candidate));
             Unit added = await candidate.Runtime.AddUnitAsync(
                 new QualifiedName("AfterPublication", candidate.NamespaceIndexes[0]),
                 new EquipmentProvider(),
@@ -3442,18 +3424,12 @@ namespace Opc.Ua.PackML.Tests
         }
 
         /// <summary>
-        /// Removes a serving unit's references through its exact registered facade.
+        /// Removes a serving unit's references through its registered manager.
         /// </summary>
-        /// <param name="facade">The facade returned by the candidate factory.</param>
         /// <param name="addedAfterPublication">Whether the unit is added after its manager is published.</param>
-        [TestCase(ManagerFacadeKind.Direct, false)]
-        [TestCase(ManagerFacadeKind.Direct, true)]
-        [TestCase(ManagerFacadeKind.Adapted, false)]
-        [TestCase(ManagerFacadeKind.Adapted, true)]
-        [TestCase(ManagerFacadeKind.Forwarded, false)]
-        [TestCase(ManagerFacadeKind.Forwarded, true)]
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task LivePackMLUnitDeletionRemovesExternalReferences(
-            ManagerFacadeKind facade,
             bool addedAfterPublication)
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -3465,7 +3441,7 @@ namespace Opc.Ua.PackML.Tests
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
             NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
-            var factory = new PreparedPackMLManagerFactory(failFirstUnit: false, facade: facade);
+            var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory)], ct).ConfigureAwait(false);
             LifecycleResult committed = await prepared.CommitAsync(_ => default, ct).ConfigureAwait(false);
@@ -3473,12 +3449,7 @@ namespace Opc.Ua.PackML.Tests
             PreparedPackMLManager candidate = factory.Manager
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
             Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? registered), Is.True);
-            Assert.That(registered, Is.SameAs(factory.RegisteredManager));
-            Assert.That(ReferenceEquals(factory.RegisteredManager, candidate),
-                Is.EqualTo(facade == ManagerFacadeKind.Direct));
-            Assert.That(factory.RegisteredManager is AsyncNodeManagerAdapter,
-                Is.EqualTo(facade == ManagerFacadeKind.Adapted));
-            Assert.That(factory.RegisteredManager!.SyncNodeManager, Is.SameAs(candidate.SyncNodeManager));
+            Assert.That(registered, Is.SameAs(candidate));
             await using var addedRuntime = new PackMLRuntime(candidate);
             Unit unit = addedAfterPublication
                 ? await addedRuntime.AddUnitAsync(
@@ -3512,16 +3483,10 @@ namespace Opc.Ua.PackML.Tests
         /// Keeps a deleted prepared unit's references removed and cleans up a later unit with the same identifiers.
         /// </summary>
         /// <param name="removeRootFirst">Whether the root's references were already removed.</param>
-        /// <param name="facade">The facade returned by the candidate factory.</param>
-        [TestCase(false, ManagerFacadeKind.Direct)]
-        [TestCase(true, ManagerFacadeKind.Direct)]
-        [TestCase(false, ManagerFacadeKind.Adapted)]
-        [TestCase(true, ManagerFacadeKind.Adapted)]
-        [TestCase(false, ManagerFacadeKind.Forwarded)]
-        [TestCase(true, ManagerFacadeKind.Forwarded)]
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task DeletedPreparedUnitReferencesDoNotReturnOrMaskLaterUnit(
-            bool removeRootFirst,
-            ManagerFacadeKind facade)
+            bool removeRootFirst)
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
@@ -3532,7 +3497,7 @@ namespace Opc.Ua.PackML.Tests
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
             NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
-            var factory = new PreparedPackMLManagerFactory(failFirstUnit: false, facade: facade);
+            var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory)], ct).ConfigureAwait(false);
             LifecycleResult committed = await prepared.CommitAsync(_ => default, ct).ConfigureAwait(false);
@@ -3540,12 +3505,7 @@ namespace Opc.Ua.PackML.Tests
             PreparedPackMLManager candidate = factory.Manager
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
             Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? registered), Is.True);
-            Assert.That(registered, Is.SameAs(factory.RegisteredManager));
-            Assert.That(ReferenceEquals(factory.RegisteredManager, candidate),
-                Is.EqualTo(facade == ManagerFacadeKind.Direct));
-            Assert.That(factory.RegisteredManager is AsyncNodeManagerAdapter,
-                Is.EqualTo(facade == ManagerFacadeKind.Adapted));
-            Assert.That(factory.RegisteredManager!.SyncNodeManager, Is.SameAs(candidate.SyncNodeManager));
+            Assert.That(registered, Is.SameAs(candidate));
             NodeId unitId = candidate.CreatedUnit.Node.NodeId;
             NodeId modeId = candidate.CreatedUnit.ModeDataType.NodeId;
 
@@ -3604,16 +3564,10 @@ namespace Opc.Ua.PackML.Tests
         /// Completes a serving unit's deletion during another batch's decision and removes its type
         /// after the decision commits or aborts.
         /// </summary>
-        /// <param name="facade">The facade returned by the candidate factory.</param>
         /// <param name="publish">Whether the deciding batch publishes.</param>
-        [TestCase(ManagerFacadeKind.Direct, false)]
-        [TestCase(ManagerFacadeKind.Direct, true)]
-        [TestCase(ManagerFacadeKind.Adapted, false)]
-        [TestCase(ManagerFacadeKind.Adapted, true)]
-        [TestCase(ManagerFacadeKind.Forwarded, false)]
-        [TestCase(ManagerFacadeKind.Forwarded, true)]
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task LiveDeletionDuringLifecycleDecisionDoesNotWaitForAdmission(
-            ManagerFacadeKind facade,
             bool publish)
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -3627,8 +3581,7 @@ namespace Opc.Ua.PackML.Tests
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(
                 failFirstUnit: false,
-                namespaceUri: "urn:opcfoundation:tests:packml:decision-deletion",
-                facade: facade);
+                namespaceUri: "urn:opcfoundation:tests:packml:decision-deletion");
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory)], ct).ConfigureAwait(false);
             LifecycleResult committed = await prepared.CommitAsync(_ => default, ct).ConfigureAwait(false);
@@ -3636,8 +3589,7 @@ namespace Opc.Ua.PackML.Tests
             PreparedPackMLManager candidate = factory.Manager
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
             Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? registered), Is.True);
-            Assert.That(registered, Is.SameAs(factory.RegisteredManager));
-            Assert.That(factory.RegisteredManager!.SyncNodeManager, Is.SameAs(candidate.SyncNodeManager));
+            Assert.That(registered, Is.SameAs(candidate));
             NodeId unitId = candidate.CreatedUnit.Node.NodeId;
             NodeId modeId = candidate.CreatedUnit.ModeDataType.NodeId;
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: true);
@@ -3720,23 +3672,13 @@ namespace Opc.Ua.PackML.Tests
         /// Removes a deleted unit's references from source nodes that a pending publication reserved,
         /// once that publication's decision completes.
         /// </summary>
-        /// <param name="facade">The facade returned by the candidate factory.</param>
         /// <param name="publish">Whether the deciding batch publishes.</param>
         /// <param name="duplicateFolder">Whether the candidate indexes its own PackMLObjects folder.</param>
-        [TestCase(ManagerFacadeKind.Direct, false, false)]
-        [TestCase(ManagerFacadeKind.Direct, true, false)]
-        [TestCase(ManagerFacadeKind.Adapted, false, false)]
-        [TestCase(ManagerFacadeKind.Adapted, true, false)]
-        [TestCase(ManagerFacadeKind.Forwarded, false, false)]
-        [TestCase(ManagerFacadeKind.Forwarded, true, false)]
-        [TestCase(ManagerFacadeKind.Direct, false, true)]
-        [TestCase(ManagerFacadeKind.Direct, true, true)]
-        [TestCase(ManagerFacadeKind.Adapted, false, true)]
-        [TestCase(ManagerFacadeKind.Adapted, true, true)]
-        [TestCase(ManagerFacadeKind.Forwarded, false, true)]
-        [TestCase(ManagerFacadeKind.Forwarded, true, true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
         public async Task LiveDeletionOfReservedSourceReferencesCompletesAfterDecision(
-            ManagerFacadeKind facade,
             bool publish,
             bool duplicateFolder)
         {
@@ -3752,7 +3694,6 @@ namespace Opc.Ua.PackML.Tests
             var factory = new PreparedPackMLManagerFactory(
                 failFirstUnit: false,
                 namespaceUri: "urn:opcfoundation:tests:packml:reserved-deletion",
-                facade: facade,
                 duplicateFolder: duplicateFolder);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory)], ct).ConfigureAwait(false);
@@ -5295,27 +5236,6 @@ namespace Opc.Ua.PackML.Tests
         }
 
         /// <summary>
-        /// Selects the facade returned by a PackML candidate factory.
-        /// </summary>
-        public enum ManagerFacadeKind
-        {
-            /// <summary>
-            /// Returns the asynchronous manager itself.
-            /// </summary>
-            Direct,
-
-            /// <summary>
-            /// Returns an asynchronous adapter over the manager's synchronous adapter.
-            /// </summary>
-            Adapted,
-
-            /// <summary>
-            /// Returns a custom forwarding facade with the same synchronous resource.
-            /// </summary>
-            Forwarded
-        }
-
-        /// <summary>
         /// Creates a candidate that composes PackML during address-space preparation.
         /// </summary>
         private sealed class PreparedPackMLManagerFactory : IAsyncNodeManagerFactory
@@ -5326,18 +5246,15 @@ namespace Opc.Ua.PackML.Tests
             /// <param name="failFirstUnit">Whether to inject a failure during the first unit's registration.</param>
             /// <param name="failServingUnit">Whether the failed unit uses the serving unit's name.</param>
             /// <param name="namespaceUri">The namespace owned by the candidate.</param>
-            /// <param name="facade">The facade returned for the candidate.</param>
             /// <param name="duplicateFolder">Whether the candidate indexes its own PackMLObjects node.</param>
             public PreparedPackMLManagerFactory(
                 bool failFirstUnit,
                 bool failServingUnit = false,
                 string namespaceUri = "urn:opcfoundation:tests:packml:prepared",
-                ManagerFacadeKind facade = ManagerFacadeKind.Direct,
                 bool duplicateFolder = false)
             {
                 m_failFirstUnit = failFirstUnit;
                 m_failServingUnit = failServingUnit;
-                m_facade = facade;
                 m_duplicateFolder = duplicateFolder;
                 NamespacesUris = duplicateFolder ? [namespaceUri, Namespaces.PackML] : [namespaceUri];
             }
@@ -5346,11 +5263,6 @@ namespace Opc.Ua.PackML.Tests
             /// Gets the candidate manager.
             /// </summary>
             public PreparedPackMLManager? Manager { get; private set; }
-
-            /// <summary>
-            /// Gets the exact facade returned for registration.
-            /// </summary>
-            public IAsyncNodeManager? RegisteredManager { get; private set; }
 
             /// <inheritdoc/>
             public ArrayOf<string> NamespacesUris { get; }
@@ -5364,57 +5276,7 @@ namespace Opc.Ua.PackML.Tests
                 cancellationToken.ThrowIfCancellationRequested();
                 Manager = new PreparedPackMLManager(
                     server, configuration, NamespacesUris[0], m_failFirstUnit, m_failServingUnit, m_duplicateFolder);
-                RegisteredManager = m_facade switch
-                {
-                    ManagerFacadeKind.Direct => Manager,
-                    ManagerFacadeKind.Adapted => new AsyncNodeManagerAdapter(Manager.SyncNodeManager),
-                    ManagerFacadeKind.Forwarded => CreateForwardingFacade(Manager),
-                    _ => throw new InvalidOperationException("The candidate facade is not supported.")
-                };
-                return new ValueTask<IAsyncNodeManager>(RegisteredManager);
-            }
-
-            /// <summary>
-            /// Forwards lifecycle and reference operations while retaining a distinct registration facade.
-            /// </summary>
-            private static IAsyncNodeManager CreateForwardingFacade(PreparedPackMLManager manager)
-            {
-                var facade = new Mock<IAsyncNodeManager>();
-                facade.SetupGet(value => value.NamespaceUris).Returns(() => manager.NamespaceUris);
-                facade.SetupGet(value => value.SyncNodeManager).Returns(manager.SyncNodeManager);
-                facade.Setup(value => value.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                    .Returns((IDictionary<NodeId, IList<IReference>> references, CancellationToken ct) =>
-                        manager.CreateAddressSpaceAsync(references, ct));
-                facade.Setup(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()))
-                    .Returns((CancellationToken ct) => manager.DeleteAddressSpaceAsync(ct));
-                facade.Setup(value => value.GetManagerHandleAsync(
-                    It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
-                    .Returns((NodeId nodeId, CancellationToken ct) => manager.GetManagerHandleAsync(nodeId, ct));
-                facade.Setup(value => value.GetNodeMetadataAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(), It.IsAny<BrowseResultMask>(),
-                    It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext context, object handle, BrowseResultMask mask, CancellationToken ct) =>
-                        manager.GetNodeMetadataAsync(context, handle, mask, ct));
-                facade.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(), It.IsAny<bool>(),
-                    It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext context, uint subscriptionId, IEventMonitoredItem monitoredItem,
-                        bool unsubscribe, AllEventsBinding? binding, CancellationToken ct) =>
-                        manager.SubscribeToAllEventsAsync(
-                            context, subscriptionId, monitoredItem, unsubscribe, binding, ct));
-                facade.Setup(value => value.AddReferencesAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                    .Returns((IDictionary<NodeId, IList<IReference>> references, CancellationToken ct) =>
-                        manager.AddReferencesAsync(references, ct));
-                facade.Setup(value => value.DeleteReferenceAsync(
-                    It.IsAny<object>(), It.IsAny<NodeId>(), It.IsAny<bool>(), It.IsAny<ExpandedNodeId>(),
-                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                    .Returns((object handle, NodeId referenceType, bool inverse, ExpandedNodeId target,
-                        bool bidirectional, CancellationToken ct) =>
-                        manager.DeleteReferenceAsync(handle, referenceType, inverse, target, bidirectional, ct));
-                facade.As<IAsyncDisposable>().Setup(value => value.DisposeAsync()).Returns(manager.DisposeAsync);
-                return facade.Object;
+                return new ValueTask<IAsyncNodeManager>(Manager);
             }
 
             /// <summary>Whether to fail the first unit's registration.</summary>
@@ -5422,9 +5284,6 @@ namespace Opc.Ua.PackML.Tests
 
             /// <summary>Whether the failed unit uses the serving unit's name.</summary>
             private readonly bool m_failServingUnit;
-
-            /// <summary>The facade returned for registration.</summary>
-            private readonly ManagerFacadeKind m_facade;
 
             /// <summary>Whether the candidate indexes its own PackMLObjects node.</summary>
             private readonly bool m_duplicateFolder;

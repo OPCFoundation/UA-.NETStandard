@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
+#pragma warning disable CS0618 // Uses obsolete continuation-point SaveHistory test helpers.
 
 using System;
 using System.Collections.Generic;
@@ -42,13 +41,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Verified private abort recovery never invokes dependent disposal and preserves the prepared-batch failure.
         /// </summary>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public async Task PrivateAbortRecoveryPreservesOriginalFailureWithoutDisposalAsync(
-            bool asynchronous,
-            bool standardAdapter)
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PrivateAbortRecoveryPreservesOriginalFailureWithoutDisposalAsync(bool asynchronous)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             string namespaceUri = kModelNamespaceUri + ":PrivateAbortRecovery:" + Guid.NewGuid().ToString("N");
@@ -71,12 +66,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 manager.As<IDisposable>().Setup(value => value.Dispose()).Callback(cleanup.Dispose);
             }
             IAsyncNodeManager registeredManager = manager.Object;
-            if (standardAdapter)
-            {
-                var synchronous = new SyncNodeManagerAdapter(manager.Object);
-                manager.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                registeredManager = new AsyncNodeManagerAdapter(synchronous);
-            }
             var factory = new CountingNodeManagerFactory(
                 [namespaceUri], (_, _, _) => new ValueTask<IAsyncNodeManager>(registeredManager));
             var lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
@@ -171,18 +160,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Failed private and retired manager disposal retains the exact instance until verified recovery.
         /// </summary>
-        [TestCase(false, false, false)]
-        [TestCase(false, true, false)]
-        [TestCase(true, false, false)]
-        [TestCase(true, true, false)]
-        [TestCase(false, false, true)]
-        [TestCase(false, true, true)]
-        [TestCase(true, false, true)]
-        [TestCase(true, true, true)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
         public async Task ManagerDisposalRequiresVerifiedRecoveryWithoutRepeatingCallbackAsync(
             bool privateCandidate,
-            bool asynchronous,
-            bool standardAdapter)
+            bool asynchronous)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             string namespaceUri = kModelNamespaceUri + ":ManagerRecovery:" + Guid.NewGuid().ToString("N");
@@ -219,12 +203,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             }
             IAsyncNodeManager registeredManager = manager.Object;
-            if (standardAdapter)
-            {
-                var synchronous = new SyncNodeManagerAdapter(manager.Object);
-                manager.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                registeredManager = new AsyncNodeManagerAdapter(synchronous);
-            }
             var factory = new CountingNodeManagerFactory(
                 [namespaceUri], (_, _, _) => new ValueTask<IAsyncNodeManager>(registeredManager));
             var lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
@@ -1009,64 +987,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 harness.Authorization.Allowed = true;
                 harness.State.DiscoveryFailure = null;
-                harness.Verifier.VerifyResource = null;
-                resource.FinishExternalCleanup();
-            }
-        }
-
-        /// <summary>
-        /// An unavailable resource getter does not hide a generation-owned failure or authorize its destruction.
-        /// </summary>
-        [Test]
-        [Category("NodeManagerLifecycle")]
-        [NoFixtureServer]
-        public async Task CleanupDiscoveryRetainsKnownParticipantsWhenResourceGetterFailsAsync()
-        {
-            await using CleanupRecoveryHarness harness = await CreateCleanupRecoveryHarnessAsync(
-                1, useSelfAdapter: true).ConfigureAwait(false);
-            var disposalFailure = new InvalidOperationException("The retained resource did not close.");
-            var getterFailure = new InvalidOperationException("A private resource getter failure.");
-            var resource = new RetiredConsumerProbe(disposalFailure);
-            Assert.That(() => resource.Dispose(), Throws.Exception.SameAs(disposalFailure));
-            bool released = false;
-            harness.Generation.RetainHistoryCleanupFailure(resource, disposalFailure, () =>
-            {
-                released = true;
-                return null;
-            });
-            INodeManager original = harness.Manager.Object.SyncNodeManager;
-            harness.Manager.SetupGet(manager => manager.SyncNodeManager).Throws(getterFailure);
-            try
-            {
-                NodeManagerCleanupDiscoveryResult result =
-                    await harness.Recovery.DiscoverDetailedAsync().ConfigureAwait(false);
-                Assert.That(result.Failures.Count, Is.EqualTo(2));
-                RetainedNodeManagerCleanupFailure retained = result.Failures.ToList().Single(
-                    failure => failure.Failure.ResourceKind == "HistoryContinuation");
-                Assert.That(result.Issues.Count, Is.EqualTo(1));
-                Assert.That(result.Issues[0].GenerationId, Is.EqualTo(harness.Generation.CleanupRecoveryId));
-                Assert.That(result.Issues[0].ParticipantId, Is.EqualTo(Guid.Empty));
-                Assert.That(result.Issues[0].Kind, Is.EqualTo(
-                    NodeManagerCleanupDiscoveryIssueKind.ParticipantUnavailable));
-
-                resource.FinishExternalCleanup();
-                harness.Verifier.VerifyResource = candidate =>
-                    candidate.TryGetDisposable(out IDisposable? exact) &&
-                    ReferenceEquals(exact, resource) &&
-                    resource.IsExternallyClosed;
-                NodeManagerCleanupPostConfirmationException? postFailure =
-                    await Assert.ThrowsAsync<NodeManagerCleanupPostConfirmationException>(
-                        async () => await harness.Recovery.ConfirmAsync(retained.Handle).ConfigureAwait(false))
-                        .ConfigureAwait(false);
-                Assert.That(postFailure!.InnerException, Is.SameAs(getterFailure));
-                Assert.That(harness.Verifier.LastSynchronousResource, Is.SameAs(resource));
-                Assert.That(released, Is.True);
-                Assert.That(resource.DisposeCount, Is.EqualTo(1));
-                harness.AssertNoPhysicalCleanup();
-            }
-            finally
-            {
-                harness.Manager.SetupGet(manager => manager.SyncNodeManager).Returns(original);
                 harness.Verifier.VerifyResource = null;
                 resource.FinishExternalCleanup();
             }
@@ -2732,8 +2652,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool deferConformance = false,
             bool useWriter = false,
             string? lateFailureStage = null,
-            bool preexistingFailure = false,
-            bool useSelfAdapter = false)
+            bool preexistingFailure = false)
         {
             var authorization = new CleanupRecoveryAuthorization();
             var verifier = new CleanupRecoveryVerifier();
@@ -2770,11 +2689,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ? manager.As<IConformanceContributor>()
                     : null;
                 INodeManagerCleanupParticipant participant = participantMock.Object;
-                if (useSelfAdapter)
-                {
-                    var synchronous = new SyncNodeManagerAdapter(manager.Object);
-                    manager.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                }
                 var state = new CleanupRecoveryParticipantState(failureCount, participant);
                 if (preexistingFailure)
                 {

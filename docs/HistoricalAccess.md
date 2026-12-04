@@ -66,7 +66,7 @@ flowchart TB
         history["Opc.Ua.Client.Historian.HistoryClient<br/>ReadRawAsync / ReadModifiedAsync (IAsyncEnumerable)<br/>ReadAtTimeAsync / ReadProcessedAsync (IAsyncEnumerable)<br/>ReadAnnotationsAsync / ReadEventsAsync<br/>InsertAsync / ReplaceAsync / UpdateAsync<br/>InsertEventsAsync / ReplaceEventsAsync<br/>UpdateEventsAsync / DeleteEventsAsync<br/>DeleteRawAsync / DeleteAtTimeAsync<br/>UpdateStructureDataAsync / WriteAnnotationsAsync<br/>GetServerCapabilitiesAsync / GetConfigurationAsync<br/>session.Historian() extension"]
     end
     subgraph server["OPC UA Server"]
-        managers["AsyncCustomNodeManager / CustomNodeManager2<br/>HistoryReadAsync / HistoryUpdateAsync"]
+        managers["AsyncCustomNodeManager<br/>HistoryReadAsync / HistoryUpdateAsync"]
         dispatch["Opc.Ua.Server.Historian.HistorianDispatcher<br/>Resolve provider per node:<br/>per-NM override, then registry, then fallback<br/>Report audit events on update"]
         providers["Opc.Ua.Server.Historian.IHistorianProvider<br/>IHistorianDataProvider (raw + Insert/Replace...)<br/>IHistorianModifiedProvider<br/>IHistorianAtTimeProvider (optional)<br/>IHistorianProcessedProvider (optional)<br/>IHistorianAnnotationProvider<br/>IHistorianEventProvider<br/>IHistorianTransactionalProvider (optional, atomic)"]
         implementations["InMemoryHistorianProvider<br/>Your TSDB adapter, ..."]
@@ -364,7 +364,7 @@ No `GetHistorianProvider(...)` override is required on the manager — the fluen
 
 ### Per-NodeManager `GetHistorianProvider` override
 
-Both `AsyncCustomNodeManager` and `CustomNodeManager2` expose a virtual hook that lets a node manager veto / customise provider resolution for nodes it owns:
+`AsyncCustomNodeManager` exposes a virtual hook that lets a node manager veto / customise provider resolution for nodes it owns:
 
 ```csharp
 protected override IHistorianProvider? GetHistorianProvider(NodeState node)

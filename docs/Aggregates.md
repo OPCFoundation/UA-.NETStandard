@@ -47,7 +47,7 @@ status-code rules, and special cases.
 ```mermaid
 flowchart TD
     request["HistoryRead<br/>(ReadProcessedDetails)"]
-    manager["AsyncCustomNodeManager / CustomNodeManager2"]
+    manager["AsyncCustomNodeManager"]
     dispatch["HistorianDispatcher.DispatchProcessedReadAsync"]
     native{"Provider implements<br/>IHistorianProcessedProvider?"}
     pushdown["Native push-down"]

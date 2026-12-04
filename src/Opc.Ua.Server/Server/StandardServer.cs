@@ -3455,15 +3455,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets registered factories in their initial address-space creation order.
         /// </summary>
-        /// <returns>The asynchronous factories followed by adapted synchronous factories.</returns>
+        /// <returns>The registered factories.</returns>
         protected ArrayOf<IAsyncNodeManagerFactory> GetInitialNodeManagerFactories()
         {
-            return
-            [
-                .. m_asyncNodeManagerFactories,
-                .. m_nodeManagerFactories.Select(
-                    static factory => new LifecycleChangeExtensions.SyncFactoryAdapter(factory))
-            ];
+            return [.. m_asyncNodeManagerFactories];
         }
 
         /// <summary>
@@ -3871,31 +3866,8 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-        public IEnumerable<INodeManagerFactory> NodeManagerFactories => m_nodeManagerFactories;
-
-        /// <inheritdoc/>
         public IEnumerable<IAsyncNodeManagerFactory> AsyncNodeManagerFactories
             => m_asyncNodeManagerFactories;
-
-        /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-        public virtual void AddNodeManager(INodeManagerFactory nodeManagerFactory)
-        {
-            m_nodeManagerFactories.Add(nodeManagerFactory);
-        }
 
         /// <inheritdoc/>
         public virtual void AddNodeManager(IAsyncNodeManagerFactory nodeManagerFactory)
@@ -3957,19 +3929,6 @@ namespace Opc.Ua.Server
                 }
             }
             m_preStartupTasks.Add(task);
-        }
-
-        /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-        public virtual void RemoveNodeManager(INodeManagerFactory nodeManagerFactory)
-        {
-            m_nodeManagerFactories.Remove(nodeManagerFactory);
         }
 
         /// <inheritdoc/>
@@ -4047,9 +4006,6 @@ namespace Opc.Ua.Server
         /// </summary>
         internal DiscoveryRegistration DiscoveryRegistration => m_discoveryRegistration;
         private int m_minNonceLength;
-#pragma warning disable CS0618, UA0031 // Backs the obsolete INodeManagerFactory registration.
-        private readonly List<INodeManagerFactory> m_nodeManagerFactories = [];
-#pragma warning restore CS0618, UA0031
         private readonly List<IAsyncNodeManagerFactory> m_asyncNodeManagerFactories = [];
 
         private readonly List<HistorianProviderRegistration>

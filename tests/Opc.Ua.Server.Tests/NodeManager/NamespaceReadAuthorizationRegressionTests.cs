@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -13,7 +11,7 @@ using Opc.Ua.Tests;
 namespace Opc.Ua.Server.Tests.NodeManager
 {
     /// <summary>
-    /// Exercises UInt16 namespace restrictions through the actual service dispatcher and synchronous manager adapter.
+    /// Exercises UInt16 namespace restrictions through the actual service dispatcher and an asynchronous node manager.
     /// </summary>
     [TestFixture]
     [Category("SecurityRegression")]
@@ -28,10 +26,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(
             AccessRestrictionType.SigningRequired | AccessRestrictionType.EncryptionRequired,
             MessageSecurityMode.Sign)]
-        public async Task SecurityR30SyncNamespaceUInt16RestrictionsRejectWeakServiceChannelAsync(
+        public async Task SecurityR30NamespaceUInt16RestrictionsRejectWeakServiceChannelAsync(
             AccessRestrictionType restriction, MessageSecurityMode mode)
         {
-            await using var harness = new Harness();
+            await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
             harness.Metadata.DefaultAccessRestrictions!.Value = (ushort)restriction;
 
             DataValue value = await harness.ReadAsync(mode).ConfigureAwait(false);
@@ -51,10 +49,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase("local-zero")]
         [TestCase("local-sign")]
         [TestCase("combined")]
-        public async Task SecurityR30SyncNamespaceRestrictionAllowsAdequateChannelAndExplicitOverrideAsync(
+        public async Task SecurityR30NamespaceRestrictionAllowsAdequateChannelAndExplicitOverrideAsync(
             string policy)
         {
-            await using var harness = new Harness();
+            await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
             harness.Metadata.DefaultAccessRestrictions!.Value = (ushort)AccessRestrictionType.EncryptionRequired;
             MessageSecurityMode mode = MessageSecurityMode.None;
             switch (policy)
@@ -103,7 +101,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase("exception")]
         public async Task SecurityR30ConfiguredPolicyReadOrDecodeFailureCannotBecomeNoneAsync(string failure)
         {
-            await using var harness = new Harness();
+            await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
             harness.Metadata.DefaultAccessRestrictions!.OnSimpleReadValue =
                 (ISystemContext _, NodeState _, ref Variant value) =>
                 {
@@ -143,7 +141,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public async Task SecurityR30NamespacePolicyUsesServiceCallerAndRequiresSessionAsync()
         {
-            await using var harness = new Harness();
+            await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
             ISession? observed = null;
             harness.Metadata.DefaultAccessRestrictions!.OnSimpleReadValue =
                 (ISystemContext context, NodeState _, ref Variant value) =>
@@ -165,16 +163,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Owns an in-memory service dispatcher, synchronous manager and typed namespace snapshot.
+        /// Owns an in-memory service dispatcher, asynchronous manager and typed namespace snapshot.
         /// </summary>
         private sealed class Harness : IAsyncDisposable
         {
             /// <summary>
             /// Wires the real dispatcher to deterministic core/configuration services without starting a server.
             /// </summary>
-            public Harness()
+            public static async Task<Harness> CreateAsync()
             {
-                Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
+                Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
                 server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
                 IConfigurationNodeManager configuration = server.Object.NodeManager.ConfigurationNodeManager!;
                 ICoreNodeManager core = server.Object.CoreNodeManager;
@@ -182,7 +180,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(configuration);
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-                Manager = new ReadManager(server.Object);
+                var manager = new ReadManager(server.Object);
+                await manager.RegisterAsync().ConfigureAwait(false);
+                return new Harness(server, manager, queues);
+            }
+
+            /// <summary>
+            /// Connects the registered manager to a real dispatcher.
+            /// </summary>
+            private Harness(Mock<IServerInternal> server, ReadManager manager, MonitoredItemQueueFactory queues)
+            {
+                m_queues = queues;
+                Manager = manager;
                 Manager.Node.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
                 {
                     ValueReads++;
@@ -191,10 +200,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Metadata = new NamespaceMetadataState(null);
                 Metadata.AddDefaultAccessRestrictions(Manager.SystemContext);
                 DeterministicServerMock.SetNamespaceMetadata(server, Manager.NamespaceIndex, Metadata);
+#pragma warning disable CS0618 // Standalone dispatch over a preconstructed manager is the scenario under test.
                 m_dispatcher = new MasterNodeManager(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null, null, [Manager]);
+                    null, Manager);
+#pragma warning restore CS0618
                 server.SetupGet(value => value.NodeManager).Returns(m_dispatcher);
                 var identity = new Mock<IUserIdentity>();
                 identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Anonymous]);
@@ -204,7 +215,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Gets the manager exercised through its real synchronous adapter.
+            /// Gets the manager exercised through the real dispatcher.
             /// </summary>
             public ReadManager Manager { get; }
 
@@ -264,10 +275,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Provides a readable instance without a node-local restriction, so namespace fallback is exercised.
         /// </summary>
-        private sealed class ReadManager : CustomNodeManager2
+        private sealed class ReadManager : AsyncCustomNodeManager
         {
             /// <summary>
-            /// Registers the protected instance.
+            /// Creates the protected instance.
             /// </summary>
             public ReadManager(IServerInternal server)
                 : base(server, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
@@ -282,7 +293,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     AccessLevel = AccessLevels.CurrentRead,
                     UserAccessLevel = AccessLevels.CurrentRead
                 };
-                AddPredefinedNode(SystemContext, Node);
+            }
+
+            /// <summary>
+            /// Registers the protected instance in the manager's address space.
+            /// </summary>
+            public ValueTask RegisterAsync()
+            {
+                return AddPredefinedNodeAsync(Node);
             }
 
             /// <summary>

@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
@@ -30,12 +30,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(true, 1)]
         [TestCase(true, 2)]
         [TestCase(true, 3)]
-        public void FatalInitialReadRemovesItemRegistrationAndCache(bool samplingGroups, int failure)
+        public async Task FatalInitialReadRemovesItemRegistrationAndCacheAsync(bool samplingGroups, int failure)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             using (var manager = new CreateHooks(server.Object, samplingGroups))
             {
+                await manager.InitializeAsync().ConfigureAwait(false);
                 manager.ReadStatus = failure switch
                 {
                     0 => StatusCodes.BadAttributeIdInvalid,
@@ -43,7 +44,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     2 => StatusCodes.BadDataEncodingUnsupported,
                     _ => StatusCodes.BadNoCommunication
                 };
-                (ServiceResult status, IMonitoredItem item) = manager.Create();
+                (ServiceResult status, IMonitoredItem item) = await manager.CreateAsync().ConfigureAwait(false);
                 if (failure < 3)
                 {
                     Assert.That(status.StatusCode, Is.EqualTo(manager.ReadStatus));
@@ -53,7 +54,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(manager.CachedNode, Is.Null);
 
                     manager.ReadStatus = StatusCodes.Good;
-                    (ServiceResult recoveredStatus, IMonitoredItem recoveredItem) = manager.Create();
+                    (ServiceResult recoveredStatus, IMonitoredItem recoveredItem) = await manager.CreateAsync().ConfigureAwait(false);
                     Assert.That(recoveredStatus.StatusCode, Is.EqualTo(StatusCodes.Good));
                     Assert.That(manager.ItemCount, Is.EqualTo(1));
                     Assert.That(manager.GetItem(recoveredItem.Id), Is.SameAs(recoveredItem));
@@ -74,18 +75,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public void FailedInitialReadPreservesPreviouslyRegisteredItem(bool samplingGroups)
+        public async Task FailedInitialReadPreservesPreviouslyRegisteredItemAsync(bool samplingGroups)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             using (var manager = new CreateHooks(server.Object, samplingGroups))
             {
-                (ServiceResult initialStatus, IMonitoredItem original) = manager.Create();
+                await manager.InitializeAsync().ConfigureAwait(false);
+                (ServiceResult initialStatus, IMonitoredItem original) = await manager.CreateAsync().ConfigureAwait(false);
                 Assert.That(initialStatus.StatusCode, Is.EqualTo(StatusCodes.Good));
                 NodeState cached = manager.CachedNode;
                 manager.ReadStatus = StatusCodes.BadDataEncodingInvalid;
 
-                (ServiceResult status, IMonitoredItem rejected) = manager.Create();
+                (ServiceResult status, IMonitoredItem rejected) = await manager.CreateAsync().ConfigureAwait(false);
                 Assert.That(status.StatusCode, Is.EqualTo(StatusCodes.BadDataEncodingInvalid));
                 Assert.That(rejected, Is.Null);
                 Assert.That(manager.ItemCount, Is.EqualTo(1));
@@ -100,18 +102,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public void ThrowingInitialReadAlsoRemovesTheUnacceptedItem(bool samplingGroups)
+        public async Task ThrowingInitialReadAlsoRemovesTheUnacceptedItemAsync(bool samplingGroups)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             using (var manager = new CreateHooks(server.Object, samplingGroups) { ThrowOnRead = true })
             {
-                InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => manager.Create());
-                Assert.That(error.Message, Is.EqualTo("initial read failed"));
+                await manager.InitializeAsync().ConfigureAwait(false);
+                InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await manager.CreateAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(error!.Message, Is.EqualTo("initial read failed"));
                 Assert.That(manager.ItemCount, Is.Zero);
                 Assert.That(manager.CachedNode, Is.Null);
                 manager.ThrowOnRead = false;
-                (ServiceResult status, IMonitoredItem item) = manager.Create();
+                (ServiceResult status, IMonitoredItem item) = await manager.CreateAsync().ConfigureAwait(false);
                 Assert.That(status.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(manager.GetItem(item.Id), Is.SameAs(item));
             }
@@ -120,7 +124,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Exposes monitored-item creation and cache state with controllable initial-read failures.
         /// </summary>
-        private sealed class CreateHooks : CustomNodeManager2
+        private sealed class CreateHooks : AsyncCustomNodeManager
         {
             /// <summary>
             /// Registers a readable variable using the selected sampling-group implementation.
@@ -135,14 +139,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 m_node = new BaseDataVariableState(null)
                 {
-                    NodeId = new NodeId(1, NamespaceIndex),
+                    NodeId = new NodeId(1, NamespaceIndexes[0]),
                     DataType = DataTypeIds.Int32,
                     Value = 1,
                     AccessLevel = AccessLevels.CurrentRead,
                     UserAccessLevel = AccessLevels.CurrentRead,
                     OnSimpleReadValue = OnRead
                 };
-                AddPredefinedNode(SystemContext, m_node);
+            }
+
+            /// <summary>
+            /// Registers the readable variable in the manager's address space.
+            /// </summary>
+            public ValueTask InitializeAsync()
+            {
+                return AddPredefinedNodeAsync(m_node);
             }
 
             /// <summary>
@@ -174,7 +185,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Attempts to create a disabled data-change item and returns its admission result and registered instance.
             /// </summary>
-            public (ServiceResult Status, IMonitoredItem Item) Create()
+            public async Task<(ServiceResult Status, IMonitoredItem Item)> CreateAsync()
             {
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
@@ -192,9 +203,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var errors = new List<ServiceResult> { null! };
                 var filterErrors = new List<MonitoringFilterResult> { null! };
                 var items = new List<IMonitoredItem> { null! };
-                CreateMonitoredItems(
+                await CreateMonitoredItemsAsync(
                     context, 1, 1000, TimestampsToReturn.Both, [request],
-                    errors, filterErrors, items, false, m_ids);
+                    errors, filterErrors, items, false, m_ids).ConfigureAwait(false);
                 return (errors[0], items[0]);
             }
 
@@ -220,16 +231,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Injects an initial-read exception when configured, otherwise delegates to normal value acquisition.
             /// </summary>
-            protected override ServiceResult ReadInitialValue(
-                ISystemContext context,
+            protected override ValueTask<InitialValueReadResult> ReadInitialValueAsync(
+                ServerSystemContext context,
                 NodeHandle handle,
-                IDataChangeMonitoredItem2 monitoredItem)
+                IDataChangeMonitoredItem2 monitoredItem,
+                MonitoringFilter? filter,
+                CancellationToken cancellationToken = default)
             {
                 if (ThrowOnRead)
                 {
                     throw new InvalidOperationException("initial read failed");
                 }
-                return base.ReadInitialValue(context, handle, monitoredItem);
+                return base.ReadInitialValueAsync(context, handle, monitoredItem, filter, cancellationToken);
             }
 
             /// <summary>

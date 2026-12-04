@@ -865,10 +865,7 @@ namespace Opc.Ua.Server
             {
                 return true;
             }
-#pragma warning disable CS0618, UA0031 // Legacy CustomNodeManager2 owners mark their removed nodes deleted.
-            return owner is not AsyncCustomNodeManager &&
-                owner is not AsyncNodeManagerAdapter { SyncNodeManager: CustomNodeManager2 };
-#pragma warning restore CS0618, UA0031
+            return owner is not AsyncCustomNodeManager;
         }
 
         /// <summary>

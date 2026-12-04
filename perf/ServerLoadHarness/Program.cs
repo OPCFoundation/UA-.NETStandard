@@ -337,11 +337,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 ? new CounterServer(
                     telemetry,
                     counters,
-                    contract ? NativeWorkerBenchmark.ContractServerUri : CounterNodeManager.Namespace,
-                    ArgInt("counter-lock", 0) != 0,
-                    ArgInt("async-node-manager", contract ? 1 : 0) != 0)
+                    contract ? NativeWorkerBenchmark.ContractServerUri : AsyncCounterNodeManager.Namespace,
+                    ArgInt("counter-lock", 0) != 0)
                 : contract
-                ? new BenchmarkContractServer(telemetry, ArgInt("async-node-manager", 1) != 0)
+                ? new BenchmarkContractServer(telemetry)
                 : FaultInjection.Enabled
                 ? new FaultInjectingReferenceServer(telemetry)
                 : new ReferenceServer(telemetry);
@@ -542,7 +541,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     $"--counters {counterCount} --sampling {Arg("sampling", "10")} --queue {Arg("queue", "2000")} --isolation {Arg("isolation", "default")} ") +
                 FormattableString.Invariant($"--owner-share {Arg("owner-share", "1")} ") +
                 FormattableString.Invariant(
-                    $"--publish-requests {Math.Max(4, publishRequests)} --async-node-manager {Arg("async-node-manager", "0")} ") +
+                    $"--publish-requests {Math.Max(4, publishRequests)} ") +
                 FormattableString.Invariant(
                     $"--counter-lock {Arg("counter-lock", "0")} --connection-rate {Arg("connection-rate", "off")} ") +
                 FormattableString.Invariant(

@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -44,15 +43,16 @@ namespace Opc.Ua.Server.Tests.Fluent
         /// Stand-in for a generated factory: matches the template
         /// output (public partial, virtual members, single namespace).
         /// </summary>
-        private class FakeGeneratedFactory : INodeManagerFactory
+        private class FakeGeneratedFactory : IAsyncNodeManagerFactory
         {
             public virtual ArrayOf<string> NamespacesUris => [kPrimaryUri];
 
-            public virtual INodeManager Create(
+            public virtual ValueTask<IAsyncNodeManager> CreateAsync(
                 IServerInternal server,
-                ApplicationConfiguration configuration)
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
             {
-                return Mock.Of<INodeManager>();
+                return new ValueTask<IAsyncNodeManager>(Mock.Of<IAsyncNodeManager>());
             }
         }
 
@@ -63,17 +63,18 @@ namespace Opc.Ua.Server.Tests.Fluent
         /// </summary>
         private sealed class CustomFactory : FakeGeneratedFactory
         {
-            public INodeManager LastCreated { get; private set; } = null!;
+            public IAsyncNodeManager LastCreated { get; private set; } = null!;
 
             public override ArrayOf<string> NamespacesUris => [kPrimaryUri, kInstanceUri];
 
-            public override INodeManager Create(
+            public override ValueTask<IAsyncNodeManager> CreateAsync(
                 IServerInternal server,
-                ApplicationConfiguration configuration)
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
             {
-                INodeManager mgr = Mock.Of<INodeManager>();
+                IAsyncNodeManager mgr = Mock.Of<IAsyncNodeManager>();
                 LastCreated = mgr;
-                return mgr;
+                return new ValueTask<IAsyncNodeManager>(mgr);
             }
         }
 
@@ -88,27 +89,28 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
-        public void Subclass_CanSwapManagerInstance()
+        public async Task Subclass_CanSwapManagerInstanceAsync()
         {
             var factory = new CustomFactory();
 
-            INodeManager created = factory.Create(
+            IAsyncNodeManager created = await factory.CreateAsync(
                 Mock.Of<IServerInternal>(),
-                new ApplicationConfiguration());
+                new ApplicationConfiguration()).ConfigureAwait(false);
 
             Assert.That(created, Is.Not.Null);
             Assert.That(created, Is.SameAs(factory.LastCreated));
         }
 
         [Test]
-        public void Subclass_PreservesINodeManagerFactoryContract()
+        public async Task Subclass_PreservesIAsyncNodeManagerFactoryContractAsync()
         {
-            INodeManagerFactory asInterface = new CustomFactory();
+            IAsyncNodeManagerFactory asInterface = new CustomFactory();
 
             // Must round-trip through the framework interface.
             Assert.That(asInterface.NamespacesUris.Count, Is.EqualTo(2));
             Assert.That(
-                asInterface.Create(Mock.Of<IServerInternal>(), new ApplicationConfiguration()),
+                await asInterface.CreateAsync(Mock.Of<IServerInternal>(), new ApplicationConfiguration())
+                    .ConfigureAwait(false),
                 Is.Not.Null);
         }
 

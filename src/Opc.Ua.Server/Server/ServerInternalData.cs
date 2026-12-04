@@ -885,23 +885,7 @@ namespace Opc.Ua.Server
                 return [];
             }
 
-            // A node manager is registered as an asynchronous manager and surfaced again
-            // through a synchronous adapter. A manager that already implements INodeManager
-            // is its own adapter, so the two lists overlap and the capability may sit on
-            // either face; both are searched and the overlap is removed.
-            //
-            // The overlap is the *same instance* appearing twice, so identity is the only
-            // correct comparison. Distinct() would use EqualityComparer<T>.Default and
-            // honour an Equals override on an implementation, silently collapsing two
-            // managers that merely compare equal.
-            List<T> asyncManagers = [.. nodeManager.AsyncNodeManagers.OfType<T>()];
-
-            return asyncManagers.Concat(
-#pragma warning disable CS0618, UA0031 // Legacy managers registered only through the sync list still count.
-                nodeManager.NodeManagers
-#pragma warning restore CS0618, UA0031
-                    .OfType<T>()
-                    .Where(manager => !asyncManagers.Exists(known => ReferenceEquals(known, manager))));
+            return [.. nodeManager.AsyncNodeManagers.OfType<T>()];
         }
 
         /// <summary>
