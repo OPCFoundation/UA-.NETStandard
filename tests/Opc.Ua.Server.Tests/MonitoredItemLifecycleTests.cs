@@ -27,7 +27,7 @@ namespace Opc.Ua.Server.Tests
         public void RepeatedDeletionMarksPublishBadNodeIdUnknownOnce()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry);
             var lifecycle = (IMonitoredItemGenerationBinding)item;
 
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
@@ -55,17 +55,17 @@ namespace Opc.Ua.Server.Tests
         public void QueueSizeOnePublishesRequiredBadInsteadOfThePreDeletionValue()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry, queueSize: 1);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry, queueSize: 1);
             var beforeDeletion = new DataValue(new Variant(7), StatusCodes.Good);
             var recovered = new DataValue(new Variant(42), StatusCodes.Good);
 
-            item.QueueValue(beforeDeletion, ServiceResult.Good);
+            item.AsData().QueueValue(beforeDeletion, ServiceResult.Good);
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
 
             // Part 4 5.13.1.5 makes a queue of size one a buffer holding the newest Notification,
             // so the marker takes the single slot and the value sampled before the deletion goes.
             Queue<MonitoredItemNotification> first = Publish(item, telemetry, 1, out bool more);
-            item.QueueValue(recovered, ServiceResult.Good);
+            item.AsData().QueueValue(recovered, ServiceResult.Good);
             Queue<MonitoredItemNotification> second = Publish(item, telemetry, 1, out bool moreAfter);
 
             Assert.Multiple(() =>
@@ -87,11 +87,11 @@ namespace Opc.Ua.Server.Tests
         public void QueueSizeOneCanReplaceDeletionNotificationBeforePublish()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry, queueSize: 1);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry, queueSize: 1);
             var recovered = new DataValue(Variant.From(42), StatusCodes.Good);
 
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
-            item.QueueValue(recovered, ServiceResult.Good);
+            item.AsData().QueueValue(recovered, ServiceResult.Good);
             Queue<MonitoredItemNotification> notifications = Publish(item, telemetry, 1, out bool more);
 
             Assert.That(notifications, Has.Count.EqualTo(1));
@@ -147,20 +147,20 @@ namespace Opc.Ua.Server.Tests
                 Trigger = DataChangeTrigger.Status,
                 DeadbandType = (uint)DeadbandType.None
             };
-            using MonitoredItem item = CreateMonitoredItem(
+            using DataChangeMonitoredItem item = CreateMonitoredItem(
                 telemetry,
                 queueSize: 4,
                 filter: filter,
                 samplingInterval: 0);
 
-            item.QueueValue(
+            item.AsData().QueueValue(
                 new DataValue(new Variant(1), StatusCodes.Good),
                 ServiceResult.Good);
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
-            item.QueueValue(
+            item.AsData().QueueValue(
                 new DataValue(new Variant(2), StatusCodes.Good),
                 ServiceResult.Good);
-            item.QueueValue(
+            item.AsData().QueueValue(
                 new DataValue(new Variant(3), StatusCodes.Good),
                 ServiceResult.Good);
 
@@ -196,11 +196,11 @@ namespace Opc.Ua.Server.Tests
             var reboundManager = new Mock<IAsyncNodeManager>();
             object originalHandle = new();
             object reboundHandle = new();
-            using MonitoredItem item = CreateMonitoredItem(
+            using DataChangeMonitoredItem item = CreateMonitoredItem(
                 telemetry,
                 nodeManager: originalManager.Object,
                 managerHandle: originalHandle);
-            var lifecycle = (IMonitoredItemGenerationBinding)item;
+            MonitoredItem lifecycle = item;
 
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
             lifecycle.BindSource(reboundManager.Object, reboundHandle);
@@ -227,11 +227,11 @@ namespace Opc.Ua.Server.Tests
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var reboundManager = new Mock<IAsyncNodeManager>();
-            using MonitoredItem item = CreateMonitoredItem(telemetry, queueSize: 2);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry, queueSize: 2);
             var lifecycle = (IMonitoredItemGenerationBinding)item;
 
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
-            item.QueueValue(new DataValue(new Variant(1), StatusCodes.Good), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(new Variant(1), StatusCodes.Good), ServiceResult.Good);
             Queue<MonitoredItemNotification> firstEpoch = Publish(item, telemetry, 2, out _);
 
             lifecycle.BindSource(reboundManager.Object, new object());
@@ -259,7 +259,7 @@ namespace Opc.Ua.Server.Tests
             // The flags are persisted explicitly rather than inferred from the last value, so a
             // restored item cannot silently disagree with the item it was stored from.
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem source = CreateMonitoredItem(telemetry, queueSize: 2);
+            using DataChangeMonitoredItem source = CreateMonitoredItem(telemetry, queueSize: 2);
             var sourceBinding = (IMonitoredItemGenerationBinding)source;
             sourceBinding.Invalidate(terminal: false);
             Assert.That(sourceBinding.TryClearSource(sourceBinding.SourceRevision), Is.True);
@@ -268,12 +268,12 @@ namespace Opc.Ua.Server.Tests
 
             using var queueFactory = new MonitoredItemQueueFactory(telemetry);
             Mock<IServerInternal> server = CreateServerMock(telemetry, queueFactory);
-            using var restored = new MonitoredItem(
+            using var restored = new DataChangeMonitoredItem(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 new object(),
                 stored);
-            var restoredLifecycle = (IMonitoredItemGenerationBinding)restored;
+            DataChangeMonitoredItem restoredLifecycle = restored;
 
             Assert.Multiple(() =>
             {
@@ -291,8 +291,8 @@ namespace Opc.Ua.Server.Tests
         public void StoringAndRestoringALiveItemLeavesTheFlagsClear()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem source = CreateMonitoredItem(telemetry, queueSize: 2);
-            source.QueueValue(
+            using DataChangeMonitoredItem source = CreateMonitoredItem(telemetry, queueSize: 2);
+            source.AsData().QueueValue(
                 new DataValue(new Variant(1), StatusCodes.Good),
                 ServiceResult.Good);
 
@@ -300,12 +300,12 @@ namespace Opc.Ua.Server.Tests
 
             using var queueFactory = new MonitoredItemQueueFactory(telemetry);
             Mock<IServerInternal> server = CreateServerMock(telemetry, queueFactory);
-            using var restored = new MonitoredItem(
+            using var restored = new DataChangeMonitoredItem(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 new object(),
                 stored);
-            var restoredLifecycle = (IMonitoredItemGenerationBinding)restored;
+            DataChangeMonitoredItem restoredLifecycle = restored;
 
             Assert.Multiple(() =>
             {
@@ -324,19 +324,19 @@ namespace Opc.Ua.Server.Tests
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var reboundManager = new Mock<IAsyncNodeManager>();
-            using MonitoredItem item = CreateMonitoredItem(
+            using DataChangeMonitoredItem item = CreateMonitoredItem(
                 telemetry,
                 queueSize: 4,
                 samplingInterval: 0);
             var lifecycle = (IMonitoredItemGenerationBinding)item;
 
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
-            item.QueueValue(
+            item.AsData().QueueValue(
                 new DataValue(new Variant(1), StatusCodes.Good),
                 ServiceResult.Good);
             lifecycle.BindSource(reboundManager.Object, new object());
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
-            item.QueueValue(
+            item.AsData().QueueValue(
                 new DataValue(new Variant(2), StatusCodes.Good),
                 ServiceResult.Good);
 
@@ -416,11 +416,11 @@ namespace Opc.Ua.Server.Tests
         public void OrdinaryBadNodeIdUnknownSampleDoesNotBlockTheQueue()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry, queueSize: 1);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry, queueSize: 1);
             var recovered = new DataValue(new Variant(42), StatusCodes.Good);
 
-            item.QueueValue(default, new ServiceResult(StatusCodes.BadNodeIdUnknown));
-            item.QueueValue(recovered, ServiceResult.Good);
+            item.AsData().QueueValue(default, new ServiceResult(StatusCodes.BadNodeIdUnknown));
+            item.AsData().QueueValue(recovered, ServiceResult.Good);
 
             Queue<MonitoredItemNotification> notifications =
                 Publish(item, telemetry, 10, out bool more);
@@ -1068,7 +1068,7 @@ namespace Opc.Ua.Server.Tests
             return values;
         }
 
-        private static MonitoredItem CreateMonitoredItem(
+        private static DataChangeMonitoredItem CreateMonitoredItem(
             ITelemetryContext telemetry,
             uint queueSize = 1,
             bool discardOldest = true,
@@ -1081,7 +1081,7 @@ namespace Opc.Ua.Server.Tests
             using var queueFactory = new MonitoredItemQueueFactory(telemetry);
             Mock<IServerInternal> server = CreateServerMock(telemetry, queueFactory);
 
-            return new MonitoredItem(
+            return new DataChangeMonitoredItem(
                 server.Object,
                 nodeManager ?? new Mock<IAsyncNodeManager>().Object,
                 managerHandle!,
@@ -1127,7 +1127,7 @@ namespace Opc.Ua.Server.Tests
             var notifications = new Queue<MonitoredItemNotification>();
             var diagnostics = new Queue<DiagnosticInfo>();
             ILogger logger = telemetry.CreateLogger<MonitoredItemLifecycleTests>();
-            more = item.Publish(
+            more = item.AsData().Publish(
                 new OperationContext(item),
                 notifications,
                 diagnostics,

@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Tests
                             ServiceResult.Good, new Variant(555), StatusCodes.Good, DateTimeUtc.Now);
                     }
                 };
-                using var item = new MonitoredItem(
+                using var item = new DataChangeMonitoredItem(
                     server.Object,
                     manager.Object,
                     new NodeHandle { NodeId = node.NodeId, Node = node },
@@ -87,7 +87,7 @@ namespace Opc.Ua.Server.Tests
                     true,
                     0);
                 await using var monitored = new MonitoredNode2(manager.Object, server.Object, node);
-                monitored.Add((IDataChangeMonitoredItem2)item);
+                monitored.Add((ISampledDataChangeMonitoredItem)item);
                 Task sample = dispose
                     ? monitored.OnMonitoredNodeChangedAsync(
                         server.Object.DefaultSystemContext, node, NodeStateChangeMasks.Value).AsTask()
@@ -138,10 +138,10 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that an admitted value still reaches a derived monitored item's virtual queue method.
+        /// Verifies that an admitted value is queued by the item.
         /// </summary>
         [Test]
-        public void QueueValueIfCurrentDispatchesThroughVirtualQueueValue()
+        public void QueueValueIfCurrentQueuesAdmittedValue()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
@@ -149,7 +149,7 @@ namespace Opc.Ua.Server.Tests
                 var manager = new Mock<IAsyncNodeManager>();
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [manager.Object]);
-                using var item = new QueueValueOverrideMonitoredItem(
+                using var item = CreateValueMonitoredItem(
                     server.Object,
                     manager.Object,
                     new NodeHandle { NodeId = new NodeId(1, 1) });
@@ -158,7 +158,7 @@ namespace Opc.Ua.Server.Tests
 
                 item.QueueValueIfCurrent(context, value, error: null);
 
-                Assert.That(item.QueueValueCalls, Is.EqualTo(1));
+                Assert.That(item.ItemsInQueue, Is.EqualTo(1));
             }
         }
 
@@ -191,7 +191,7 @@ namespace Opc.Ua.Server.Tests
                     AccessLevel = AccessLevels.CurrentRead,
                     UserAccessLevel = AccessLevels.CurrentRead
                 };
-                Mock<IDataChangeMonitoredItem2> item = CreateDataChangeMonitoredItemMock(1, Attributes.Value);
+                Mock<ISampledDataChangeMonitoredItem> item = CreateDataChangeMonitoredItemMock(1, Attributes.Value);
                 var monitored = new MonitoredNode2(manager.Object, server.Object, node);
                 monitored.Add(item.Object);
                 var pending = new List<Task>();
@@ -285,7 +285,7 @@ namespace Opc.Ua.Server.Tests
             var server = new Mock<IServerInternal>();
             server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
             IAsyncNodeManager nodeManager = Mock.Of<IAsyncNodeManager>();
-            IDataChangeMonitoredItem2 probe = CreateDataChangeMonitoredItemMock(uint.MaxValue, Attributes.Value).Object;
+            ISampledDataChangeMonitoredItem probe = CreateDataChangeMonitoredItemMock(uint.MaxValue, Attributes.Value).Object;
             var monitoredNodes = new List<MonitoredNode2>();
             try
             {
@@ -499,7 +499,7 @@ namespace Opc.Ua.Server.Tests
                         return new ServiceResult(StatusCodes.BadUserAccessDenied);
                     });
                 NodeId sessionId = new(2, 1);
-                Mock<IDataChangeMonitoredItem2> item =
+                Mock<ISampledDataChangeMonitoredItem> item =
                     CreateDataChangeMonitoredItemMockWithSession(1, Attributes.Value, sessionId);
                 var monitored = new MonitoredNode2(nodeManager.Object, server.Object, node);
                 monitored.Add(item.Object);
@@ -1454,7 +1454,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> itemMock =
+            Mock<ISampledDataChangeMonitoredItem> itemMock =
                 CreateDataChangeMonitoredItemMock(12u, Attributes.Value);
 
             using var monitoredNode = new MonitoredNode2(
@@ -1498,7 +1498,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
             monitoredNode.Add(monitoredItemMock.Object);
@@ -1550,7 +1550,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
             monitoredNode.Add(monitoredItemMock.Object);
@@ -1614,7 +1614,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
             monitoredNode.Add(monitoredItemMock.Object);
@@ -1676,7 +1676,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
             monitoredNode.Add(monitoredItemMock.Object);
@@ -1813,7 +1813,7 @@ namespace Opc.Ua.Server.Tests
             // Signal when QueueValue is called — this guarantees the cache has been populated
             // (QueueValue happens after the permission result is cached).
             var firstItemProcessed = new AsyncSignal();
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
             monitoredItemMock
                 .Setup(m => m.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))
                 .Callback(firstItemProcessed.Set);
@@ -1892,7 +1892,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
             monitoredNode.Add(monitoredItemMock.Object);
@@ -1920,7 +1920,7 @@ namespace Opc.Ua.Server.Tests
 
             // Extract the DataValue arguments from the recorded QueueValue invocations
             var deliveredValues = monitoredItemMock.Invocations
-                .Where(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue))
+                .Where(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue))
                 .Select(i => ((DataValue)i.Arguments[0]!).WrappedValue.AsBoxedObject())
                 .ToList();
 
@@ -1983,7 +1983,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
             monitoredNode.Add(monitoredItemMock.Object);
@@ -2008,7 +2008,7 @@ namespace Opc.Ua.Server.Tests
 
             // Assert – snapshots reflect the values at enqueue time (100, 200), not the final value (999)
             var deliveredValues = monitoredItemMock.Invocations
-                .Where(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue))
+                .Where(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue))
                 .Select(i => ((DataValue)i.Arguments[0]!).WrappedValue.AsBoxedObject())
                 .ToList();
             Assert.That(deliveredValues, Has.Count.EqualTo(2));
@@ -2046,7 +2046,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
                 CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
             monitoredItemMock
                 .Setup(m => m.IndexRange)
@@ -2065,7 +2065,7 @@ namespace Opc.Ua.Server.Tests
             await monitoredNode.DisposeAsync().ConfigureAwait(false);
 
             var deliveredValues = monitoredItemMock.Invocations
-                .Where(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue))
+                .Where(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue))
                 .Select(i => (DataValue)i.Arguments[0]!)
                 .ToList();
 
@@ -2112,8 +2112,8 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> item1Mock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
-            Mock<IDataChangeMonitoredItem2> item2Mock = CreateDataChangeMonitoredItemMock(2u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> item1Mock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> item2Mock = CreateDataChangeMonitoredItemMock(2u, Attributes.Value);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
             monitoredNode.Add(item1Mock.Object);
@@ -2130,9 +2130,9 @@ namespace Opc.Ua.Server.Tests
 
             // Assert – each item received all three changes
             int item1Count = item1Mock.Invocations
-                .Count(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue));
+                .Count(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue));
             int item2Count = item2Mock.Invocations
-                .Count(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue));
+                .Count(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue));
             Assert.That(item1Count, Is.EqualTo(3), "item1 should have received 3 notifications");
             Assert.That(item2Count, Is.EqualTo(3), "item2 should have received 3 notifications");
         }
@@ -2166,7 +2166,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
                 CreateDataChangeMonitoredItemMock(1u, Attributes.DisplayName);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
@@ -2185,7 +2185,7 @@ namespace Opc.Ua.Server.Tests
             // (QueueValue is recorded on the base IDataChangeMonitoredItem interface by Moq;
             //  use Invocations to count it reliably across both interface levels)
             int queueCount = monitoredItemMock.Invocations
-                .Count(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue));
+                .Count(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue));
             Assert.That(queueCount, Is.EqualTo(3));
 
             nodeManagerMock.Verify(
@@ -2225,7 +2225,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
                 CreateDataChangeMonitoredItemMock(1u, Attributes.RolePermissions);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
@@ -2286,7 +2286,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
                 CreateDataChangeMonitoredItemMock(1u, Attributes.UserAccessLevel);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
@@ -2303,12 +2303,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         private static void AssertOnlyStatusQueued(
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock,
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock,
             StatusCode expected,
             int expectedCount)
         {
             var queued = monitoredItemMock.Invocations
-                .Where(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue))
+                .Where(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue))
                 .Select(i => ((DataValue)i.Arguments[0]!, (ServiceResult)i.Arguments[1]!))
                 .ToList();
             Assert.That(queued, Has.Count.EqualTo(expectedCount));
@@ -2373,7 +2373,7 @@ namespace Opc.Ua.Server.Tests
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
 
             var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
             monitoredNode.Add(monitoredItemMock.Object);
@@ -2397,7 +2397,7 @@ namespace Opc.Ua.Server.Tests
 
             // Assert – both value changes must have been delivered
             var deliveredValues = monitoredItemMock.Invocations
-                .Where(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue))
+                .Where(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue))
                 .Select(i => ((DataValue)i.Arguments[0]!).WrappedValue.AsBoxedObject())
                 .ToList();
             Assert.That(deliveredValues, Has.Count.EqualTo(2));
@@ -2974,7 +2974,7 @@ namespace Opc.Ua.Server.Tests
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             var delivered = new AsyncSignal();
-            Mock<IDataChangeMonitoredItem2> itemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> itemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
             itemMock
                 .Setup(m => m.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))
                 .Callback(delivered.Set);
@@ -2994,7 +2994,7 @@ namespace Opc.Ua.Server.Tests
             await monitoredNode.DisposeAsync().ConfigureAwait(false);
 
             var deliveredValues = itemMock.Invocations
-                .Where(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue))
+                .Where(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue))
                 .Select(i => ((DataValue)i.Arguments[0]!).WrappedValue.AsBoxedObject())
                 .ToList();
             Assert.That(deliveredValues, Has.Count.EqualTo(1));
@@ -3046,7 +3046,7 @@ namespace Opc.Ua.Server.Tests
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             var delivered = new AsyncSignal();
-            Mock<IDataChangeMonitoredItem2> itemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+            Mock<ISampledDataChangeMonitoredItem> itemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
             itemMock
                 .Setup(m => m.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))
                 .Callback(delivered.Set);
@@ -3074,7 +3074,7 @@ namespace Opc.Ua.Server.Tests
             await monitoredNode.DisposeAsync().ConfigureAwait(false);
 
             var deliveredValues = itemMock.Invocations
-                .Where(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue))
+                .Where(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue))
                 .Select(i => ((DataValue)i.Arguments[0]!).WrappedValue.AsBoxedObject())
                 .ToList();
             Assert.That(deliveredValues, Has.Count.EqualTo(1));
@@ -3143,44 +3143,33 @@ namespace Opc.Ua.Server.Tests
             return eventItemMock;
         }
 
-        private sealed class QueueValueOverrideMonitoredItem : MonitoredItem
+        private static DataChangeMonitoredItem CreateValueMonitoredItem(
+            IServerInternal server,
+            IAsyncNodeManager nodeManager,
+            object managerHandle)
         {
-            public QueueValueOverrideMonitoredItem(
-                IServerInternal server,
-                IAsyncNodeManager nodeManager,
-                object managerHandle)
-                : base(
-                    server,
-                    nodeManager,
-                    managerHandle,
-                    1,
-                    2,
-                    new ReadValueId
-                    {
-                        NodeId = new NodeId(1, 1),
-                        AttributeId = Attributes.Value
-                    },
-                    DiagnosticsMasks.All,
-                    TimestampsToReturn.Both,
-                    MonitoringMode.Reporting,
-                    3,
-                    null,
-                    new MonitoringFilter(),
-                    null,
-                    0,
-                    10,
-                    true,
-                    0)
-            {
-            }
-
-            public int QueueValueCalls { get; private set; }
-
-            public override void QueueValue(in DataValue value, ServiceResult? error, bool ignoreFilters)
-            {
-                QueueValueCalls++;
-                base.QueueValue(in value, error, ignoreFilters);
-            }
+            return new DataChangeMonitoredItem(
+                server,
+                nodeManager,
+                managerHandle,
+                1,
+                2,
+                new ReadValueId
+                {
+                    NodeId = new NodeId(1, 1),
+                    AttributeId = Attributes.Value
+                },
+                DiagnosticsMasks.All,
+                TimestampsToReturn.Both,
+                MonitoringMode.Reporting,
+                3,
+                null,
+                new MonitoringFilter(),
+                null,
+                0,
+                10,
+                true,
+                0);
         }
 
         private static Mock<IEventMonitoredItem> CreateEventMonitoredItemMockWithSession(
@@ -3199,7 +3188,7 @@ namespace Opc.Ua.Server.Tests
             return eventItemMock;
         }
 
-        private static bool HasQueuedValue(Mock<IDataChangeMonitoredItem2> monitoredItemMock)
+        private static bool HasQueuedValue(Mock<ISampledDataChangeMonitoredItem> monitoredItemMock)
         {
             foreach (IInvocation invocation in monitoredItemMock.Invocations)
             {
@@ -3211,7 +3200,7 @@ namespace Opc.Ua.Server.Tests
             return false;
         }
 
-        private static Mock<IDataChangeMonitoredItem2> CreateDataChangeMonitoredItemMock(
+        private static Mock<ISampledDataChangeMonitoredItem> CreateDataChangeMonitoredItemMock(
             uint id,
             uint attributeId)
         {
@@ -3219,7 +3208,7 @@ namespace Opc.Ua.Server.Tests
             var identityMock = new Mock<IUserIdentity>();
             sessionMock.Setup(s => s.EffectiveIdentity).Returns(identityMock.Object);
 
-            var monitoredItemMock = new Mock<IDataChangeMonitoredItem2>();
+            var monitoredItemMock = new Mock<ISampledDataChangeMonitoredItem>();
             monitoredItemMock.Setup(m => m.Id).Returns(id);
             monitoredItemMock.Setup(m => m.AttributeId).Returns(attributeId);
             monitoredItemMock.Setup(m => m.IndexRange).Returns(NumericRange.Null);
@@ -3262,7 +3251,7 @@ namespace Opc.Ua.Server.Tests
 
             // Signal when QueueValue is called — this guarantees the cache has been populated.
             var firstItemProcessed = new AsyncSignal();
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
                 CreateDataChangeMonitoredItemMockWithSession(1u, Attributes.Value, sessionId);
             monitoredItemMock
                 .Setup(m => m.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))
@@ -3328,7 +3317,7 @@ namespace Opc.Ua.Server.Tests
             var firstItemProcessed = new AsyncSignal();
 
             // Monitored item belongs to sessionId, not otherSessionId
-            Mock<IDataChangeMonitoredItem2> monitoredItemMock =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
                 CreateDataChangeMonitoredItemMockWithSession(1u, Attributes.Value, sessionId);
             monitoredItemMock
                 .Setup(m => m.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))
@@ -3360,7 +3349,7 @@ namespace Opc.Ua.Server.Tests
                 Times.Once);
         }
 
-        private static Mock<IDataChangeMonitoredItem2> CreateDataChangeMonitoredItemMockWithSession(
+        private static Mock<ISampledDataChangeMonitoredItem> CreateDataChangeMonitoredItemMockWithSession(
             uint id,
             uint attributeId,
             NodeId sessionId)
@@ -3370,7 +3359,7 @@ namespace Opc.Ua.Server.Tests
             sessionMock.Setup(s => s.EffectiveIdentity).Returns(identityMock.Object);
             sessionMock.Setup(s => s.Id).Returns(sessionId);
 
-            var monitoredItemMock = new Mock<IDataChangeMonitoredItem2>();
+            var monitoredItemMock = new Mock<ISampledDataChangeMonitoredItem>();
             monitoredItemMock.Setup(m => m.Id).Returns(id);
             monitoredItemMock.Setup(m => m.AttributeId).Returns(attributeId);
             monitoredItemMock.Setup(m => m.IndexRange).Returns(NumericRange.Null);
@@ -3827,13 +3816,13 @@ namespace Opc.Ua.Server.Tests
                             ServiceResult.Good, new Variant(sampledValue), StatusCodes.Good, DateTimeUtc.Now));
                     }
                 };
-                using var item = new MonitoredItem(
+                using var item = new DataChangeMonitoredItem(
                     server.Object, manager.Object, new NodeHandle { NodeId = node.NodeId, Node = node },
                     1, 2, new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value },
                     DiagnosticsMasks.All, TimestampsToReturn.Both, MonitoringMode.Reporting,
                     3, null, new MonitoringFilter(), null, 0, 10, true, 0);
                 await using var monitored = new MonitoredNode2(manager.Object, server.Object, node);
-                monitored.Add((IDataChangeMonitoredItem2)item);
+                monitored.Add((ISampledDataChangeMonitoredItem)item);
                 await monitored.QueueValueAsync(server.Object.DefaultSystemContext, node, item).ConfigureAwait(false);
                 using var context = new OperationContext(item);
                 var notifications = new Queue<MonitoredItemNotification>();

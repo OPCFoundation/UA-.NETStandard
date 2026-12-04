@@ -223,7 +223,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             protected override ServiceResult ReadInitialValue(
                 ISystemContext context,
                 NodeHandle handle,
-                IDataChangeMonitoredItem2 monitoredItem)
+                ISampledDataChangeMonitoredItem monitoredItem)
             {
                 if (ThrowOnRead)
                 {

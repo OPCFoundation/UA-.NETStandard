@@ -83,8 +83,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Single(item => item.Id == eventItemId);
             MonitoredNode2 firstSource = first.GetEmissionSource(firstNode.NodeId);
             MonitoredNode2 secondSource = second.GetEmissionSource(secondNode.NodeId);
-            IDataChangeMonitoredItem2 firstItem = firstSource.DataChangeMonitoredItems[firstItemId];
-            IDataChangeMonitoredItem2[] secondItems = [.. secondSource.DataChangeMonitoredItems.Values];
+            ISampledDataChangeMonitoredItem firstItem = firstSource.DataChangeMonitoredItems[firstItemId];
+            ISampledDataChangeMonitoredItem[] secondItems = [.. secondSource.DataChangeMonitoredItems.Values];
             Assert.That(secondItems, Has.Length.EqualTo(2));
             var initial = await PublishEmissionDataAsync(services, subscriptionId, default, timeout.Token)
                 .ConfigureAwait(false);
@@ -143,7 +143,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 secondNode.Timestamp = producedAt;
                 await firstSource.QueueValueAsync(server.DefaultSystemContext, firstNode, firstItem, timeout.Token)
                     .ConfigureAwait(false);
-                foreach (IDataChangeMonitoredItem2 item in secondItems)
+                foreach (ISampledDataChangeMonitoredItem item in secondItems)
                 {
                     await secondSource.QueueValueAsync(server.DefaultSystemContext, secondNode, item, timeout.Token)
                         .ConfigureAwait(false);

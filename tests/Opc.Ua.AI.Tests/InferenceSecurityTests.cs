@@ -344,8 +344,8 @@ namespace Opc.Ua.AI.Tests
             (InferenceJobState job, Task completed) = await StartJobAsync(nm, owner, backend).ConfigureAwait(false);
             backend.Release();
             await completed.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            Mock<IDataChangeMonitoredItem2> ownerItem = MonitoredItem(1, owner);
-            Mock<IDataChangeMonitoredItem2> otherItem = MonitoredItem(2, other);
+            Mock<ISampledDataChangeMonitoredItem> ownerItem = MonitoredItem(1, owner);
+            Mock<ISampledDataChangeMonitoredItem> otherItem = MonitoredItem(2, other);
             await using var monitored = new MonitoredNode2(nm, nm.SystemContext.Server, job.ResponsePayload!);
             monitored.Add(ownerItem.Object);
             monitored.Add(otherItem.Object);
@@ -718,9 +718,9 @@ namespace Opc.Ua.AI.Tests
             return errors[0];
         }
 
-        private static Mock<IDataChangeMonitoredItem2> MonitoredItem(uint id, Caller caller)
+        private static Mock<ISampledDataChangeMonitoredItem> MonitoredItem(uint id, Caller caller)
         {
-            var item = new Mock<IDataChangeMonitoredItem2>();
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(id);
             item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
             item.SetupGet(value => value.IndexRange).Returns(NumericRange.Null);
@@ -730,12 +730,12 @@ namespace Opc.Ua.AI.Tests
             return item;
         }
 
-        private static ArrayOf<DataValue> QueuedValues(Mock<IDataChangeMonitoredItem2> item)
+        private static ArrayOf<DataValue> QueuedValues(Mock<ISampledDataChangeMonitoredItem> item)
         {
             var values = new List<DataValue>();
             foreach (IInvocation invocation in item.Invocations)
             {
-                if (invocation.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue) &&
+                if (invocation.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue) &&
                     invocation.Arguments[0] is DataValue value)
                 {
                     values.Add(value);

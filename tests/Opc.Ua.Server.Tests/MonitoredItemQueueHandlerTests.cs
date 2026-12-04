@@ -395,29 +395,29 @@ namespace Opc.Ua.Server.Tests
         public void MonitoredItemPublishesOverflowEventAtPositionOfLoss()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateEventMonitoredItem(telemetry, 3, false);
+            using EventMonitoredItem monitoredItem = CreateEventMonitoredItem(telemetry, 3, false);
 
             var e1 = new AuditUrlMismatchEventState(null);
             var e2 = new AuditUrlMismatchEventState(null);
             var e3 = new AuditUrlMismatchEventState(null);
             var e4 = new AuditUrlMismatchEventState(null);
             var e5 = new AuditUrlMismatchEventState(null);
-            monitoredItem.QueueEvent(e1);
-            monitoredItem.QueueEvent(e2);
-            monitoredItem.QueueEvent(e3);
-            monitoredItem.QueueEvent(e4);
+            monitoredItem.AsEvent().QueueEvent(e1);
+            monitoredItem.AsEvent().QueueEvent(e2);
+            monitoredItem.AsEvent().QueueEvent(e3);
+            monitoredItem.AsEvent().QueueEvent(e4);
 
             var published = new List<object?>();
             var notifications = new Queue<QueuedEvent>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), notifications, 2);
+            monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), notifications, 2);
             published.AddRange(notifications.Select(n => n.Handle));
 
-            monitoredItem.QueueEvent(e5);
+            monitoredItem.AsEvent().QueueEvent(e5);
 
             for (int i = 0; i < 3; i++)
             {
                 notifications.Clear();
-                monitoredItem.Publish(new OperationContext(monitoredItem), notifications, 2);
+                monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), notifications, 2);
                 published.AddRange(notifications.Select(n => n.Handle));
             }
 
@@ -750,7 +750,7 @@ namespace Opc.Ua.Server.Tests
             private bool m_failNext;
         }
 
-        private static MonitoredItem CreateEventMonitoredItem(
+        private static EventMonitoredItem CreateEventMonitoredItem(
             ITelemetryContext telemetry,
             uint queueSize,
             bool discardOldest)
@@ -763,7 +763,7 @@ namespace Opc.Ua.Server.Tests
             serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             serverMock.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
 
-            return new MonitoredItem(
+            return TestMonitoredItems.CreateEvent(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,

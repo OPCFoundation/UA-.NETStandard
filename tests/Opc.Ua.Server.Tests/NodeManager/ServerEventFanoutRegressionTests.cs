@@ -83,7 +83,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var occurrence = new BaseEventState(null);
                 occurrence.Initialize(manager.SystemContext, root, EventSeverity.Medium,
                     new LocalizedText("forwarded-before"));
-                ServiceResult permission = await manager.ValidateEventRolePermissionsAsync(item, occurrence)
+                ServiceResult permission = await manager.ValidateEventRolePermissionsAsync(item.AsEvent(), occurrence)
                     .ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(permission), Is.True, $"Event permission: {permission}");
                 await root.ReportEventAsync(manager.SystemContext, occurrence).ConfigureAwait(false);
@@ -92,7 +92,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 Assert.That(item.ItemsInQueue, Is.EqualTo(1));
                 var notifications = new Queue<QueuedEvent>();
-                _ = item.Publish(context, notifications, 10);
+                _ = item.AsEvent().Publish(context, notifications, 10);
                 Assert.That(notifications, Has.Count.EqualTo(1));
                 Assert.That(notifications.Dequeue().EventFields[0].TryGetValue(out LocalizedText message), Is.True);
                 Assert.That(message.Text, Is.EqualTo("forwarded-before"));
@@ -142,7 +142,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await root.ReportEventAsync(manager.SystemContext, rejected).ConfigureAwait(false);
                     await monitored.WaitForPendingNotificationsAsync(CancellationToken.None)
                         .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                    _ = item.Publish(context, notifications, 10);
+                    _ = item.AsEvent().Publish(context, notifications, 10);
                     Assert.That(notifications, Is.Empty);
                 }
                 await drain.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -389,7 +389,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var occurrence = new BaseEventState(null);
                 occurrence.Initialize(manager.SystemContext, root, EventSeverity.Medium,
                     new LocalizedText("forwarded-before"));
-                ServiceResult permission = await manager.ValidateEventRolePermissionsAsync(item, occurrence)
+                ServiceResult permission = await manager.ValidateEventRolePermissionsAsync(item.AsEvent(), occurrence)
                     .ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(permission), Is.True, $"Event permission: {permission}");
                 await root.ReportEventAsync(manager.SystemContext, occurrence).ConfigureAwait(false);
@@ -401,7 +401,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     $"Event logs: {string.Join("; ", logs.Records.Select(record =>
                         record.Exception?.ToString() ?? record.Message))}");
                 var notifications = new Queue<QueuedEvent>();
-                _ = item.Publish(context, notifications, 10);
+                _ = item.AsEvent().Publish(context, notifications, 10);
                 Assert.That(notifications, Has.Count.EqualTo(1));
                 Assert.That(notifications.Dequeue().EventFields[0].TryGetValue(out LocalizedText message), Is.True);
                 Assert.That(message.Text, Is.EqualTo("forwarded-before"));
@@ -431,7 +431,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await root.ReportEventAsync(manager.SystemContext, rejected).ConfigureAwait(false);
                     await monitored.WaitForPendingNotificationsAsync(CancellationToken.None)
                         .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                    _ = item.Publish(context, notifications, 10);
+                    _ = item.AsEvent().Publish(context, notifications, 10);
                     Assert.That(notifications, Is.Empty);
                 }
                 await drain.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -538,10 +538,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 valueAdmission?.Dispose();
                 boundEvent?.Dispose();
                 boundValue?.Dispose();
-                using MonitoredItem privateItem = CreateDataItem(server.Object, preparedFacade.Object, prepared);
-                using MonitoredItem publishedItem = CreateDataItem(server.Object, publishedFacade.Object, published);
-                privateItem.QueueValue(new DataValue(new Variant(41)), ServiceResult.Good);
-                publishedItem.QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
+                using DataChangeMonitoredItem privateItem = CreateDataItem(server.Object, preparedFacade.Object, prepared);
+                using DataChangeMonitoredItem publishedItem = CreateDataItem(server.Object, publishedFacade.Object, published);
+                privateItem.AsData().QueueValue(new DataValue(new Variant(41)), ServiceResult.Good);
+                publishedItem.AsData().QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
 
                 Assert.Multiple(() =>
                 {
@@ -1333,10 +1333,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     routing.Add(facade.Object, [1], visible: false);
                 }
-                using MonitoredItem item = CreateDataItem(server.Object, resource.Object, generation);
+                using DataChangeMonitoredItem item = CreateDataItem(server.Object, resource.Object, generation);
 
                 Assert.That(item.Generation, Is.SameAs(generation.Reference));
-                item.QueueValue(new DataValue(new Variant(41)), ServiceResult.Good);
+                item.AsData().QueueValue(new DataValue(new Variant(41)), ServiceResult.Good);
                 Assert.That(item.ItemsInQueue, Is.Zero);
 
                 if (registerHidden)
@@ -1347,12 +1347,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     routing.Add(facade.Object, [1]);
                 }
-                item.QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
+                item.AsData().QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
                 Assert.That(item.ItemsInQueue, Is.EqualTo(1));
 
                 routing.Remove(facade.Object);
                 Assert.That(item.Generation, Is.SameAs(generation.Reference));
-                item.QueueValue(new DataValue(new Variant(43)), ServiceResult.Good);
+                item.AsData().QueueValue(new DataValue(new Variant(43)), ServiceResult.Good);
                 Assert.That(item.ItemsInQueue, Is.EqualTo(1));
             }
         }
@@ -1419,7 +1419,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     monitoredItemIdFactory: new MonitoredItemIdFactory(),
                     addNodeToComponentCache: static (_, _, cached) => cached);
                 Assert.That(item.Generation, Is.SameAs(generation.Reference));
-                item.QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
+                item.AsData().QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
                 Assert.That(item.ItemsInQueue, Is.Zero);
             }
         }
@@ -1441,13 +1441,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [facade.Object]);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(facade.Object);
-                using MonitoredItem item = CreateDataItem(server.Object, resource.Object);
+                using DataChangeMonitoredItem item = CreateDataItem(server.Object, resource.Object);
                 Assert.That(item.Generation, Is.SameAs(generation.Reference));
 
-                item.QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
+                item.AsData().QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
                 Assert.That(item.ItemsInQueue, Is.EqualTo(1));
                 generation.Gate.Retire();
-                item.QueueValue(new DataValue(new Variant(43)), ServiceResult.Good);
+                item.AsData().QueueValue(new DataValue(new Variant(43)), ServiceResult.Good);
                 Assert.That(item.ItemsInQueue, Is.EqualTo(1));
             }
         }
@@ -1455,12 +1455,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Creates a data item bound to the specified source.
         /// </summary>
-        private static MonitoredItem CreateDataItem(
+        private static DataChangeMonitoredItem CreateDataItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
             NodeManagerGeneration? sourceGeneration = null)
         {
-            return new MonitoredItem(
+            return new DataChangeMonitoredItem(
                 server,
                 nodeManager,
                 new NodeHandle(),

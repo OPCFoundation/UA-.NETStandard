@@ -29,7 +29,7 @@ namespace Opc.Ua.Server.Tests
                 using var manager = new DiagnosticHooks(server.Object, timers.Provider);
                 NodeHandle handle = CreateHandle(1, VariableTypeIds.BaseDataVariableType);
                 ((BaseVariableState)handle.Node).MinimumSamplingInterval = 1000;
-                using MonitoredItem item = CreateItem(server.Object, manager, handle, 1);
+                using DataChangeMonitoredItem item = CreateItem(server.Object, manager, handle, 1);
                 var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Task creation = manager.WithAdmittedOperationAsync(
@@ -71,9 +71,9 @@ namespace Opc.Ua.Server.Tests
                 using (var manager = new DiagnosticHooks(server.Object, timers.Provider))
                 {
                     NodeHandle handle = CreateHandle(1, new NodeId(typeId));
-                    using MonitoredItem item = CreateItem(server.Object, manager, handle, 1);
+                    using DataChangeMonitoredItem item = CreateItem(server.Object, manager, handle, 1);
                     manager.Created(handle, item);
-                    Assert.That(item.AlwaysReportUpdates, Is.True);
+                    Assert.That(item.AsData().AlwaysReportUpdates, Is.True);
                     Assert.That(timers.Active, Is.EqualTo(1));
                     Assert.That(timers.Created, Is.EqualTo(1));
                 }
@@ -101,11 +101,11 @@ namespace Opc.Ua.Server.Tests
                     _ => new NodeId(VariableTypes.SessionDiagnosticsVariableType, 1)
                 };
                 NodeHandle handle = CreateHandle(1, typeId);
-                using MonitoredItem item = CreateItem(server.Object, manager, handle, 1);
+                using DataChangeMonitoredItem item = CreateItem(server.Object, manager, handle, 1);
                 manager.Created(handle, item);
                 await manager.ChangeAsync(handle, item, MonitoringMode.Disabled).ConfigureAwait(false);
                 await manager.ChangeAsync(handle, item, MonitoringMode.Reporting).ConfigureAwait(false);
-                Assert.That(item.AlwaysReportUpdates, Is.False);
+                Assert.That(item.AsData().AlwaysReportUpdates, Is.False);
                 Assert.That(timers.Created, Is.Zero);
             }
         }
@@ -122,30 +122,30 @@ namespace Opc.Ua.Server.Tests
                 var timers = new TimerTracker();
                 using var manager = new DiagnosticHooks(server.Object, timers.Provider);
                 NodeHandle ordinaryHandle = CreateHandle(1, VariableTypeIds.BaseDataVariableType);
-                using MonitoredItem ordinary = CreateItem(server.Object, manager, ordinaryHandle, 1);
-                manager.Created(ordinaryHandle, ordinary);
-                await manager.ChangeAsync(ordinaryHandle, ordinary, MonitoringMode.Disabled).ConfigureAwait(false);
+                using DataChangeMonitoredItem ordinary = CreateItem(server.Object, manager, ordinaryHandle, 1);
+                manager.Created(ordinaryHandle, ordinary.AsData());
+                await manager.ChangeAsync(ordinaryHandle, ordinary.AsData(), MonitoringMode.Disabled).ConfigureAwait(false);
                 Assert.That(timers.Active, Is.Zero);
 
                 NodeHandle firstHandle = CreateHandle(2, VariableTypeIds.SubscriptionDiagnosticsType);
                 NodeHandle secondHandle = CreateHandle(3, VariableTypeIds.SessionDiagnosticsVariableType);
-                using MonitoredItem first = CreateItem(server.Object, manager, firstHandle, 2);
-                using MonitoredItem second = CreateItem(server.Object, manager, secondHandle, 3);
-                manager.Created(firstHandle, first);
-                manager.Created(secondHandle, second);
+                using DataChangeMonitoredItem first = CreateItem(server.Object, manager, firstHandle, 2);
+                using DataChangeMonitoredItem second = CreateItem(server.Object, manager, secondHandle, 3);
+                manager.Created(firstHandle, first.AsData());
+                manager.Created(secondHandle, second.AsData());
                 Assert.That(timers.Active, Is.EqualTo(1));
                 Assert.That(timers.Created, Is.EqualTo(1));
 
-                await manager.ChangeAsync(firstHandle, first, MonitoringMode.Disabled).ConfigureAwait(false);
+                await manager.ChangeAsync(firstHandle, first.AsData(), MonitoringMode.Disabled).ConfigureAwait(false);
                 Assert.That(timers.Active, Is.EqualTo(1));
                 Assert.That(timers.Created, Is.EqualTo(1));
-                await manager.DeletedAsync(secondHandle, second).ConfigureAwait(false);
+                await manager.DeletedAsync(secondHandle, second.AsData()).ConfigureAwait(false);
                 Assert.That(timers.Active, Is.Zero);
 
-                await manager.ChangeAsync(firstHandle, first, MonitoringMode.Reporting).ConfigureAwait(false);
+                await manager.ChangeAsync(firstHandle, first.AsData(), MonitoringMode.Reporting).ConfigureAwait(false);
                 Assert.That(timers.Active, Is.EqualTo(1));
                 Assert.That(timers.Created, Is.EqualTo(2));
-                await manager.ChangeAsync(firstHandle, first, MonitoringMode.Sampling).ConfigureAwait(false);
+                await manager.ChangeAsync(firstHandle, first.AsData(), MonitoringMode.Sampling).ConfigureAwait(false);
                 Assert.That(timers.Created, Is.EqualTo(2));
                 await manager.SetDiagnosticsEnabledAsync(
                     server.Object.DefaultSystemContext, false).ConfigureAwait(false);
@@ -153,7 +153,7 @@ namespace Opc.Ua.Server.Tests
                 await manager.SetDiagnosticsEnabledAsync(
                     server.Object.DefaultSystemContext, true).ConfigureAwait(false);
                 Assert.That(timers.Active, Is.EqualTo(1));
-                await manager.DeletedAsync(firstHandle, first).ConfigureAwait(false);
+                await manager.DeletedAsync(firstHandle, first.AsData()).ConfigureAwait(false);
                 Assert.That(timers.Active, Is.Zero);
             }
         }
@@ -357,13 +357,13 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Creates a reporting monitored item for the supplied variable handle.
         /// </summary>
-        private static MonitoredItem CreateItem(
+        private static DataChangeMonitoredItem CreateItem(
             IServerInternal server,
             IAsyncNodeManager manager,
             NodeHandle handle,
             uint id)
         {
-            return new MonitoredItem(
+            return new DataChangeMonitoredItem(
                 server, manager, handle, 1, id,
                 new ReadValueId { NodeId = handle.NodeId, AttributeId = Attributes.Value },
                 DiagnosticsMasks.None, TimestampsToReturn.Both, MonitoringMode.Reporting,
@@ -393,7 +393,7 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             public void Created(NodeHandle handle, MonitoredItem item)
             {
-                OnMonitoredItemCreated(m_context, handle, item);
+                OnMonitoredItemCreated(m_context, handle, item.AsData());
             }
 
             public async Task WithAdmittedOperationAsync(
@@ -413,7 +413,7 @@ namespace Opc.Ua.Server.Tests
             public ValueTask ChangeAsync(NodeHandle handle, MonitoredItem item, MonitoringMode mode)
             {
                 MonitoringMode previous = item.SetMonitoringMode(mode);
-                return OnMonitoringModeChangedAsync(m_context, handle, item, previous, mode);
+                return OnMonitoringModeChangedAsync(m_context, handle, item.AsData(), previous, mode);
             }
 
             /// <summary>
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             public ValueTask DeletedAsync(NodeHandle handle, MonitoredItem item)
             {
-                return OnMonitoredItemDeletedAsync(m_context, handle, item);
+                return OnMonitoredItemDeletedAsync(m_context, handle, item.AsData());
             }
 
             /// <summary>

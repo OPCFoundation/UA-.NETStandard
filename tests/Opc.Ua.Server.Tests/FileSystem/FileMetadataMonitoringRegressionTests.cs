@@ -75,7 +75,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                     var notifications = new Queue<MonitoredItemNotification>();
                     using var publishContext = new OperationContext(
                         new RequestHeader(), null, RequestType.Publish, RequestLifetime.None);
-                    item.Publish(publishContext, notifications, new Queue<DiagnosticInfo>(), 10, NullLogger.Instance);
+                    item.AsData().Publish(publishContext, notifications, new Queue<DiagnosticInfo>(), 10, NullLogger.Instance);
 
                     Assert.That(notifications, Has.Count.EqualTo(1));
                     DataValue first = notifications.Dequeue().Value;

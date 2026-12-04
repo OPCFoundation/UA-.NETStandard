@@ -417,10 +417,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             using var fixture = new IdentityFixture();
             using MonitoredItem item = fixture.CreateItem();
-            item.QueueEvent(new EventFieldList { EventFields = [s_id] });
+            item.AsEvent().QueueEvent(new EventFieldList { EventFields = [s_id] });
             var notifications = new Queue<QueuedEvent>();
             using var context = NewContext();
-            item.Publish(context, notifications, 8);
+            item.AsEvent().Publish(context, notifications, 8);
 
             Assert.That(notifications, Has.Count.EqualTo(1), "Legacy native output must not be silently dropped.");
             Assert.That(fixture.Manager.EventIdentityAdmissionStatus, Is.EqualTo(StatusCodes.BadNotSupported));
@@ -441,7 +441,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             reservation.Attach(fixture.Context, state);
             using MonitoredItem item = fixture.CreateItem();
 
-            AssertStatus(() => item.QueueEvent(new QueuedEvent(new EventFieldList { EventFields = [s_otherId] }, state)),
+            AssertStatus(() => item.AsEvent().QueueEvent(new QueuedEvent(new EventFieldList { EventFields = [s_otherId] }, state)),
                 StatusCodes.BadNotSupported);
         }
 
@@ -454,14 +454,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var fixture = new IdentityFixture();
             EnableAdmission(fixture);
             using MonitoredItem item = fixture.CreateItem();
-            item.QueueEvent(Event(s_id));
+            item.AsEvent().QueueEvent(Event(s_id));
             var notifications = new Queue<QueuedEvent>();
             using var context = NewContext();
-            item.Publish(context, notifications, 8);
+            item.AsEvent().Publish(context, notifications, 8);
             Assert.That(notifications, Has.Count.EqualTo(1));
             QueuedEvent fields = WithChangedFields(notifications.Dequeue(), [s_otherId]);
 
-            AssertStatus(() => item.QueueEvent(fields), StatusCodes.BadSecurityChecksFailed);
+            AssertStatus(() => item.AsEvent().QueueEvent(fields), StatusCodes.BadSecurityChecksFailed);
         }
 
         /// <summary>
@@ -479,23 +479,23 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
             BaseEventState unowned = Event(s_id);
-            await EventManager.ReportEventAsync(unowned, nodeManager.Object, [item]).ConfigureAwait(false);
+            await EventManager.ReportEventAsync(unowned, nodeManager.Object, [item.AsEvent()]).ConfigureAwait(false);
 
             var notifications = new Queue<QueuedEvent>();
             using var context = NewContext();
-            item.Publish(context, notifications, 8);
+            item.AsEvent().Publish(context, notifications, 8);
             Assert.That(notifications, Is.Empty, "A rejected receiver must not queue an unowned occurrence.");
-            AssertStatus(() => item.QueueEvent(unowned), StatusCodes.BadSecurityChecksFailed);
+            AssertStatus(() => item.AsEvent().QueueEvent(unowned), StatusCodes.BadSecurityChecksFailed);
 
             BaseEventState owned = Event(s_id);
             reservation.Attach(fixture.Context, owned);
-            await EventManager.ReportEventAsync(owned, nodeManager.Object, [item]).ConfigureAwait(false);
-            item.Publish(context, notifications, 8);
+            await EventManager.ReportEventAsync(owned, nodeManager.Object, [item.AsEvent()]).ConfigureAwait(false);
+            item.AsEvent().Publish(context, notifications, 8);
             Assert.That(notifications, Has.Count.EqualTo(1));
             Assert.That(notifications.Peek().EventFields[0].TryGetValue(out ByteString id), Is.True);
             Assert.That(id, Is.EqualTo(s_id));
             nodeManager.Verify(manager => manager.ValidateEventRolePermissionsAsync(
-                item, It.IsAny<IFilterTarget>(), CancellationToken.None), Times.Exactly(2));
+                item.AsEvent(), It.IsAny<IFilterTarget>(), CancellationToken.None), Times.Exactly(2));
         }
 
         /// <summary>
@@ -534,10 +534,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             DrainSentMessage(fixture, item, acknowledge);
             CollectUnownedTargets();
 
-            item.QueueEvent(Event(s_otherId));
+            item.AsEvent().QueueEvent(Event(s_otherId));
             var notifications = new Queue<QueuedEvent>();
             using var context = NewContext();
-            item.Publish(context, notifications, 8);
+            item.AsEvent().Publish(context, notifications, 8);
             Assert.That(notifications, Has.Count.EqualTo(1));
             Assert.That(notifications.Peek().EventFields[0].TryGetValue(out ByteString id), Is.True);
             Assert.That(id, Is.EqualTo(s_otherId));
@@ -778,7 +778,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             BaseEventState state = Event(s_id);
             fixture.Manager.AdmitEvent(fixture.Context, state);
-            item.QueueEvent(state);
+            item.AsEvent().QueueEvent(state);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -788,7 +788,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 fixture.Manager.ReserveEventIdentity(s_id, new Origin());
             BaseEventState state = Event(s_id);
             reservation.Attach(fixture.Context, state);
-            item.QueueEvent(state);
+            item.AsEvent().QueueEvent(state);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -796,7 +796,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var published = new Queue<QueuedEvent>();
             using var context = NewContext();
-            item.Publish(context, published, 8);
+            item.AsEvent().Publish(context, published, 8);
             Assert.That(published, Has.Count.EqualTo(1));
             Assert.That(published.Peek().EventFields[0].TryGetValue(out ByteString id), Is.True);
             Assert.That(id, Is.EqualTo(s_id));
@@ -819,7 +819,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             EnqueueProjectedOccurrence(fixture, item);
             var published = new Queue<QueuedEvent>();
             using var context = NewContext();
-            item.Publish(context, published, 8);
+            item.AsEvent().Publish(context, published, 8);
             Assert.That(published, Has.Count.EqualTo(1));
             return published;
         }
@@ -862,7 +862,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             QueueNativeOccurrence(fixture, item);
             var published = new Queue<QueuedEvent>();
             using var context = NewContext();
-            item.Publish(context, published, 8);
+            item.AsEvent().Publish(context, published, 8);
             Assert.That(published, Has.Count.EqualTo(1));
             return NewLeasedMessage(queue, published, out rented);
         }
@@ -942,7 +942,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             EnqueueProjectedOccurrence(fixture, item);
             var published = new Queue<QueuedEvent>();
             using var context = NewContext();
-            item.Publish(context, published, 8);
+            item.AsEvent().Publish(context, published, 8);
             Assert.That(published, Has.Count.EqualTo(1));
             var sent = new SentMessageQueue(
                 () => 1, 1, null,

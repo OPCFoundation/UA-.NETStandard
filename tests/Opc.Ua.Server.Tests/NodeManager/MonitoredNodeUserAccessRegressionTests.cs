@@ -58,8 +58,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var session = new Mock<ISession>();
                 session.SetupGet(value => value.Id).Returns(new NodeId("authenticated", 1));
                 session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-                Mock<IDataChangeMonitoredItem2> first = CreateItem(1, session.Object, identity.Object);
-                Mock<IDataChangeMonitoredItem2> late = CreateItem(2, session.Object, identity.Object);
+                Mock<ISampledDataChangeMonitoredItem> first = CreateItem(1, session.Object, identity.Object);
+                Mock<ISampledDataChangeMonitoredItem> late = CreateItem(2, session.Object, identity.Object);
                 bool attached = !attachesAfterCapture;
                 late.SetupGet(value => value.Session).Returns(() => attached ? session.Object : null!);
                 var monitored = new MonitoredNode2(manager.Object, server.Object, node);
@@ -87,7 +87,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await monitored.DisposeAsync().ConfigureAwait(false);
                 }
                 var delivered = late.Invocations.Where(value =>
-                    value.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue)).ToArray();
+                    value.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).ToArray();
                 Assert.That(delivered, Has.Length.EqualTo(1),
                     "Only the change captured after this subscriber joined belongs to this subscriber.");
                 Assert.That(delivered[0].Arguments[0], Is.TypeOf<DataValue>());
@@ -165,10 +165,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Creates one authenticated data-change subscriber with stable session attribution.
         /// </summary>
-        private static Mock<IDataChangeMonitoredItem2> CreateItem(
+        private static Mock<ISampledDataChangeMonitoredItem> CreateItem(
             uint id, ISession session, IUserIdentity identity)
         {
-            var item = new Mock<IDataChangeMonitoredItem2>();
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(id);
             item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
             item.SetupGet(value => value.IndexRange).Returns(NumericRange.Null);
@@ -229,7 +229,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var subscriberSession = new Mock<ISession>();
                 subscriberSession.SetupGet(s => s.Id).Returns(new NodeId("subscriber", 1));
                 subscriberSession.SetupGet(s => s.EffectiveIdentity).Returns(subscriberIdentity);
-                var item = new Mock<IDataChangeMonitoredItem2>();
+                var item = new Mock<ISampledDataChangeMonitoredItem>();
                 item.SetupGet(m => m.Id).Returns(1u);
                 item.SetupGet(m => m.AttributeId).Returns(Attributes.Value);
                 item.SetupGet(m => m.IndexRange).Returns(NumericRange.Null);
@@ -258,7 +258,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await monitoredNode.DisposeAsync().ConfigureAwait(false);
 
                 var queued = item.Invocations
-                    .Where(i => i.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue))
+                    .Where(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue))
                     .Select(i => ((DataValue)i.Arguments[0]!, (ServiceResult)i.Arguments[1]!))
                     .ToList();
                 Assert.That(queued, Has.Count.EqualTo(1));
