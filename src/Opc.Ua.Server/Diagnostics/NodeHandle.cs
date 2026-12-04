@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
+
 namespace Opc.Ua.Server
 {
     /// <summary>
@@ -83,9 +85,9 @@ namespace Opc.Ua.Server
         public MonitoredNode2 MonitoredNode { get; set; } = null!;
 
         /// <summary>
-        /// The node manager that returned this resolved handle while a Read request was
-        /// validated; it reads the node through this handle instead of resolving it again.
+        /// The nodes an overridden handle lookup put into its cache, handed to the
+        /// validation of the handle; <c>null</c> once consumed or when the lookup cached none.
         /// </summary>
-        internal AsyncCustomNodeManager? RoutedBy { get; set; }
+        internal IDictionary<NodeId, NodeState>? LookupCache { get; set; }
     }
 }

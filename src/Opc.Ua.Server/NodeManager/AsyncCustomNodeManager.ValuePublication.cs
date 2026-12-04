@@ -161,9 +161,14 @@ namespace Opc.Ua.Server
                     ParsedIndexRange = item.IndexRange,
                     DataEncoding = item.DataEncoding
                 };
-                var values = new List<DataValue> { default };
-                var errors = new List<ServiceResult> { ServiceResult.Good };
-                await ReadAsync(context, 0, [read], values, errors, ct).ConfigureAwait(false);
+                DataValue[] values = [default];
+                ServiceResult[] errors = [ServiceResult.Good];
+                object? handle = await GetManagerHandleAsync(item.NodeId, ct).ConfigureAwait(false);
+                if (handle != null)
+                {
+                    var batch = new OperationBatch<ReadValueId, DataValue>([read], [handle], values, errors);
+                    await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, ct).ConfigureAwait(false);
+                }
                 ct.ThrowIfCancellationRequested();
                 if (ServiceResult.IsBad(errors[0]))
                 {

@@ -1296,7 +1296,7 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                var readValueId = new ReadValueId
+                return new ReadValueId
                 {
                     NodeId = NodeId,
                     AttributeId = AttributeId,
@@ -1304,11 +1304,6 @@ namespace Opc.Ua.Server
                     ParsedIndexRange = m_parsedIndexRange,
                     DataEncoding = DataEncoding
                 };
-                if (ManagerHandle is { } handle)
-                {
-                    readValueId.Handle = handle;
-                }
-                return readValueId;
             }
         }
 
