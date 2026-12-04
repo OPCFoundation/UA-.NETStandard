@@ -277,7 +277,7 @@ canonical URI string before claiming a facet):
   service calls (channel/secure-channel/session/activate/cancel). The
   audit and redaction APIs are provided by `Opc.Ua.Server`.
 - **Model Change Tracking** — Server-side `ModelChangeAggregator` with
-  auto-emitted `GeneralModelChangeEvent` from `CustomNodeManager`;
+  auto-emitted `GeneralModelChangeEvent` from `AsyncCustomNodeManager`;
   client-side per-node `INodeCache.InvalidateNode`. See
   [Model Change Tracking](ModelChangeTracking.md).
 - **Durable Subscriptions** — Subscriptions that persist across reconnects.
@@ -285,8 +285,8 @@ canonical URI string before claiming a facet):
 - **Complex Types** — Custom structures and enumerations; see
   [Complex Types](ComplexTypes.md).
 - **Async server NodeManagers** — TAP-based `AsyncCustomNodeManager` is the
-  recommended base for new NodeManagers, and every NodeManager shipped with
-  the stack has migrated to it. See [Async Server Support](AsyncServerSupport.md).
+  base for custom NodeManagers; the synchronous `CustomNodeManager2` was
+  removed in 2.1. See [Async Server Support](AsyncServerSupport.md).
 - **Session-less invocation** (Part 4 §6.3) - opt-in invocation of the permitted
   service sets through the existing identity/authorization pipeline; this does
   not enable session-less subscriptions. See [Session-less invocation](SessionlessInvocation.md).

@@ -30,9 +30,8 @@ The model **does not replace** the existing
 [`IUserIdentity`](../src/Opc.Ua.Core/Stack/Client/IUserIdentity.cs) /
 [`IUserIdentityTokenHandler`](../src/Opc.Ua.Core/Stack/Types/IUserIdentityTokenHandler.cs)
 contracts that ship on the wire — those are still the canonical
-on-the-wire types. The provider model layers on top of those types so
-legacy callbacks keep working during migration, while new code can
-register `IUserTokenAuthenticator` instances directly.
+on-the-wire types. The provider model layers on top of those types;
+servers register `IUserTokenAuthenticator` instances directly.
 
 ## Contents
 
@@ -58,9 +57,8 @@ register `IUserTokenAuthenticator` instances directly.
 - [How-to: server-side authentication](#how-to-server-side-authentication)
 - [How-to: client-side provider selection](#how-to-client-side-provider-selection)
 - [How-to: migrate from `SessionManager.ImpersonateUser`](#how-to-migrate-from-sessionmanagerimpersonateuser)
-  - [1. Legacy event code](#1-legacy-event-code)
-  - [2. Implement an authenticator for that token type](#2-implement-an-authenticator-for-that-token-type)
-  - [3. Register via dependency injection or the server registry](#3-register-via-dependency-injection-or-the-server-registry)
+  - [1. Implement an authenticator for that token type](#1-implement-an-authenticator-for-that-token-type)
+  - [2. Register via dependency injection or the server registry](#2-register-via-dependency-injection-or-the-server-registry)
 - [Implementing your own provider](#implementing-your-own-provider)
   - [Entra ID provider](#entra-id-provider)
   - [OIDC provider](#oidc-provider)
@@ -964,31 +962,12 @@ manner, such as a VPN.
 ## How-to: migrate from `SessionManager.ImpersonateUser`
 
 The event was marked `[Obsolete]` in 2.0 and removed in 2.1. Move
-validation into one `IUserTokenAuthenticator` per token type. See
-[2.0 migration guide — User Identity Providers](migrate/2.0.x/identity.md#user-identity-providers)
-for the full migration table.
+validation into one `IUserTokenAuthenticator` per token type. For the
+legacy event code and the full migration table, see the
+[2.0 version of this guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/IdentityProviders.md#how-to-migrate-from-sessionmanagerimpersonateuser)
+and [Removed obsolete API](MigrationGuide.md#removed-obsolete-api).
 
-### 1. Legacy event code
-
-```csharp
-server.CurrentInstance.SessionManager.ImpersonateUser +=
-    SessionManager_ImpersonateUser;
-
-private void SessionManager_ImpersonateUser(
-    Session session, ImpersonateEventArgs args)
-{
-    if (args.NewIdentity is UserNameIdentityToken userName &&
-        ValidatePassword(userName.UserName, userName.DecryptedPassword))
-    {
-        args.Identity = new UserIdentity(userName);
-        return;
-    }
-
-    args.Identity = null;
-}
-```
-
-### 2. Implement an authenticator for that token type
+### 1. Implement an authenticator for that token type
 
 ```csharp
 public sealed class MyUserNameAuthenticator : IUserTokenAuthenticator
@@ -1012,7 +991,7 @@ public sealed class MyUserNameAuthenticator : IUserTokenAuthenticator
 }
 ```
 
-### 3. Register via dependency injection or the server registry
+### 2. Register via dependency injection or the server registry
 
 ```csharp
 services.AddOpcUa()

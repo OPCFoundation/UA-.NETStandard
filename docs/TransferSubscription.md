@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # TransferSubscriptions
 
 ## Contents
@@ -75,7 +80,8 @@ To opt into automatic in-place recovery, set `SubscriptionRecoveryPolicy.Recreat
 var subscription = new Subscription(telemetry, options)
 {
     RecoveryPolicy = SubscriptionRecoveryPolicy.RecreateOnUnsolicitedTransfer,
-    FastDataChangeCallback = OnDataChange
+    // An ISubscriptionNotificationMessageHandler
+    NotificationMessageHandler = notificationHandler
 };
 ```
 

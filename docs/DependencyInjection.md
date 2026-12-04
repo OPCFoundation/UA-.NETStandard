@@ -1552,9 +1552,9 @@ entry resolves the registered `IAccessTokenProvider` whose
 > `ICertificatePasswordProvider`, or `IAccessTokenProvider`) as a
 > second positional argument.
 
-`ManagedSessionOptions.Identity` (eager) is `[Obsolete]` — set
-`ManagedSessionOptions.IdentityProvider` instead for lazy / refreshable
-identities. The `ManagedSession` proactive-refresh scheduler keys off
+The public `ManagedSessionOptions.Identity` setter (eager) was removed in 2.1 —
+set `ManagedSessionOptions.IdentityProvider` for lazy / refreshable identities,
+or use `ManagedSessionBuilder.WithUserIdentity` for a fixed identity. The `ManagedSession` proactive-refresh scheduler keys off
 `IClientIdentityProvider.ExpiresAt`.
 
 ## Complex types

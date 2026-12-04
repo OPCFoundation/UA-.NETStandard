@@ -72,9 +72,10 @@ The server library provides these TAP features:
   - `IModifyMonitoredItemsAsyncNodeManager` for async monitored item modification
   - `ICreateMonitoredItemsAsyncNodeManager` for async monitored item creation
 
-> `MasterNodeManager` detects which asynchronous interfaces a node manager
-> implements. It uses an asynchronous implementation when available and
-> otherwise falls back to the synchronous implementation.
+> In 2.0, `MasterNodeManager` detected which of these interfaces a node
+> manager implemented and fell back to the synchronous implementation for the
+> others. In 2.1 every registered node manager is an `IAsyncNodeManager`,
+> which combines all of them.
 
 - The server supports fully asynchronous node managers that implement
   `IAsyncNodeManager`. Register one with
@@ -90,12 +91,10 @@ The server library provides these TAP features:
 
 ## Async method calls
 
-`AsyncCustomNodeManager` dispatches method calls asynchronously. A legacy
-`CustomNodeManager2` supports asynchronous method callbacks only when it also
-implements `ICallAsyncNodeManager`. Generated method
+`AsyncCustomNodeManager` dispatches method calls asynchronously. Generated method
 state classes expose asynchronous callbacks such as
 `UpdateCertificateMethodState.OnCallAsync`; the server uses these callbacks
-when the node manager implements the interface. For a generic method handler,
+when the node manager dispatches calls asynchronously. For a generic method handler,
 use `MethodState.OnCallMethod2Async`.
 
 ## AsyncCustomNodeManager
@@ -150,7 +149,7 @@ for the browser contract.
 
 ### Locking strategy vs CustomNodeManager2
 
-The synchronous `CustomNodeManager2` service paths use coarse-grained manager
+The synchronous 2.0 `CustomNodeManager2` service paths used coarse-grained manager
 synchronization. `AsyncCustomNodeManager` instead coordinates writes and
 monitored-item management with awaitable semaphores while leaving node-state
 synchronization inside `NodeState`.
@@ -190,7 +189,7 @@ an atomic multi-attribute transaction.
 See the [threading contract for nodes and browsers](NodeManagers.md#threading-contract-for-nodes-and-browsers)
 for supported operations, snapshot boundaries, and browser ownership.
 
-| Concern                          | `CustomNodeManager2`       | `AsyncCustomNodeManager`           |
+| Concern                          | `CustomNodeManager2` (2.0) | `AsyncCustomNodeManager`           |
 |----------------------------------|----------------------------|------------------------------------|
 | Address-space reads              | Manager synchronization   | Internally synchronized node APIs |
 | Write service operations         | Manager synchronization   | Awaitable write serialization     |

@@ -13,9 +13,10 @@ stack:
    event-driven API. Items added with
    `subscription.AddItem(item); subscription.ApplyChangesAsync()`;
    notifications delivered through the per-item `Notification` event
-   or the per-subscription `FastDataChangeCallback` / `FastEventCallback`
-   (obsolete, see the
-   [Migration Guide](MigrationGuide.md#migrating-from-the-classic-subscription-fast-callbacks-and-defaultsubscription)).
+   or a per-subscription `NotificationMessageHandler`
+   (`ISubscriptionNotificationMessageHandler`). The `FastDataChangeCallback` /
+   `FastEventCallback` delegates were removed in 2.1, see the
+   [Migration Guide](MigrationGuide.md#migrating-from-the-classic-subscription-fast-callbacks-and-defaultsubscription).
 2. **V2 `ISubscriptionManager` / `ISubscription`** — the options-based
    callback API in `src/Opc.Ua.Client/Subscription/`. Items added
    with `subscription.MonitoredItems.TryAdd(name, options, out _)`;
@@ -453,8 +454,8 @@ By default a session acknowledges a notification once it was dispatched to the a
 Applications that must not lose a notification before they processed it downstream
 (at-least-once delivery), or that need their own acknowledgement policy, configure the
 session's acknowledgement providers. They work with the V2 and the classic subscription
-engine, are fixed when the session is created and replace the obsolete
-`ISession.PublishSequenceNumbersToAcknowledge` event.
+engine, are fixed when the session is created and replace the
+`ISession.PublishSequenceNumbersToAcknowledge` event, which was removed in 2.1.
 
 | Type | Purpose |
 |---|---|
@@ -614,8 +615,7 @@ mode.
   message or rejected the acknowledgement; the status tells why), `OwnerRetired` (the
   subscription was deleted, recreated or completed, another subscription owns its id, or
   the session ended) and `Abandoned` (the engine was disposed before the acknowledgement
-  was confirmed by the server, including one still in flight, or an obsolete
-  `PublishSequenceNumbersToAcknowledge` handler dropped it).
+  was confirmed by the server, including one still in flight).
   Internal confirmation state is retired before observer delivery. A slow observer cannot
   retain that internal state or revive an ended confirmation. Observer delivery is ordered,
   asynchronous and buffered; a slow observer can still grow the notification backlog.
@@ -628,17 +628,10 @@ mode.
 
 ### Legacy acknowledgement event
 
-`ISession.PublishSequenceNumbersToAcknowledge` is obsolete; use the providers above. It is
-still honored, with its previous behaviour, when no acknowledgement provider is
-configured; with a provider it is not raised. A handler can move entries from
-`AcknowledgementsToSend` to `DeferredAcknowledgementsToSend`; deferred entries are
-reconsidered on later Publish attempts and removed when their subscription is retired.
-Acknowledgements a handler adds itself are attributed to the subscription that currently
-uses their id and validated like the others. The handler is never invoked concurrently,
-must be idempotent (an acknowledgement of a failed request is presented again) and should
-not block. If it throws, the error is logged and every acknowledgement presented to it is
-sent (fail-open). When more than 1000 acknowledgements are deferred, a warning is logged
-once until the backlog drains.
+The `ISession.PublishSequenceNumbersToAcknowledge` event was removed in 2.1; use the
+providers above, configured through `ManagedSessionOptions.AcknowledgementProvider`. See
+[Removed obsolete API](MigrationGuide.md#removed-obsolete-api) and the
+[2.0 description of the event](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/Subscriptions.md#legacy-acknowledgement-event).
 
 ## Publishing during session recovery
 
@@ -1289,9 +1282,9 @@ reconciliation, etc.) along with the recommended V2 alternative.
 
 | Classic | V2 |
 |---|---|
-| `s.FastDataChangeCallback` (delegate) | `ISubscriptionNotificationHandler.OnDataChangeNotificationAsync(...)` |
-| `s.FastKeepAliveCallback` (delegate) | `ISubscriptionNotificationHandler.OnKeepAliveNotificationAsync(...)` |
-| `s.FastEventCallback` | `ISubscriptionNotificationHandler.OnEventDataNotificationAsync(...)` |
+| `s.NotificationMessageHandler` data change payloads (replaces `FastDataChangeCallback`, removed in 2.1) | `ISubscriptionNotificationHandler.OnDataChangeNotificationAsync(...)` |
+| `s.PublishStatusChanged` with `PublishStateChangedMask.KeepAlive` (replaces `FastKeepAliveCallback`, removed in 2.1) | `ISubscriptionNotificationHandler.OnKeepAliveNotificationAsync(...)` |
+| `s.NotificationMessageHandler` event payloads (replaces `FastEventCallback`, removed in 2.1) | `ISubscriptionNotificationHandler.OnEventDataNotificationAsync(...)` |
 | `item.Notification += handler` (per-item event) | Per-item dispatch through the handler with `DataValueChange.MonitoredItem` to identify the source. |
 | `s.PublishStatusChanged` / `s.StateChanged` events | Unified into a single callback `ISubscriptionNotificationHandler.OnSubscriptionStateChangedAsync(ISubscription, SubscriptionState, PublishState, CancellationToken)` that surfaces lifecycle (Opened / Created / Modified / Deleted) and publish-state (Republish / Recovered / Transferred) transitions. |
 | `item.DequeueValues()` (client-side cache) | Not on V2 — values stream into the handler. The handler is the cache; callers retain whatever they need. |

@@ -1218,12 +1218,12 @@ implements).
 The static methods on `CertificateFactory`
 (`Create(ReadOnlyMemory<byte>)`, `CreateCertificate(...)`,
 `CreateSigningRequest(...)`, `RevokeCertificate(...)`,
-`CreateCertificateWith{,PEM}PrivateKey(...)`) are marked `[Obsolete]`
-and forward to `Certificate.FromRawData(...)`,
+`CreateCertificateWith{,PEM}PrivateKey(...)`), obsolete in 2.0, were
+removed in 2.1. Use `Certificate.FromRawData(...)`,
 `DefaultCertificateFactory.Instance.*`, and
-`DefaultCertificateIssuer.Instance.*` respectively. The
+`DefaultCertificateIssuer.Instance.*` instead. The
 `CertificateFactory.DefaultKeySize` / `DefaultLifeTime` /
-`DefaultHashSize` constants are intentionally kept un-obsoleted because
+`DefaultHashSize` constants are intentionally kept because
 they remain the canonical default values used across configuration
 sites.
 

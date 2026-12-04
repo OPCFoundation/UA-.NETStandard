@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Model Change Tracking
 
 OPC UA Part 5 §6.4.32 defines `GeneralModelChangeEventType`. Servers use it
@@ -550,7 +555,7 @@ list of `IEventMonitoredItem`, use
 `EventManager.ReportEventAsync(event, nodeManager, items, ct)` — it
 applies the same per-item permission gate before queueing. The legacy
 `EventManager.ReportEvent(IFilterTarget, IList<IEventMonitoredItem>)`
-overload is marked `[Obsolete]` because it bypasses the gate.
+overload, obsolete in 2.0 because it bypassed the gate, was removed in 2.1.
 
 ### The `Affected` array is NOT filtered
 

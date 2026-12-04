@@ -1352,15 +1352,12 @@ for a single fixed endpoint, not to create independently owned sessions.
 ### Migrating from `AttachChannel` / `DetachChannel`
 
 `IClientBase.AttachChannel(ITransportChannel)` and `DetachChannel()`
-are marked `[Obsolete]` but remain functional. Migration path:
+were obsolete in 2.0 and removed in 2.1 (see the
+[2.0 version of this section](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/Sessions.md#migrating-from-attachchannel--detachchannel)).
+Let the channel manager own the channel:
 
 ```csharp
-// Old: manually managed channel
-ITransportChannel ch = await UaChannelBase.CreateUaBinaryChannelAsync(...);
-var session = new Session(ch, config, endpoint);
-await session.OpenAsync(...);
-
-// New: channel manager owns the channel; sessions share it
+// The channel manager owns the channel; sessions share it
 var manager = new ClientChannelManager(config, telemetry);
 Session session = await Session.CreateAsync(manager, config, endpoint, ...);
 ```
