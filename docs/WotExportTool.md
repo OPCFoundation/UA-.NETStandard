@@ -158,9 +158,22 @@ authoritative. A schema that cannot be fully represented, such as a recursive
 Structure or an unresolved type, produces a diagnostic with the document and
 schema pointer. Include all required DataType models to reduce these gaps.
 
+Abstract Structure values keep an open object schema so concrete subtypes can
+add fields. Declared and inherited fields remain in the schema. The exporter
+reports the schema as incomplete at each affected value location because the
+abstract declaration does not identify the concrete result type.
+
+Integer-backed OptionSets use the full unsigned range of their concrete storage
+type. Subtypes of the structured `OptionSet` (`i=12755`) are not integer
+bitmasks: their native value carries both `Value` and `ValidBits`. This structured
+form is outside the binding. The exporter retains its native representation and
+reports an incomplete generic WoT schema at each affected value location.
+
 Concrete integer properties have exact storage bounds at their scalar or
 array-item schemas. Resolved custom simple types use their concrete storage
-type. Tighter authored constraints remain in place. An empty intersection
+type. Concrete Enumeration properties use the Int32 storage bounds
+`-2147483648` and `2147483647` and retain their named `oneOf` alternatives.
+Tighter authored constraints remain in place. An empty intersection
 fails export. These added storage bounds do not apply to Method/Event schemas,
 abstract numeric types, or nested Structure fields.
 
@@ -242,14 +255,46 @@ Fallback Thing Models for view-only or standalone-method NodeSets also
 receive registry identities and namespace versions. Their native view or
 method is preserved.
 
-The first conversion pass retains model identity, version, key allocations,
-and readable DataType definitions.
-It disposes each source's generated documents before it converts the next
-source. A second pass converts and writes one source at a time.
-Generated JSON payloads do not accumulate across the input tree; the local
+Each source is converted and checked for source preservation once. The command
+stores its validated JSON in temporary files and disposes its document buffers.
+It then reads one source at a time to register model identities, versions,
+key allocations, and readable DataType definitions, and to write registry links.
+Generated JSON payloads do not accumulate across the input tree. The local
 type resolver still retains the loaded NodeSets.
+Temporary files are removed on success, failure, or cancellation.
 Conflicting model identities fail affected source exports before files are
 written, including distinct native types that claim the same registry resource.
+
+### Version-specific batches
+
+Use `--batch-plan <file>` when the input contains incompatible model versions.
+The UTF-8 JSON file assigns a resolution context and export targets to each
+group. All paths are relative to the source folder:
+
+```json
+{
+  "groups": [
+    {
+      "sources": ["Schema/Core.NodeSet2.xml", "V1/Device.NodeSet2.xml"],
+      "targets": ["Schema/Core.NodeSet2.xml", "V1/Device.NodeSet2.xml"]
+    },
+    {
+      "sources": ["Schema/Core.NodeSet2.xml", "V2/Device.NodeSet2.xml"],
+      "targets": ["V2/Device.NodeSet2.xml"]
+    }
+  ]
+}
+```
+
+Each input file must be a target in exactly one group. Each target must be
+included in its group's `sources`. A source can be used by more than one group.
+Each group must select compatible model versions.
+The exporter converts each target with its assigned context. Other groups
+reuse that source's validated documents for metadata and registry targets.
+They do not repeat its conversion or preservation checks.
+Name mappings, schema definitions, and registry links use each group's own
+source context. Conflicting versions are not merged into one resolver.
+The batch plan does not disable source-preservation checks.
 
 Links to local support documents keep their local file names.
 Unresolved native references and unrelated external URLs remain unchanged.
@@ -281,6 +326,10 @@ an incomplete set.
 The command prints the source file number, the source path, conversion
 progress, and document counts. It writes warnings and errors to standard
 error. It keeps the converter's diagnostic code and location.
+Add `--summary-warnings` to print the count and first diagnostic for each
+converter warning code, and at most five distinct mapping warnings per source.
+The command reports the number of omitted mapping warnings. Errors are always
+printed in full. Without this option, all warnings are printed.
 If one file fails, the command tries the other files.
 Press Ctrl+C to stop.
 

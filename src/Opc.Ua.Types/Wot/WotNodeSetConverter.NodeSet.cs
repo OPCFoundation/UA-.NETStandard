@@ -237,7 +237,8 @@ namespace Opc.Ua.Wot
                     nativeComplete ? nativeProjection : null,
                     emitEnvelope,
                     options,
-                    diagnostics);
+                    diagnostics,
+                    reportUnruledTypeAffordances: false);
                 if (json.Length == 0)
                 {
                     return new WotConversionResult<WotDocument>(null, diagnostics);
@@ -255,7 +256,8 @@ namespace Opc.Ua.Wot
                     null,
                     emitEnvelope: true,
                     options,
-                    diagnostics);
+                    diagnostics,
+                    reportUnruledTypeAffordances: false);
                 if (json.Length == 0)
                 {
                     return new WotConversionResult<WotDocument>(null, diagnostics);
@@ -307,7 +309,8 @@ namespace Opc.Ua.Wot
             bool foldEventSourceType = true,
             WotReferenceTypeNames? referenceTypes = null,
             IReadOnlyDictionary<string, WotArgumentProperty>? resolvedArgumentProperties = null,
-            string? resolvedEventAncestor = null)
+            string? resolvedEventAncestor = null,
+            bool reportUnruledTypeAffordances = true)
         {
             byte[]? digest = emitEnvelope ? ComputeSha256(nodeSetBytes) : null;
             using var output = new MemoryStream();
@@ -397,7 +400,8 @@ namespace Opc.Ua.Wot
                     foldEventSourceType && nativeProjection is null && !emitEnvelope
                         ? FoldedTypeDefinitionHref(root, nodeSet)
                         : TypeDefinitionHref(root, nodeSet),
-                    eventTypeHrefs, documentHref, projectedNodeIds, documentLocale, resolvedArgumentProperties);
+                    eventTypeHrefs, documentHref, projectedNodeIds, documentLocale, resolvedArgumentProperties,
+                    reportUnruledTypeAffordances);
 
                 if (emitEnvelope)
                 {
@@ -794,7 +798,8 @@ namespace Opc.Ua.Wot
             string? documentHref = null,
             HashSet<string>? projectedNodeIds = null,
             string? documentLocale = null,
-            IReadOnlyDictionary<string, WotArgumentProperty>? resolvedArgumentProperties = null)
+            IReadOnlyDictionary<string, WotArgumentProperty>? resolvedArgumentProperties = null,
+            bool reportUnruledTypeAffordances = true)
         {
             if (root is null)
             {
@@ -1085,6 +1090,11 @@ namespace Opc.Ua.Wot
                         writer, variable, namespaceUris, nodeSet, defaultLocale,
                         facets, owner, referenceTypeNames, documentLocale, scalarContext);
                     AddOptionalAffordance(optionalAffordances, "properties", propertyKeys[ii], variable, nodeSet);
+                    if (reportUnruledTypeAffordances && root is (UAObjectType or UAVariableType))
+                    {
+                        ReportUnruledTypeAffordance(
+                            diagnostics, "properties", propertyKeys[ii], variable, nodeSet, documentHref);
+                    }
                 }
                 writer.WriteEndObject();
             }
@@ -1120,6 +1130,10 @@ namespace Opc.Ua.Wot
                         writer, method, namespaceUris, nodeSet, defaultLocale, root, arguments,
                         condition, referenceTypeNames, scalarContext);
                     AddOptionalAffordance(optionalAffordances, "actions", key, method, nodeSet);
+                    if (reportUnruledTypeAffordances && root is (UAObjectType or UAVariableType))
+                    {
+                        ReportUnruledTypeAffordance(diagnostics, "actions", key, method, nodeSet, documentHref);
+                    }
                 }
                 writer.WriteEndObject();
             }
@@ -1172,6 +1186,32 @@ namespace Opc.Ua.Wot
             {
                 optionalAffordances.Add("/" + collection + "/" + EscapePointerToken(key));
             }
+        }
+
+        /// <summary>
+        /// Reports type affordances whose instance optionality is not stated by a supported modelling rule.
+        /// </summary>
+        private static void ReportUnruledTypeAffordance(
+            List<WotDiagnostic> diagnostics,
+            string collection,
+            string key,
+            UANode node,
+            UANodeSet nodeSet,
+            string? documentHref)
+        {
+            if (GetBaselineModellingRule(node, nodeSet) is not null)
+            {
+                return;
+            }
+            diagnostics.Add(new WotDiagnostic(
+                WotDiagnosticSeverity.Warning,
+                WotDiagnosticCode.UnruledTypeAffordance,
+                "The type member has no supported local modelling rule. The exporter cannot infer a tm:optional " +
+                    "entry from this member; check the effective declaration.",
+                new WotLocation(
+                    jsonPointer: "/" + collection + "/" + EscapePointerToken(key),
+                    nodeId: node.NodeId,
+                    reference: documentHref)));
         }
 
         /// <summary>

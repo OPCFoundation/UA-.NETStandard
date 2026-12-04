@@ -16,7 +16,10 @@ namespace Opc.Ua.Wot.Exporter
     /// Assigns registry addresses to converted models without changing native identities or source payloads.
     /// </summary>
     internal sealed class RegistryModelReferences(
-        string registryBaseUrl, string groupId, ExportModelMapping? mapping = null)
+        string registryBaseUrl,
+        string groupId,
+        ExportModelMapping? mapping = null,
+        RegistryModelClaims? claims = null)
     {
         /// <summary>
         /// Gets limitations of the last written source, including unresolved WoT inheritance.
@@ -51,6 +54,7 @@ namespace Opc.Ua.Wot.Exporter
                     }
                 }
                 var target = new Model(id, identity, version);
+                claims?.Add(id, version, identity);
                 m_models.TryAdd(identity, target);
                 AddAlias(id, target);
                 AddAlias(identity.ToString(), target);
@@ -390,7 +394,9 @@ namespace Opc.Ua.Wot.Exporter
         /// <exception cref="FormatException"></exception>
         private void ValidateModel(Model model)
         {
-            if (m_ambiguous.Contains(model.Id) || m_ambiguous.Contains(model.NativeIdentity.ToString()))
+            if (m_ambiguous.Contains(model.Id) ||
+                m_ambiguous.Contains(model.NativeIdentity.ToString()) ||
+                claims?.IsAmbiguous(model.Id, model.Version) == true)
             {
                 throw new FormatException($"The model identity is ambiguous: {model.Id} ({model.NativeIdentity}).");
             }
@@ -451,5 +457,41 @@ namespace Opc.Ua.Wot.Exporter
 
         /// <summary>Tracks aliases shared by distinct native types or incompatible model versions.</summary>
         private readonly HashSet<string> m_ambiguous = new(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Tracks registry resource claims across otherwise independent resolution contexts.
+    /// </summary>
+    internal sealed class RegistryModelClaims
+    {
+        /// <summary>
+        /// Records a model's native identity for its registry ID and version.
+        /// </summary>
+        public void Add(string id, string? version, ExpandedNodeId identity)
+        {
+            var key = (id, version);
+            if (m_claims.TryGetValue(key, out ExpandedNodeId existing) && existing != identity)
+            {
+                m_ambiguous.Add(key);
+            }
+            else
+            {
+                m_claims[key] = identity;
+            }
+        }
+
+        /// <summary>
+        /// Determines whether distinct native identities claim the same registry resource.
+        /// </summary>
+        public bool IsAmbiguous(string id, string? version)
+        {
+            return m_ambiguous.Contains((id, version));
+        }
+
+        /// <summary>Tracks the first native identity claiming each registry resource.</summary>
+        private readonly Dictionary<(string Id, string? Version), ExpandedNodeId> m_claims = [];
+
+        /// <summary>Tracks resources claimed by more than one native identity.</summary>
+        private readonly HashSet<(string Id, string? Version)> m_ambiguous = [];
     }
 }

@@ -23,6 +23,179 @@ namespace Opc.Ua.Types.Tests.Wot
     public sealed class WotVerifiedDocumentSetTests
     {
         /// <summary>
+        /// Preserves the UaModeler extension wrapper through serialized source partitions.
+        /// </summary>
+        [Test]
+        public async Task UaModelerExtensionSurvivesSerializedPartitionsAsync()
+        {
+            const string xml = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd"
+                  xmlns:ua="http://unifiedautomation.com/Configuration/NodeSet.xsd">
+                  <NamespaceUris><Uri>http://opcfoundation.org/UA/CommercialKitchenEquipment/</Uri></NamespaceUris>
+                  <Extensions>
+                    <Extension>
+                      <ua:ModelInfo Tool="UaModeler" Hash="G73j02r2kSZoz6ijhdZfEQ==" Version="1.6.5" />
+                    </Extension>
+                  </Extensions>
+                  <UAObjectType NodeId="ns=1;i=1001" BrowseName="1:KitchenDeviceType">
+                    <DisplayName>KitchenDeviceType</DisplayName>
+                    <References><Reference ReferenceType="i=45" IsForward="false">i=58</Reference></References>
+                  </UAObjectType>
+                </UANodeSet>
+                """;
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+            UANodeSet source = UANodeSet.Read(stream)!;
+
+            WotConversionResult<WotDocumentSet> result =
+                await WotNodeSetConverter.FromNodeSetDocumentsAsync(source, "model").ConfigureAwait(false);
+
+            Assert.That(result.Success, Is.True, Describe(result));
+            using WotDocumentSet documents = result.Value!;
+            using WotDocumentSet reloaded = Reload(documents);
+            await AssertEquivalentAsync(source, reloaded, new WotNodeSetConverterOptions()).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Ignores residue-only extensions without changing authored container presence.
+        /// </summary>
+        [Test]
+        public void PreservedComparisonIgnoresResidueAndRetainsExtensionContainerPresence()
+        {
+            const string vocabularyNamespace = "http://opcfoundation.org/UA/WoT-Binding/";
+            var extensionDocument = new System.Xml.XmlDocument { XmlResolver = null };
+            System.Xml.XmlElement residue = extensionDocument.CreateElement(
+                "uav", "WoTJsonResidue", vocabularyNamespace);
+            var reconstructed = new UANodeSet { Extensions = [residue] };
+
+            var absentComparison = WotNodeSetConverter.ComparePreservedDocumentSet(new UANodeSet(), reconstructed);
+            Assert.That(
+                absentComparison.AreEquivalent,
+                Is.True,
+                string.Join("; ", absentComparison.Differences));
+
+            var explicitlyEmpty = new UANodeSet { Extensions = [] };
+            var emptyComparison = WotNodeSetConverter.ComparePreservedDocumentSet(explicitlyEmpty, reconstructed);
+            Assert.That(
+                emptyComparison.AreEquivalent,
+                Is.True,
+                string.Join("; ", emptyComparison.Differences));
+
+            var missingContainerComparison = WotNodeSetConverter.ComparePreservedDocumentSet(
+                new UANodeSet(), explicitlyEmpty);
+            Assert.That(missingContainerComparison.AreEquivalent, Is.False);
+
+            System.Xml.XmlElement authored = extensionDocument.CreateElement("authored", "urn:test");
+            reconstructed.Extensions = [residue, authored];
+            var authoredComparison = WotNodeSetConverter.ComparePreservedDocumentSet(new UANodeSet(), reconstructed);
+            Assert.That(authoredComparison.AreEquivalent, Is.False);
+
+            residue.SetAttribute("Version", "1.0");
+            System.Xml.XmlElement retained = extensionDocument.CreateElement(
+                "uav", "Member", vocabularyNamespace);
+            retained.SetAttribute("Pointer", "/pump:note");
+            residue.AppendChild(retained);
+            var sourceWithResidue = new UANodeSet { Extensions = [residue] };
+            System.Xml.XmlElement generated = extensionDocument.CreateElement(
+                "uav", "WoTJsonResidue", vocabularyNamespace);
+            generated.SetAttribute("Version", "1.0");
+            reconstructed.Extensions = [residue, generated];
+            Assert.That(
+                WotNodeSetConverter.ComparePreservedDocumentSet(sourceWithResidue, reconstructed).AreEquivalent,
+                Is.True);
+
+            reconstructed.Extensions = [generated];
+            Assert.That(
+                WotNodeSetConverter.ComparePreservedDocumentSet(sourceWithResidue, reconstructed).AreEquivalent,
+                Is.False);
+        }
+
+        /// <summary>
+        /// Retains WoT metadata and single-argument constraints through verified document-set conversion.
+        /// </summary>
+        [Test]
+        public async Task DocumentSetPreservesSourceResidueForSingleArgumentActionAsync()
+        {
+            const string json = """
+                {
+                  "@context":["https://www.w3.org/2022/wot/td/v1.1",
+                    {"uav":"http://opcfoundation.org/UA/WoT-Binding/","pump":"urn:test:pump"}],
+                  "@type":["Thing","uav:object"],
+                  "title":"Pump","uav:browseName":"pump:Pump","uav:id":"nsu=urn:test:pump;i=5001",
+                  "security":"nosec_sc","securityDefinitions":{"nosec_sc":{"scheme":"nosec"}},
+                  "pump:note":"retained",
+                  "actions":{"Reset":{"@type":"uav:method","uav:browseName":"pump:Reset",
+                    "input":{"type":"number","uav:argumentLayout":"single","uav:mapToType":"i=11",
+                      "minimum":3}}}
+                }
+                """;
+            using var input = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            WotConversionResult<UANodeSet> imported =
+                await WotNodeSetConverter.ToNodeSetResultAsync(input).ConfigureAwait(false);
+            Assert.That(imported.Success, Is.True, Describe(imported));
+            Assert.That(imported.Value!.Extensions, Is.Not.Empty);
+
+            WotConversionResult<WotDocumentSet> exported =
+                await WotNodeSetConverter.FromNodeSetDocumentsAsync(imported.Value, "model").ConfigureAwait(false);
+
+            Assert.That(exported.Success, Is.True, Describe(exported));
+            using WotDocumentSet documents = exported.Value!;
+            JsonElement root = documents.Entries[0].Document.RootElement;
+            Assert.That(root.GetProperty("pump:note").GetString(), Is.EqualTo("retained"));
+            Assert.That(root.GetProperty("actions").GetProperty("Reset").GetProperty("input")
+                .GetProperty("minimum").GetInt32(), Is.EqualTo(3));
+        }
+
+        /// <summary>
+        /// Preserves the standard ConditionType and its explicit event field declarations.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task StandardConditionDataSurvivesSerializedPartitionsAsync(bool resolveEventTypes)
+        {
+            const string xml = """
+                <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
+                  <UAObjectType NodeId="i=2782" BrowseName="ConditionType" IsAbstract="true">
+                    <DisplayName>ConditionType</DisplayName>
+                    <References>
+                      <Reference ReferenceType="i=46">i=9009</Reference>
+                      <Reference ReferenceType="i=45" IsForward="false">i=2041</Reference>
+                    </References>
+                  </UAObjectType>
+                  <UAVariable NodeId="i=9009" BrowseName="ConditionName" ParentNodeId="i=2782" DataType="i=12">
+                    <DisplayName>ConditionName</DisplayName>
+                    <References>
+                      <Reference ReferenceType="i=46" IsForward="false">i=2782</Reference>
+                      <Reference ReferenceType="i=40">i=68</Reference>
+                      <Reference ReferenceType="i=37">i=78</Reference>
+                    </References>
+                  </UAVariable>
+                </UANodeSet>
+                """;
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+            UANodeSet source = UANodeSet.Read(stream)!;
+            var resolver = WotDocumentNodeResolver.FromNodeSets([source]);
+
+            WotConversionResult<WotDocumentSet> result =
+                await WotNodeSetConverter.FromNodeSetDocumentsAsync(
+                    source, "model", nodeResolver: resolveEventTypes ? resolver : null)
+                    .ConfigureAwait(false);
+
+            Assert.That(result.Success, Is.True, Describe(result));
+            using WotDocumentSet documents = result.Value!;
+            using WotDocumentSet reloaded = Reload(documents);
+            await AssertEquivalentAsync(source, reloaded, new WotNodeSetConverterOptions(), resolver)
+                .ConfigureAwait(false);
+
+            JsonObject changed = JsonNode.Parse(documents.Entries[0].Document.Utf8Json.Span)!.AsObject();
+            changed["data"]!["properties"]!["ConditionName"]!["type"] = "boolean";
+            using var conflicting = WotDocument.Parse(Encoding.UTF8.GetBytes(changed.ToJsonString()));
+            WotConversionResult<UANodeSet> rejected =
+                await WotNodeSetConverter.ToNodeSetResultAsync(conflicting).ConfigureAwait(false);
+            Assert.That(rejected.Diagnostics.Any(diagnostic =>
+                diagnostic.Code == WotDiagnosticCode.NativeProjectionConflict), Is.True, Describe(rejected));
+        }
+
+        /// <summary>
         /// Keeps nested instance declarations in their type model rather than exporting them as instance TDs.
         /// </summary>
         [TestCase(false, false)]
@@ -923,8 +1096,10 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 PreservationMode = WotNodeSetPreservationMode.Never
             };
+            var resolver = WotDocumentNodeResolver.FromNodeSets([source]);
             WotConversionResult<WotDocumentSet> result =
-                await WotNodeSetConverter.FromNodeSetDocumentsAsync(source, "model", options: options)
+                await WotNodeSetConverter.FromNodeSetDocumentsAsync(
+                    source, "model", options: options, nodeResolver: resolver)
                     .ConfigureAwait(false);
             Assert.That(result.Success, Is.True, Describe(result));
             using WotDocumentSet set = result.Value!;
@@ -942,7 +1117,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 }
             }
             using WotDocumentSet reloaded = Reload(set);
-            await AssertEquivalentAsync(source, reloaded, options).ConfigureAwait(false);
+            await AssertEquivalentAsync(source, reloaded, options, resolver).ConfigureAwait(false);
             TestContext.Out.WriteLine(
                 $"{Path.GetFileName(sourcePath)}: {set.Entries.Count} linked partitions, " +
                 $"{set.Entries.ToArray()!.Count(entry => entry.Document.TryGetNativeProjection(out _))} native.");

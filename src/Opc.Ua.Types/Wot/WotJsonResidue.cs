@@ -2244,7 +2244,7 @@ namespace Opc.Ua.Wot
             return value.Length == 0 ? null : value;
         }
 
-        private static bool IsResidue(System.Xml.XmlElement element)
+        internal static bool IsResidue(System.Xml.XmlElement element)
         {
             return string.Equals(
                     element.LocalName,
