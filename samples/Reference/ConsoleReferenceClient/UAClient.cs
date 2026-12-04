@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -73,6 +74,14 @@ namespace Quickstarts
             {
                 m_reconnectHandler?.Dispose();
                 Session?.Dispose();
+                lock (m_lock)
+                {
+                    foreach (ISession leaked in m_leakedSessions)
+                    {
+                        leaked.Dispose();
+                    }
+                    m_leakedSessions.Clear();
+                }
                 m_configuration.CertificateManager.AcceptError = null;
             }
             m_disposed = true;
@@ -320,10 +329,18 @@ namespace Quickstarts
                     }
 
                     await Session.CloseAsync(!leaveChannelOpen, ct).ConfigureAwait(false);
-                    if (!leaveChannelOpen)
+                    if (leaveChannelOpen)
                     {
-                        // disposing the session closes its channel, so a
-                        // session whose channel stays open is not disposed.
+                        // Disposing the session closes its channel, so a
+                        // session whose channel is deliberately leaked is
+                        // kept and disposed when this client is disposed.
+                        lock (m_lock)
+                        {
+                            m_leakedSessions.Add(Session);
+                        }
+                    }
+                    else
+                    {
                         Session.Dispose();
                     }
                     // Transiently null after dispose; matches pre-NRT behavior.
@@ -531,6 +548,7 @@ namespace Quickstarts
         private readonly ReverseConnectManager? m_reverseConnectManager;
         private readonly ApplicationConfiguration m_configuration;
         private SessionReconnectHandler? m_reconnectHandler;
+        private readonly List<ISession> m_leakedSessions = [];
         private readonly ILogger m_logger;
         private readonly ITelemetryContext m_telemetry;
         private bool m_disposed;

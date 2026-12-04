@@ -627,7 +627,7 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
             MinLifetimeInterval = 60_000
         });
         sub.NotificationMessageHandler = new UaLens.Subscriptions.ClassicNotificationHandler(
-            null, events => OnEvents(sub, events));
+            null, (_, _, events) => OnEvents(sub, events));
         sub.PublishStatusChanged += OnPublishStatusChanged;
         var creation = new UaLens.Subscriptions.ClassicSubscriptionLease(session, sub);
         await using (creation.ConfigureAwait(false))

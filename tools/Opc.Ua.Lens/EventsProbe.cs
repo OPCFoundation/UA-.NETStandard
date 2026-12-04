@@ -85,8 +85,8 @@ internal static class EventsProbe
                 int evCount = 0;
                 int dcCount = 0;
                 sub.NotificationMessageHandler = new UaLens.Subscriptions.ClassicNotificationHandler(
-                    dc => Interlocked.Add(ref dcCount, dc.Count),
-                    events =>
+                    (_, _, dc) => Interlocked.Add(ref dcCount, dc.Count),
+                    (_, _, events) =>
                     {
                         foreach (Opc.Ua.Client.Subscriptions.EventNotification ev in events)
                         {

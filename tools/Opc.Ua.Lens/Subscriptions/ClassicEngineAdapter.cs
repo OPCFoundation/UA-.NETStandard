@@ -120,8 +120,8 @@ namespace UaLens.Subscriptions
                     MinLifetimeInterval = 60_000
                 });
                 sub.NotificationMessageHandler = new ClassicNotificationHandler(
-                    changes => OnDataChange(sub, changes),
-                    events => OnEvent(sub, events));
+                    (seq, time, changes) => OnDataChange(sub, seq, time, changes),
+                    (seq, time, events) => OnEvent(sub, seq, time, events));
                 sub.PublishStatusChanged += OnPublishStatusChanged;
                 var creation = new ClassicSubscriptionLease(m_session, sub);
                 await using (creation.ConfigureAwait(false))
@@ -306,12 +306,14 @@ namespace UaLens.Subscriptions
 
         internal void OnDataChange(
             ClassicSubscription subscription,
+            uint sequenceNumber,
+            DateTime publishTime,
             ArrayOf<DataValueChange> changes)
         {
             int n = changes.Count;
             Counters.IncDataMessage(n);
-            m_publishLog?.Record(subscription.Id, subscription.SequenceNumber,
-                (DateTime)subscription.PublishTime, n, PublishLogKind.Data);
+            m_publishLog?.Record(subscription.Id, sequenceNumber,
+                publishTime, n, PublishLogKind.Data);
             DateTime now = DateTime.UtcNow;
             for (int i = 0; i < n; i++)
             {
@@ -325,19 +327,21 @@ namespace UaLens.Subscriptions
                 double? d = VariantNumeric.TryToDouble(mi.Value.WrappedValue, out double parsed)
                     ? parsed : null;
                 WriteEventOrCount(new NotificationEvent(
-                    NotificationKind.DataChange, itemId, 1, subscription.SequenceNumber, now, d,
+                    NotificationKind.DataChange, itemId, 1, sequenceNumber, now, d,
                     config?.DisplayName ?? string.Empty, config?.NodeId.ToString() ?? string.Empty));
             }
         }
 
         internal void OnEvent(
             ClassicSubscription subscription,
+            uint sequenceNumber,
+            DateTime publishTime,
             ArrayOf<EventNotification> events)
         {
             int n = events.Count;
             Counters.IncEventMessage(n);
-            m_publishLog?.Record(subscription.Id, subscription.SequenceNumber,
-                (DateTime)subscription.PublishTime, n, PublishLogKind.Event);
+            m_publishLog?.Record(subscription.Id, sequenceNumber,
+                publishTime, n, PublishLogKind.Event);
             DateTime now = DateTime.UtcNow;
             for (int i = 0; i < n; i++)
             {
@@ -348,7 +352,7 @@ namespace UaLens.Subscriptions
                     stats.RecordEvent();
                 }
                 WriteEventOrCount(new NotificationEvent(
-                    NotificationKind.Event, itemId, 1, subscription.SequenceNumber, now,
+                    NotificationKind.Event, itemId, 1, sequenceNumber, now,
                     DisplayName: config?.DisplayName ?? string.Empty,
                     NodeId: config?.NodeId.ToString() ?? string.Empty));
             }
