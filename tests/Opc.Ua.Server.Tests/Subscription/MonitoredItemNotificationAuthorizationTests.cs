@@ -141,7 +141,7 @@ namespace Opc.Ua.Server.Tests
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var boundaryPassed = new ManualResetEventSlim(false);
             using var firstPublished = new ManualResetEventSlim(false);
-            object gate = new();
+            Lock gate = new();
             // both guarded by the gate. The writer sets boundaryPassed once it queues a value
             // above the awaited boundary.
             int lastQueued = 0;
@@ -216,7 +216,8 @@ namespace Opc.Ua.Server.Tests
             finally
             {
                 stop.Cancel();
-                Task.WaitAll(writer, publisher);
+                // the workers end on stop, which this cancels, so the join must not stop on ct.
+                Task.WaitAll([writer, publisher], CancellationToken.None);
             }
 
             Assert.That(violations, Is.Empty);
