@@ -4,7 +4,8 @@
 # The synchronous node manager API is deprecated
 
 Since 2.0.3 the synchronous node manager API is marked `[Obsolete]`. It keeps
-working exactly as before; a later major version removes it. New and migrated
+working exactly as before in 2.0.x; 2.1 removes it, see
+[Removed in 2.1](#removed-in-21). New and migrated
 code uses the asynchronous seam (`IAsyncNodeManager`,
 `IAsyncNodeManagerFactory`, `AsyncCustomNodeManager`) or the generated and
 fluent node managers built on it. This is step 3 of issue
@@ -24,6 +25,7 @@ fluent node managers built on it. This is step 3 of issue
 - [Changed factories](#changed-factories)
 - [Suppressing the warning](#suppressing-the-warning)
 - [Changes in 2.1](#changes-in-21)
+- [Removed in 2.1](#removed-in-21)
 
 ## UA0031
 
@@ -396,3 +398,23 @@ node)` from its `OnPredefinedNodeAdded` override for the same behaviour.
 still does not call `AddBehaviourToPredefinedNodeAsync` or overrides of
 `AddPredefinedNodeAsync`; register nodes that need behaviour with
 `AddPredefinedNodeAsync`.
+
+## Removed in 2.1
+
+2.1 removes everything in [What is deprecated](#what-is-deprecated) except
+`INodeManager`, `INodeManager2` and `INodeManager3`, which stay obsolete for
+the reason in [What stays and why](#what-stays-and-why). The synchronous
+`MasterNodeManager` service methods, the constructors that take
+preconstructed managers, the obsolete `AsyncCustomNodeManager` overloads,
+`EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` /
+`OnMonitoredNodeChanged` and the obsolete server `MonitoredItem` constructor
+are removed too. Code that builds against 2.0.3 without `UA0031` warnings
+needs no change.
+
+Two behaviours change with the adapters:
+
+- An `IAsyncNodeManager` that does not implement
+  `IAllEventsSubscriptionAsyncNodeManager` receives no all-events
+  subscription; the master reports Good for it.
+- With no synchronous factories left, every factory reserves its namespaces
+  in registration order (see [Changed factories](#changed-factories)).
