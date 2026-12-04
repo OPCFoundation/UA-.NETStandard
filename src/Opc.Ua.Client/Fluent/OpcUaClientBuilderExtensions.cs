@@ -1340,6 +1340,12 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 builder.WithIdentityProvider(identityProvider);
             }
+            else if (sessionOptions.Identity != null)
+            {
+                // A ManagedSessionBuilder.WithUserIdentity(...).Build() snapshot
+                // carries its eager identity; keep it when no provider is configured.
+                builder.WithUserIdentity(sessionOptions.Identity);
+            }
 
             TimeProvider? timeProvider =
                 sessionOptions.TimeProvider ?? sp.GetService<TimeProvider>();

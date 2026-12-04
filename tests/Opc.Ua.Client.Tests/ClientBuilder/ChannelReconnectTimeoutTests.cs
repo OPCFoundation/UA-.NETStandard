@@ -10,6 +10,7 @@ using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Identity;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Client.Tests.ClientBuilder
@@ -144,6 +145,46 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 .ConfigureAwait(false);
             Assert.That(configured, Is.True);
             Assert.That(configuredTimeout, Is.EqualTo(timeout));
+        }
+
+        /// <summary>
+        /// A builder snapshot with an eager user identity keeps that identity
+        /// when DI rebuilds the connection builder and no provider is configured.
+        /// </summary>
+        [Test]
+        public async Task DiConstructionKeepsSnapshotUserIdentityAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            ApplicationConfiguration configuration = CreateConfiguration(telemetry);
+            IUserIdentity identity = new UserIdentity("user1", "password"u8);
+            ManagedSessionOptions snapshot = new ManagedSessionBuilder(configuration, telemetry)
+                .UseEndpoint(new ConfiguredEndpoint(null!, new EndpointDescription
+                {
+                    EndpointUrl = "opc.tcp://localhost:4840",
+                    SecurityMode = MessageSecurityMode.None,
+                    SecurityPolicyUri = SecurityPolicies.None
+                }))
+                .WithUserIdentity(identity)
+                .Build();
+            var services = new ServiceCollection();
+            services.AddOpcUa().AddClient(client =>
+            {
+                client.Configuration = configuration;
+                client.Session = snapshot;
+            });
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            ManagedSessionOptions options = provider.GetRequiredService<IOptions<OpcUaClientOptions>>().Value.Session;
+            IUserIdentity? configuredIdentity = null;
+
+            await Assert.ThatAsync(
+                () => provider.ConnectManagedSessionAsync(options, builder =>
+                {
+                    configuredIdentity = builder.Build().Identity;
+                    throw new InvalidOperationException("Stop before connecting.");
+                }, CancellationToken.None),
+                Throws.TypeOf<InvalidOperationException>())
+                .ConfigureAwait(false);
+            Assert.That(configuredIdentity, Is.SameAs(identity));
         }
 
         /// <summary>
