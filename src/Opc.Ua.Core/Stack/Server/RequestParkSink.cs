@@ -25,6 +25,10 @@ namespace Opc.Ua
         /// when the request cannot park (so the worker uses the legacy inline path with
         /// no additional per-request overhead).
         /// </summary>
+        /// <remarks>
+        /// Returns the same sink, used by this request only, for the request's lifetime: the
+        /// sink holds the request's parked-request slot and retained cost until it completes.
+        /// </remarks>
         RequestParkSink? ParkSink { get; }
     }
 
@@ -154,5 +158,11 @@ namespace Opc.Ua
         /// of the request instead of its full cost once it parked.
         /// </summary>
         internal FairRequestQueue.StageHold RetainedCostHold;
+
+        /// <summary>
+        /// The parked-request slot reserved for the request at admission, held by the queue
+        /// entry of the request until it completes.
+        /// </summary>
+        internal FairRequestQueue.StageHold ParkedHold;
     }
 }

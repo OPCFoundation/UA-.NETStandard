@@ -7288,7 +7288,9 @@ namespace Opc.Ua
         /// verdicts that no node instance's <see cref="PermissionVersion"/> covers.
         /// Cached permission verdicts use this version without retaining every resolved node.
         /// </summary>
-        internal static long RolePermissionsVersion => Interlocked.Read(ref s_rolePermissionsVersion);
+        internal static long RolePermissionsVersion => IntPtr.Size == 8
+            ? Volatile.Read(ref s_rolePermissionsVersion)
+            : Interlocked.Read(ref s_rolePermissionsVersion);
 
         /// <summary>
         /// Retires every cached permission verdict of the process, for node-management operations
@@ -7311,7 +7313,9 @@ namespace Opc.Ua
         /// instance of it, so they use this version: adding or removing any node retires them.
         /// Verdicts of data-change and sampled items are kept per instance and ignore it.
         /// </remarks>
-        internal static long AddressSpaceVersion => Interlocked.Read(ref s_addressSpaceVersion);
+        internal static long AddressSpaceVersion => IntPtr.Size == 8
+            ? Volatile.Read(ref s_addressSpaceVersion)
+            : Interlocked.Read(ref s_addressSpaceVersion);
 
         /// <summary>
         /// Advances <see cref="AddressSpaceVersion"/> after node management changed which
@@ -7340,7 +7344,13 @@ namespace Opc.Ua
             get
             {
                 NodeStateSecurityData? data = Volatile.Read(ref m_securityData);
-                return data is null ? 0 : Interlocked.Read(ref data.PermissionVersion);
+                if (data is null)
+                {
+                    return 0;
+                }
+                return IntPtr.Size == 8
+                    ? Volatile.Read(ref data.PermissionVersion)
+                    : Interlocked.Read(ref data.PermissionVersion);
             }
         }
 

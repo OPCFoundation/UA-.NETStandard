@@ -331,7 +331,7 @@ namespace Opc.Ua.Server
             try
             {
                 IDiagnosticsNodeManager diagnostics = m_server.DiagnosticsNodeManager;
-                ConformanceReadImage? image = (m_server.NodeManager as INodeManagerReadImageSource)
+                ConformanceReadImage? image = (m_server.TryGetNodeManager() as INodeManagerReadImageSource)
                     ?.GetReadImage(diagnostics) as ConformanceReadImage;
                 (ArrayOf<QualifiedName> units, ArrayOf<string> profiles) = Aggregate(
                     refreshNodeManagers: true, staged: staged);
@@ -388,7 +388,7 @@ namespace Opc.Ua.Server
         /// <returns>The server's bound host, or null when its master does not host live changes.</returns>
         private IDynamicNodeManagerBatchHost? GetBoundHost()
         {
-            IDynamicNodeManagerHost? host = m_server.DiagnosticsNodeManager is { } diagnostics
+            IDynamicNodeManagerHost? host = m_server.TryGetDiagnosticsNodeManager() is { } diagnostics
                 ? NodeManagerGenerationRegistry.Of(m_server).GetHost(diagnostics, out _)
                 : null;
             return host is not null && ReferenceEquals(host, m_server.NodeManager) ? host : null;
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server
                     }
                 }
             }
-            else if (m_server.NodeManager is { } nodeManager)
+            else if (m_server.TryGetNodeManager() is { } nodeManager)
             {
                 foreach (IAsyncNodeManager manager in nodeManager.AsyncNodeManagers)
                 {

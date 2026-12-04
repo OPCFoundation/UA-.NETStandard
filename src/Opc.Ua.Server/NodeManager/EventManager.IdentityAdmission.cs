@@ -22,8 +22,8 @@ namespace Opc.Ua.Server
         /// which bypass that pipeline are not supported.
         /// </summary>
         public bool SupportsEventIdentityAdmission =>
-            m_server.SubscriptionManager?.GetType() == typeof(SubscriptionManager) &&
-            m_server.SubscriptionStore is not ISubscriptionRetransmissionStore;
+            m_server.TryGetSubscriptionManager()?.GetType() == typeof(SubscriptionManager) &&
+            m_server.TryGetSubscriptionStore() is not ISubscriptionRetransmissionStore;
 
         /// <summary>
         /// Gets the continuity status of native evidence recorded since server startup.

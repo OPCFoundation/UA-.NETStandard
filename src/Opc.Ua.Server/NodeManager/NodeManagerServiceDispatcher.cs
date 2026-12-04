@@ -1447,10 +1447,13 @@ namespace Opc.Ua.Server
             bool saved = false;
             try
             {
+                // One snapshot for both checks: a point without override owners skips target
+                // tracking because ValidateOverrideOwners rejects any override in this snapshot.
+                NodeManagerRoutingTable.RoutingSnapshot routing = GetRouting(context);
                 IReadOnlyDictionary<NodeId, NodeManagerGenerationReference> overrideOwners =
-                    cp.OverrideOwners ??= CaptureOverrideOwners(GetRouting(context));
-                cp.ValidateOverrideOwners(GetRouting(context));
-                cp.ValidateOverrideTargets(GetRouting(context));
+                    cp.OverrideOwners ??= CaptureOverrideOwners(routing);
+                cp.ValidateOverrideOwners(routing);
+                cp.ValidateOverrideTargets(routing);
                 IAsyncNodeManager nodeManager = cp.Manager;
                 var nodeClassMask = (NodeClass)cp.NodeClassMask;
                 BrowseResultMask resultMask = cp.ResultMask;
@@ -1532,12 +1535,22 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Captures weak generation identities needed to validate deferred browse targets.
         /// </summary>
-        private static Dictionary<NodeId, NodeManagerGenerationReference> CaptureOverrideOwners(
+        private static IReadOnlyDictionary<NodeId, NodeManagerGenerationReference> CaptureOverrideOwners(
             NodeManagerRoutingTable.RoutingSnapshot snapshot)
         {
+            if (snapshot.NodeOverrides.Count == 0)
+            {
+                return s_noOverrideOwners;
+            }
             return snapshot.NodeOverrides.ToDictionary(
                 entry => entry.Key, entry => snapshot.GetGeneration(entry.Value).Reference);
         }
+
+        /// <summary>
+        /// The shared owner map of points created while no node override is registered.
+        /// </summary>
+        private static readonly IReadOnlyDictionary<NodeId, NodeManagerGenerationReference> s_noOverrideOwners =
+            new Dictionary<NodeId, NodeManagerGenerationReference>();
 
         /// <summary>
         /// Selects the translation of the target DisplayNames that the session
@@ -4235,6 +4248,19 @@ namespace Opc.Ua.Server
             // fill results for unknown nodes.
             for (int ii = 0; ii < errors.Count; ii++)
             {
+                // Retirement can release the native source after the initial detached check.
+                // A subscription that already withdrew this item cannot bind it to a new source.
+                if (itemsToDelete[ii] is IMonitoredItemGenerationBinding
+                    {
+                        IsRemoved: true,
+                        IsSourceUnavailable: true
+                    } &&
+                    (itemsToDelete[ii].MonitoredItemType & MonitoredItemTypeMask.Events) == 0 &&
+                    (ServiceResult.IsGood(errors[ii]) || errors[ii].StatusCode == StatusCodes.BadMonitoredItemIdInvalid))
+                {
+                    errors[ii] = ServiceResult.Good;
+                    continue;
+                }
                 if (!processedItems[ii])
                 {
                     errors[ii] = StatusCodes.BadMonitoredItemIdInvalid;
@@ -4931,7 +4957,7 @@ namespace Opc.Ua.Server
 
             AsyncCustomNodeManager? evaluator =
                 objectOwner as AsyncCustomNodeManager ??
-                Server.CoreNodeManager as AsyncCustomNodeManager;
+                Server.TryGetCoreNodeManager() as AsyncCustomNodeManager;
             if (evaluator == null)
             {
                 // a legacy owner without an asynchronous evaluator keeps the 2.0 behaviour.

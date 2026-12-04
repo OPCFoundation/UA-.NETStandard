@@ -34,7 +34,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             ISession? session = null;
-            if (server.SessionManager?.GetSessions() is { } sessions)
+            if (server.TryGetSessionManager()?.GetSessions() is { } sessions)
             {
                 foreach (ISession candidate in sessions)
                 {
