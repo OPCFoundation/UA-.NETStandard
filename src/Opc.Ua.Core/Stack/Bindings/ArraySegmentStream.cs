@@ -183,7 +183,7 @@ namespace Opc.Ua.Bindings
                     GetBufferCount(ii));
             }
 
-            m_buffers = new BufferCollection(1);
+            m_buffers = BufferCollection.RentForMessage();
             ClearBuffers();
 
             return buffers;

@@ -1542,11 +1542,12 @@ namespace Opc.Ua.Bindings
         /// <exception cref="ServiceResultException"></exception>
         private IServiceResponse ParseResponse(BufferCollection chunksToProcess)
         {
-            // a response in one chunk, which most are, is decoded from that chunk's buffer; one in
-            // several is gathered into one buffer first, as the server decodes requests.
-            IServiceResponse? response = BinaryDecoder.DecodeMessage<IServiceResponse>(
-                chunksToProcess,
-                Quotas.MessageContext);
+            // a response in one chunk, which most are, is decoded from that chunk's buffer with
+            // the decoder of the thread; one in several is gathered into one buffer first, as
+            // the server decodes requests.
+            IServiceResponse? response = chunksToProcess.Count == 1
+                ? DecodeMessage<IServiceResponse>(chunksToProcess[0], Quotas.MessageContext)
+                : BinaryDecoder.DecodeMessage<IServiceResponse>(chunksToProcess, Quotas.MessageContext);
             return response ??
                 throw ServiceResultException.Create(
                     StatusCodes.BadStructureMissing,

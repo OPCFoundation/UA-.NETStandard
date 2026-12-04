@@ -73,7 +73,44 @@ namespace Opc.Ua
             m_noSubDirs = noSubDirs;
             m_certificates = [];
             m_timeProvider = timeProvider ?? TimeProvider.System;
+            RestrictPrivateKeyAccess = !KeepPrivateKeyPermissionsByDefault;
         }
+
+        /// <summary>
+        /// Name of the <see cref="AppContext"/> switch that, when set to
+        /// <c>true</c>, makes new stores keep the existing permissions of
+        /// the private key folder and key files: <see cref="RestrictPrivateKeyAccess"/>
+        /// then defaults to <c>false</c>.
+        /// </summary>
+        /// <remarks>
+        /// Set it in the application project
+        /// (<c>&lt;RuntimeHostConfigurationOption Include="Opc.Ua.DirectoryCertificateStore.KeepPrivateKeyPermissions" Value="true" /&gt;</c>),
+        /// in <c>runtimeconfig.json</c>, or with
+        /// <see cref="AppContext.SetSwitch(string, bool)"/> before the first store is created.
+        /// </remarks>
+        public const string KeepPrivateKeyPermissionsSwitchName =
+            "Opc.Ua.DirectoryCertificateStore.KeepPrivateKeyPermissions";
+
+        /// <summary>
+        /// Whether the store restricts the private key folder and every
+        /// private key file it writes to the current user, SYSTEM and
+        /// Administrators (Windows) or to the owner (0700/0600, Unix).
+        /// </summary>
+        /// <remarks>
+        /// The default is <c>true</c>, unless the
+        /// <see cref="KeepPrivateKeyPermissionsSwitchName"/> switch is set.
+        /// Set it to <c>false</c> only when an administrator manages the
+        /// permissions of the store folder, for example to give a service
+        /// account that shares the application certificate read access.
+        /// The store then neither changes the permissions of the folder or
+        /// the key files nor removes inherited ones: a new key file gets the
+        /// permissions it inherits from the folder (Windows) or the process
+        /// umask (Unix), so the folder must already be protected.
+        /// </remarks>
+        public bool RestrictPrivateKeyAccess { get; set; }
+
+        private static bool KeepPrivateKeyPermissionsByDefault =>
+            AppContext.TryGetSwitch(KeepPrivateKeyPermissionsSwitchName, out bool keep) && keep;
 
         /// <summary>
         /// May be called by the application to clean up resources.
@@ -1809,7 +1846,8 @@ namespace Opc.Ua
                 parentDir.Create();
             }
 
-            if (includePrivateKey)
+            bool restrictPrivateKey = includePrivateKey && RestrictPrivateKeyAccess;
+            if (restrictPrivateKey)
             {
                 RestrictPrivateDirectory(fileInfo.Directory, directoryExisted);
                 if (fileExisted)
@@ -1834,7 +1872,7 @@ namespace Opc.Ua
                 writer.Dispose();
             }
 
-            if (includePrivateKey)
+            if (restrictPrivateKey)
             {
                 RestrictPrivateFile(fileInfo, fileExisted);
             }

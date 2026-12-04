@@ -2525,9 +2525,9 @@ namespace Opc.Ua.Server
                 {
                     // Translate text values and supported structures without changing the source event.
                     if (ResourceManager.CanTranslateValue(value) &&
-                        m_server.ResourceManager != null)
+                        m_server.TryGetResourceManager() is { } resourceManager)
                     {
-                        value = m_server.ResourceManager.TranslateValue(context.PreferredLocales, value);
+                        value = resourceManager.TranslateValue(context.PreferredLocales, value);
                     }
 
                     eventFieldValues[ii] = value;
@@ -3371,10 +3371,10 @@ namespace Opc.Ua.Server
             // select the translation the session prefers for a localized text value
             // (Part 4 5.4); the queued value keeps all its translations.
             if (ResourceManager.CanTranslateValue(value.WrappedValue) &&
-                m_server.ResourceManager != null)
+                m_server.TryGetResourceManager() is { } resourceManager)
             {
                 value = value.WithWrappedValue(
-                    m_server.ResourceManager.TranslateValue(context.PreferredLocales, value.WrappedValue));
+                    resourceManager.TranslateValue(context.PreferredLocales, value.WrappedValue));
             }
 
             // apply timestamp filter.

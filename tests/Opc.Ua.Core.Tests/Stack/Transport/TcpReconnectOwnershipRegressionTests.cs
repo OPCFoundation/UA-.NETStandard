@@ -47,6 +47,13 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     sentSignal.Release();
                     return default;
                 });
+            transport.Setup(value => value.SendChunkAsync(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
+                .Returns((ReadOnlyMemory<byte> chunk, CancellationToken _) =>
+                {
+                    sent.Enqueue(chunk.ToArray());
+                    sentSignal.Release();
+                    return default;
+                });
             using var target = new HandoffChannel(listener.Object, buffers, quotas, telemetry);
             using var temporary = new HandoffChannel(listener.Object, buffers, quotas, telemetry);
             target.Attach(1, Mock.Of<IUaSCByteTransport>());
