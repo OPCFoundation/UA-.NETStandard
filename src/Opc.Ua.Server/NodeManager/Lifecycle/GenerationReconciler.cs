@@ -129,9 +129,10 @@ namespace Opc.Ua.Server
                     {
                         return;
                     }
-                    // A record without a binding is still activating; that activation validates the session
-                    // itself after its callback returns.
-                    if (binding.Value.Binding?.Session is not { } recorded)
+                    // A record without a binding is still activating, and that activation validates the session
+                    // itself after its callback returns, unless its callback failed: the failed session is
+                    // retried here, so a replacement whose activation failed is not left unbound.
+                    if ((binding.Value.Binding?.Session ?? binding.Value.FailedSession) is not { } recorded)
                     {
                         continue;
                     }
@@ -349,7 +350,8 @@ namespace Opc.Ua.Server
         internal async ValueTask<SessionBinding?> ActivateSessionAsync(
             NodeManagerGeneration generation,
             ISession session,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool unchangedIdentity = false)
         {
             while (true)
             {
@@ -366,9 +368,11 @@ namespace Opc.Ua.Server
 
                 try
                 {
+                    // A reactivation that kept the identity may still install a new identity object; only a
+                    // generation that has not bound this session yet needs the callback.
                     if (bindingRecord.Binding is { } existing &&
                         ReferenceEquals(existing.Session, session) &&
-                        ReferenceEquals(existing.Identity, session.EffectiveIdentity))
+                        (unchangedIdentity || ReferenceEquals(existing.Identity, session.EffectiveIdentity)))
                     {
                         return existing;
                     }
@@ -385,8 +389,19 @@ namespace Opc.Ua.Server
                     }
 
                     bindingRecord.Binding = null;
-                    SessionBinding? binding = await ActivateSessionCallbackAsync(
-                        generation, session, cancellationToken).ConfigureAwait(false);
+                    SessionBinding? binding;
+                    try
+                    {
+                        binding = await ActivateSessionCallbackAsync(
+                            generation, session, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // The callback compensated its own activation; keep the session so reconciliation retries it.
+                        bindingRecord.FailedSession = session;
+                        throw;
+                    }
+                    bindingRecord.FailedSession = null;
                     bindingRecord.Binding = binding;
                     if (binding is null)
                     {

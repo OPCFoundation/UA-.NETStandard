@@ -294,6 +294,53 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A protocol reactivation binds a session that was idle when the manager was published, and a later
+        /// activation that keeps the identity does not call the bound manager again; retirement closes it once.
+        /// </summary>
+        [Test]
+        [Category("NodeManagerLifecycle")]
+        public async Task ReactivationBindsIdleSessionOnceAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            Mock<IAsyncNodeManager> manager = CreateLifecycleNodeManager(kModelNamespaceUri + ":UnchangedIdentity");
+            var factory = new Mock<IAsyncNodeManagerFactory>();
+            factory.Setup(value => value.CreateAsync(
+                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(),
+                It.IsAny<CancellationToken>())).ReturnsAsync(manager.Object);
+            LifecycleResult publication = await CommitChangeAsync(
+                m_server.NodeManagerLifecycle, LifecycleChange.Add(factory.Object), timeout.Token)
+                .ConfigureAwait(false);
+            NodeManagerRegistration registration = RequireRegistration(publication.Registrations[0]);
+            ISession session = RequireLifecycleValue(
+                m_server.CurrentInstance.SessionManager.GetSession(m_requestHeader.AuthenticationToken));
+            manager.Verify(value => value.SessionActivatedAsync(
+                It.IsAny<OperationContext>(), session.Id, It.IsAny<CancellationToken>()), Times.Never);
+
+            m_requestHeader.Timestamp = DateTimeUtc.Now;
+            await m_server.ActivateSessionAsync(
+                m_secureChannelContext,
+                m_requestHeader,
+                null,
+                [],
+                [],
+                default,
+                null,
+                RequestLifetime.None).ConfigureAwait(false);
+            using (var context = new OperationContext(session, DiagnosticsMasks.None))
+            {
+                await ((MasterNodeManager)m_server.CurrentInstance.NodeManager).NotifyRegisteredSessionActivatedAsync(
+                    context, session, timeout.Token, unchangedIdentity: true).ConfigureAwait(false);
+            }
+
+            manager.Verify(value => value.SessionActivatedAsync(
+                It.IsAny<OperationContext>(), session.Id, It.IsAny<CancellationToken>()), Times.Once);
+            await RemoveAndRetireAsync(m_server.NodeManagerLifecycle, registration, timeout.Token)
+                .ConfigureAwait(false);
+            manager.Verify(value => value.SessionClosingAsync(
+                It.IsAny<OperationContext>(), session.Id, false, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
         /// Reclamation never retains the publication writer while a manager closes sessions, deletes, or disposes.
         /// </summary>
         [TestCase("SessionClosing")]

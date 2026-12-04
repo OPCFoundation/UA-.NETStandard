@@ -671,19 +671,28 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Notifies managers of the exact session that the stock activation path just validated.
         /// </summary>
+        /// <param name="context">The operation context of the activation.</param>
+        /// <param name="session">The activated session.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <param name="unchangedIdentity">
+        /// Whether the activation kept the session's identity: only generations that have not bound the session
+        /// yet receive the callback.
+        /// </param>
         internal ValueTask NotifyRegisteredSessionActivatedAsync(
             OperationContext context,
             ISession session,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool unchangedIdentity = false)
         {
-            return NotifySessionActivatedAsync(context, session.Id, session, cancellationToken);
+            return NotifySessionActivatedAsync(context, session.Id, session, cancellationToken, unchangedIdentity);
         }
 
         private async ValueTask NotifySessionActivatedAsync(
             OperationContext context,
             NodeId sessionId,
             ISession? protocolSession,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool unchangedIdentity = false)
         {
             ISessionManager sessions = Server.SessionManager;
             ISession? activatedSession;
@@ -734,7 +743,8 @@ namespace Opc.Ua.Server
                             await GenerationReconciler.ActivateSessionAsync(
                                 dispatch.Generation,
                                 activatedSession,
-                                cancellationToken).ConfigureAwait(false);
+                                cancellationToken,
+                                unchangedIdentity).ConfigureAwait(false);
                         }
                         else
                         {

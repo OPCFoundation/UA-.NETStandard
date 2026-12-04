@@ -2011,6 +2011,11 @@ namespace Opc.Ua.Server
         /// Gets or sets the binding currently installed for this session.
         /// </summary>
         internal GenerationReconciler.SessionBinding? Binding { get; set; }
+
+        /// <summary>
+        /// Gets or sets the session whose last activation callback failed, so that reconciliation can retry it.
+        /// </summary>
+        internal ISession? FailedSession { get; set; }
     }
 
     /// <summary>

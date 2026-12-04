@@ -163,6 +163,110 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// An activation that kept the identity binds only a generation without a binding for the session, even
+        /// when the session installed a new identity object.
+        /// </summary>
+        [Test]
+        public async Task UnchangedIdentityActivationBindsOnlyUnboundGenerationsAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var sessionId = new NodeId("UnchangedIdentity", 2);
+                IUserIdentity identity = new UserIdentity();
+                var session = new Mock<ISession>();
+                session.SetupGet(value => value.Id).Returns(sessionId);
+                session.SetupGet(value => value.Activated).Returns(true);
+                session.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns([session.Object]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var bound = new Mock<IAsyncNodeManager>();
+                var unbound = new Mock<IAsyncNodeManager>();
+                var boundGeneration = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, bound.Object, NodeManagerGenerationState.Live);
+                var unboundGeneration = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, unbound.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+                await reconciler.ActivateSessionAsync(boundGeneration, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+                identity = new UserIdentity();
+
+                await reconciler.ActivateSessionAsync(
+                    boundGeneration, session.Object, CancellationToken.None, unchangedIdentity: true)
+                    .ConfigureAwait(false);
+                await reconciler.ActivateSessionAsync(
+                    unboundGeneration, session.Object, CancellationToken.None, unchangedIdentity: true)
+                    .ConfigureAwait(false);
+
+                bound.Verify(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
+                unbound.Verify(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
+                Assert.That(unboundGeneration.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(identity));
+            }
+        }
+
+        /// <summary>
+        /// A replacement custom session whose activation fails during reconciliation is retried by the next
+        /// reconciliation instead of being left unbound.
+        /// </summary>
+        [Test]
+        public async Task FailedReplacementSessionActivationIsRetriedByReconciliationAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            using (var events = new EventManager(server.Object, 100, 100))
+            {
+                server.SetupGet(value => value.EventManager).Returns(events);
+                var sessionId = new NodeId("FailedReplacement", 2);
+                var original = new Mock<ISession>();
+                original.SetupGet(value => value.Id).Returns(sessionId);
+                original.SetupGet(value => value.Activated).Returns(true);
+                original.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
+                var replacement = new Mock<ISession>();
+                replacement.SetupGet(value => value.Id).Returns(sessionId);
+                replacement.SetupGet(value => value.Activated).Returns(true);
+                replacement.SetupGet(value => value.EffectiveIdentity).Returns(new UserIdentity());
+                ISession currentSession = original.Object;
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns(() => [currentSession]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var manager = new Mock<IAsyncNodeManager>();
+                int activations = 0;
+                manager.Setup(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        if (++activations == 2)
+                        {
+                            throw new InvalidOperationException("Injected replacement activation failure.");
+                        }
+                        return default;
+                    });
+                var generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+                var bindings = new GenerationReconciler.Bindings();
+                await reconciler.ActivateSessionAsync(generation, original.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+                currentSession = replacement.Object;
+
+                await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                    await reconciler.ReconcileAsync(generation, bindings, CancellationToken.None)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(generation.SessionBindings[sessionId].Binding, Is.Null);
+
+                await reconciler.ReconcileAsync(generation, bindings, CancellationToken.None).ConfigureAwait(false);
+
+                Assert.That(activations, Is.EqualTo(3));
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Session, Is.SameAs(replacement.Object));
+                Assert.That(generation.SessionBindings[sessionId].FailedSession, Is.Null);
+                Assert.That(bindings.Sessions[sessionId].Session, Is.SameAs(replacement.Object));
+            }
+        }
+
+        /// <summary>
         /// A claimed custom session remains registered but cannot acquire a new generation binding.
         /// </summary>
         [TestCase(false)]
