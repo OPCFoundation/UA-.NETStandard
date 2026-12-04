@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -85,17 +86,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                 });
             int calls = 0;
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
                     IList<ServiceResult> errors, CancellationToken _) =>
                 {
                     Interlocked.Increment(ref calls);
-                    nodes[0].Processed = true;
                     results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good };
                     errors[0] = ServiceResult.Good;
                     return default;
@@ -188,12 +183,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             failed.SetupGet(point => point.Id).Returns(Guid.NewGuid());
             failed.Setup(point => point.Dispose()).Throws(cleanupFailure);
             var other = new TrackingPoint();
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> _,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
@@ -233,12 +223,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.Points.SaveHistory(scoped.Object);
             harness.Points.BindHistoryGeneration(
                 token, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
@@ -283,12 +268,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     clientToken, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
             }
             var requestFailure = new InvalidOperationException("History read failed.");
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
@@ -344,12 +324,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 harness.Points.BindHistoryGeneration(
                     clientToken, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
             }
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
@@ -412,12 +387,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     throw cleanupFailure;
                 }
             });
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
@@ -464,18 +434,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             replacement.SetupGet(point => point.Id).Returns(id);
             NodeManagerGeneration otherGeneration = harness.Master.Generations.GetOrCreate(
                 Mock.Of<IAsyncNodeManager>());
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
                     IList<ServiceResult> errors, CancellationToken _) =>
                 {
                     context.SaveHistoryContinuationPoint(original.Object);
                     results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = token };
-                    nodes[0].Processed = true;
                     errors[0] = ServiceResult.Good;
                     Assert.That(context.Session.ContinuationPoints.ReleaseHistory(token), Is.True);
                     ExecutionContext.Run(
@@ -530,12 +494,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration other = harness.Master.Generations.GetOrCreate(Mock.Of<IAsyncNodeManager>());
             harness.Points.SaveHistory(original.Object);
             harness.Points.BindHistoryGeneration(token, generation);
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
                     IList<ServiceResult> errors, CancellationToken _) =>
                 {
@@ -553,7 +512,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             harness.Points.BindHistoryGeneration(token, other);
                         },
                         null);
-                    nodes[0].Processed = true;
                     results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = token };
                     errors[0] = ServiceResult.Good;
                     return default;
@@ -614,7 +572,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         await release.Task.ConfigureAwait(false);
                         context.SaveHistoryContinuationPoint(latePoint);
                     });
-                    nodes[0].Processed = true;
                     results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good };
                     errors[0] = ServiceResult.Good;
                     return;
@@ -624,17 +581,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 release.TrySetResult(true);
                 await (lateSave ?? throw new InvalidOperationException("The earlier callback did not start a save."))
                     .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                nodes[1].Processed = true;
-                results[1] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = lateToken };
-                errors[1] = ServiceResult.Good;
+
+                // the new node is dispatched on its own, after the resumed one.
+                results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = lateToken };
+                errors[0] = ServiceResult.Good;
             }
 
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
                     IList<ServiceResult> errors, CancellationToken _) =>
                     new ValueTask(DispatchAsync(context, nodes, results, errors)));
@@ -706,53 +659,53 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var secondEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var secondGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
+            // the nodes are told apart by their ids: the dispatcher hands the node manager
+            // only the operations of one dispatch, in request order.
+            var firstNode = new NodeId(2, 1);
+            var secondNode = new NodeId(3, 1);
             async Task DispatchAsync(
                 OperationContext context,
                 ArrayOf<HistoryReadValueId> nodes,
                 IList<HistoryReadResult> results,
                 IList<ServiceResult> errors)
             {
-                if (nodes.Count == 1 && !nodes[0].ContinuationPoint.IsEmpty)
+                for (int ii = 0; ii < nodes.Count; ii++)
                 {
-                    // The first read's resumed node: hold it until the second read is inside its callback.
-                    await resumeGate.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                    nodes[0].Processed = true;
-                    results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good };
-                    errors[0] = ServiceResult.Good;
-                    return;
+                    if (!nodes[ii].ContinuationPoint.IsEmpty)
+                    {
+                        // The first read's resumed node: hold it until the second read is inside its callback.
+                        await resumeGate.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                        results[ii] = new HistoryReadResult { StatusCode = StatusCodes.Good };
+                        errors[ii] = ServiceResult.Good;
+                    }
+                    else if (nodes[ii].NodeId == firstNode)
+                    {
+                        // The first read's new node, dispatched after the second read started.
+                        context.SaveHistoryContinuationPoint(firstPoint);
+                        results[ii] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = firstToken };
+                        errors[ii] = ServiceResult.Good;
+                    }
+                    else
+                    {
+                        secondEntered.TrySetResult(true);
+                        await secondGate.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                        context.SaveHistoryContinuationPoint(secondPoint);
+                        results[ii] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = secondToken };
+                        errors[ii] = ServiceResult.Good;
+                    }
                 }
-                if (nodes.Count == 2)
-                {
-                    // The first read's new node, dispatched after the second read started.
-                    context.SaveHistoryContinuationPoint(firstPoint);
-                    nodes[1].Processed = true;
-                    results[1] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = firstToken };
-                    errors[1] = ServiceResult.Good;
-                    return;
-                }
-                secondEntered.TrySetResult(true);
-                await secondGate.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                context.SaveHistoryContinuationPoint(secondPoint);
-                nodes[0].Processed = true;
-                results[0] = new HistoryReadResult { StatusCode = StatusCodes.Good, ContinuationPoint = secondToken };
-                errors[0] = ServiceResult.Good;
             }
 
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> results,
                     IList<ServiceResult> errors, CancellationToken _) =>
                     new ValueTask(DispatchAsync(context, nodes, results, errors)));
             HistoryReadValueId[] firstRequest =
             [
                 new() { NodeId = new NodeId(1, 1), ContinuationPoint = continuedToken },
-                new() { NodeId = new NodeId(1, 1) }
+                new() { NodeId = firstNode }
             ];
-            HistoryReadValueId[] secondRequest = [new() { NodeId = new NodeId(1, 1) }];
+            HistoryReadValueId[] secondRequest = [new() { NodeId = secondNode }];
             Task<(ArrayOf<HistoryReadResult> values, ArrayOf<DiagnosticInfo> diagnostics)> first =
                 harness.Master.HistoryReadAsync(
                     harness.Context,
@@ -818,12 +771,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.Points.SaveHistory(other);
             harness.Points.BindHistoryGeneration(
                 firstToken, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
@@ -876,12 +824,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 new() { NodeId = new NodeId(1, 1), ContinuationPoint = new ByteString(suppliedBytes) }
             ];
             var requestFailure = new InvalidOperationException("History read failed.");
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
@@ -939,12 +882,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 new() { NodeId = new NodeId(1, 1), ContinuationPoint = token }
             ];
             var requestFailure = new InvalidOperationException("History read failed.");
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                 {
@@ -1091,11 +1029,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(created[1].Disposed, Is.True);
             Assert.That(harness.Points.HasHistoryForGeneration(generation), Is.False);
             Assert.That(harness.Points.RestoreHistory(second[0].ContinuationPoint), Is.Null);
-            harness.Manager.Verify(value => value.HistoryReadAsync(
-                It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+            harness.Manager.VerifyHistoryRead(Times.Exactly(2));
         }
 
         /// <summary>
@@ -1112,16 +1046,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             harness.Points.SaveHistory(point);
             harness.Points.BindHistoryGeneration(token, generation);
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext _, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodes, IList<HistoryReadResult> _, IList<ServiceResult> errors,
                     CancellationToken _) =>
                 {
-                    nodes[0].Processed = true;
                     errors[0] = ServiceResult.Good;
                     return default;
                 });
@@ -1175,12 +1103,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new HistoryHarness(maxHistory: 10);
             var point = new TrackingPoint();
             NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodesToRead, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                     new ValueTask(RunWithoutExecutionContextFlowAsync(() =>
@@ -1193,7 +1116,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             context.Session.ContinuationPoints.SaveHistory(point);
                         }
-                        nodesToRead[0].Processed = true;
                         results[0] = new HistoryReadResult { ContinuationPoint = ToByteString(point.Id) };
                     })));
 
@@ -1219,12 +1141,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.Points.BindHistoryGeneration(
                 clientToken, harness.Master.Generations.GetOrCreate(harness.Manager.Object));
             IHistoryContinuationPoint? restored = null;
-            harness.Manager.Setup(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                    It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+            harness.Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                     ArrayOf<HistoryReadValueId> nodesToRead, IList<HistoryReadResult> results,
                     IList<ServiceResult> _, CancellationToken _) =>
                     new ValueTask(RunWithoutExecutionContextFlowAsync(() =>
@@ -1233,7 +1150,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             ? context.RestoreHistoryContinuationPoint(nodesToRead[0].ContinuationPoint)
                             : context.Session.ContinuationPoints.RestoreHistory(nodesToRead[0].ContinuationPoint);
                         restored?.Dispose();
-                        nodesToRead[0].Processed = true;
                         results[0] = new HistoryReadResult();
                     })));
 
@@ -1386,12 +1302,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public void SaveForEveryOperation(List<TrackingPoint> created, int failAtOperation = -1)
             {
-                Manager.Setup(value => value.HistoryReadAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                        It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                        It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                        It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                         ArrayOf<HistoryReadValueId> nodesToRead, IList<HistoryReadResult> results,
                         IList<ServiceResult> errors, CancellationToken cancellationToken) =>
                         new ValueTask(SaveAllAsync(
@@ -1404,12 +1315,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public void SaveThenThrow(TrackingPoint point)
             {
-                Manager.Setup(value => value.HistoryReadAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                        It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                        It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                        It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                         ArrayOf<HistoryReadValueId> _, IList<HistoryReadResult> _,
                         IList<ServiceResult> _, CancellationToken cancellationToken) =>
                         new ValueTask(SaveThenThrowAsync(context, point, cancellationToken)));
@@ -1421,12 +1327,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public void RestoreSaveThenThrow()
             {
-                Manager.Setup(value => value.HistoryReadAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                        It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                        It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                        It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                         ArrayOf<HistoryReadValueId> nodesToRead, IList<HistoryReadResult> _,
                         IList<ServiceResult> _, CancellationToken cancellationToken) =>
                         new ValueTask(RestoreSaveThenThrowAsync(context, nodesToRead, cancellationToken)));
@@ -1438,12 +1339,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public void RestoreSaveAssignThenThrow()
             {
-                Manager.Setup(value => value.HistoryReadAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(),
-                        It.IsAny<TimestampsToReturn>(), It.IsAny<bool>(),
-                        It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                        It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
+                Manager.SetupHistoryRead((OperationContext context, HistoryReadDetails _, TimestampsToReturn _, bool _,
                         ArrayOf<HistoryReadValueId> nodesToRead, IList<HistoryReadResult> results,
                         IList<ServiceResult> _, CancellationToken cancellationToken) =>
                         new ValueTask(RestoreSaveAssignThenThrowAsync(
@@ -1507,7 +1403,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                         throw new InvalidOperationException("node manager failure");
                     }
-                    nodesToRead[ii].Processed = true;
                     var point = new TrackingPoint();
                     created.Add(point);
                     try

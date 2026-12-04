@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -344,13 +345,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 nodeManager.Setup(m => m.ReadAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<ReadOnlyMemory<ReadOperation>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>(
-                        (_, _, nodesToRead, values, _, _) => new ValueTask(ReadAsync(nodesToRead, values)));
+                    .Returns((OperationContext _, double _, ReadOnlyMemory<ReadOperation> operations, CancellationToken _) =>
+                        new ValueTask(ReadAsync(operations)));
                 nodeManager.Setup(m => m.ValidateRolePermissionsAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<NodeId>(),
@@ -457,24 +455,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_queueFactory.Dispose();
             }
 
-            private async Task ReadAsync(ArrayOf<ReadValueId> nodesToRead, IList<DataValue> values)
+            private async Task ReadAsync(ReadOnlyMemory<ReadOperation> operations)
             {
                 lock (m_readSizesLock)
                 {
-                    m_readSizes.Add(nodesToRead.Count);
+                    m_readSizes.Add(operations.Length);
                 }
 
-                await m_onRead(nodesToRead.Count).ConfigureAwait(false);
+                await m_onRead(operations.Length).ConfigureAwait(false);
 
-                for (int ii = 0; ii < nodesToRead.Count; ii++)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    if (nodesToRead[ii].Processed)
-                    {
-                        continue;
-                    }
-                    nodesToRead[ii].Processed = true;
-                    int index = ((ItemHandle)nodesToRead[ii].Handle!).Index;
-                    values[ii] = new DataValue(new Variant(Interlocked.Increment(ref m_readCounters[index])));
+                    ReadOperation operation = operations.Span[ii];
+                    int index = ((ItemHandle)operation.Handle!).Index;
+                    operation.SetResult(new DataValue(new Variant(Interlocked.Increment(ref m_readCounters[index]))));
                 }
             }
 

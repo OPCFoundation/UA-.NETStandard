@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -102,7 +103,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var errors = new List<ServiceResult> { null! };
                 var filterErrors = new List<MonitoringFilterResult> { null! };
                 var items = new List<IMonitoredItem> { null! };
-                await CreateMonitoredItemsAsync(
+                await this.CreateMonitoredItemsAsync(
                     context, 1, 1000, TimestampsToReturn.Both, [NewRequest(m_node.NodeId)],
                     errors, filterErrors, items, false, new MonitoredItemIdFactory()).ConfigureAwait(false);
                 return (ServiceResult.IsGood(errors[0]) ? items[0] : null)!;
@@ -112,7 +113,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 using OperationContext context = NewContext(RequestType.DeleteMonitoredItems);
                 var errors = new List<ServiceResult> { null! };
-                await DeleteMonitoredItemsAsync(context, [item], new List<bool> { false }, errors)
+                await this.DeleteMonitoredItemsAsync(context, [item], new List<bool> { false }, errors)
                     .ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             }

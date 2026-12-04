@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -1348,35 +1349,25 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     item.SetupGet(value => value.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
                 }
-                m_supported.Setup(value => value.ModifyMonitoredItemsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<TimestampsToReturn>(),
-                        It.IsAny<IList<IMonitoredItem>>(), It.IsAny<ArrayOf<MonitoredItemModifyRequest>>(),
-                        It.IsAny<IList<ServiceResult>>(), It.IsAny<IList<MonitoringFilterResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, TimestampsToReturn _, IList<IMonitoredItem> _,
+                m_supported.SetupModifyMonitoredItems((OperationContext _, TimestampsToReturn _, IList<IMonitoredItem> _,
                         ArrayOf<MonitoredItemModifyRequest> requests, IList<ServiceResult> errors,
                         IList<MonitoringFilterResult> _, CancellationToken _) =>
                     {
-                        Assert.That(requests[2].Processed, Is.True);
+                        // the owner sees only its own two items.
+                        Assert.That(requests.Count, Is.EqualTo(2));
                         if (completeFirst)
                         {
-                            requests[0].Processed = true;
                             errors[0] = ServiceResult.Good;
                         }
                         throw new InvalidOperationException("Simulated owner failure.");
                     });
-                m_terminal.Setup(value => value.ModifyMonitoredItemsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<TimestampsToReturn>(),
-                        It.IsAny<IList<IMonitoredItem>>(), It.IsAny<ArrayOf<MonitoredItemModifyRequest>>(),
-                        It.IsAny<IList<ServiceResult>>(), It.IsAny<IList<MonitoringFilterResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, TimestampsToReturn _, IList<IMonitoredItem> _,
+                m_terminal.SetupModifyMonitoredItems((OperationContext _, TimestampsToReturn _, IList<IMonitoredItem> _,
                         ArrayOf<MonitoredItemModifyRequest> requests, IList<ServiceResult> errors,
                         IList<MonitoringFilterResult> _, CancellationToken _) =>
                     {
-                        Assert.That(requests[2].Processed, Is.False);
-                        requests[2].Processed = true;
-                        errors[2] = ServiceResult.Good;
+                        // the owner sees only its own item, whatever the other owner does.
+                        Assert.That(requests.Count, Is.EqualTo(1));
+                        errors[0] = ServiceResult.Good;
                         return default;
                     });
                 var results = new ServiceResult[3];

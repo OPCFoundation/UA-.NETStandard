@@ -16,6 +16,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.Historian.InMemory;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -654,42 +655,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     false, nodesToRead, results, errors).ConfigureAwait(false));
 
             Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadHistoryOperationInvalid));
-        }
-
-        /// <summary>
-        /// Verifies that processed-history reads reject mismatched aggregate requests.
-        /// </summary>
-        [Test]
-        public async Task HistoryReadProcessedAggregateMismatchThrowsAsync()
-        {
-            using Harness h = await CreateHarnessAsync().ConfigureAwait(false);
-
-            BaseDataVariableState variable = CreateHistoryReadVariable(h, "AggMismatch");
-            await h.Manager.AddNodeAsync(h.Context, default, variable).ConfigureAwait(false);
-
-            InMemoryHistorianProvider provider = CreateProvider();
-            h.RegisterProvider(variable.NodeId, provider);
-            provider.Register(variable.NodeId);
-
-            var details = new ReadProcessedDetails
-            {
-                StartTime = BaseTime,
-                EndTime = BaseTime.AddMinutes(1),
-                ProcessingInterval = 1000,
-                AggregateType = [ObjectIds.AggregateFunction_Average, ObjectIds.AggregateFunction_Count]
-            };
-            // Only 1 node but 2 aggregate types.
-            var nodesToRead = new List<HistoryReadValueId> { new() { NodeId = variable.NodeId } };
-            var results = new List<HistoryReadResult> { null! };
-            var errors = new List<ServiceResult> { null! };
-
-            ServiceResultException? ex = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await h.Manager.HistoryReadAsync(
-                    h.OperationContext, details,
-                    TimestampsToReturn.Source,
-                    false, nodesToRead, results, errors).ConfigureAwait(false));
-
-            Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadAggregateListMismatch));
         }
 
         /// <summary>

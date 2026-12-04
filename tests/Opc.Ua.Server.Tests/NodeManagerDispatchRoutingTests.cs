@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System.Collections.Generic;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ReadOfAnUnroutedNamespaceStillCallsEveryNodeManagerAsync()
+        public async Task ReadOfAnUnroutedNamespaceCallsNoOtherNodeManagerAsync()
         {
             await RunAsync(async (sut, a, b, nsA, nsB) =>
             {
@@ -71,7 +71,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(values[0].WrappedValue, Is.EqualTo(new Variant("A")));
                 Assert.That(values[1].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
                 Assert.That(a.ReadCalls, Is.EqualTo(1));
-                Assert.That(b.ReadCalls, Is.EqualTo(1), "an unrouted node keeps the call to every node manager");
+                Assert.That(b.ReadCalls, Is.Zero, "a node no node manager resolves is routed to none");
             }).ConfigureAwait(false);
         }
 
@@ -93,8 +93,8 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task SharedNamespaceKeepsDispatchOrderBetweenItsNodeManagersAsync()
         {
-            // the first node manager of a namespace in dispatch order processes the node; the
-            // second one is still called and sees the node as processed, as before.
+            // the first node manager of a namespace in dispatch order that resolves the node
+            // owns it; the second one is not called.
             var second = new FakeNodeManager("A2", kNamespaceA);
             await RunAsync(async (sut, a, b, nsA, nsB) =>
             {
@@ -106,7 +106,7 @@ namespace Opc.Ua.Server.Tests
 
                 Assert.That(values[0].WrappedValue, Is.EqualTo(new Variant("A")));
                 Assert.That(a.ReadCalls, Is.EqualTo(1));
-                Assert.That(second.ReadCalls, Is.EqualTo(1));
+                Assert.That(second.ReadCalls, Is.Zero);
                 Assert.That(b.ReadCalls, Is.Zero);
             }, second).ConfigureAwait(false);
         }
@@ -187,44 +187,35 @@ namespace Opc.Ua.Server.Tests
             {
                 var mock = new Mock<IAsyncNodeManager>();
                 mock.SetupGet(m => m.NamespaceUris).Returns([namespaceUri]);
+                mock.Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                    .Returns((NodeId nodeId, CancellationToken ct) => new ValueTask<object?>(
+                        nodeId.NamespaceIndex == NamespaceIndex ? nodeId : null));
                 mock.Setup(m => m.ReadAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<ReadOnlyMemory<ReadOperation>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext context, double maxAge, ArrayOf<ReadValueId> nodesToRead,
-                        IList<DataValue> values, IList<ServiceResult> errors, CancellationToken ct) =>
+                    .Returns((OperationContext context, double maxAge, ReadOnlyMemory<ReadOperation> operations,
+                        CancellationToken ct) =>
                     {
                         Interlocked.Increment(ref m_readCalls);
-                        for (int ii = 0; ii < nodesToRead.Count; ii++)
+                        foreach (ReadOperation operation in operations.Span)
                         {
-                            if (!nodesToRead[ii].Processed && nodesToRead[ii].NodeId.NamespaceIndex == NamespaceIndex)
-                            {
-                                nodesToRead[ii].Processed = true;
-                                values[ii] = new DataValue(new Variant(tag));
-                                errors[ii] = ServiceResult.Good;
-                            }
+                            operation.SetResult(new DataValue(new Variant(tag)));
                         }
                         return default;
                     });
                 mock.Setup(m => m.WriteAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<ArrayOf<WriteValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<ReadOnlyMemory<WriteOperation>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext context, ArrayOf<WriteValue> nodesToWrite,
-                        IList<ServiceResult> errors, CancellationToken ct) =>
+                    .Returns((OperationContext context, ReadOnlyMemory<WriteOperation> operations,
+                        CancellationToken ct) =>
                     {
                         Interlocked.Increment(ref m_writeCalls);
-                        for (int ii = 0; ii < nodesToWrite.Count; ii++)
+                        foreach (WriteOperation operation in operations.Span)
                         {
-                            if (!nodesToWrite[ii].Processed && nodesToWrite[ii].NodeId.NamespaceIndex == NamespaceIndex)
-                            {
-                                nodesToWrite[ii].Processed = true;
-                                errors[ii] = ServiceResult.Good;
-                            }
+                            operation.SetError(ServiceResult.Good);
                         }
                         return default;
                     });

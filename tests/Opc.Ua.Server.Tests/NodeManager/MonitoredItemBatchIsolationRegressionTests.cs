@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -51,8 +52,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Verifies that request cancellation stops batch dispatch rather than being converted to an item-level
-        /// failure.
+        /// Verifies that request cancellation fails the request rather than being converted to an item-level
+        /// failure. The owners of a request run concurrently, so every owner was dispatched.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
@@ -62,7 +63,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new BatchHarness(partial: false, cancellation);
             await Assert.CatchAsync<OperationCanceledException>(async () =>
                 await harness.DispatchAsync(setMode, cancellation.Token).ConfigureAwait(false));
-            Assert.That(harness.Calls, Is.EqualTo(s_cancelledOwners));
+            Assert.That(harness.Calls, Is.EquivalentTo(s_allOwners));
             Assert.That(harness.Errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
@@ -212,21 +213,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     int ownerNumber = ownerIndex;
                     var owner = new Mock<IAsyncNodeManager>();
                     owner.SetupGet(value => value.NamespaceUris).Returns(["urn:batch-owner:" + ownerIndex]);
-                    owner.Setup(value => value.DeleteMonitoredItemsAsync(
-                            It.IsAny<OperationContext>(), It.IsAny<IList<IMonitoredItem>>(),
-                            It.IsAny<IList<bool>>(), It.IsAny<IList<ServiceResult>>(),
-                            It.IsAny<CancellationToken>()))
-                        .Returns((OperationContext _, IList<IMonitoredItem> _, IList<bool> processed,
+                    owner.SetupDeleteMonitoredItems((OperationContext _, IList<IMonitoredItem> _, IList<bool> processed,
                             IList<ServiceResult> errors, CancellationToken ct) =>
                         {
                             Process(ownerNumber, processed, errors, partial, cancellation!, ct);
                             return default;
                         });
-                    owner.Setup(value => value.SetMonitoringModeAsync(
-                            It.IsAny<OperationContext>(), It.IsAny<MonitoringMode>(),
-                            It.IsAny<IList<IMonitoredItem>>(), It.IsAny<IList<bool>>(),
-                            It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                        .Returns((OperationContext _, MonitoringMode _, IList<IMonitoredItem> _, IList<bool> processed,
+                    owner.SetupSetMonitoringMode((OperationContext _, MonitoringMode _, IList<IMonitoredItem> _, IList<bool> processed,
                             IList<ServiceResult> errors, CancellationToken ct) =>
                         {
                             Process(ownerNumber, processed, errors, partial, cancellation!, ct);
@@ -340,11 +333,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 binding.SetupGet(value => value.IsSourceUnavailable).Returns(() => detached);
                 item.SetupGet(value => value.NodeManager).Returns(m_owners[0]);
                 m_items[0] = item.Object;
-                Mock.Get(m_owners[0]).Setup(value => value.DeleteMonitoredItemsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<IList<IMonitoredItem>>(),
-                        It.IsAny<IList<bool>>(), It.IsAny<IList<ServiceResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, IList<IMonitoredItem> _, IList<bool> processed,
+                Mock.Get(m_owners[0]).SetupDeleteMonitoredItems((OperationContext _, IList<IMonitoredItem> _, IList<bool> processed,
                         IList<ServiceResult> errors, CancellationToken _) =>
                     {
                         detached = sourceReleased;
@@ -456,10 +445,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private static readonly int[] s_allOwners = [0, 1, 2];
 
-        /// <summary>
-        /// Defines the owner sequence expected when cancellation stops dispatch at the middle owner.
-        /// </summary>
-        private static readonly int[] s_cancelledOwners = [0, 1];
+
 
         /// <summary>
         /// Defines all-events unsubscribe attempts followed by the independent single-source unsubscribe.

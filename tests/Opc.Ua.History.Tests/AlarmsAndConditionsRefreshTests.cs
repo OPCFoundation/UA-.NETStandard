@@ -286,6 +286,47 @@ namespace Opc.Ua.History.Tests
         }
 
         [Test]
+        public async Task ErrConditionRefreshOfSameSubscriptionInOneCallReportsRefreshInProgressAsync()
+        {
+            // OPC 10000-9 §5.5.7: the second refresh of a subscription in one Call is
+            // still in progress when it is processed (#4482).
+            CallResponse response = await Session.CallAsync(
+                null,
+                new CallMethodRequest[]
+                {
+                    CreateRefreshRequest(m_subscriptionId),
+                    CreateRefreshRequest(m_subscriptionId)
+                }.ToArrayOf(),
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(response.Results[1].StatusCode, Is.EqualTo(StatusCodes.BadRefreshInProgress));
+        }
+
+        [Test]
+        public async Task ErrConditionRefresh2OfSameMonitoredItemInOneCallReportsRefreshInProgressAsync()
+        {
+            if (m_monitoredItemId == 0)
+            {
+                Assert.Ignore("No monitored item available.");
+            }
+
+            CallResponse response = await Session.CallAsync(
+                null,
+                new CallMethodRequest[]
+                {
+                    CreateRefresh2Request(m_subscriptionId, m_monitoredItemId),
+                    CreateRefresh2Request(m_subscriptionId, m_monitoredItemId)
+                }.ToArrayOf(),
+                CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(response.Results[1].StatusCode, Is.EqualTo(StatusCodes.BadRefreshInProgress));
+        }
+
+        [Test]
         public async Task ErrConditionRefreshOfSameInvalidSubscriptionInOneCallReportsInvalidIdAsync()
         {
             // An in-progress refresh can only exist for a valid subscription, so repeating an

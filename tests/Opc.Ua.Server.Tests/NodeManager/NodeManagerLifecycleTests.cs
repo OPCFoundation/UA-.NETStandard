@@ -9355,25 +9355,33 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override async ValueTask ReadAsync(
                 OperationContext context,
                 double maxAge,
-                ArrayOf<ReadValueId> nodesToRead,
-                IList<DataValue> values,
-                IList<ServiceResult> errors,
+                ReadOnlyMemory<ReadOperation> operations,
                 CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref m_readCount);
                 if (ReadCallback is not null &&
-                    (ReadCallbackNodeId.IsNull || nodesToRead.Contains(node => node.NodeId == ReadCallbackNodeId)))
+                    (ReadCallbackNodeId.IsNull || ContainsNode(operations.Span, ReadCallbackNodeId)))
                 {
                     await ReadCallback(context, cancellationToken).ConfigureAwait(false);
                 }
                 await base.ReadAsync(
                         context,
                         maxAge,
-                        nodesToRead,
-                        values,
-                        errors,
+                        operations,
                         cancellationToken)
                     .ConfigureAwait(false);
+            }
+
+            private static bool ContainsNode(ReadOnlySpan<ReadOperation> operations, NodeId nodeId)
+            {
+                foreach (ReadOperation operation in operations)
+                {
+                    if (operation.Request.NodeId == nodeId)
+                    {
+                        return true;
+                    }
+                }
+                return false;
             }
 
             /// <summary>

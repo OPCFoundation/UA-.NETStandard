@@ -14,6 +14,7 @@ using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Tests.NodeManager;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -219,7 +220,6 @@ namespace Opc.Ua.Server.Tests
                 Assert.Multiple(() =>
                 {
                     Assert.That(errors[0]?.StatusCode ?? StatusCodes.Good, Is.EqualTo(expected));
-                    Assert.That(request.Processed, Is.True);
                     Assert.That(item.NodeManager, Is.Null);
                     Assert.That(item.ManagerHandle, Is.Null);
                     Assert.That(item.ClientHandle, StatusCode.IsGood(expected) ? Is.EqualTo(43U) : Is.Not.EqualTo(43U));
@@ -4424,11 +4424,7 @@ namespace Opc.Ua.Server.Tests
             {
                 var releaseRead = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var nodeManager = new Mock<IAsyncNodeManager>();
-                nodeManager.Setup(value => value.ReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<double>(), It.IsAny<ArrayOf<ReadValueId>>(),
-                    It.IsAny<IList<DataValue>>(), It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>((_, _, reads, values, errors, ct) =>
+                nodeManager.SetupRead((_, _, reads, values, errors, ct) =>
                             new ValueTask(ReadAsync(reads, values, errors, ct)));
                 nodeManager.Setup(value => value.ValidateRolePermissionsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),

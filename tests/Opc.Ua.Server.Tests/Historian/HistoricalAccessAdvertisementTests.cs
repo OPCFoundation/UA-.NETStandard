@@ -10,6 +10,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.Historian.InMemory;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Historian
 {

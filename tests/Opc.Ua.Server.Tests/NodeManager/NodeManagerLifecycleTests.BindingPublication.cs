@@ -1160,10 +1160,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 uint subscriptionId,
                 double publishingInterval,
                 TimestampsToReturn timestampsToReturn,
-                ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
-                IList<ServiceResult> errors,
-                IList<MonitoringFilterResult> filterErrors,
-                IList<IMonitoredItem> monitoredItems,
+                ReadOnlyMemory<MonitoredItemCreateOperation> operations,
                 bool createDurable,
                 MonitoredItemIdFactory monitoredItemIdFactory,
                 CancellationToken cancellationToken = default)
@@ -1173,9 +1170,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await beforeCreate(cancellationToken).ConfigureAwait(false);
                 }
                 await base.CreateMonitoredItemsAsync(
-                    context, subscriptionId, publishingInterval, timestampsToReturn, itemsToCreate,
-                    errors, filterErrors, monitoredItems, createDurable, monitoredItemIdFactory,
-                    cancellationToken).ConfigureAwait(false);
+                    context, subscriptionId, publishingInterval, timestampsToReturn, operations,
+                    createDurable, monitoredItemIdFactory, cancellationToken).ConfigureAwait(false);
             }
 
             /// <inheritdoc/>

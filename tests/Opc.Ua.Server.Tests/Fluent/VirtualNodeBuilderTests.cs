@@ -11,6 +11,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.Tests.NodeManager;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Fluent
 {
