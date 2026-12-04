@@ -45,8 +45,8 @@ public sealed class ConnectedEventViewTests
             Assert.That(monitored.AttributeId, Is.EqualTo(Attributes.EventNotifier));
             Assert.That(monitored.QueueSize, Is.EqualTo(100));
             plugin.IsPaused = pause;
-            Emit(subscription, monitored.ClientHandle, filter, 700, "First");
-            Emit(subscription, monitored.ClientHandle, filter, 800, "Second");
+            await EmitAsync(subscription, monitored.ClientHandle, filter, 700, "First").ConfigureAwait(true);
+            await EmitAsync(subscription, monitored.ClientHandle, filter, 800, "Second").ConfigureAwait(true);
             await FlushAsync().ConfigureAwait(true);
             if (pause)
             {
@@ -95,8 +95,8 @@ public sealed class ConnectedEventViewTests
             plugin.IsPaused = pause;
             for (int i = 0; i < count; i++)
             {
-                Emit(subscription, item.ClientHandle, filter, 700,
-                    "Event" + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                await EmitAsync(subscription, item.ClientHandle, filter, 700,
+                    "Event" + i.ToString(System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(true);
             }
             await FlushAsync().ConfigureAwait(true);
             plugin.IsPaused = false;
@@ -123,19 +123,19 @@ public sealed class ConnectedEventViewTests
             Subscription old = wire.Session.Subscriptions.Single();
             MonitoredItem item = old.MonitoredItems.Single();
             var filter = (EventFilter)item.Filter!;
-            Emit(old, item.ClientHandle, filter, 800, "Known");
+            await EmitAsync(old, item.ClientHandle, filter, 800, "Known").ConfigureAwait(true);
             await FlushAsync().ConfigureAwait(true);
             await context.Desktop.Connection.DisconnectAsync().ConfigureAwait(true);
             await plugin.OnConnectionStateChangedAsync(CancellationToken.None).ConfigureAwait(true);
             Assert.That(plugin.EventSources[0].MonitoredItem, Is.Null);
-            Emit(old, item.ClientHandle, filter, 900, "Stale");
+            await EmitAsync(old, item.ClientHandle, filter, 900, "Stale").ConfigureAwait(true);
             await FlushAsync().ConfigureAwait(true);
             Assert.That(plugin.Events.Select(entry => entry.Message), Is.EqualTo(s_known));
             Assert.That(plugin.EventSources[0].State, Does.Contain("offline"));
         });
     }
 
-    private static void Emit(
+    private static async Task EmitAsync(
         Subscription subscription,
         uint handle,
         EventFilter filter,
@@ -159,13 +159,13 @@ public sealed class ConnectedEventViewTests
             };
         }
         var events = new Opc.Ua.Client.Subscriptions.EventNotification[] { new(null, fields) { ClientHandle = handle } };
-        subscription.NotificationMessageHandler!.OnNotificationMessageAsync(
+        await subscription.NotificationMessageHandler!.OnNotificationMessageAsync(
             new Opc.Ua.Client.Subscriptions.SubscriptionNotificationMessage(default, DateTime.UtcNow,
                 new Opc.Ua.Client.Subscriptions.SubscriptionNotificationPayload[]
                 {
                     new(Opc.Ua.Client.Subscriptions.SubscriptionNotificationKind.Event, default, events, StatusCodes.Good, null)
                 },
-                default)).AsTask().GetAwaiter().GetResult();
+                default)).ConfigureAwait(true);
     }
 
     private static async Task FlushAsync()
