@@ -214,6 +214,52 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// An unchanged-identity notification that overtakes the notification of an earlier identity change delivers
+        /// that change instead of suppressing it; the late changed notification then does not repeat the callback.
+        /// </summary>
+        [Test]
+        public async Task ReorderedUnchangedIdentityNotificationDeliversEarlierIdentityChangeAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var sessionId = new NodeId("ReorderedIdentity", 2);
+                IUserIdentity identity = new UserIdentity("first", []);
+                var session = new Mock<ISession>();
+                session.SetupGet(value => value.Id).Returns(sessionId);
+                session.SetupGet(value => value.Activated).Returns(true);
+                session.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns([session.Object]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var manager = new Mock<IAsyncNodeManager>();
+                var observed = new List<IUserIdentity>();
+                manager.Setup(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()))
+                    .Callback<OperationContext, NodeId, CancellationToken>(
+                        (context, _, _) => observed.Add(context.UserIdentity));
+                var generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                // Activation 1 changes the identity; activation 2 keeps it and is notified first.
+                IUserIdentity changed = new UserIdentity("second", []);
+                identity = changed;
+                await reconciler.ActivateSessionAsync(
+                    generation, session.Object, CancellationToken.None, unchangedIdentity: true)
+                    .ConfigureAwait(false);
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                Assert.That(observed, Has.Count.EqualTo(2));
+                Assert.That(observed[1], Is.SameAs(changed));
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(changed));
+            }
+        }
+
+        /// <summary>
         /// A replacement custom session whose activation fails during reconciliation is retried by the next
         /// reconciliation instead of being left unbound.
         /// </summary>

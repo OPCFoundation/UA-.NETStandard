@@ -375,11 +375,13 @@ namespace Opc.Ua.Server
                         {
                             return existing;
                         }
-                        if (unchangedIdentity)
+                        if (unchangedIdentity && existing.Identity.Equals(session.EffectiveIdentity))
                         {
                             // A reactivation that kept the identity may still install a new identity object. Only a
                             // generation that has not bound this session yet needs the callback; refresh the
                             // snapshot so a later reconciliation does not treat the new object as an identity change.
+                            // The bound identity itself must be equivalent: a notification of an earlier identity
+                            // change may still be on its way, and this activation then delivers that change.
                             var refreshedBinding = new SessionBinding(
                                 session, session.EffectiveIdentity, existing.Generation);
                             bindingRecord.Binding = refreshedBinding;
