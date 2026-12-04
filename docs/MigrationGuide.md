@@ -48,12 +48,31 @@ copilot plugin install opcua-v20-migration@opcua-dotnet
 
 ## Migrating from 2.0 to 2.1
 
-There are no breaking changes between 2.0 and 2.1 yet.
-
 Start from the latest 2.0.x release and fix its `[Obsolete]` warnings first.
 In particular, the APIs deprecated in 2.0.3 (diagnostic `UA0031`, see
 [`migrate/2.0.3/`](migrate/2.0.3/README.md)) are candidates for removal in a
 later version.
+
+Custom node managers need these changes. They are described in
+[Changes in 2.1](migrate/2.0.3/node-managers.md#changes-in-21) and
+[Changed factories](migrate/2.0.3/node-managers.md#changed-factories), and
+they already ship in 2.0.3, so code that builds and runs against 2.0.3 is
+ready for them:
+
+- **Permission checks fail closed for client requests.** A node manager that
+  returns a handle but no node or permission metadata for a node it serves
+  must return metadata, or clients get `Bad_NodeIdUnknown` for that node.
+- **Nullable lookups.** `IAsyncNodeManager.GetManagerHandleAsync` and
+  `GetNodeMetadataAsync` return nullable results; overrides change their
+  return types.
+- **`AddNode` registers like `AddPredefinedNodeAsync`.** It assigns NodeIds
+  and calls the new `OnPredefinedNodeAdded` hook; move work that must follow
+  every registration into that hook.
+- **Sample factories.** `MemoryBufferNodeManagerFactory` is asynchronous only,
+  and `Quickstarts.Servers.Utils.NodeManagerFactories` was removed; use
+  `Utils.AsyncNodeManagerFactories`.
+
+There are no further breaking changes on `master` yet.
 
 When a change on `master` needs action from 2.0 users, add a section here
 (or a sub-doc under `migrate/2.1/` once there are several) that names the
