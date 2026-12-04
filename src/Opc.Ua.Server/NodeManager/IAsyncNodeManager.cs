@@ -9,119 +9,226 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Asynchronous handling of the Call service.
+    /// The "Call" service of a node manager.
     /// </summary>
     public interface ICallAsyncNodeManager
     {
         /// <summary>
-        /// Asynchronously calls a method defined on an object.
+        /// Calls the methods of the operations the dispatcher routed to this node manager.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Every operation passed is owned by this node manager: the dispatcher routed it by
+        /// the <see cref="CallMethodRequest.ObjectId"/> before calling any node manager, and
+        /// <see cref="CallOperation.Handle"/> is the handle the routing resolved. Node
+        /// managers never see the operations of other node managers. For a client request
+        /// the dispatcher has already checked the Call permission on the object and on the
+        /// method.
+        /// </para>
+        /// <para>
+        /// The node manager sets a result or an error for every operation; an operation it
+        /// leaves alone is answered with <see cref="StatusCodes.BadNodeIdUnknown"/>.
+        /// </para>
+        /// <para>
+        /// The dispatcher may call other node managers for the same request concurrently,
+        /// but never this node manager twice for one request. The operations are a view of
+        /// the request that is valid until the returned task completes; read
+        /// <c>operations.Span[i]</c> again after an await (a span cannot cross an await,
+        /// the operation struct can).
+        /// </para>
+        /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask CallAsync(
             OperationContext context,
-            ArrayOf<CallMethodRequest> methodsToCall,
-            IList<CallMethodResult> results,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<CallOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Asynchronous handling of the Read service operation.
+    /// The "Read" service of a node manager.
     /// </summary>
     public interface IReadAsyncNodeManager
     {
         /// <summary>
-        /// Reads the attribute values for a set of nodes.
+        /// Reads the attributes of the operations the dispatcher routed to this node manager.
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The MasterNodeManager pre-processes the nodesToRead and ensures that:
-        ///    - the AttributeId is a known attribute.
-        ///    - the IndexRange, if specified, is valid.
-        ///    - the DataEncoding and the IndexRange are not specified if the AttributeId is not Value.
+        /// Every operation passed is owned by this node manager: the dispatcher routed it by
+        /// its NodeId before calling any node manager, and <see cref="ReadOperation.Handle"/>
+        /// is the handle the routing resolved. Node managers never see the operations of
+        /// other node managers. For a client request the dispatcher has already validated
+        /// the request (known attribute, valid index range, no data encoding or index range
+        /// for attributes other than Value) and checked the permissions of the node.
         /// </para>
         /// <para>
-        /// The MasterNodeManager post-processes the values by:
-        ///    - sets values[ii].StatusCode to the value of errors[ii].Code
-        ///    - creates a instance of DataValue if one does not exist and an errors[ii] is bad.
-        ///    - removes timestamps from the DataValue if the client does not want them.
+        /// The node manager sets a value and an error for every operation; an operation it
+        /// leaves alone is answered with <see cref="StatusCodes.BadNodeIdUnknown"/>. The
+        /// dispatcher copies the error into the status of the value, creates a value for a
+        /// bad error without one, and removes the timestamps the client does not want.
         /// </para>
         /// <para>
-        /// The node manager must ignore ReadValueId with the Processed flag set to true.
-        /// The node manager must set the Processed flag for any ReadValueId that it processes.
+        /// The dispatcher charges the values against the response byte budget of the request
+        /// after every node manager returned. A node manager may stop reading once its own
+        /// values exceed the bytes the budget has left; the request then fails with
+        /// <see cref="StatusCodes.BadResponseTooLarge"/>.
+        /// </para>
+        /// <para>
+        /// The dispatcher may call other node managers for the same request concurrently,
+        /// but never this node manager twice for one request. The operations are a view of
+        /// the request that is valid until the returned task completes; read
+        /// <c>operations.Span[i]</c> again after an await (a span cannot cross an await,
+        /// the operation struct can).
         /// </para>
         /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="maxAge">The maximum age of the values.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask ReadAsync(
             OperationContext context,
             double maxAge,
-            ArrayOf<ReadValueId> nodesToRead,
-            IList<DataValue> values,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<ReadOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Asynchronous handling of the Write service operation.
+    /// The "Write" service of a node manager.
     /// </summary>
     public interface IWriteAsyncNodeManager
     {
         /// <summary>
-        /// Writes a set of values.
+        /// Writes the values of the operations the dispatcher routed to this node manager.
         /// </summary>
         /// <remarks>
-        /// Each node manager should only process node ids that it recognizes. If it processes a value it
-        /// must set the Processed flag in the WriteValue structure.
+        /// <para>
+        /// Every operation passed is owned by this node manager: the dispatcher routed it by
+        /// its NodeId before calling any node manager, and <see cref="WriteOperation.Handle"/>
+        /// is the handle the routing resolved. Node managers never see the operations of
+        /// other node managers. For a client request the dispatcher has already validated
+        /// the request and checked the permissions of the node.
+        /// </para>
+        /// <para>
+        /// The node manager sets an error for every operation; an operation it leaves alone
+        /// is answered with <see cref="StatusCodes.BadNodeIdUnknown"/> and audited by the
+        /// dispatcher.
+        /// </para>
+        /// <para>
+        /// The dispatcher may call other node managers for the same request concurrently,
+        /// but never this node manager twice for one request. The operations are a view of
+        /// the request that is valid until the returned task completes; read
+        /// <c>operations.Span[i]</c> again after an await (a span cannot cross an await,
+        /// the operation struct can).
+        /// </para>
         /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask WriteAsync(
             OperationContext context,
-            ArrayOf<WriteValue> nodesToWrite,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<WriteOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Asynchronous handling of the HistoryRead service operation.
+    /// The "HistoryRead" service of a node manager.
     /// </summary>
     public interface IHistoryReadAsyncNodeManager
     {
         /// <summary>
-        /// Reads the history of a set of items.
+        /// Reads the history of the operations the dispatcher routed to this node manager.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Every operation passed is owned by this node manager: the dispatcher routed it by
+        /// its NodeId before calling any node manager, and
+        /// <see cref="HistoryReadOperation.Handle"/> is the handle the routing resolved.
+        /// Node managers never see the operations of other node managers. For a client
+        /// request the dispatcher has already checked the ReadHistory permission of the
+        /// node. Operations that resume a continuation point are dispatched one at a time
+        /// to the node manager that issued the continuation point.
+        /// </para>
+        /// <para>
+        /// The node manager sets a result or an error for every operation; an operation it
+        /// leaves alone is answered with <see cref="StatusCodes.BadNodeIdUnknown"/>.
+        /// </para>
+        /// <para>
+        /// The dispatcher may call other node managers for the same request concurrently,
+        /// but never this node manager twice for one request. The operations are a view of
+        /// the request that is valid until the returned task completes; read
+        /// <c>operations.Span[i]</c> again after an await (a span cannot cross an await,
+        /// the operation struct can).
+        /// </para>
+        /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="details">The details of the history read.</param>
+        /// <param name="timestampsToReturn">The timestamps to return.</param>
+        /// <param name="releaseContinuationPoints">Whether to release continuation points only.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask HistoryReadAsync(
             OperationContext context,
             HistoryReadDetails details,
             TimestampsToReturn timestampsToReturn,
             bool releaseContinuationPoints,
-            ArrayOf<HistoryReadValueId> nodesToRead,
-            IList<HistoryReadResult> results,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<HistoryReadOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Asynchronous handling of the HistoryUpdate service operation.
+    /// The "HistoryUpdate" service of a node manager.
     /// </summary>
     public interface IHistoryUpdateAsyncNodeManager
     {
         /// <summary>
-        /// Updates the history for a set of nodes.
+        /// Updates the history of the operations the dispatcher routed to this node manager.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Every operation passed is owned by this node manager and has details of
+        /// <paramref name="detailsType"/>: the dispatcher routed it by
+        /// <see cref="HistoryUpdateDetails.NodeId"/> before calling any node manager, and
+        /// <see cref="HistoryUpdateOperation.Handle"/> is the handle the routing resolved.
+        /// Node managers never see the operations of other node managers. For a client
+        /// request the dispatcher has already checked the permission the update requires.
+        /// </para>
+        /// <para>
+        /// The node manager sets a result or an error for every operation; an operation it
+        /// leaves alone is answered with <see cref="StatusCodes.BadNodeIdUnknown"/>.
+        /// </para>
+        /// <para>
+        /// The dispatcher may call other node managers for the same request concurrently,
+        /// but never this node manager twice for one request. The operations are a view of
+        /// the request that is valid until the returned task completes; read
+        /// <c>operations.Span[i]</c> again after an await (a span cannot cross an await,
+        /// the operation struct can).
+        /// </para>
+        /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="detailsType">The type of the details of the operations.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask HistoryUpdateAsync(
             OperationContext context,
             Type detailsType,
-            ArrayOf<HistoryUpdateDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<HistoryUpdateOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Asynchronous handling of the ConditionRefresh service operation.
+    /// The "ConditionRefresh" method of a node manager.
     /// </summary>
     public interface IConditionRefreshAsyncNodeManager
     {
         /// <summary>
         /// Tells the NodeManager to refresh any conditions.
         /// </summary>
+        /// <remarks>
+        /// A broadcast: every node manager is called with the event monitored items of the
+        /// subscription, which the master node manager owns.
+        /// </remarks>
         ValueTask<ServiceResult> ConditionRefreshAsync(
             OperationContext context,
             IList<IEventMonitoredItem> monitoredItems,
@@ -143,6 +250,7 @@ namespace Opc.Ua.Server
         /// <param name="unresolvedTargetIds">The NodeIds for any local target that is in another NodeManager.</param>
         /// <param name="cancellationToken">The cancellation token</param>
         /// <remarks>
+        /// Called per source node: the dispatcher resolves the source handle first.
         /// A null context indicates that the server's internal logic is making the call.
         /// The first target in the list must be the target that matches the instance declaration (if applicable).
         /// Any local targets that belong to other NodeManagers are returned as unresolvedTargetIds.
@@ -172,6 +280,7 @@ namespace Opc.Ua.Server
         /// <param name="references">The list of references that meet the filter criteria.</param>
         /// <param name="cancellationToken">The cancellation token</param>
         /// <remarks>
+        /// Called per node to browse: the dispatcher resolves the handle of the node first.
         /// NodeManagers will likely have references to other NodeManagers which means they will not be able
         /// to apply the NodeClassMask or fill in the attributes for the target Node. In these cases the
         /// NodeManager must return a ReferenceDescription with the NodeId and ReferenceTypeId set. The caller will
@@ -193,43 +302,60 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// Asynchronous handling of the SetMonitoringMode service operation.
+    /// The "SetMonitoringMode" service of a node manager.
     /// </summary>
     public interface ISetMonitoringModeAsyncNodeManager
     {
         /// <summary>
-        /// Changes the monitoring mode for a set of monitored items.
+        /// Changes the monitoring mode of the data monitored items bound to this node manager.
         /// </summary>
+        /// <remarks>
+        /// Every operation passed is a data monitored item bound to this node manager; node
+        /// managers never see the items of other node managers. The node manager sets an
+        /// error for every operation; an operation it leaves alone is answered with
+        /// <see cref="StatusCodes.BadMonitoredItemIdInvalid"/>. The dispatcher may call other
+        /// node managers for the same request concurrently, but never this node manager twice
+        /// for one request.
+        /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="monitoringMode">The monitoring mode to set.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask SetMonitoringModeAsync(
             OperationContext context,
             MonitoringMode monitoringMode,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<MonitoredItemOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Asynchronous handling of the TransferMonitoredItems service operation.
+    /// The monitored-item transfer of a node manager.
     /// </summary>
     public interface ITransferMonitoredItemsAsyncNodeManager
     {
         /// <summary>
-        /// Transfers a set of monitored items.
+        /// Transfers the data monitored items bound to this node manager.
         /// </summary>
         /// <remarks>
-        /// Queue initial values from monitored items in the node managers unless
-        /// <paramref name="transferOptions"/> requests deferred initial values.
+        /// Every operation passed is a data monitored item bound to this node manager; node
+        /// managers never see the items of other node managers. The node manager sets an
+        /// error for every operation; an operation it leaves alone is answered with
+        /// <see cref="StatusCodes.BadMonitoredItemIdInvalid"/>. Queue initial values from
+        /// monitored items in the node managers unless <paramref name="transferOptions"/>
+        /// requests deferred initial values. The dispatcher may call other node managers for
+        /// the same request concurrently, but never this node manager twice for one request.
         /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="sendInitialValues">Whether the subscription sends initial values.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="transferOptions">Options that describe the transfer execution.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask TransferMonitoredItemsAsync(
             OperationContext context,
             bool sendInitialValues,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<MonitoredItemOperation> operations,
             MonitoredItemTransferOptions transferOptions,
             CancellationToken cancellationToken = default);
-
     }
 
     /// <summary>
@@ -246,56 +372,103 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// Asynchronous handling of the DeleteMonitoredItems service operation.
+    /// The "DeleteMonitoredItems" service of a node manager.
     /// </summary>
     public interface IDeleteMonitoredItemsAsyncNodeManager
     {
         /// <summary>
-        /// Deletes a set of monitored items.
+        /// Deletes the data monitored items bound to this node manager.
         /// </summary>
+        /// <remarks>
+        /// Every operation passed is a data monitored item bound to this node manager; node
+        /// managers never see the items of other node managers. The node manager sets an
+        /// error for every operation; an operation it leaves alone is answered with
+        /// <see cref="StatusCodes.BadMonitoredItemIdInvalid"/>. The dispatcher may call other
+        /// node managers for the same request concurrently, but never this node manager twice
+        /// for one request.
+        /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask DeleteMonitoredItemsAsync(
             OperationContext context,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<MonitoredItemOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Asynchronous handling of the ModifyMonitoredItems service operation.
+    /// The "ModifyMonitoredItems" service of a node manager.
     /// </summary>
     public interface IModifyMonitoredItemsAsyncNodeManager
     {
         /// <summary>
-        /// Modifies a set of monitored items.
+        /// Modifies the data monitored items bound to this node manager.
         /// </summary>
+        /// <remarks>
+        /// Every operation passed is a data monitored item bound to this node manager, with
+        /// a request that passed validation; node managers never see the items of other node
+        /// managers. The node manager sets an error (and a filter result) for every
+        /// operation; an operation it leaves alone is answered with
+        /// <see cref="StatusCodes.BadMonitoredItemIdInvalid"/>. The dispatcher may call other
+        /// node managers for the same request concurrently, but never this node manager twice
+        /// for one request.
+        /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="timestampsToReturn">The timestamps to return.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask ModifyMonitoredItemsAsync(
             OperationContext context,
             TimestampsToReturn timestampsToReturn,
-            IList<IMonitoredItem> monitoredItems,
-            ArrayOf<MonitoredItemModifyRequest> itemsToModify,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterErrors,
+            ReadOnlyMemory<MonitoredItemModifyOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
     /// <summary>
-    /// Asynchronous handling of the CreateMonitoredItems service operation.
+    /// The "CreateMonitoredItems" service of a node manager.
     /// </summary>
     public interface ICreateMonitoredItemsAsyncNodeManager
     {
         /// <summary>
-        /// Creates a set of monitored items.
+        /// Creates the data monitored items the dispatcher routed to this node manager.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Every operation passed is owned by this node manager: the dispatcher routed it by
+        /// the NodeId of <see cref="MonitoredItemCreateRequest.ItemToMonitor"/> before calling
+        /// any node manager, and <see cref="MonitoredItemCreateOperation.Handle"/> is the
+        /// handle the routing resolved. Node managers never see the operations of other node
+        /// managers, nor event monitored items, which the master node manager creates. For a
+        /// client request the dispatcher has already validated the request and checked the
+        /// permissions of the node.
+        /// </para>
+        /// <para>
+        /// The node manager sets a monitored item or an error (and a filter result) for every
+        /// operation; an operation it leaves alone is answered with
+        /// <see cref="StatusCodes.BadNodeIdUnknown"/>.
+        /// </para>
+        /// <para>
+        /// The dispatcher may call other node managers for the same request concurrently,
+        /// but never this node manager twice for one request. The operations are a view of
+        /// the request that is valid until the returned task completes; read
+        /// <c>operations.Span[i]</c> again after an await (a span cannot cross an await,
+        /// the operation struct can).
+        /// </para>
+        /// </remarks>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="subscriptionId">The subscription of the monitored items.</param>
+        /// <param name="publishingInterval">The publishing interval of the subscription.</param>
+        /// <param name="timestampsToReturn">The timestamps to return.</param>
+        /// <param name="operations">The operations owned by this node manager.</param>
+        /// <param name="createDurable">Whether to create durable monitored items.</param>
+        /// <param name="monitoredItemIdFactory">The factory of the monitored item ids.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask CreateMonitoredItemsAsync(
             OperationContext context,
             uint subscriptionId,
             double publishingInterval,
             TimestampsToReturn timestampsToReturn,
-            ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterErrors,
-            IList<IMonitoredItem> monitoredItems,
+            ReadOnlyMemory<MonitoredItemCreateOperation> operations,
             bool createDurable,
             MonitoredItemIdFactory monitoredItemIdFactory,
             CancellationToken cancellationToken = default);

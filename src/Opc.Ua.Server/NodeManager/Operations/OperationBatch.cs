@@ -1,0 +1,76 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System.Collections.Generic;
+
+namespace Opc.Ua.Server
+{
+    /// <summary>
+    /// The per-request storage behind the operation structs of one service call: the
+    /// request items, the handles the routing resolved, and the result arrays that
+    /// become the response. Every operation struct is a view of one index.
+    /// </summary>
+    /// <remarks>
+    /// The dispatcher creates one batch per service call. Node managers that run
+    /// concurrently write distinct indices only, so the arrays need no locking.
+    /// </remarks>
+    /// <typeparam name="TRequest">The request item type.</typeparam>
+    /// <typeparam name="TResult">The result type of an operation.</typeparam>
+    internal sealed class OperationBatch<TRequest, TResult>
+    {
+        /// <summary>
+        /// Creates the storage of one service call.
+        /// </summary>
+        /// <param name="requests">The request items, indexed by request order.</param>
+        /// <param name="handles">The resolved handles, or <c>null</c> when the service has none.</param>
+        /// <param name="results">The results, or <c>null</c> when the service has none.</param>
+        /// <param name="errors">The operation results.</param>
+        /// <param name="filterResults">The monitoring filter results, or <c>null</c>.</param>
+        /// <param name="monitoredItems">The monitored items, or <c>null</c>.</param>
+        public OperationBatch(
+            ArrayOf<TRequest> requests,
+            object?[]? handles,
+            TResult[]? results,
+            ServiceResult[] errors,
+            MonitoringFilterResult[]? filterResults = null,
+            IList<IMonitoredItem>? monitoredItems = null)
+        {
+            Requests = requests;
+            Handles = handles;
+            Results = results;
+            Errors = errors;
+            FilterResults = filterResults;
+            MonitoredItems = monitoredItems;
+        }
+
+        /// <summary>
+        /// The request items.
+        /// </summary>
+        public ArrayOf<TRequest> Requests { get; }
+
+        /// <summary>
+        /// The handles the routing resolved, by request index.
+        /// </summary>
+        public object?[]? Handles { get; }
+
+        /// <summary>
+        /// The results, by request index.
+        /// </summary>
+        public TResult[]? Results { get; }
+
+        /// <summary>
+        /// The operation results, by request index. A <c>null</c> entry is Good.
+        /// </summary>
+        public ServiceResult[] Errors { get; }
+
+        /// <summary>
+        /// The monitoring filter results, by request index.
+        /// </summary>
+        public MonitoringFilterResult[]? FilterResults { get; }
+
+        /// <summary>
+        /// The monitored items, by request index.
+        /// </summary>
+        public IList<IMonitoredItem>? MonitoredItems { get; }
+    }
+}
