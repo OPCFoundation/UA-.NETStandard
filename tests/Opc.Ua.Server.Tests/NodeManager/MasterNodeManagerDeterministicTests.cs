@@ -1388,13 +1388,7 @@ namespace Opc.Ua.Server.Tests
             IAsyncNodeManager? currentOwner = owner.Object;
             item.SetupGet(monitoredItem => monitoredItem.NodeManager).Returns(() => currentOwner);
             item.As<IMonitoredItemGenerationBinding>().SetupGet(binding => binding.IsRemoved).Returns(true);
-            owner.Setup(manager => manager.DeleteMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback((
+            owner.SetupDeleteMonitoredItems((
                     OperationContext _,
                     IList<IMonitoredItem> _,
                     IList<bool> processed,
@@ -1408,8 +1402,8 @@ namespace Opc.Ua.Server.Tests
                         processed[0] = true;
                         results[0] = StatusCodes.BadMonitoredItemIdInvalid;
                     }
-                })
-                .Returns(default(ValueTask));
+                    return default;
+                });
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
             using OperationContext context = CreateContext();
@@ -1434,13 +1428,7 @@ namespace Opc.Ua.Server.Tests
             var item = new Mock<IMonitoredItem>();
             item.SetupGet(monitoredItem => monitoredItem.NodeManager).Returns(owner.Object);
             item.As<IMonitoredItemGenerationBinding>().SetupGet(binding => binding.IsRemoved).Returns(true);
-            owner.Setup(manager => manager.DeleteMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback((
+            owner.SetupDeleteMonitoredItems((
                     OperationContext _,
                     IList<IMonitoredItem> _,
                     IList<bool> processed,
@@ -1449,8 +1437,8 @@ namespace Opc.Ua.Server.Tests
                 {
                     processed[0] = true;
                     results[0] = StatusCodes.BadMonitoredItemIdInvalid;
-                })
-                .Returns(default(ValueTask));
+                    return default;
+                });
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
             using OperationContext context = CreateContext();
@@ -1499,7 +1487,6 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
-                Assert.That(request.Processed, Is.True);
                 Assert.That(item.ClientHandle, Is.EqualTo(43U));
                 Assert.That(item.SamplingInterval, Is.EqualTo(2000));
                 Assert.That(item.QueueSize, Is.EqualTo(4U));
@@ -1812,15 +1799,7 @@ namespace Opc.Ua.Server.Tests
             int laterForwardCalls = 0;
             bool failNextDestinationCallback = true;
 
-            owner.Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, bool, IList<IMonitoredItem>, IList<bool>, IList<ServiceResult>, MonitoredItemTransferOptions, CancellationToken>(
+            owner.SetupTransferMonitoredItems(
                     (context, sendInitialValues, monitoredItems, processedItems, errors, transferOptions, _) =>
                     {
                         for (int ii = 0; ii < monitoredItems.Count; ii++)
@@ -1839,17 +1818,9 @@ namespace Opc.Ua.Server.Tests
                         }
                         observedOwner = context.Session;
                         ownerForwardCalls++;
-                    })
-                .Returns(default(ValueTask));
-            laterOwner.Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, bool, IList<IMonitoredItem>, IList<bool>, IList<ServiceResult>, MonitoredItemTransferOptions, CancellationToken>(
+                        return default;
+                    });
+            laterOwner.SetupTransferMonitoredItems(
                     (context, sendInitialValues, monitoredItems, processedItems, errors, transferOptions, _) =>
                     {
                         for (int ii = 0; ii < monitoredItems.Count; ii++)
@@ -1874,8 +1845,8 @@ namespace Opc.Ua.Server.Tests
                             failNextDestinationCallback = false;
                             throw new InvalidOperationException("Later owner failed.");
                         }
-                    })
-                .Returns(default(ValueTask));
+                        return default;
+                    });
 
             using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
                 m_server.CurrentInstance,
@@ -1949,16 +1920,7 @@ namespace Opc.Ua.Server.Tests
             MonitoredItemTransferOptions? firstOptions = null;
             MonitoredItemTransferOptions? secondOptions = null;
 
-            firstOwner.Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, bool, IList<IMonitoredItem>, IList<bool>, IList<ServiceResult>,
-                    MonitoredItemTransferOptions, CancellationToken>(
+            firstOwner.SetupTransferMonitoredItems(
                     (context, _, monitoredItems, processedItems, errors, transferOptions, _) =>
                     {
                         firstContext = context;
@@ -1972,19 +1934,10 @@ namespace Opc.Ua.Server.Tests
                                 errors[ii] = ServiceResult.Good;
                             }
                         }
-                    })
-                .Returns(default(ValueTask));
+                        return default;
+                    });
 
-            secondOwner.Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, bool, IList<IMonitoredItem>, IList<bool>, IList<ServiceResult>,
-                    MonitoredItemTransferOptions, CancellationToken>(
+            secondOwner.SetupTransferMonitoredItems(
                     (context, _, monitoredItems, processedItems, errors, transferOptions, _) =>
                     {
                         secondContext = context;
@@ -1998,8 +1951,8 @@ namespace Opc.Ua.Server.Tests
                                 errors[ii] = ServiceResult.Good;
                             }
                         }
-                    })
-                .Returns(default(ValueTask));
+                        return default;
+                    });
 
             using MasterNodeManager sut = DeterministicServerMock.CreateIsolatedMasterNodeManager(
                 m_server.CurrentInstance,

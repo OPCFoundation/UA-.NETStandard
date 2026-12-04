@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -153,14 +154,7 @@ namespace Opc.Ua.Server.Tests
                     .Returns((OperationContext _, object handle, BrowseResultMask _, CancellationToken _) =>
                         new ValueTask<NodeMetadata?>(metadata[(NodeId)handle]));
                 manager
-                    .Setup(m => m.ReadAsync(
-                        It.IsAny<OperationContext>(),
-                        It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns((
+                    .SetupRead((
                         OperationContext _,
                         double _,
                         ArrayOf<ReadValueId> nodesToRead,
@@ -170,12 +164,10 @@ namespace Opc.Ua.Server.Tests
                     {
                         for (int ii = 0; ii < nodesToRead.Count; ii++)
                         {
-                            if (nodesToRead[ii].Processed ||
-                                !metadata.ContainsKey(nodesToRead[ii].NodeId))
+                            if (!metadata.ContainsKey(nodesToRead[ii].NodeId))
                             {
                                 continue;
                             }
-                            nodesToRead[ii].Processed = true;
                             Interlocked.Increment(ref m_readDispatchCount);
                             values[ii] = new DataValue(new Variant(42));
                             errors[ii] = ServiceResult.Good;

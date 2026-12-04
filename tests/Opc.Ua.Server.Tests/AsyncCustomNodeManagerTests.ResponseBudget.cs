@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -302,9 +303,9 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A Read of nodes that are not in memory, which the node manager validates and
-        /// reads in a separate pass, stops at the value that passes the message size limit
-        /// instead of reading every value first.
+        /// A Read of nodes that are not in memory, which the node manager validates while
+        /// it reads them, stops at the value that passes the message size limit instead of
+        /// reading every value first. The dispatcher charges the values, not the node manager.
         /// </summary>
         [Test]
         public async Task ReadOfValidatedNodesStopsOnceTheValuesExceedTheResponseSizeLimitAsync()
@@ -327,7 +328,7 @@ namespace Opc.Ua.Server.Tests
 
             await manager.ReadAsync(context, 0, nodesToRead, values, errors).ConfigureAwait(false);
 
-            Assert.That(context.ResponseBudgetExceeded, Is.True);
+            Assert.That(context.ResponseBudgetExceeded, Is.False);
             // each value is 1 + (1 + 4 + 8192) bytes: the 128th passes 1 MiB.
             Assert.That(manager.Validations, Is.EqualTo(128));
         }

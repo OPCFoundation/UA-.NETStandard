@@ -16,6 +16,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.StateMachines;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -2234,9 +2235,6 @@ namespace Opc.Ua.Server.Tests
                 errors).ConfigureAwait(false);
 
             // Assert
-            Assert.That(nodesToRead[0].Processed, Is.True);
-            //Node from other Namespace shall not be processed by this manager
-            Assert.That(nodesToRead[1].Processed, Is.False);
             Assert.That(errors[0], Is.Not.Null);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That((int)values[0].WrappedValue, Is.EqualTo(42));
@@ -2904,9 +2902,6 @@ namespace Opc.Ua.Server.Tests
                 errors).ConfigureAwait(false);
 
             // Assert
-            Assert.That(nodesToWrite[0].Processed, Is.True);
-            //Node from other Namespace shall not be processed by this manager
-            Assert.That(nodesToWrite[1].Processed, Is.False);
             Assert.That(errors[0], Is.Not.Null);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(variable.Value, Is.EqualTo(99));
@@ -3005,7 +3000,6 @@ namespace Opc.Ua.Server.Tests
                 nodesToWrite,
                 errors).ConfigureAwait(false);
 
-            Assert.That(nodesToWrite[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
             Assert.That(variable.Value, Is.EqualTo(50.0));
         }
@@ -3051,7 +3045,6 @@ namespace Opc.Ua.Server.Tests
                 nodesToWrite,
                 errors).ConfigureAwait(false);
 
-            Assert.That(nodesToWrite[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
             Assert.That(variable.Value.GetDoubleArray(), Is.EqualTo(s_expected));
         }

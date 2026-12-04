@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -101,11 +102,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Requires a processed request, successful status, and the expected Int32 output.
+            /// Requires a successful status and the expected Int32 output.
             /// </summary>
             public void AssertOutput()
             {
-                Assert.That(m_request.Processed, Is.True);
                 Assert.That(m_errors[0], Is.Not.Null);
                 Assert.That(Results[0], Is.Not.Null);
                 Assert.That(m_errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
