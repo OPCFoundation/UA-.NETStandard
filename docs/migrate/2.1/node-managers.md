@@ -1,0 +1,156 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
+# Node managers in 2.1
+
+2.1 completes issue
+[#4735](https://github.com/OPCFoundation/UA-.NETStandard/issues/4735) for
+node managers. Two breaking changes come together:
+
+1. The synchronous node manager API, deprecated in 2.0.3 (`UA0031`, see
+   [`../2.0.3/node-managers.md`](../2.0.3/node-managers.md)), is removed.
+2. Service dispatch routes each operation once to its owner. Node managers no
+   longer receive the whole request and claim their items with a `Processed`
+   flag; they receive only their own operations.
+
+Node managers that derive from `AsyncCustomNodeManager`, `FluentNodeManagerBase`
+or the `[NodeManager]` source generator and only override per-node hooks
+usually need no change. Code that overrides the public service methods, or
+implements `IAsyncNodeManager` directly, must move to the new signatures.
+
+## Contents
+
+- [Removed synchronous API](#removed-synchronous-api)
+- [New service method signatures](#new-service-method-signatures)
+- [Removed claim protocol](#removed-claim-protocol)
+- [Porting an override](#porting-an-override)
+- [AsyncCustomNodeManager hooks](#asynccustomnodemanager-hooks)
+- [Behaviour changes](#behaviour-changes)
+
+## Removed synchronous API
+
+Everything listed under
+[What is deprecated](../2.0.3/node-managers.md#what-is-deprecated) is gone:
+`INodeManager`, `INodeManager2`, `INodeManager3`, `INodeManagerFactory`,
+`CustomNodeManager2`, `AsyncNodeManagerAdapter`, `SyncNodeManagerAdapter`,
+`IAsyncNodeManager.SyncNodeManager`, `AddSyncNodeManager`, the
+`INodeManagerFactory` overloads on `IStandardServer`, the server builder and
+`OpcUaServerNodeManagerRegistration`, `IMasterNodeManager.NodeManagers`, and
+the `INodeManager` overloads of `RegisterNamespaceManager` /
+`UnregisterNamespaceManager` and `GetManagerHandle`. Use the asynchronous
+replacements named in that table.
+
+Manager identity is the `IAsyncNodeManager` instance. Code that compared
+`SyncNodeManager` references compares the managers themselves.
+
+`MasterNodeManager` constructors that took a synchronous manager list are
+gone; pass `IAsyncNodeManager` instances or `IAsyncNodeManagerFactory`
+instances.
+
+## New service method signatures
+
+| 2.0 | 2.1 |
+| --- | --- |
+| `ReadAsync(context, maxAge, ArrayOf<ReadValueId> nodesToRead, IList<DataValue> values, IList<ServiceResult> errors, ct)` | `ReadAsync(context, maxAge, ReadOnlyMemory<ReadOperation> operations, ct)` |
+| `WriteAsync(context, ArrayOf<WriteValue> nodesToWrite, IList<ServiceResult> errors, ct)` | `WriteAsync(context, ReadOnlyMemory<WriteOperation> operations, ct)` |
+| `CallAsync(context, ArrayOf<CallMethodRequest>, IList<CallMethodResult>, IList<ServiceResult>, ct)` | `CallAsync(context, ReadOnlyMemory<CallOperation> operations, ct)` |
+| `HistoryReadAsync(context, details, timestamps, release, ArrayOf<HistoryReadValueId>, IList<HistoryReadResult>, IList<ServiceResult>, ct)` | `HistoryReadAsync(context, details, timestamps, release, ReadOnlyMemory<HistoryReadOperation> operations, ct)` |
+| `HistoryUpdateAsync(context, detailsType, ArrayOf<HistoryUpdateDetails>, IList<HistoryUpdateResult>, IList<ServiceResult>, ct)` | `HistoryUpdateAsync(context, detailsType, ReadOnlyMemory<HistoryUpdateOperation> operations, ct)` |
+| `CreateMonitoredItemsAsync(context, subscriptionId, publishingInterval, timestamps, ArrayOf<MonitoredItemCreateRequest>, IList<ServiceResult>, IList<MonitoringFilterResult>, IList<IMonitoredItem>, createDurable, idFactory, ct)` | `CreateMonitoredItemsAsync(context, subscriptionId, publishingInterval, timestamps, ReadOnlyMemory<MonitoredItemCreateOperation> operations, createDurable, idFactory, ct)` |
+| `ModifyMonitoredItemsAsync(context, timestamps, IList<IMonitoredItem>, ArrayOf<MonitoredItemModifyRequest>, IList<ServiceResult>, IList<MonitoringFilterResult>, ct)` | `ModifyMonitoredItemsAsync(context, timestamps, ReadOnlyMemory<MonitoredItemModifyOperation> operations, ct)` |
+| `DeleteMonitoredItemsAsync`, `SetMonitoringModeAsync`, `TransferMonitoredItemsAsync` with `IList<IMonitoredItem>`, `IList<bool> processedItems`, `IList<ServiceResult>` | The same methods with `ReadOnlyMemory<MonitoredItemOperation> operations` |
+
+Each operation struct exposes `Index` (the position in the request),
+`Request` (or `MonitoredItem`), `Handle` (what routing resolved, where
+applicable), the current outcome, and `SetResult` / `SetError` /
+`SetFilterResult`. Browse, TranslateBrowsePaths, ConditionRefresh, event
+subscriptions, `RestoreMonitoredItemsAsync` and node management are unchanged.
+See the [implementer contract](../../NodeManagers.md#implementer-contract).
+
+## Removed claim protocol
+
+- `Processed` is removed from `ReadValueId`, `WriteValue`,
+  `CallMethodRequest`, `HistoryReadValueId`, `HistoryUpdateDetails`,
+  `MonitoredItemCreateRequest` and `MonitoredItemModifyRequest`. The flag was
+  never encoded; it existed only for server-side claiming.
+  (`QueryDataSet` and the client's subscription types are unaffected.)
+- `ReadValueId.Handle` and `NodeHandle.RoutedBy` are removed. The routed
+  handle is `operation.Handle`.
+- Managers no longer filter with `IsHandleInNamespace` on these services and
+  no longer collect a "nodes to validate" list: an operation whose handle is a
+  `NodeHandle` that is not yet validated is validated on the spot.
+- An operation a manager does not set stays `Bad_NodeIdUnknown`
+  (`Bad_MonitoredItemIdInvalid` for monitored-item operations), as an
+  unclaimed item did before.
+
+## Porting an override
+
+```csharp
+// 2.0
+public override async ValueTask WriteAsync(
+    OperationContext context, ArrayOf<WriteValue> nodesToWrite,
+    IList<ServiceResult> errors, CancellationToken cancellationToken = default)
+{
+    for (int ii = 0; ii < nodesToWrite.Count; ii++)
+    {
+        WriteValue request = nodesToWrite[ii];
+        if (request.Processed || !IsMine(request.NodeId)) { continue; }
+        request.Processed = true;
+        errors[ii] = await WriteOneAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+// 2.1
+public override async ValueTask WriteAsync(
+    OperationContext context, ReadOnlyMemory<WriteOperation> operations,
+    CancellationToken cancellationToken = default)
+{
+    for (int i = 0; i < operations.Length; i++)
+    {
+        WriteOperation operation = operations.Span[i]; // read before awaiting
+        operation.SetError(
+            await WriteOneAsync(operation.Request, cancellationToken).ConfigureAwait(false));
+    }
+}
+```
+
+To pass part of the operations on to the base implementation, copy the
+structs you keep into an array and pass a slice of it; the copies still write
+into the response.
+
+Managers can run concurrently with other managers for the same request (never
+with themselves for one request). Shared state the override touches across
+managers needs the same thread safety as concurrent requests already require.
+
+Read overrides no longer charge the response budget; the dispatcher charges
+the returned values once. A manager may stop early once its own estimate
+exceeds `context.ResponseBytesRemaining`.
+
+## AsyncCustomNodeManager hooks
+
+- The protected `ReadAsync` / `WriteAsync` overloads that took a
+  `List<NodeHandle>` of nodes to validate are removed. Override
+  `ValidateNodeAsync`, `GetManagerHandleAsync(ServerSystemContext, NodeId, cache)`
+  or `FindNodeInCacheAsync` for dynamic nodes, or the public service method
+  for whole-batch behaviour.
+- The history hooks (`HistoryReadAsync`, `HistoryReadRawModifiedAsync`,
+  `HistoryReadProcessedAsync`, `HistoryReadAtTimeAsync`,
+  `HistoryReadEventsAsync`, `HistoryReleaseContinuationPointsAsync`,
+  `HistoryUpdateAsync`, `HistoryUpdateDataAsync`, …) take
+  `IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)>` (or the
+  `HistoryUpdateOperation` equivalent) instead of the request list, the
+  result and error lists and the handle list.
+- The per-method hook `CallAsync(ISystemContext, MethodState, …)` is
+  unchanged.
+
+## Behaviour changes
+
+- Permissions are checked by the dispatcher after routing and before any
+  manager is called. Denied operations never reach the manager. Client
+  requests stay fail-closed as described in
+  [Changes in 2.1](../2.0.3/node-managers.md#changes-in-21); internal calls
+  without a session, identity or channel are not checked.
+- A Call is routed by its `ObjectId`. A manager no longer sees calls on
+  objects owned by another manager (for example namespace 0 objects such as
+  `Server`), so it cannot intercept them.
+- Managers that own operations of the same request run concurrently.
