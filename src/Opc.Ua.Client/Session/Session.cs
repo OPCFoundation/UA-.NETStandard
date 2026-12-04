@@ -49,33 +49,6 @@ namespace Opc.Ua.Client
         private const int kReconnectTimeout = 15000;
 
         /// <summary>
-        /// Constructs a new instance of the <see cref="Session"/> class.
-        /// </summary>
-        /// <param name="channel">The channel used to communicate with the server.</param>
-        /// <param name="configuration">The configuration for the client application.</param>
-        /// <param name="endpoint">The endpoint use to initialize the channel.</param>
-        /// <exception cref="ArgumentException">
-        /// <paramref name="channel"/> is not an <see cref="ITransportChannel"/>.
-        /// </exception>
-        /// <remarks>
-        /// Kept because the MigrationAnalyzer shim TraceableSession chains to it.
-        /// </remarks>
-        [Obsolete("Use constructor with ITransportChannel instead of ISessionChannel.")]
-        public Session(
-            ISessionChannel channel,
-            ApplicationConfiguration configuration,
-            ConfiguredEndpoint endpoint)
-            : this(
-                  channel is ITransportChannel transportChannel ?
-                    transportChannel :
-                    throw new ArgumentException("not a transport channel"),
-                  configuration,
-                  endpoint,
-                  engineFactory: null)
-        {
-        }
-
-        /// <summary>
         /// Constructs a new instance of the <see cref="ISession"/> class.
         /// </summary>
         /// <param name="channel">The channel used to communicate with the server.</param>

@@ -591,17 +591,6 @@ namespace Opc.Ua
         /// <summary>
         /// Creates the message context from the configuration.
         /// </summary>
-        /// <param name="clonedFactory">This parameter is obsolete and ignored. A new factory instance is always created.</param>
-        /// <returns>A new instance of a ServiceMessageContext object.</returns>
-        [Obsolete("Use CreateMessageContext() without parameters or CreateMessageContext(IEncodeableFactory) instead.")]
-        public ServiceMessageContext CreateMessageContext(bool clonedFactory)
-        {
-            return CreateMessageContext(null);
-        }
-
-        /// <summary>
-        /// Creates the message context from the configuration.
-        /// </summary>
         /// <returns>A new instance of a ServiceMessageContext object with a new encodeable factory.</returns>
         public ServiceMessageContext CreateMessageContext()
         {

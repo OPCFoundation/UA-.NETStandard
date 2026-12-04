@@ -61,12 +61,6 @@ namespace Opc.Ua
             return new ServiceMessageContext(telemetry, new EncodeableFactory());
         }
 
-        /// <summary>
-        /// The default context for the process (used only during XML serialization).
-        /// </summary>
-        [Obsolete("Use CreateEmpty() to create an empty context or a copy of an existing one for a scope.")]
-        public static ServiceMessageContext GlobalContext { get; } = new(telemetry: null!, factory: null!);
-
         /// <inheritdoc/>
         public ITelemetryContext Telemetry { get; }
 

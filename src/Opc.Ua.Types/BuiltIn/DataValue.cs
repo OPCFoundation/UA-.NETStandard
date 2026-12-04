@@ -274,12 +274,6 @@ namespace Opc.Ua
         /// <summary>
         /// The value of data value.
         /// </summary>
-        [Obsolete("Use WrappedValue to access The value.")]
-        public object? Value => WrappedValue.AsBoxedObject(Variant.BoxingBehavior.Legacy);
-
-        /// <summary>
-        /// The value of data value.
-        /// </summary>
         public Variant WrappedValue { get; }
 
         /// <summary>

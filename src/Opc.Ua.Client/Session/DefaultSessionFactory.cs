@@ -21,15 +21,6 @@ namespace Opc.Ua.Client
     /// </remarks>
     public class DefaultSessionFactory : ISessionFactory, ISecurityPolicyRegistryProvider
     {
-        /// <summary>
-        /// The default instance of the factory.
-        /// </summary>
-        // Telemetry is required by the modern ctor; this obsolete singleton forwards null!
-        // to preserve the pre-nullable static-instance pattern. Kept because the
-        // MigrationAnalyzer shim TraceableSessionFactory hides it with 'new'.
-        [Obsolete("Use new DefaultSessionFactory(ITelemetryContext) instead.")]
-        public static readonly DefaultSessionFactory Instance = new(null!);
-
         /// <inheritdoc/>
         public ITelemetryContext Telemetry { get; init; }
 
