@@ -40,6 +40,11 @@ namespace Opc.Ua
         /// <summary>
         /// Creates an encoder that writes to a buffer writer.
         /// </summary>
+        /// <remarks>
+        /// The encoder writes value after value into the memory the writer hands out
+        /// and advances the writer once that memory is full, so the writer holds all
+        /// encoded bytes only after <see cref="Close"/> or <see cref="Dispose()"/>.
+        /// </remarks>
         /// <param name="writer">The buffer writer to which the encoder writes.</param>
         /// <param name="context">The message context to use for the encoding.</param>
         public BinaryEncoder(
@@ -114,6 +119,8 @@ namespace Opc.Ua
         /// </summary>
         public void Dispose()
         {
+            CommitBuffer();
+
             if (m_writer != null)
             {
                 m_writer.Flush();
@@ -204,6 +211,8 @@ namespace Opc.Ua
         /// <exception cref="ObjectDisposedException"></exception>
         public int Close()
         {
+            CommitBuffer();
+
             if (m_writer == null)
             {
                 if (m_closed)
@@ -535,6 +544,12 @@ namespace Opc.Ua
             int maxByteCount = Encoding.UTF8.GetMaxByteCount(value.Length);
 
 #if NET5_0_OR_GREATER
+            if (m_bufferWriter != null && !m_closed)
+            {
+                WriteStringToBufferWriter(value, maxByteCount);
+                return;
+            }
+
             const int maxStackAllocByteCount = 128;
             if (maxByteCount <= maxStackAllocByteCount)
             {
@@ -578,6 +593,45 @@ namespace Opc.Ua
                 ArrayPool<byte>.Shared.Return(encodedBytes);
             }
         }
+
+#if NET5_0_OR_GREATER
+        /// <summary>
+        /// Encodes a string as UTF-8 straight into the buffer writer, behind its
+        /// length, without an intermediate buffer.
+        /// </summary>
+        /// <param name="value">The string.</param>
+        /// <param name="maxByteCount">The most bytes the string encodes to.</param>
+        private void WriteStringToBufferWriter(string value, int maxByteCount)
+        {
+            // a string is encoded behind room for its length, which is filled in
+            // afterwards: one pass over the string and no copy. That takes room for the
+            // most bytes the string can encode to: where the writer has not got that
+            // at hand, a short string gets it anyway, which a writer over chunks may
+            // provide by copying.
+            const int maxContiguousByteCount = 1024;
+            int required = sizeof(int) + maxByteCount;
+            Span<byte> span = GetSpan(sizeof(int) + 1);
+            if (span.Length < required && maxByteCount <= maxContiguousByteCount)
+            {
+                span = GetSpan(required);
+            }
+            if (span.Length >= required)
+            {
+                int count = Encoding.UTF8.GetBytes(value, span[sizeof(int)..]);
+                BinaryPrimitives.WriteInt32LittleEndian(span, count);
+                Advance(sizeof(int) + count);
+                return;
+            }
+
+            // a long one is counted first, so it can go to the writer in pieces of
+            // whatever size the writer has at hand.
+            int byteCount = Encoding.UTF8.GetByteCount(value);
+            WriteInt32(null, byteCount);
+            CommitBuffer();
+            long written = Encoding.UTF8.GetBytes(value.AsSpan(), m_bufferWriter!);
+            m_bufferPosition += (int)written;
+        }
+#endif
 
         /// <inheritdoc/>
         public void WriteDateTime(string? fieldName, DateTimeUtc value)
@@ -1079,6 +1133,23 @@ namespace Opc.Ua
                 writer.Seek((int)-delta, SeekOrigin.Current);
                 WriteInt32(null, (int)(delta - 4));
                 writer.Seek((int)(delta - 4), SeekOrigin.Current);
+            }
+            // a buffer writer that can go back takes the body directly as well.
+            else if (m_bufferWriter is IPatchableBufferWriter patchable)
+            {
+                int start = m_bufferPosition;
+
+                // write a placeholder for the body length.
+                WriteInt32(null, -1);
+
+                WriteEncodeable(encodeable);
+
+                // update body length.
+                int distance = m_bufferPosition - start;
+                CommitBuffer();
+                Span<byte> lengthBytes = stackalloc byte[sizeof(int)];
+                BinaryPrimitives.WriteInt32LittleEndian(lengthBytes, distance - sizeof(int));
+                patchable.Patch(distance, lengthBytes);
             }
             // must pre-encode and then write the bytes.
             else
@@ -2675,17 +2746,49 @@ namespace Opc.Ua
 
             if (m_bufferWriter != null)
             {
-                value.CopyTo(m_bufferWriter.GetSpan(value.Length));
-                m_bufferWriter.Advance(value.Length);
-                m_bufferPosition += value.Length;
+                // Copy in pieces of whatever the writer has at hand: a writer over
+                // fixed size chunks (the send buffers of a channel) would otherwise
+                // need a contiguous scratch buffer for a value larger than its rest.
+                Span<byte> destination = GetSpan(1);
+                while (destination.Length < value.Length)
+                {
+                    value[..destination.Length].CopyTo(destination);
+                    Advance(destination.Length);
+                    value = value[destination.Length..];
+                    destination = GetSpan(1);
+                }
+                value.CopyTo(destination);
+                Advance(value.Length);
                 return;
             }
 
             m_writer!.Write(value);
         }
 
+        /// <summary>
+        /// Gets the span the next value is written to, at least
+        /// <paramref name="sizeHint"/> bytes long.
+        /// </summary>
+        /// <remarks>
+        /// A buffer writer hands out an array segment, which the encoder keeps and
+        /// writes value after value into; it advances the writer only when it needs the
+        /// next segment and when it is closed, see <see cref="CommitBuffer"/>, rather than
+        /// calling the writer for every value.
+        /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private Span<byte> GetSpan(int sizeHint)
+        {
+            int available = m_segmentEnd - m_segmentPosition;
+            if (m_segment != null && available >= sizeHint)
+            {
+                return m_segment.AsSpan(m_segmentPosition, available);
+            }
+
+            return GetSpanSlow(sizeHint);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private Span<byte> GetSpanSlow(int sizeHint)
         {
             if (m_closed)
             {
@@ -2694,7 +2797,18 @@ namespace Opc.Ua
 
             if (m_bufferWriter != null)
             {
-                return m_bufferWriter.GetSpan(sizeHint);
+                CommitBuffer();
+                Memory<byte> memory = m_bufferWriter.GetMemory(sizeHint);
+                if (MemoryMarshal.TryGetArray(memory, out ArraySegment<byte> segment))
+                {
+                    m_segment = segment.Array;
+                    m_segmentStart = m_segmentPosition = segment.Offset;
+                    m_segmentEnd = segment.Offset + segment.Count;
+                    return segment.AsSpan();
+                }
+
+                // memory that is no array is written to and advanced value by value.
+                return memory.Span;
             }
 
             m_scratchBuffer ??= new byte[16];
@@ -2703,6 +2817,19 @@ namespace Opc.Ua
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void Advance(int count)
+        {
+            if (m_segment != null)
+            {
+                m_segmentPosition += count;
+                m_bufferPosition += count;
+                return;
+            }
+
+            AdvanceSlow(count);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void AdvanceSlow(int count)
         {
             if (m_bufferWriter != null)
             {
@@ -2714,8 +2841,31 @@ namespace Opc.Ua
             m_writer!.Write(m_scratchBuffer!, 0, count);
         }
 
+        /// <summary>
+        /// Advances the buffer writer past the bytes written to the segment the
+        /// encoder holds, and lets go of the segment. Anything that uses the buffer
+        /// writer directly, or reads what it holds, commits first.
+        /// </summary>
+        private void CommitBuffer()
+        {
+            if (m_segment == null)
+            {
+                return;
+            }
+
+            int written = m_segmentPosition - m_segmentStart;
+            m_segment = null;
+            m_segmentStart = m_segmentPosition = m_segmentEnd = 0;
+            if (written > 0)
+            {
+                m_bufferWriter!.Advance(written);
+            }
+        }
+
         private void SeekBuffer(int value)
         {
+            CommitBuffer();
+
             if (m_closed)
             {
                 throw new ObjectDisposedException(nameof(BinaryEncoder));
@@ -2764,6 +2914,10 @@ namespace Opc.Ua
         private IBufferWriter<byte>? m_bufferWriter;
         private ArrayPoolBufferWriter<byte>? m_ownedBufferWriter;
         private byte[]? m_scratchBuffer;
+        private byte[]? m_segment;
+        private int m_segmentStart;
+        private int m_segmentPosition;
+        private int m_segmentEnd;
         private int m_bufferPosition;
         private bool m_closed;
         private readonly bool m_leaveOpen;

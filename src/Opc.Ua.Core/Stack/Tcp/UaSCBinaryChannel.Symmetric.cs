@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
 using System.Security.Cryptography;
@@ -827,7 +828,8 @@ namespace Opc.Ua.Bindings
                 // check for encodeable body.
                 if (messageBody is IEncodeable encodeable)
                 {
-                    using var encoder = new BinaryEncoder(messageStream.Writer, Quotas.MessageContext);
+                    // the encoder writes into the buffers of the stream directly.
+                    using var encoder = new BinaryEncoder(ostrm.BufferWriter, Quotas.MessageContext);
                     encoder.EncodeMessage(encodeable, encodeable.TypeId);
                 }
 
@@ -897,8 +899,8 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// The stream, and the writer over it, a thread encodes the bodies of symmetric
-        /// messages to; every message gets an encoder of its own that borrows the writer.
+        /// The stream a thread encodes the bodies of symmetric messages to; every message
+        /// gets an encoder of its own that writes into the buffers of the stream.
         /// </summary>
         /// <remarks>
         /// Encoding is synchronous, so a thread encodes one message at a time; it takes the
@@ -911,12 +913,9 @@ namespace Opc.Ua.Bindings
             private MessageStream(BufferManager bufferManager, int bufferSize, int start, int count)
             {
                 Stream = new ArraySegmentStream(bufferManager, bufferSize, start, count);
-                Writer = new BinaryWriter(Stream, Encoding.UTF8, true);
             }
 
             public ArraySegmentStream Stream { get; }
-
-            public BinaryWriter Writer { get; }
 
             public static MessageStream Rent(BufferManager bufferManager, int bufferSize, int start, int count)
             {

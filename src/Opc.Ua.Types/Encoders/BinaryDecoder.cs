@@ -347,6 +347,120 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Decodes a message from a sequence of buffers, for example the chunks
+        /// of a message.
+        /// </summary>
+        /// <remarks>
+        /// A message in one array is decoded from that array directly. A message
+        /// in several buffers is first gathered into one pooled buffer, which is
+        /// returned once the message is decoded, so that it decodes
+        /// through the reads over a buffer rather than through a stream over the
+        /// buffers. The decoded message does not reference the buffers.
+        /// </remarks>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        public static T DecodeMessage<T>(
+            ReadOnlySequence<byte> buffers,
+            IServiceMessageContext context) where T : IEncodeable
+        {
+            if (buffers.IsSingleSegment &&
+                MemoryMarshal.TryGetArray(buffers.First, out ArraySegment<byte> segment))
+            {
+                using var decoder = new BinaryDecoder(segment.Array!, segment.Offset, segment.Count, context);
+                return decoder.DecodeMessage<T>();
+            }
+
+            int length = GetGatheredLength(buffers.Length);
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(length);
+            try
+            {
+                buffers.CopyTo(buffer);
+                return DecodeGatheredMessage<T>(buffer, length, context);
+            }
+            finally
+            {
+                ReturnGatheredBuffer(buffer);
+            }
+        }
+
+        /// <summary>
+        /// Decodes a message from the chunks it was received in, see
+        /// <see cref="DecodeMessage{T}(ReadOnlySequence{byte}, IServiceMessageContext)"/>.
+        /// </summary>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        internal static T DecodeMessage<T>(
+            IReadOnlyList<ArraySegment<byte>> chunks,
+            IServiceMessageContext context) where T : IEncodeable
+        {
+            if (chunks.Count == 1)
+            {
+                ArraySegment<byte> chunk = chunks[0];
+                using var decoder = new BinaryDecoder(chunk.Array!, chunk.Offset, chunk.Count, context);
+                return decoder.DecodeMessage<T>();
+            }
+
+            long total = 0;
+            for (int ii = 0; ii < chunks.Count; ii++)
+            {
+                total += chunks[ii].Count;
+            }
+
+            int length = GetGatheredLength(total);
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(length);
+            try
+            {
+                int offset = 0;
+                for (int ii = 0; ii < chunks.Count; ii++)
+                {
+                    ArraySegment<byte> chunk = chunks[ii];
+                    Buffer.BlockCopy(chunk.Array!, chunk.Offset, buffer, offset, chunk.Count);
+                    offset += chunk.Count;
+                }
+                return DecodeGatheredMessage<T>(buffer, length, context);
+            }
+            finally
+            {
+                ReturnGatheredBuffer(buffer);
+            }
+        }
+
+        /// <summary>
+        /// Checks the length of a message that is gathered into one buffer.
+        /// </summary>
+        /// <exception cref="ServiceResultException">with
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> for a message no
+        /// buffer can hold.</exception>
+        private static int GetGatheredLength(long length)
+        {
+            if (length > int.MaxValue)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingLimitsExceeded,
+                    "The message of {0} bytes is too long to decode.",
+                    length);
+            }
+            return (int)length;
+        }
+
+        private static T DecodeGatheredMessage<T>(
+            byte[] buffer,
+            int length,
+            IServiceMessageContext context) where T : IEncodeable
+        {
+            using var decoder = new BinaryDecoder(buffer, 0, length, context);
+            return decoder.DecodeMessage<T>();
+        }
+
+        /// <summary>
+        /// Returns the pooled buffer a message was gathered into. Like the buffers
+        /// of deferred ExtensionObject bodies, and the chunks themselves, it is not
+        /// cleared.
+        /// </summary>
+        private static void ReturnGatheredBuffer(byte[] buffer)
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        /// <summary>
         /// Loads a string table from a binary stream.
         /// </summary>
         public bool LoadStringTable(StringTable stringTable)
@@ -522,6 +636,12 @@ namespace Opc.Ua
             }
 
             // length is always >= 1 here
+            if (m_hasBuffer)
+            {
+                // decoded from the message buffer, without copying the bytes first.
+                return DecodeUtf8String(SafeReadSpan(length, nameof(ReadString)));
+            }
+
 #if NET6_0_OR_GREATER
             const int maxStackAlloc = 1024;
             if (length > maxStackAlloc)
@@ -539,18 +659,7 @@ namespace Opc.Ua
 
                 // throws decoding error if length is not met
                 int utf8StringLength = SafeReadCharBytes(bytes);
-
-                // If 0 terminated, decrease length to remove 0 terminators before converting to string
-                while (utf8StringLength > 0 && bytes[utf8StringLength - 1] == 0)
-                {
-                    utf8StringLength--;
-                }
-
-                // short strings repeat across the values of a message (event source names,
-                // messages, locales, string node ids): reuse the instance decoded last.
-                return utf8StringLength <= DecodedStringCache.MaxUtf8Length
-                    ? DecodedStringCache.GetOrAdd(bytes[..utf8StringLength])
-                    : Encoding.UTF8.GetString(bytes[..utf8StringLength]);
+                return DecodeUtf8String(bytes[..utf8StringLength]);
             }
             finally
             {
@@ -560,11 +669,6 @@ namespace Opc.Ua
                 }
             }
 #else
-            if (m_hasBuffer)
-            {
-                return DecodeUtf8String(SafeReadSpan(length, nameof(ReadString)));
-            }
-
             // Does not allocate a declared length the message cannot hold.
             CheckRemainingBytes(length, nameof(ReadString));
             if (GetRemainingLength() < 0)
@@ -596,7 +700,26 @@ namespace Opc.Ua
 #endif
         }
 
-#if !NET6_0_OR_GREATER
+#if NET6_0_OR_GREATER
+        /// <summary>
+        /// Decodes an UTF-8 string from the message buffer, without the zero
+        /// bytes that may terminate it.
+        /// </summary>
+        private static string DecodeUtf8String(ReadOnlySpan<byte> bytes)
+        {
+            int utf8StringLength = bytes.Length;
+            while (utf8StringLength > 0 && bytes[utf8StringLength - 1] == 0)
+            {
+                utf8StringLength--;
+            }
+
+            // short strings repeat across the values of a message (event source names,
+            // messages, locales, string node ids): reuse the instance decoded last.
+            return utf8StringLength <= DecodedStringCache.MaxUtf8Length
+                ? DecodedStringCache.GetOrAdd(bytes[..utf8StringLength])
+                : Encoding.UTF8.GetString(bytes[..utf8StringLength]);
+        }
+#else
         /// <summary>
         /// Decodes an UTF-8 string from the message buffer through a pooled
         /// array, there is no span overload of Encoding.GetString here.
