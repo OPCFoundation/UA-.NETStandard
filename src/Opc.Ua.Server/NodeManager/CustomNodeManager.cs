@@ -1595,18 +1595,17 @@ namespace Opc.Ua.Server
             {
                 NodeStateLifecycle.CompleteForRegistration(context, activeNode, m_logger);
             }
-            if (Server.NodeManager is MasterNodeManager master)
-            {
-                master.IndexManagedNode(m_asyncNodeManager, SystemContext.NamespaceUris, PredefinedNodes, activeNode);
-            }
-            else
-            {
-                PredefinedNodes.AddOrUpdate(activeNode.NodeId, activeNode, (key, _) => activeNode);
-            }
+            NodeState? displaced = Server.NodeManager is MasterNodeManager master
+                ? master.IndexManagedNode(m_asyncNodeManager, SystemContext.NamespaceUris, PredefinedNodes, activeNode)
+                : PredefinedNodes.AddOrReplace(activeNode.NodeId, activeNode);
 
             // the NodeId may have been unknown, and an event verdict cached for an unknown event
             // type passed the role check: the node's permissions now apply.
             NodeState.InvalidateAddressSpaceVersion();
+
+            // verdicts of data-change and sampled items are kept per instance: retire those of
+            // the instance this one replaced, so that its items look the NodeId up again.
+            displaced?.InvalidatePermissionVerdicts();
 
             if (activeNode is BaseTypeState type)
             {

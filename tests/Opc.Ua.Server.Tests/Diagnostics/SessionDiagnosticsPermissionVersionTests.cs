@@ -148,6 +148,66 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             }
         }
 
+        /// <summary>
+        /// A node registered or replaced at the NodeId of another instance retires the read
+        /// verdicts kept for the instance it displaced, so that its monitored items look the
+        /// NodeId up again, although the generated factory that built the new node initialized
+        /// its role permissions without moving <see cref="NodeState.RolePermissionsVersion"/>.
+        /// Registering a new NodeId or the same instance again keeps the verdicts.
+        /// </summary>
+        [Test]
+        public async Task ReplacingNodeRetiresReadVerdictsOfDisplacedInstanceAsync()
+        {
+            Mock<IServerInternal> server = CreateServerMock();
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new DiagnosticsNodeManager(server.Object, config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
+                .ConfigureAwait(false);
+
+            var nodeId = new NodeId("replaced-variable", 1);
+            var original = new BaseDataVariableState(null)
+            {
+                NodeId = nodeId,
+                BrowseName = new QualifiedName("Replaced", 1)
+            };
+            await manager.AddPredefinedNodeAsync(original).ConfigureAwait(false);
+            MonitoredReadInputs originalInputs = MonitoredReadInputs.Capture(null, original);
+
+            var unrelated = new BaseDataVariableState(null)
+            {
+                NodeId = new NodeId("unrelated-variable", 1),
+                BrowseName = new QualifiedName("Unrelated", 1)
+            };
+            await manager.AddPredefinedNodeAsync(unrelated).ConfigureAwait(false);
+            await manager.AddPredefinedNodeAsync(original).ConfigureAwait(false);
+            Assert.That(originalInputs.IsCurrent(null, original), Is.True,
+                "a new NodeId or the same instance keeps the verdicts");
+
+            long version = NodeState.RolePermissionsVersion;
+            BaseInstanceState restricted = CreateRestrictedNode(manager, nodeId);
+            await manager.AddPredefinedNodeAsync(restricted).ConfigureAwait(false);
+            Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version));
+            Assert.That(originalInputs.IsCurrent(null, original), Is.False,
+                "registering another instance retires the displaced instance's verdicts");
+
+            MonitoredReadInputs restrictedInputs = MonitoredReadInputs.Capture(null, restricted);
+            BaseInstanceState replacement = CreateRestrictedNode(manager, nodeId);
+            Assert.That(manager.ReplacePredefinedNode(nodeId, replacement), Is.True);
+            Assert.That(restrictedInputs.IsCurrent(null, restricted), Is.False,
+                "replacing the instance retires its verdicts");
+        }
+
+        private static BaseInstanceState CreateRestrictedNode(DiagnosticsNodeManager manager, NodeId nodeId)
+        {
+            BaseInstanceState restricted = manager.SystemContext
+                .CreateInstanceOfSessionDiagnosticsObjectType(
+                    browseName: new QualifiedName("Restricted", 1))
+                .SessionSecurityDiagnostics!;
+            Assert.That(restricted.RolePermissions.IsEmpty, Is.False);
+            restricted.NodeId = nodeId;
+            return restricted;
+        }
+
         private static Mock<IEventMonitoredItem> CreateEventMonitoredItemMock()
         {
             var session = new Mock<ISession>();

@@ -2125,10 +2125,12 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            PredefinedNodes[nodeId] = node;
+            NodeState? displaced = PredefinedNodes.AddOrReplace(nodeId, node);
             // event verdicts keep no instance of the event type, so they see the new node only
-            // through the address space version.
+            // through the address space version; the verdicts kept for the replaced instance
+            // are retired with it, so that its items look the NodeId up again.
             NodeState.InvalidateAddressSpaceVersion();
+            displaced?.InvalidatePermissionVerdicts();
             RefreshComponentCache(nodeId, node);
             return true;
         }
@@ -4441,9 +4443,10 @@ namespace Opc.Ua.Server
                     Server.TypeTree);
             }
 
+            NodeState? displaced = null;
             if (Server.NodeManager is MasterNodeManager master)
             {
-                master.IndexManagedNode(this, SystemContext.NamespaceUris, PredefinedNodes, activeNode, reservedNodeId);
+                displaced = master.IndexManagedNode(this, SystemContext.NamespaceUris, PredefinedNodes, activeNode, reservedNodeId);
             }
             else if (!reservedNodeId.IsNull)
             {
@@ -4459,13 +4462,17 @@ namespace Opc.Ua.Server
             }
             else
             {
-                PredefinedNodes.AddOrUpdate(activeNode.NodeId, activeNode, (key, _) => activeNode);
+                displaced = PredefinedNodes.AddOrReplace(activeNode.NodeId, activeNode);
             }
 
             // the NodeId may have been unknown, and an event verdict cached for an unknown event
             // type passed the role check: the node's permissions (initialized, not set, when a
             // generated factory built it) now apply.
             NodeState.InvalidateAddressSpaceVersion();
+
+            // verdicts of data-change and sampled items are kept per instance: retire those of
+            // the instance this one replaced, so that its items look the NodeId up again.
+            displaced?.InvalidatePermissionVerdicts();
 
             // Keep any cached component view pointing at the current instance
             // when a node is re-registered/replaced at runtime.
