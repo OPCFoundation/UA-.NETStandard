@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -11,6 +12,8 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+using DataValueChange = Opc.Ua.Client.Subscriptions.DataValueChange;
+using SubscriptionNotificationMessage = Opc.Ua.Client.Subscriptions.SubscriptionNotificationMessage;
 using Opc.Ua.Tests;
 
 #pragma warning disable CS0618 // tests exercise the obsolete classic API
@@ -81,7 +84,7 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
         [Test]
         public void TransferredSequencesRemainAvailableForRepublish()
         {
-            using var subscription = new Subscription(Session.DefaultSubscription) { RepublishAfterTransfer = true };
+            using var subscription = new Subscription(Session.MessageContext.Telemetry) { RepublishAfterTransfer = true, PublishingInterval = 1000, KeepAliveCount = 10, LifetimeCount = 1000, Priority = 255, PublishingEnabled = true };
             ArrayOf<uint> available = new uint[] { 9, 10, 11 }.ToArrayOf();
             MethodInfo processTransfer = typeof(Subscription).GetMethod(
                 "ProcessTransferredSequenceNumbers", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -223,7 +226,7 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
 
             if (retainOriginNotifications)
             {
-                originSession.PublishSequenceNumbersToAcknowledge += DeferSubscriptionAcknowledge;
+                DeferAcknowledgements(originSession);
             }
 
             bool originSessionOpen = transferType == TransferType.KeepOpen;
@@ -235,19 +238,20 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             int[] targetSubscriptionCounters = new int[kTestSubscriptions];
             int[] targetSubscriptionFastDataCounters = new int[kTestSubscriptions];
             int[] originSubscriptionTransferred = new int[kTestSubscriptions];
-            var staticTargetNotifications = new ConcurrentQueue<DataChangeNotification>();
+            var staticTargetNotifications = new ConcurrentQueue<SubscriptionNotificationMessage>();
             int targetKeepAliveCount = 0;
             bool expectRepublish = retainOriginNotifications &&
                 transferType >= TransferType.DisconnectedRepublish;
             int expectedStaticBatchCount = (expectRepublish ? 1 : 0) + (sendInitialValues ? 1 : 0);
-            using var subscriptionTemplate = new TestableSubscription(originSession.DefaultSubscription)
+            using var subscriptionTemplate = new TestableSubscription(originSession.MessageContext.Telemetry)
             {
                 PublishingInterval = 1_000,
                 LifetimeCount = 30,
                 KeepAliveCount = 1,
                 PublishingEnabled = false,
                 RepublishAfterTransfer = transferType >= TransferType.DisconnectedRepublish,
-                SequentialPublishing = sequentialPublishing
+                SequentialPublishing = sequentialPublishing,
+                Priority = 255
             };
 
             await CreateSubscriptionsAsync(
@@ -348,7 +352,7 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
                 .ConfigureAwait(false);
             if (transferType == TransferType.DisconnectedRepublishDelayedAck)
             {
-                targetSession.PublishSequenceNumbersToAcknowledge += DeferSubscriptionAcknowledge;
+                DeferAcknowledgements(targetSession);
             }
 
             // restore client state
@@ -371,23 +375,29 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
                     Assert.That(targetSession.AddSubscription(subscription), Is.True);
                 }
                 subscription.Handle = ii;
-                subscription.FastDataChangeCallback = (s, notification, _) =>
+                subscription.NotificationMessageHandler = new NotificationMessageCallback(notification =>
                 {
                     TestContext.Out.WriteLine(
                         "FastDataChangeHandlerTarget: {0}-{1}-{2}",
-                        s.Id,
-                        notification.SequenceNumber,
-                        notification.MonitoredItems.Count);
-                    int index = (int)s.Handle!;
+                        subscription.Id,
+                        notification.Acknowledgement.SequenceNumber,
+                        NotificationMessageCallback.DataChangeCount(notification));
+                    int index = (int)subscription.Handle!;
                     Interlocked.Increment(ref targetSubscriptionFastDataCounters[index]);
                     if (index == 0)
                     {
                         staticTargetNotifications.Enqueue(notification);
                     }
-                };
+                });
                 if (ii == 0)
                 {
-                    subscription.FastKeepAliveCallback = (_, _) => Interlocked.Increment(ref targetKeepAliveCount);
+                    subscription.PublishStatusChanged += (_, e) =>
+                    {
+                        if ((e.Status & PublishStateChangedMask.KeepAlive) != 0)
+                        {
+                            Interlocked.Increment(ref targetKeepAliveCount);
+                        }
+                    };
                 }
                 foreach (MonitoredItem monitoredItem in subscription.MonitoredItems)
                 {
@@ -569,31 +579,32 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
         }
 
         private static void AssertStaticNotifications(
-            ConcurrentQueue<DataChangeNotification> received,
+            ConcurrentQueue<SubscriptionNotificationMessage> received,
             DataChangeNotification origin,
             bool expectRepublish,
             bool sendInitialValues)
         {
-            DataChangeNotification[] notifications = [.. received];
+            SubscriptionNotificationMessage[] notifications = [.. received];
             Assert.That(
-                notifications.Count(notification => notification.SequenceNumber == origin.SequenceNumber),
+                notifications.Count(notification => notification.Acknowledgement.SequenceNumber == origin.SequenceNumber),
                 Is.EqualTo(expectRepublish ? 1 : 0),
                 "Only a retained origin message requested for republish should reuse its sequence number.");
             Assert.That(
-                notifications.Count(notification => notification.SequenceNumber != origin.SequenceNumber),
+                notifications.Count(notification => notification.Acknowledgement.SequenceNumber != origin.SequenceNumber),
                 Is.EqualTo(sendInitialValues ? 1 : 0),
                 "Requested initial values must arrive in one new notification message.");
-            Assert.That(notifications.Select(notification => notification.SequenceNumber), Is.Unique);
+            Assert.That(notifications.Select(NotificationMessageCallback.SequenceNumber), Is.Unique);
 
             Dictionary<uint, MonitoredItemNotification> originalItems =
                 origin.MonitoredItems.ToArray()!.ToDictionary(item => item.ClientHandle);
-            foreach (DataChangeNotification notification in notifications)
+            foreach (SubscriptionNotificationMessage notification in notifications)
             {
-                Assert.That(notification.SequenceNumber, Is.GreaterThanOrEqualTo(origin.SequenceNumber));
+                Assert.That(notification.Acknowledgement.SequenceNumber, Is.GreaterThanOrEqualTo(origin.SequenceNumber));
+                List<DataValueChange> changes = NotificationMessageCallback.DataChanges(notification);
                 Assert.That(
-                    notification.MonitoredItems.ToArray()!.Select(item => item.ClientHandle),
+                    changes.Select(item => item.ClientHandle),
                     Is.EquivalentTo(originalItems.Keys));
-                foreach (MonitoredItemNotification item in notification.MonitoredItems)
+                foreach (DataValueChange item in changes)
                 {
                     Assert.That(
                         originalItems.TryGetValue(item.ClientHandle, out MonitoredItemNotification original),
@@ -606,15 +617,21 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
         }
 
         /// <summary>
-        /// Event handler to defer publish response sequence number acknowledge.
+        /// Defers the acknowledgement of every publish response sequence number: the
+        /// session acknowledges after confirmation and the test confirms nothing.
         /// </summary>
-        private static void DeferSubscriptionAcknowledge(
-            ISession session,
-            PublishSequenceNumbersToAcknowledgeEventArgs e)
+        private static void DeferAcknowledgements(ISession session)
         {
-            // for testing do not ack any sequence numbers
-            e.DeferredAcknowledgementsToSend.Clear();
-            e.AcknowledgementsToSend.Clear();
+            Session inner = session switch
+            {
+                Session classic => classic,
+                ManagedSession managed => managed.InnerSession,
+                _ => throw new NotSupportedException(session.GetType().Name)
+            };
+            inner.Acknowledgements = new SessionAcknowledgements(
+                AcknowledgementMode.AfterConfirmation,
+                null,
+                null);
         }
 
         private readonly TransferType m_transferType;

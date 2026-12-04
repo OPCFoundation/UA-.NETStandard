@@ -36,19 +36,9 @@ namespace Opc.Ua.Bindings
         /// must NOT trigger the live token-activation pipeline.
         /// </summary>
         /// <remarks>
-        /// This entry point is intentionally <see langword="internal"/>;
-        /// production code paths must continue to go through
+        /// Production code paths must continue to go through
         /// <see cref="ActivateToken"/>.
         /// </remarks>
-        [Obsolete(
-            "Use IDiagnosticsChannelMutation.LoadTokensForOfflineDecode via cast; " +
-            "this method will be removed in the next major version.",
-            error: false)]
-        internal void OfflineLoadTokens(ChannelToken? current, ChannelToken? previous)
-        {
-            ((IDiagnosticsChannelMutation)this).LoadTokensForOfflineDecode(current, previous);
-        }
-
         void IDiagnosticsChannelMutation.LoadTokensForOfflineDecode(ChannelToken? current, ChannelToken? previous)
         {
             EnsureDiagnosticsCallerIsAllowed();

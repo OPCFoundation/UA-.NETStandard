@@ -25,7 +25,8 @@ namespace Opc.Ua.Client
         /// The default instance of the factory.
         /// </summary>
         // Telemetry is required by the modern ctor; this obsolete singleton forwards null!
-        // to preserve the pre-nullable static-instance pattern.
+        // to preserve the pre-nullable static-instance pattern. Kept because the
+        // MigrationAnalyzer shim TraceableSessionFactory hides it with 'new'.
         [Obsolete("Use new DefaultSessionFactory(ITelemetryContext) instead.")]
         public static readonly DefaultSessionFactory Instance = new(null!);
 
@@ -74,17 +75,6 @@ namespace Opc.Ua.Client
         /// used.
         /// </summary>
         public ISecurityPolicyRegistry? SecurityPolicyRegistry { get; init; }
-
-        /// <summary>
-        /// Obsolete default constructor
-        /// </summary>
-        [Obsolete("Use DefaultSessionFactory(ITelemetryContext) instead.")]
-        public DefaultSessionFactory()
-            // Telemetry is required by the modern ctor; this obsolete bridge forwards null!
-            // to preserve the parameterless instantiation pattern.
-            : this(null!)
-        {
-        }
 
         /// <summary>
         /// Creates a new instance of the <see cref="DefaultSessionFactory"/>.

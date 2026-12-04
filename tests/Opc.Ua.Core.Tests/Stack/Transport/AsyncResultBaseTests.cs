@@ -5,8 +5,6 @@ using System;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
-#pragma warning disable CS0618 // AsyncResultBase is obsolete but still backs server reverse connect
-
 namespace Opc.Ua.Core.Tests.Stack.Transport
 {
     /// <summary>

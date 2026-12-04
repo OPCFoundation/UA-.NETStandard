@@ -189,13 +189,15 @@ namespace Opc.Ua.Sessions.Tests
             int[] originSubscriptionFastDataCounters = new int[kTestSubscriptions];
             int[] targetSubscriptionCounters = new int[kTestSubscriptions];
             int[] targetSubscriptionFastDataCounters = new int[kTestSubscriptions];
-            using var subscriptionTemplate = new TestableSubscription(session1.DefaultSubscription)
+            using var subscriptionTemplate = new TestableSubscription(session1.MessageContext.Telemetry)
             {
                 PublishingInterval = 1_000,
                 KeepAliveCount = 5,
                 PublishingEnabled = true,
                 RepublishAfterTransfer = true,
-                SequentialPublishing = sequentialPublishing
+                SequentialPublishing = sequentialPublishing,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             await CreateSubscriptionsAsync(
@@ -260,12 +262,12 @@ namespace Opc.Ua.Sessions.Tests
             foreach (Subscription subscription in restoredSubscriptions)
             {
                 subscription.Handle = ii;
-                subscription.FastDataChangeCallback = (s, n, _) =>
+                subscription.NotificationMessageHandler = new NotificationMessageCallback(n =>
                 {
                     TestContext.Out.WriteLine(
-                        $"FastDataChangeHandlerTarget: {s.Id}-{n.SequenceNumber}-{n.MonitoredItems.Count}");
+                        $"FastDataChangeHandlerTarget: {subscription.Id}-{n.Acknowledgement.SequenceNumber}-{NotificationMessageCallback.DataChangeCount(n)}");
                     targetSubscriptionFastDataCounters[(int)subscription.Handle]++;
-                };
+                });
                 subscription
                     .MonitoredItems.ToList()
                     .ForEach(i =>

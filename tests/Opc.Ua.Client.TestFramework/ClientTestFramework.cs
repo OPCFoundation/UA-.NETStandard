@@ -811,13 +811,14 @@ namespace Opc.Ua.Client.TestFramework
                 var subscription = new TestableSubscription(template)
                 {
                     Handle = ii,
-                    FastDataChangeCallback = (s, n, _) =>
-                    {
-                        TestContext.Out.WriteLine(
-                            $"FastDataChangeHandlerOrigin: {s.Id}-{n.SequenceNumber}-{n.MonitoredItems.Count}");
-                        Interlocked.Increment(ref fastDataCounters[(int)s.Handle!]);
-                    }
                 };
+                subscription.NotificationMessageHandler = new NotificationMessageCallback(n =>
+                {
+                    TestContext.Out.WriteLine(
+                        $"FastDataChangeHandlerOrigin: {subscription.Id}-" +
+                        $"{NotificationMessageCallback.SequenceNumber(n)}-{NotificationMessageCallback.DataChangeCount(n)}");
+                    Interlocked.Increment(ref fastDataCounters[(int)subscription.Handle!]);
+                });
 
                 subscription.StateChanged += (s, e) =>
                     TestContext.Out

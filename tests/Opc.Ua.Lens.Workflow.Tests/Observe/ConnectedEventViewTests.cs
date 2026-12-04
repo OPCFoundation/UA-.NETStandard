@@ -158,11 +158,14 @@ public sealed class ConnectedEventViewTests
                 _ => Variant.Null
             };
         }
-        subscription.FastEventCallback!(subscription,
-            new EventNotificationList
-            {
-                Events = [new EventFieldList { ClientHandle = handle, EventFields = fields }]
-            }, []);
+        var events = new Opc.Ua.Client.Subscriptions.EventNotification[] { new(null, fields) { ClientHandle = handle } };
+        subscription.NotificationMessageHandler!.OnNotificationMessageAsync(
+            new Opc.Ua.Client.Subscriptions.SubscriptionNotificationMessage(default, DateTime.UtcNow,
+                new Opc.Ua.Client.Subscriptions.SubscriptionNotificationPayload[]
+                {
+                    new(Opc.Ua.Client.Subscriptions.SubscriptionNotificationKind.Event, default, events, StatusCodes.Good, null)
+                },
+                default)).AsTask().GetAwaiter().GetResult();
     }
 
     private static async Task FlushAsync()

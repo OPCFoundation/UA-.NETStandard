@@ -147,17 +147,17 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 return;
             }
 #pragma warning disable CA2000 // ownership transfers to the session in AddSubscription; disposed below on failure before that
-#pragma warning disable CS0618 // the harness intentionally benchmarks the classic engine and its fast callbacks
-            var subscription = new Subscription(session.DefaultSubscription)
+            var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 PublishingInterval = m_publishingInterval,
                 KeepAliveCount = 10,
                 LifetimeCount = 10000,
                 MaxNotificationsPerPublish = 0,
                 TimestampsToReturn = TimestampsToReturn.Neither,
-                FastDataChangeCallback = OnDataChange
+                PublishingEnabled = true,
+                Priority = 255,
+                NotificationMessageHandler = new ClassicMessageHandler(OnDataChange, null)
             };
-#pragma warning restore CS0618
 #pragma warning restore CA2000
             try
             {
@@ -359,12 +359,12 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             private readonly SubscriptionSetup m_setup;
         }
 
-        private void OnDataChange(Subscription subscription, DataChangeNotification notification, ArrayOf<string> stringTable)
+        private void OnDataChange(ArrayOf<V2.DataValueChange> changes)
         {
             long now = Stopwatch.GetTimestamp();
             lock (m_lock)
             {
-                foreach (MonitoredItemNotification item in notification.MonitoredItems)
+                foreach (V2.DataValueChange item in changes)
                 {
                     if (m_indexByHandle.TryGetValue(item.ClientHandle, out int index) &&
                         item.Value.WrappedValue.TryGetValue(out ulong value))
@@ -374,7 +374,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     }
                 }
             }
-            Interlocked.Add(ref m_notifications, notification.MonitoredItems.Count);
+            Interlocked.Add(ref m_notifications, changes.Count);
         }
 
         private readonly ISession[] m_sessions;

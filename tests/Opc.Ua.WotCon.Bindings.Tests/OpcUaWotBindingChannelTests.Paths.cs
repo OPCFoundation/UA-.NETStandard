@@ -382,7 +382,6 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             proxy.SetupGet(value => value.Factory).Returns(m_session.Factory);
             proxy.SetupGet(value => value.TypeTree).Returns(m_session.TypeTree);
             proxy.SetupGet(value => value.SessionId).Returns(m_session.SessionId);
-            proxy.SetupGet(value => value.DefaultSubscription).Returns(m_session.DefaultSubscription);
             proxy.Setup(value => value.AddSubscription(It.IsAny<Subscription>()))
                 .Returns((Subscription subscription) => m_session.AddSubscription(subscription));
             proxy.Setup(value => value.RemoveSubscriptionAsync(It.IsAny<Subscription>(), It.IsAny<CancellationToken>()))

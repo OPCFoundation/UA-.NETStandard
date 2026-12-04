@@ -18,7 +18,7 @@ namespace UaLens;
 /// creates a classic event subscription rooted at Server (i=2253) with the
 /// same BaseEventType SelectClauses as EventViewPlugin uses, writes to
 /// TriggerNode01 to fire a server-side event, and reports how many events
-/// were actually delivered to the FastEventCallback. Run with
+/// were actually delivered to the notification handler. Run with
 /// <c>--probe-events</c>.
 /// </summary>
 internal static class EventsProbe
@@ -83,20 +83,17 @@ internal static class EventsProbe
                 using (sub)
                 {
                 int evCount = 0;
-#pragma warning disable CS0618 // TODO: migrate to the managed subscription model
-                sub.FastEventCallback = (s, notif, st) =>
-                {
-                    if (notif?.Events is null)
+                int dcCount = 0;
+                sub.NotificationMessageHandler = new UaLens.Subscriptions.ClassicNotificationHandler(
+                    dc => Interlocked.Add(ref dcCount, dc.Count),
+                    events =>
                     {
-                        return;
-                    }
-                    foreach (EventFieldList ev in notif.Events)
-                    {
-                        Interlocked.Increment(ref evCount);
-                        Console.WriteLine($"[event] handle={ev.ClientHandle} fields={ev.EventFields.Count}");
-                    }
-                };
-#pragma warning restore CS0618
+                        foreach (Opc.Ua.Client.Subscriptions.EventNotification ev in events)
+                        {
+                            Interlocked.Increment(ref evCount);
+                            Console.WriteLine($"[event] handle={ev.ClientHandle} fields={ev.Fields.Count}");
+                        }
+                    });
                 session.AddSubscription(sub);
                 await sub.CreateAsync(CancellationToken.None).ConfigureAwait(false);
                 Console.WriteLine($"  subscription created: Id={sub.Id}");
@@ -117,10 +114,6 @@ internal static class EventsProbe
                 // Also subscribe DataChange to CurrentTime as a sanity check —
                 // if DataChange ticks but EventNotifier never fires, the
                 // pipeline routes data but not events.
-                int dcCount = 0;
-#pragma warning disable CS0618 // TODO: migrate to the managed subscription model
-                sub.FastDataChangeCallback = (s, dc, st) => Interlocked.Add(ref dcCount, dc.MonitoredItems.Count);
-#pragma warning restore CS0618
                 var miTime = new MonitoredItem(session.MessageContext.Telemetry, new MonitoredItemOptions
                 {
                     DisplayName = "data:CurrentTime",

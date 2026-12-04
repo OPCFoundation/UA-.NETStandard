@@ -45,15 +45,6 @@ namespace Opc.Ua.Client
         public const int MinKeepAliveTimerInterval = 1000;
 
         /// <summary>
-        /// Create subscription
-        /// </summary>
-        [Obsolete("Use Subscription(TelemetryContext) instead")]
-        public Subscription()
-            : this(null!, null, null)
-        {
-        }
-
-        /// <summary>
         /// Creates a empty object.
         /// </summary>
         public Subscription(ITelemetryContext telemetry, SubscriptionOptions? options = null)
@@ -102,12 +93,7 @@ namespace Opc.Ua.Client
             {
                 m_StateChanged = template.m_StateChanged;
                 m_PublishStatusChanged = template.m_PublishStatusChanged;
-#pragma warning disable CS0618 // copies the obsolete classic fast callbacks until they are removed
-                FastDataChangeCallback = template.FastDataChangeCallback;
-                FastEventCallback = template.FastEventCallback;
                 NotificationMessageHandler = template.NotificationMessageHandler;
-                FastKeepAliveCallback = template.FastKeepAliveCallback;
-#pragma warning restore CS0618
             }
 
             // copy the list of monitored items.
@@ -723,46 +709,10 @@ namespace Opc.Ua.Client
         public SubscriptionRecoveryPolicy RecoveryPolicy { get; set; }
 
         /// <summary>
-        /// Gets or sets an asynchronous whole-message handler. When set, it replaces the
-        /// fast data-change and event callbacks, but not caching, keep-alives or state changes.
+        /// Gets or sets an asynchronous whole-message handler. It does not replace caching,
+        /// keep-alives or state changes.
         /// </summary>
         public Subscriptions.ISubscriptionNotificationMessageHandler? NotificationMessageHandler { get; set; }
-
-        /// <summary>
-        /// Gets or sets the fast data change callback.
-        /// </summary>
-        /// <value>The fast data change callback.</value>
-        /// <remarks>
-        /// Only one callback is allowed at a time but it is more efficient to call than an event.
-        /// </remarks>
-        [Obsolete("Use the managed subscription model (ISubscriptionManager with an " +
-            "ISubscriptionNotificationHandler) instead of the classic fast callbacks. " +
-            "See docs/MigrationGuide.md.")]
-        public FastDataChangeNotificationEventHandler? FastDataChangeCallback { get; set; }
-
-        /// <summary>
-        /// Gets or sets the fast event callback.
-        /// </summary>
-        /// <value>The fast event callback.</value>
-        /// <remarks>
-        /// Only one callback is allowed at a time but it is more efficient to call than an event.
-        /// </remarks>
-        [Obsolete("Use the managed subscription model (ISubscriptionManager with an " +
-            "ISubscriptionNotificationHandler) instead of the classic fast callbacks. " +
-            "See docs/MigrationGuide.md.")]
-        public FastEventNotificationEventHandler? FastEventCallback { get; set; }
-
-        /// <summary>
-        /// Gets or sets the fast keep alive callback.
-        /// </summary>
-        /// <value>The keep alive change callback.</value>
-        /// <remarks>
-        /// Only one callback is allowed at a time but it is more efficient to call than an event.
-        /// </remarks>
-        [Obsolete("Use the managed subscription model (ISubscriptionManager with an " +
-            "ISubscriptionNotificationHandler) instead of the classic fast callbacks. " +
-            "See docs/MigrationGuide.md.")]
-        public FastKeepAliveNotificationEventHandler? FastKeepAliveCallback { get; set; }
 
         /// <summary>
         /// The items to monitor.
@@ -855,15 +805,14 @@ namespace Opc.Ua.Client
 
         /// <summary>
         /// Gets the acknowledgement handle of a data change or event notification this
-        /// subscription delivered through <see cref="FastDataChangeCallback"/> or
-        /// <see cref="FastEventCallback"/>. Handles are only recorded when the classic
+        /// subscription received. Handles are only recorded when the classic
         /// subscription engine tracks the acknowledgement, which it does when the session has
         /// an acknowledgement configuration (for example
         /// <see cref="AcknowledgementMode.AfterConfirmation"/>). A classic subscription served
         /// by the default V2 engine has no handles. All notifications of one message share the
         /// handle; confirm it only after all of them were processed.
         /// </summary>
-        /// <param name="notification">The notification the callback received.</param>
+        /// <param name="notification">The notification the subscription received.</param>
         /// <param name="handle">The acknowledgement of the message it arrived in.</param>
         /// <returns><c>true</c> if a handle was recorded for the notification.</returns>
         public bool TryGetAcknowledgementHandle(NotificationData notification, out AcknowledgementHandle handle)
@@ -3545,7 +3494,6 @@ namespace Opc.Ua.Client
                     messagesToProcess = null;
 
                 // list of keep alive messages to process.
-                List<IncomingMessage>? keepAliveToProcess = null;
 
                 // list of new messages to republish.
                 List<IncomingMessage>? messagesToRepublish = null;
@@ -3616,7 +3564,6 @@ namespace Opc.Ua.Client
                             !ii.Value.Processed &&
                             !ii.Value.RepublishImmediately)
                         {
-                            (keepAliveToProcess ??= []).Add(ii.Value);
                             publishStateChangedMask |= PublishStateChangedMask.KeepAlive;
                         }
                         // check for missing messages.
@@ -3667,38 +3614,11 @@ namespace Opc.Ua.Client
                     callback = m_PublishStatusChanged;
                 }
 
-                // process new keep alive messages.
-#pragma warning disable CS0618 // dispatches the obsolete classic fast callbacks until they are removed
-                FastKeepAliveNotificationEventHandler? keepAliveCallback = FastKeepAliveCallback;
-#pragma warning restore CS0618
-                if (keepAliveToProcess != null && keepAliveCallback != null)
-                {
-                    foreach (IncomingMessage message in keepAliveToProcess)
-                    {
-                        var keepAlive = new NotificationData
-                        {
-                            PublishTime = message.Timestamp,
-                            SequenceNumber = message.SequenceNumber
-                        };
-                        keepAliveCallback(this, keepAlive);
-                    }
-                }
-
                 // process new messages.
                 if (messagesToProcess != null)
                 {
                     int noNotificationsReceived;
-#pragma warning disable CS0618 // dispatches the obsolete classic fast callbacks until they are removed
-                    FastDataChangeNotificationEventHandler? datachangeCallback
-                        = FastDataChangeCallback;
-                    FastEventNotificationEventHandler? eventCallback = FastEventCallback;
-#pragma warning restore CS0618
                     Subscriptions.ISubscriptionNotificationMessageHandler? messageHandler = NotificationMessageHandler;
-                    if (messageHandler != null)
-                    {
-                        datachangeCallback = null;
-                        eventCallback = null;
-                    }
 
                     foreach ((NotificationMessage message, bool savedDuringTransfer, int transferGeneration,
                         AcknowledgementScope? acknowledgementScope, bool isRepublishResponse) in messagesToProcess)
@@ -3721,22 +3641,6 @@ namespace Opc.Ua.Client
                                     {
                                         SaveDataChange(message, datachange);
                                     }
-
-                                    try
-                                    {
-                                        datachangeCallback?.Invoke(
-                                            this,
-                                            datachange,
-                                            message.StringTable);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        m_logger.ErrorWhileProcessingIncomingMessageSequenceNumber(
-                                            ex,
-                                            message.SequenceNumber,
-                                            Id,
-                                            Session?.SessionId);
-                                    }
                                 }
                                 else if (notificationData.TryGetValue(out EventNotificationList? events))
                                 {
@@ -3750,19 +3654,6 @@ namespace Opc.Ua.Client
                                     if (!DisableMonitoredItemCache)
                                     {
                                         SaveEvents(message, events);
-                                    }
-
-                                    try
-                                    {
-                                        eventCallback?.Invoke(this, events, message.StringTable);
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        m_logger.ErrorWhileProcessingIncomingMessageSequenceNumber(
-                                            ex,
-                                            message.SequenceNumber,
-                                            Id,
-                                            Session?.SessionId);
                                     }
                                 }
                                 else if (notificationData.TryGetValue(out StatusChangeNotification? statusChanged))
@@ -4798,38 +4689,6 @@ namespace Opc.Ua.Client
         /// </summary>
         MessagesLost = 0x80
     }
-
-    /// <summary>
-    /// The delegate used to receive data change notifications via a direct function call instead of a .NET Event.
-    /// </summary>
-    [Obsolete("Use the managed subscription model (ISubscriptionManager with an " +
-        "ISubscriptionNotificationHandler) instead of the classic fast callbacks. " +
-        "See docs/MigrationGuide.md.")]
-    public delegate void FastDataChangeNotificationEventHandler(
-        Subscription subscription,
-        DataChangeNotification notification,
-        ArrayOf<string> stringTable);
-
-    /// <summary>
-    /// The delegate used to receive event notifications via a direct function call instead of a .NET Event.
-    /// </summary>
-    [Obsolete("Use the managed subscription model (ISubscriptionManager with an " +
-        "ISubscriptionNotificationHandler) instead of the classic fast callbacks. " +
-        "See docs/MigrationGuide.md.")]
-    public delegate void FastEventNotificationEventHandler(
-        Subscription subscription,
-        EventNotificationList notification,
-        ArrayOf<string> stringTable);
-
-    /// <summary>
-    /// The delegate used to receive keep alive notifications via a direct function call instead of a .NET Event.
-    /// </summary>
-    [Obsolete("Use the managed subscription model (ISubscriptionManager with an " +
-        "ISubscriptionNotificationHandler) instead of the classic fast callbacks. " +
-        "See docs/MigrationGuide.md.")]
-    public delegate void FastKeepAliveNotificationEventHandler(
-        Subscription subscription,
-        NotificationData notification);
 
     /// <summary>
     /// The event arguments provided when the state of a subscription changes.

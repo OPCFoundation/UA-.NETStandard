@@ -133,7 +133,6 @@ namespace Opc.Ua.SourceGeneration
         public static string PropertyName => nameof(PropertyName);
         public static string OwnerClassName => nameof(OwnerClassName);
         public static string RequestParameters => nameof(RequestParameters);
-        public static string ResponseParameters => nameof(ResponseParameters);
         public static string ServerApi => nameof(ServerApi);
         public static string ServerStubs => nameof(ServerStubs);
         public static string ServiceSet => nameof(ServiceSet);
@@ -165,9 +164,6 @@ namespace Opc.Ua.SourceGeneration
 
         public static string ServerMethodAsync => nameof(ServerMethodAsync);
         public static string ClientMethodAsync => nameof(ClientMethodAsync);
-        public static string ClientMethodSync => nameof(ClientMethodSync);
-        public static string ClientMethodBegin => nameof(ClientMethodBegin);
-        public static string ClientMethodEnd => nameof(ClientMethodEnd);
         public static string CodeHeader => nameof(CodeHeader);
         public static string XmlHeader => nameof(XmlHeader);
         public static string ResourceName => nameof(ResourceName);

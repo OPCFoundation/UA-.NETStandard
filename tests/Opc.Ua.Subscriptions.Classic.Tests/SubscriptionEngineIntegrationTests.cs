@@ -92,7 +92,7 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             using var notificationReceived = new ManualResetEventSlim(false);
             int dataChangeCount = 0;
 
-            using var subscription = new TestableSubscription(Session.DefaultSubscription)
+            using var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
             {
                 PublishingInterval = 500,
                 KeepAliveCount = 10,
@@ -169,12 +169,13 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
 
                 for (int i = 0; i < subscriptionCount; i++)
                 {
-                    var subscription = new TestableSubscription(Session.DefaultSubscription)
+                    var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
                     {
                         PublishingInterval = 1000,
                         KeepAliveCount = 10,
                         LifetimeCount = 100,
-                        PublishingEnabled = true
+                        PublishingEnabled = true,
+                        Priority = 255
                     };
 
                     bool added = Session.AddSubscription(subscription);
@@ -223,22 +224,24 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
         {
             int keepAliveCount = 0;
 
-            using var subscription = new TestableSubscription(Session.DefaultSubscription)
+            using var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
             {
                 PublishingInterval = 500,
                 KeepAliveCount = 1,
                 LifetimeCount = 100,
-                PublishingEnabled = true
+                PublishingEnabled = true,
+                Priority = 255
             };
 
-            subscription.FastKeepAliveCallback = (_, notification) =>
+            subscription.PublishStatusChanged += (_, e) =>
             {
-                int n = Interlocked.Increment(ref keepAliveCount);
-                TestContext.Out.WriteLine(
-                    "KeepAlive {0}, SequenceNumber: {1}, PublishTime: {2}",
-                    n,
-                    notification.SequenceNumber,
-                    notification.PublishTime);
+                if ((e.Status & PublishStateChangedMask.KeepAlive) != 0)
+                {
+                    int n = Interlocked.Increment(ref keepAliveCount);
+                    TestContext.Out.WriteLine(
+                        "KeepAlive {0}",
+                        n);
+                }
             };
 
             bool added = Session.AddSubscription(subscription);

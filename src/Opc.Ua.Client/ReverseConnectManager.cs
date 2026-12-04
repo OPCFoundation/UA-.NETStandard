@@ -26,9 +26,8 @@ namespace Opc.Ua.Client
     /// iii) filter for the Url.
     /// Second, any filter can be combined with the Once or Always flag.
     /// The lifecycle (start, reload, stop, dispose) is fully asynchronous
-    /// (TAP). The synchronous <see cref="StartService(ApplicationConfiguration)"/>
-    /// overloads and <see cref="Dispose()"/> are retained only as obsolete
-    /// compatibility wrappers around the async lifecycle.
+    /// (TAP). The synchronous <see cref="Dispose()"/> is retained as the
+    /// <see cref="IDisposable"/> implementation around the async lifecycle.
     /// </remarks>
     public class ReverseConnectManager : IDisposable, IAsyncDisposable, IReverseConnectionAvailability
     {
@@ -409,17 +408,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Obsolete default constructor
-        /// </summary>
-        [Obsolete("Use ReverseConnectManager(ITelemetryContext) instead.")]
-        public ReverseConnectManager()
-            // Forwards null into a non-nullable telemetry parameter on the modern ctor;
-            // preserves the pre-nullable parameterless behavior of this obsolete API.
-            : this(null!)
-        {
-        }
-
-        /// <summary>
         /// Optional <see cref="ITransportBindingRegistry"/> threaded into
         /// every <see cref="ReverseConnectHost"/> created by this manager.
         /// When <c>null</c>, the host falls back to a private
@@ -475,7 +463,6 @@ namespace Opc.Ua.Client
         /// <see cref="DisposeAsync"/> which is the normal async path.
         /// </remarks>
         /// <exception cref="InvalidOperationException"></exception>
-        [Obsolete("Use DisposeAsync instead.")]
         [SuppressMessage("Design", "CA1063:Implement IDisposable Correctly",
             Justification = "Dispose() is an intentional sync-over-async bridge to the shared " +
                 "async teardown (GetOrStartDisposeTask), which invokes the protected Dispose(bool) " +
@@ -506,7 +493,7 @@ namespace Opc.Ua.Client
                     "its own startup flow (configuration provider or factory).");
             }
 
-            // Isolated sync-over-async bridge for the obsolete IDisposable
+            // Isolated sync-over-async bridge for the IDisposable
             // boundary. Task.Run moves the shared disposal off any captured
             // synchronization context so a provider/derived-cleanup await that
             // posts back to the caller's context cannot deadlock. The shared
@@ -525,7 +512,7 @@ namespace Opc.Ua.Client
         /// whether disposal was triggered through <see cref="Dispose()"/> or
         /// <see cref="DisposeAsync"/>. The base implementation is intentionally
         /// empty; the manager's own teardown runs in the shared async path and
-        /// must not be duplicated here to avoid re-entering the obsolete
+        /// must not be duplicated here to avoid re-entering the synchronous
         /// <see cref="Dispose()"/> wrapper or running teardown twice.
         /// </summary>
         /// <param name="disposing"><c>true</c> to release both managed and unmanaged resources; <c>false</c> to release only unmanaged resources.</param>
@@ -1847,40 +1834,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Starts the server application.
-        /// </summary>
-        /// <param name="configuration">The configuration.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="configuration"/> is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException">
-        /// The manager is already started, or a configured listener endpoint is invalid or could not be opened.
-        /// </exception>
-        [Obsolete("Use StartServiceAsync(ApplicationConfiguration, CancellationToken) instead.")]
-        public void StartService(ApplicationConfiguration configuration)
-        {
-            // Isolated sync-over-async compatibility bridge. Task.Run moves the
-            // whole async operation off any captured synchronization context so
-            // a provider that posts continuations back to the caller's context
-            // cannot deadlock this blocking wait.
-            Task.Run(() => StartServiceAsync(configuration)).GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Starts the server application.
-        /// </summary>
-        /// <param name="configuration">The configuration.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="configuration"/> is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException">
-        /// The manager is already started, or a configured listener endpoint is invalid or could not be opened.
-        /// </exception>
-        [Obsolete("Use StartServiceAsync(ReverseConnectClientConfiguration, CancellationToken) instead.")]
-        public void StartService(ReverseConnectClientConfiguration configuration)
-        {
-            // Isolated sync-over-async compatibility bridge off any captured
-            // synchronization context (see the ApplicationConfiguration overload).
-            Task.Run(() => StartServiceAsync(configuration)).GetAwaiter().GetResult();
-        }
-
-        /// <summary>
         /// Clears all waiting reverse connection handlers.
         /// </summary>
         public void ClearWaitingConnections()
@@ -1914,18 +1867,6 @@ namespace Opc.Ua.Client
                 wait.TrySetException(error);
             }
             m_activeWaits.Clear();
-        }
-
-        /// <summary>
-        /// Helper to wait for a reverse connection.
-        /// </summary>
-        [Obsolete("Use WaitForConnectionAsync instead.")]
-        public Task<ITransportWaitingConnection> WaitForConnection(
-            Uri endpointUrl,
-            string serverUri,
-            CancellationToken ct = default)
-        {
-            return WaitForConnectionAsync(endpointUrl, serverUri, ct);
         }
 
         /// <summary>
@@ -2151,60 +2092,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Register for a waiting reverse connection.
-        /// </summary>
-        /// <remarks>
-        /// Retained for backward compatibility. When an initial startup is
-        /// configured (the DI-lazy scenario) this synchronous overload blocks
-        /// on an off-context bridge to <see cref="EnsureStartedAsync"/> so the
-        /// configured listeners are bound before the registration is added.
-        /// Directly constructed, manually started, or unconfigured managers
-        /// remain registration-only. Prefer
-        /// <see cref="RegisterWaitingConnectionAsync"/> which starts the
-        /// manager without blocking.
-        /// </remarks>
-        /// <param name="endpointUrl">The endpoint Url of the reverse connection.</param>
-        /// <param name="serverUri">Optional. The server application Uri of the reverse connection.</param>
-        /// <param name="onConnectionWaiting">The callback</param>
-        /// <param name="reverseConnectStrategy">The reverse connect callback strategy.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="endpointUrl"/> is <c>null</c>.</exception>
-        [Obsolete("Use RegisterWaitingConnectionAsync instead. The synchronous overload " +
-            "blocks to start the manager in DI-lazy scenarios and is retained for compatibility.")]
-        public int RegisterWaitingConnection(
-            Uri endpointUrl,
-            string? serverUri,
-            EventHandler<ConnectionWaitingEventArgs> onConnectionWaiting,
-            ReverseConnectStrategy reverseConnectStrategy)
-        {
-            if (endpointUrl == null)
-            {
-                throw new ArgumentNullException(nameof(endpointUrl));
-            }
-
-            // DI-lazy compatibility: a synchronous registration must start the
-            // configured manager before registering so its listeners bind. The
-            // start runs off the caller's synchronization context to avoid a
-            // deadlock if that context is captured (see StartService/Dispose).
-            if (RequiresLazyInitialStart(out bool verifyServing))
-            {
-                Task.Run(() => EnsureStartedAsync()).GetAwaiter().GetResult();
-            }
-
-            Func<Task>? beforeRegister = BeforeRegisterWaitForTest;
-            if (beforeRegister != null)
-            {
-                Task.Run(beforeRegister).GetAwaiter().GetResult();
-            }
-
-            return RegisterWaitingConnectionCore(
-                endpointUrl,
-                serverUri,
-                onConnectionWaiting,
-                reverseConnectStrategy,
-                verifyServing);
-        }
-
-        /// <summary>
         /// Adds a waiting reverse connection registration without starting the
         /// manager. Shared by the public registration entry points.
         /// </summary>
@@ -2252,25 +2139,6 @@ namespace Opc.Ua.Client
                 CancelAndRenewTokenSource();
             }
             return registration.Id;
-        }
-
-        /// <summary>
-        /// Whether a synchronous registration must lazily start the manager:
-        /// an initial startup is configured (present and not missing) and the
-        /// manager is not already started.
-        /// </summary>
-        private bool RequiresLazyInitialStart(out bool verifyServing)
-        {
-            lock (m_lock)
-            {
-                verifyServing = m_initialStartRequested &&
-                    !(m_initialConfigurationMissing &&
-                        m_initialConfigurationFactory == null) &&
-                    (m_initialConfiguration != null ||
-                        m_initialConfigurationFactory != null);
-                return verifyServing &&
-                    m_state != ReverseConnectManagerState.Started;
-            }
         }
 
         /// <summary>

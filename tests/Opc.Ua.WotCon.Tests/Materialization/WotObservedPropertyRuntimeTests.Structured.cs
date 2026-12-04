@@ -94,10 +94,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                     NamespaceUris = new NamespaceTable(session.NamespaceUris)
                 };
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingEnabled = true,
-                    PublishingInterval = 50
+                    PublishingInterval = 50,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 MonitoredItem item = CreateItem(session, subscription);
                 if (xmlEncoding)
@@ -218,10 +221,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                     NamespaceUris = new NamespaceTable(session.NamespaceUris)
                 };
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingEnabled = true,
-                    PublishingInterval = 50
+                    PublishingInterval = 50,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 MonitoredItem item = CreateItem(session, subscription);
                 ChannelReader<DataValue> values = Watch(item);

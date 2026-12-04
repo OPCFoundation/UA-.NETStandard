@@ -320,15 +320,12 @@ namespace Quickstarts
                     }
 
                     await Session.CloseAsync(!leaveChannelOpen, ct).ConfigureAwait(false);
-                    if (leaveChannelOpen)
+                    if (!leaveChannelOpen)
                     {
-                        // detach the channel, so it doesn't get
-                        // closed when the session is disposed.
-#pragma warning disable CS0618 // sample legacy path
-                        Session.DetachChannel();
-#pragma warning restore CS0618
+                        // disposing the session closes its channel, so a
+                        // session whose channel stays open is not disposed.
+                        Session.Dispose();
                     }
-                    Session.Dispose();
                     // Transiently null after dispose; matches pre-NRT behavior.
                     Session = null!;
 

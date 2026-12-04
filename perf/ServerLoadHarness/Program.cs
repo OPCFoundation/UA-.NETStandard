@@ -1842,19 +1842,19 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 return;
             }
 #pragma warning disable CA2000 // ownership transfers to the session in AddSubscription; disposed below on failure before that
-#pragma warning disable CS0618 // the harness intentionally benchmarks the classic engine and its fast callbacks
-            var subscription = new Subscription(session.DefaultSubscription)
+            var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 PublishingInterval = m_publishingInterval,
                 KeepAliveCount = 10,
-                LifetimeCount = 100
+                LifetimeCount = 100,
+                PublishingEnabled = true,
+                Priority = 255
             };
 #pragma warning restore CA2000
             if (!m_itemCallback)
             {
-                subscription.FastDataChangeCallback = OnDataChange;
+                subscription.NotificationMessageHandler = new ClassicMessageHandler(OnDataChange, null);
             }
-#pragma warning restore CS0618
             try
             {
                 foreach (NodeId nodeId in m_nodeIds)
@@ -1885,11 +1885,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             await subscription.CreateAsync(ct).ConfigureAwait(false);
         }
 
-        private void OnDataChange(Subscription subscription, DataChangeNotification notification, ArrayOf<string> stringTable)
+        private void OnDataChange(ArrayOf<V2.DataValueChange> changes)
         {
             long now = Stopwatch.GetTimestamp();
             int count = 0;
-            foreach (MonitoredItemNotification item in notification.MonitoredItems)
+            foreach (V2.DataValueChange item in changes)
             {
                 RecordValue(now, item.Value);
                 count++;

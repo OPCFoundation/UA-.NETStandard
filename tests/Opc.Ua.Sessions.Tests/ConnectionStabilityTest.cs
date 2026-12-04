@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+using DataValueChange = Opc.Ua.Client.Subscriptions.DataValueChange;
 using ISession = Opc.Ua.Client.ISession;
 using Subscription = Opc.Ua.Client.Subscription;
 
@@ -145,7 +146,7 @@ namespace Opc.Ua.Sessions.Tests
                 Assert.That(session, Is.Not.Null, "Failed to create session");
 
                 // Create subscription
-                subscription = new Subscription(session.DefaultSubscription)
+                subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingInterval = publishingInterval,
                     PublishingEnabled = true,
@@ -174,11 +175,11 @@ namespace Opc.Ua.Sessions.Tests
                 }
 
                 // Set up notification callback
-                subscription.FastDataChangeCallback = (sub, item, value) =>
+                subscription.NotificationMessageHandler = new NotificationMessageCallback(item =>
                 {
                     try
                     {
-                        foreach (MonitoredItemNotification notification in item.MonitoredItems)
+                        foreach (DataValueChange notification in NotificationMessageCallback.DataChanges(item))
                         {
                             if (!StatusCode.IsGood(notification.Value.StatusCode))
                             {
@@ -198,7 +199,7 @@ namespace Opc.Ua.Sessions.Tests
                         errors.Add(error);
                         TestContext.Out.WriteLine($"ERROR: {error}");
                     }
-                };
+                });
 
                 // Create subscription on server
                 session.AddSubscription(subscription);

@@ -84,17 +84,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Obsolete constructor
-        /// </summary>
-        [Obsolete("Use SessionReconnectHandler(ITelemetryContext, bool, int) instead.")]
-        public SessionReconnectHandler(bool reconnectAbort = false, int maxReconnectPeriod = -1)
-            // Telemetry is required by the modern ctor; this obsolete bridge forwards null!
-            // to preserve the parameterless reconnect-handler instantiation pattern.
-            : this(null!, reconnectAbort, maxReconnectPeriod)
-        {
-        }
-
-        /// <summary>
         /// Create a reconnect handler.
         /// </summary>
         /// <param name="telemetry">The telemetry context to use to create obvservability instruments</param>
@@ -524,10 +513,19 @@ namespace Opc.Ua.Client
                         // recreate session immediately, use existing channel
                         else if (sre.StatusCode == StatusCodes.BadSessionIdInvalid)
                         {
-                            transportChannel = Session.NullableTransportChannel;
-#pragma warning disable CS0618 // legacy reconnect flow still uses Detach to keep channel
-                            Session.DetachChannel();
-#pragma warning restore CS0618
+                            Client.Session? owner = Session switch
+                            {
+                                Client.Session classic => classic,
+                                ManagedSession managed => managed.InnerSession,
+                                _ => null
+                            };
+                            if (owner != null)
+                            {
+                                // keep the channel: release it from the session
+                                // without closing it and recreate on it.
+                                transportChannel = owner.NullableTransportChannel;
+                                owner.ReleaseChannelWithoutClosing();
+                            }
                         }
                         else
                         {
