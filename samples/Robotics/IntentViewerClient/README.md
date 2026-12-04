@@ -98,8 +98,8 @@ Agents can submit only what the server advertises and accepts. Refusals are retu
 Start the server, then run the client:
 
 ```powershell
-dotnet run --project samples\Robotics\IntentEnabledRobot\IntentEnabledRobot.csproj -- --insecure
-'1' | dotnet run --project samples\Robotics\IntentViewerClient\IntentViewerClient.csproj -- --server opc.tcp://localhost:62840/IntentEnabledRobot --insecure
+dotnet run --project samples\Robotics\IntentEnabledRobot\IntentEnabledRobot.csproj --framework net10.0 -- --insecure
+'1' | dotnet run --project samples\Robotics\IntentViewerClient\IntentViewerClient.csproj --framework net10.0 -- --server opc.tcp://localhost:62840/IntentEnabledRobot --insecure
 ```
 
 The client lists the target pucks published by the server's OpenUSD bindings. Enter the number for Bin, Fixture, Inspect, or Handoff; the same pick handler used by the viewport reads the mapped `LocationType` pose and submits a linear move.
@@ -113,7 +113,7 @@ Headless keyboard control is disabled when MCP stdio is active because both woul
 On a machine with the optional viewer assembly and native OpenUSD renderer payload installed next to the sample output, run:
 
 ```powershell
-dotnet run --project samples\Robotics\IntentViewerClient\IntentViewerClient.csproj -- --server opc.tcp://localhost:62840/IntentEnabledRobot --insecure --view --fetch-assets .\artifacts\intent-viewer-stage --pick-mode Auto
+dotnet run --project samples\Robotics\IntentViewerClient\IntentViewerClient.csproj --framework net10.0 -- --server opc.tcp://localhost:62840/IntentEnabledRobot --insecure --view --fetch-assets .\artifacts\intent-viewer-stage --pick-mode Auto
 ```
 
 Click one of the four target pucks at `/World/Targets/Bin`, `/World/Targets/Fixture`, `/World/Targets/Inspect`, or `/World/Targets/Handoff`. With `--pick-mode Auto`, the viewer uses renderer-backed pointer picking first: the OpenUSD viewer owns input handling, DPI scaling, physical-pixel conversion, stale-revision retry, and reports hits through the host callback. Misses do not submit intents. If renderer picking is unavailable or unsupported, Auto falls back to the command prim watcher: the host watches `/World/IntentCommand` and turns a written prim path into an intent. Use `--pick-mode Renderer` to require renderer-backed picks, or `--pick-mode CommandPrim` to use only the command-prim path. The renderer payload supports `win-x64`, `linux-x64` and `osx-arm64`; where it is unavailable the sample falls back to headless mode and says why.
@@ -129,7 +129,7 @@ Press `C` while an intent is moving to call `CancelIntent(ProcessStop)`. The out
 Add `--mission` to submit a tiny two-step mission with a released base and unreleased horizon before interactive picking:
 
 ```powershell
-dotnet run --project samples\Robotics\IntentViewerClient\IntentViewerClient.csproj -- --server opc.tcp://localhost:62840/IntentEnabledRobot --insecure --mission
+dotnet run --project samples\Robotics\IntentViewerClient\IntentViewerClient.csproj --framework net10.0 -- --server opc.tcp://localhost:62840/IntentEnabledRobot --insecure --mission
 ```
 
 ## Agent workflow for pallet stacking
@@ -137,7 +137,7 @@ dotnet run --project samples\Robotics\IntentViewerClient\IntentViewerClient.cspr
 Use MCP when an LLM agent should drive the same robot a human watches:
 
 ```powershell
-dotnet run --project samples\Robotics\IntentEnabledRobot\IntentEnabledRobot.csproj -- --insecure
+dotnet run --project samples\Robotics\IntentEnabledRobot\IntentEnabledRobot.csproj --framework net10.0 -- --insecure
 dotnet run --project samples\Robotics\IntentViewerClient\IntentViewerClient.csproj --framework net10.0 -- --server opc.tcp://localhost:62840/IntentEnabledRobot --insecure --view --mcp --transport http --port 5100
 ```
 
