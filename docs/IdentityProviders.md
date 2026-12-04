@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Identity Providers (OPC UA Part 6 §6.5)
 
 The OPC UA .NET Standard stack provides a pluggable identity-provider model.
@@ -958,9 +963,8 @@ manner, such as a VPN.
 
 ## How-to: migrate from `SessionManager.ImpersonateUser`
 
-The event remains as a compatibility fallback, but it is marked
-`[Obsolete]`. New code should move validation into one
-`IUserTokenAuthenticator` per token type. See
+The event was marked `[Obsolete]` in 2.0 and removed in 2.1. Move
+validation into one `IUserTokenAuthenticator` per token type. See
 [2.0 migration guide — User Identity Providers](migrate/2.0.x/identity.md#user-identity-providers)
 for the full migration table.
 
@@ -1019,9 +1023,8 @@ services.AddOpcUa()
 server.CurrentInstance.IdentityRegistry.Register(new MyUserNameAuthenticator());
 ```
 
-Migrate one token type at a time. If no authenticator handles a token, the
-registry falls back to the obsolete event so existing deployments can stage
-the change safely.
+If no authenticator handles a token, only Anonymous may be accepted as a raw
+`UserIdentity`; other token types are rejected.
 
 ## Implementing your own provider
 

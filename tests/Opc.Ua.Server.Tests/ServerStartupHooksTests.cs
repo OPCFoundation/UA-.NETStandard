@@ -271,30 +271,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The obsolete <c>ShutDownDelay</c> returns at once when no session is connected.
-        /// </summary>
-        [Test]
-        public async Task ObsoleteShutDownDelayReturnsWithoutSessionsAsync()
-        {
-            var fixture = new ServerFixture<StateProbeServer>(telemetry => new StateProbeServer(telemetry))
-            {
-                SecurityNone = true
-            };
-            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
-            await fixture.StartAsync().ConfigureAwait(false);
-            try
-            {
-                Task delay = Task.Run(fixture.Server.CallShutDownDelay);
-                Assert.That(await WhenCompletedAsync(delay).ConfigureAwait(false), Is.True);
-                Assert.That(fixture.Server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
-            }
-            finally
-            {
-                await fixture.StopAsync().ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
         /// The default configuration reload loads the changed file and applies it; a file
         /// that cannot be loaded is logged, and a cancelled reload throws.
         /// </summary>
@@ -460,13 +436,6 @@ namespace Opc.Ua.Server.Tests
                 return SetServerErrorAsync(error);
             }
 
-            public void CallShutDownDelay()
-            {
-#pragma warning disable CS0618 // the blocking shutdown delay is obsolete
-                ShutDownDelay();
-#pragma warning restore CS0618
-            }
-
             public Task CallDefaultReloadAsync(
                 ConfigurationWatcherEventArgs args,
                 CancellationToken cancellationToken)
@@ -548,9 +517,7 @@ namespace Opc.Ua.Server.Tests
 
             public void RaiseConfigurationChanged(ConfigurationWatcherEventArgs args)
             {
-#pragma warning disable CS0618 // the event handler hook is obsolete
-                OnConfigurationChangedAsync(this, args);
-#pragma warning restore CS0618
+                QueueConfigurationReload(args);
             }
 
             protected override async Task OnConfigurationChangedAsync(

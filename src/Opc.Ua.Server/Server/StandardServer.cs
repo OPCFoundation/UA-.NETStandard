@@ -2166,47 +2166,14 @@ namespace Opc.Ua.Server
         public IServerInternal CurrentInstance =>
             Volatile.Read(ref m_serverInternal) ?? throw new ServiceResultException(StatusCodes.BadServerHalted);
 
-        /// <summary>
-        /// Returns the current status of the server.
-        /// </summary>
-        /// <returns>Returns a ServerStatusDataType object</returns>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete(
-            "No longer thread safe. To read the value use CurrentState, to write use CurrentInstance.UpdateServerStatus."
-        )]
-        public ServerStatusDataType GetStatus()
-        {
-            if (m_serverInternal == null)
-            {
-                throw new ServiceResultException(StatusCodes.BadServerHalted);
-            }
-            return m_serverInternal.NonThreadSafeStatus.Value;
-        }
-
         /// <inheritdoc/>
         public ServerState CurrentState => ServerInternal.CurrentState;
-
-        /// <summary>
-        /// Registers the server with the discovery server.
-        /// </summary>
-        /// <returns>Boolean value.</returns>
-        [Obsolete("Use RegisterWithDiscoveryServerAsync instead.")]
-        public bool RegisterWithDiscoveryServer()
-        {
-            return RegisterWithDiscoveryServerAsync().AsTask().GetAwaiter().GetResult();
-        }
 
         /// <inheritdoc/>
         public ValueTask<bool> RegisterWithDiscoveryServerAsync(CancellationToken ct = default)
         {
             return m_discoveryRegistration.RegisterAsync(ct);
         }
-
-        /// <summary>
-        /// The synchronization object.
-        /// </summary>
-        [Obsolete("Use your own synchronization mechanism.")]
-        protected object? Lock => null;
 
         /// <summary>
         /// The state object associated with the server.
@@ -2825,27 +2792,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Raised when the configuration changes.
-        /// </summary>
-        /// <param name="sender">The sender.</param>
-        /// <param name="args">The <see cref="ConfigurationWatcherEventArgs"/> instance containing the event data.</param>
-        /// <remarks>
-        /// The default implementation queues the reload behind any reload still in
-        /// flight and returns; the reload runs
-        /// <see cref="OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken)"/>,
-        /// which the server stop cancels and awaits. Override that method instead.
-        /// </remarks>
-        [Obsolete("Override OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken); the server stop cancels and awaits it.")]
-#pragma warning disable RCS1047 // The name is kept so existing overrides still compile.
-        protected virtual void OnConfigurationChangedAsync(
-#pragma warning restore RCS1047
-            object? sender,
-            ConfigurationWatcherEventArgs args)
-        {
-            m_configurationReload.QueueReload(args);
-        }
-
-        /// <summary>
         /// Reloads the configuration file after it changed and applies it through
         /// <see cref="OnUpdateConfigurationAsync"/>.
         /// </summary>
@@ -2861,6 +2807,16 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             return m_configurationReload.ReloadAsync(args, cancellationToken);
+        }
+
+        /// <summary>
+        /// Queues a reload as a change of the configuration file does. Dropped while
+        /// the server is stopped.
+        /// </summary>
+        /// <param name="args">The change of the configuration file.</param>
+        internal void QueueConfigurationReload(ConfigurationWatcherEventArgs args)
+        {
+            m_configurationReload.QueueReload(args);
         }
 
         /// <inheritdoc/>
@@ -3216,42 +3172,6 @@ namespace Opc.Ua.Server
             }
 
             return uint.TryParse(session.SecureChannelId, out channelId);
-        }
-
-        /// <summary>
-        /// Implements the server shutdown delay if session are connected.
-        /// </summary>
-        /// <remarks>
-        /// Blocks the calling thread for up to the configured shutdown delay. The server
-        /// no longer calls this method; its own stop runs the countdown asynchronously.
-        /// </remarks>
-        [Obsolete(
-            "The server runs the shutdown countdown asynchronously during StopAsync. " +
-            "Do not call this blocking method.")]
-        protected void ShutDownDelay()
-        {
-            try
-            {
-                IServerInternal server = ServerInternal;
-                if (!BeginShutdownCountdown(server))
-                {
-                    return;
-                }
-                for (int timeTillShutdown = Configuration!.ServerConfiguration!.ShutdownDelay;
-                    timeTillShutdown > 0;
-                    timeTillShutdown--)
-                {
-                    if (!UpdateShutdownCountdown(server, timeTillShutdown))
-                    {
-                        break;
-                    }
-                    Thread.Sleep(1000);
-                }
-            }
-            catch
-            {
-                // ignore error during shutdown procedure.
-            }
         }
 
         /// <summary>

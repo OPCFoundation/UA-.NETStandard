@@ -22,10 +22,6 @@ using Opc.Ua.Tests;
 using Quickstarts.ReferenceServer;
 using static Opc.Ua.Server.Tests.NodeManager.LifecycleInspection;
 
-// Test code exercises RequestManager.RequestCompleted, which is obsolete for callers
-// because requests are completed by disposing the OperationContext.
-#pragma warning disable CS0618
-
 namespace Opc.Ua.Server.Tests.NodeManager
 {
     /// <summary>
@@ -1467,7 +1463,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                server.RequestManager.RequestCompleted(context);
+                server.RequestManager.CompleteAttachedRequest(context);
             }
 
             if (registration is not null)
@@ -1515,7 +1511,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                server.RequestManager.RequestCompleted(context);
+                server.RequestManager.CompleteAttachedRequest(context);
             }
 
             bool remainsRegistered = false;

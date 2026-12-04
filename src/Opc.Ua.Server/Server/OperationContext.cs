@@ -535,16 +535,6 @@ namespace Opc.Ua.Server
         internal bool ResponseBudgetExceeded => Volatile.Read(ref ResponseBudget) == kResponseBudgetExceeded;
 
         /// <summary>
-        /// Updates the status code (thread safe).
-        /// </summary>
-        /// <param name="statusCode">The status code.</param>
-        [Obsolete("Use RequestLifetime.TryCancel instead to update the status code and trigger cancellation if needed.")]
-        public void SetStatusCode(StatusCode statusCode)
-        {
-            RequestLifetime.TryCancel(statusCode);
-        }
-
-        /// <summary>
         /// The identifier for the session (null if multiple sessions are associated with the operation).
         /// </summary>
         /// <value>The session id.</value>

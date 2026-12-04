@@ -1186,13 +1186,6 @@ namespace Opc.Ua.Server
         public ITelemetryContext Telemetry => MessageContext.Telemetry;
 
         /// <summary>
-        /// Returns the status object for the server.
-        /// </summary>
-        /// <value>The status.</value>
-        [Obsolete("No longer thread safe. To read the value use CurrentState, to write use UpdateServerStatus.")]
-        public ServerStatusValue Status => NonThreadSafeStatus;
-
-        /// <summary>
         /// Gets or sets the current state of the server.
         /// </summary>
         /// <value>The state of the current.</value>
