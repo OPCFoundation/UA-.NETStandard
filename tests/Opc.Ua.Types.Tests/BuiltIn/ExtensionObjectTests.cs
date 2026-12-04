@@ -50,10 +50,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
 #pragma warning disable CS0618 // Type or member is obsolete
             Assert.That(ExtensionObject.ToArray(null!, typeof(object)), Is.Null);
             Assert.That(ExtensionObject.ToList<object>(null!), Is.Null);
-            Assert.Throws<ServiceResultException>(
-                () => new ExtensionObject(default, new object()));
-            Assert.Throws<ServiceResultException>(
-                () => new ExtensionObject(default, new byte[] { 1, 2, 3 }));
 #pragma warning restore CS0618 // Type or member is obsolete
             // constructor by object
             ByteString bytes = [1, 2, 3];

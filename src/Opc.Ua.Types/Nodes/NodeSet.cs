@@ -36,47 +36,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Loads a nodeset from a stream.
-        /// </summary>
-        /// <param name="istrm">The input stream.</param>
-        /// <returns>The set of nodes</returns>
-        [Obsolete("Use UANodeSet (NodeSet2 format) instead.")]
-        [RequiresUnreferencedCode("Uses DataContractSerializer which might need unreferenced code.")]
-        [RequiresDynamicCode("Uses DataContractSerializer which might need unreferenced code.")]
-        public static NodeSet? Read(Stream istrm)
-        {
-#pragma warning disable CS0618 // Type or member is obsolete
-            DataContractSerializer serializer = CoreUtils.CreateDataContractSerializer<NodeSet>();
-#pragma warning restore CS0618 // Type or member is obsolete
-            using var reader = XmlReader.Create(istrm, CoreUtils.DefaultXmlReaderSettings());
-            return serializer.ReadObject(reader) as NodeSet;
-        }
-
-        /// <summary>
-        /// Write a nodeset to a stream.
-        /// </summary>
-        /// <param name="istrm">The input stream.</param>
-        [Obsolete("Use UANodeSet (NodeSet2 format) instead.")]
-        [RequiresUnreferencedCode("Uses DataContractSerializer which might need unreferenced code.")]
-        [RequiresDynamicCode("Uses DataContractSerializer which might need unreferenced code.")]
-        public void Write(Stream istrm)
-        {
-            var writer = XmlWriter.Create(istrm, CoreUtils.DefaultXmlWriterSettings());
-            try
-            {
-#pragma warning disable CS0618 // Type or member is obsolete
-                DataContractSerializer serializer = CoreUtils.CreateDataContractSerializer<NodeSet>();
-#pragma warning restore CS0618 // Type or member is obsolete
-                serializer.WriteObject(writer, this);
-            }
-            finally
-            {
-                writer.Flush();
-                writer.Dispose();
-            }
-        }
-
-        /// <summary>
         /// Returns an enumerator that iterates through the collection.
         /// </summary>
         /// <returns>

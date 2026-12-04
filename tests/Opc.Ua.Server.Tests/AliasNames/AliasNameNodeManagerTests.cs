@@ -49,7 +49,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             m_mockServer.Setup(s => s.TypeTree).Returns(typeTable);
             m_mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             m_mockServer.Setup(s => s.Telemetry).Returns(telemetry);
-            m_mockServer.Setup(s => s.MessageContext).Returns(new ServiceMessageContext(telemetry));
+            m_mockServer.Setup(s => s.MessageContext).Returns(ServiceMessageContext.Create(telemetry));
             m_mockServer.Setup(s => s.DefaultSystemContext)
                 .Returns(new ServerSystemContext(m_mockServer.Object));
 

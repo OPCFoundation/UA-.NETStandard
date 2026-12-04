@@ -579,15 +579,5 @@ namespace Opc.Ua.Core.Tests
             ArrayOf<string> domains = config.GetServerDomainNames();
             Assert.That(domains.Count, Is.GreaterThan(0));
         }
-
-#pragma warning disable CS0618
-        [Test]
-        public void CreateMessageContextObsoleteOverload()
-        {
-            var config = new ApplicationConfiguration(m_telemetry);
-            ServiceMessageContext ctx = config.CreateMessageContext(true);
-            Assert.That(ctx, Is.Not.Null);
-        }
-#pragma warning restore CS0618
     }
 }

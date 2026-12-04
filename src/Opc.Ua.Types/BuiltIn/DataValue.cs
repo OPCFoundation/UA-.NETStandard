@@ -150,43 +150,10 @@ namespace Opc.Ua
         /// <summary>
         /// Initializes the object with an unsigned integer value.
         /// </summary>
-        /// <remarks>
-        /// This overload prevents a UInt32 value from binding to the
-        /// <see cref="DataValue(StatusCode)"/> compatibility constructor.
-        /// </remarks>
         /// <param name="value">The UInt32 value to wrap in a Variant.</param>
         public DataValue(uint value)
             : this(Variant.From(value))
         {
-        }
-
-        /// <summary>
-        /// Initializes the object with a status code.
-        /// </summary>
-        /// <param name="statusCode">The StatusCode to set</param>
-        [Obsolete("Use DataValue.FromStatusCode() to avoid overload ambiguity with numeric types.")]
-        public DataValue(StatusCode statusCode)
-        {
-            WrappedValue = Variant.Null;
-            m_statusCode = statusCode.Code;
-            SourceTimestamp = DateTimeUtc.MinValue;
-            ServerTimestamp = DateTimeUtc.MinValue;
-            m_flags = kSetFlag;
-        }
-
-        /// <summary>
-        /// Initializes the object with a status code and a server timestamp.
-        /// </summary>
-        /// <param name="statusCode">The status code associated with the value.</param>
-        /// <param name="serverTimestamp">The timestamp associated with the status code.</param>
-        [Obsolete("Use DataValue.FromStatusCode() to avoid overload ambiguity with numeric types.")]
-        public DataValue(StatusCode statusCode, DateTimeUtc serverTimestamp)
-        {
-            WrappedValue = Variant.Null;
-            m_statusCode = statusCode.Code;
-            ServerTimestamp = serverTimestamp;
-            SourceTimestamp = DateTimeUtc.MinValue;
-            m_flags = kSetFlag;
         }
 
         /// <summary>
@@ -517,93 +484,6 @@ namespace Opc.Ua
                 SourceTimestamp,
                 ServerTimestamp,
                 m_flags | kSetFlag);
-        }
-
-        /// <summary>
-        /// Ensures the data value contains a value with the specified type.
-        /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("Use WrappedValue and Variant API")]
-        public object? GetValue(Type expectedType)
-        {
-            object? value = WrappedValue.AsBoxedObject();
-
-            if (expectedType != null && value != null)
-            {
-                // return null for a DataValue with bad status code.
-                if (StatusCode.IsBad(StatusCode))
-                {
-                    return null;
-                }
-
-                if (value is ExtensionObject extension &&
-                    extension.TryGetValue(out IEncodeable? encodeable))
-                {
-                    value = encodeable!;
-                }
-
-                if (!expectedType.IsInstanceOfType(value))
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadTypeMismatch,
-                        "DataValue is not of type {0}.",
-                        expectedType.Name);
-                }
-            }
-
-            return value;
-        }
-
-        /// <summary>
-        /// Gets the value from the data value.
-        /// Returns default value for bad status.
-        /// </summary>
-        /// <typeparam name="T">The type of object.</typeparam>
-        /// <returns>The value.</returns>
-        /// <remarks>
-        /// Checks the StatusCode and returns default value for bad status.
-        /// Extracts the body from an ExtensionObject value if it has the correct type.
-        /// Throws exception only if there is a type mismatch;
-        /// </remarks>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("Use WrappedValue and Variant API")]
-        public T? GetValueOrDefault<T>()
-        {
-            // return default for a DataValue with bad status code.
-            if (StatusCode.IsBad(StatusCode))
-            {
-                return default;
-            }
-
-            if (!WrappedValue.IsNull)
-            {
-                if (WrappedValue.TryGetValue(out ExtensionObject extension) &&
-                    extension.TryGetValue(out IEncodeable? encodeable) &&
-                    encodeable is T typed)
-                {
-                    return typed;
-                }
-                else if (WrappedValue.TryCastTo(out typed))
-                {
-                    return typed;
-                }
-
-                throw ServiceResultException.Create(
-                    StatusCodes.BadTypeMismatch,
-                    "DataValue is not of type {0}.",
-                    typeof(T).Name);
-            }
-
-            // a null value for a value type should throw
-            if (typeof(T).IsValueType)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadTypeMismatch,
-                    "DataValue is null and not of value type {0}.",
-                    typeof(T).Name);
-            }
-
-            return default;
         }
 
         /// <summary>

@@ -42,12 +42,11 @@ namespace Opc.Ua.Client.TestFramework
             }
             for (int i = 0; i < argTypes.Length; i++)
             {
-#pragma warning disable CS0618 // Type or member is obsolete
-                if (requests[0].InputArguments[i].Value!.GetType() != argTypes[i])
+                if (requests[0].InputArguments[i]
+                    .AsBoxedObject(Variant.BoxingBehavior.Legacy)!.GetType() != argTypes[i])
                 {
                     return false;
                 }
-#pragma warning restore CS0618 // Type or member is obsolete
             }
             return true;
         }

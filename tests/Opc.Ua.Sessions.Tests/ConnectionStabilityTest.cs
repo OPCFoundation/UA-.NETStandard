@@ -250,7 +250,7 @@ namespace Opc.Ua.Sessions.Tests
                                 NodeId = node.Key,
                                 AttributeId = Attributes.Value,
                                 Value = new DataValue(
-                                    new Variant(
+                                    VariantHelper.CastFrom(
                                         Convert.ChangeType(writeCount, node.Value, CultureInfo.InvariantCulture)
                                     )
                                 )

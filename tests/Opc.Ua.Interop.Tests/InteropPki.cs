@@ -243,9 +243,7 @@ namespace Opc.Ua.Interop.Tests
             {
                 revokedCertificates.Add(certificate);
             }
-#pragma warning disable CS0618 // the static helper is the simplest CRL builder for a test
-            return CertificateFactory.RevokeCertificate(ca, null!, revokedCertificates);
-#pragma warning restore CS0618
+            return DefaultCertificateIssuer.Instance.RevokeCertificates(ca, null!, revokedCertificates);
         }
 
         private static X509Certificate2 LoadDer(string file)

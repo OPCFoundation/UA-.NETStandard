@@ -985,17 +985,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
                 NodeId.Create(42u, "http://unknown.org/", null!));
         }
 
-#pragma warning disable CS0618 // Type or member is obsolete
-        [Test]
-        public void CreateObsoleteObjectOverload()
-        {
-            var namespaceTable = new NamespaceTable();
-            const string nsUri = "http://create.test.org/";
-            namespaceTable.GetIndexOrAppend(nsUri);
-            var result = NodeId.Create((object)42u, nsUri, namespaceTable);
-            Assert.That(result.IdType, Is.EqualTo(IdType.Numeric));
-        }
-#pragma warning restore CS0618
         [Test]
         public void WithIdentifierUint()
         {
@@ -1070,15 +1059,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(result.IdType, Is.EqualTo(IdType.Opaque));
         }
 
-#pragma warning disable CS0618 // Type or member is obsolete
-        [Test]
-        public void SetNamespaceIndexObsolete()
-        {
-            var nodeId = new NodeId(42u, 1);
-            NodeId result = nodeId.SetNamespaceIndex(9);
-            Assert.That(result.NamespaceIndex, Is.EqualTo(9));
-        }
-#pragma warning restore CS0618
         [Test]
         public void CompareToNodeIdBothNull()
         {
@@ -1781,45 +1761,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(nodeId.TryGetValue(out Guid result), Is.True);
             Assert.That(result, Is.EqualTo(guid));
         }
-#pragma warning disable CS0618 // Type or member is obsolete
-        [Test]
-        public void IdentifierPropertyString()
-        {
-            var nodeId = new NodeId("test", 0);
-            object id = nodeId.Identifier;
-            Assert.That(id, Is.TypeOf<string>());
-            Assert.That(id, Is.EqualTo("test"));
-        }
-
-        [Test]
-        public void IdentifierPropertyGuid()
-        {
-            var guid = Guid.NewGuid();
-            var nodeId = new NodeId(guid);
-            object id = nodeId.Identifier;
-            Assert.That(id, Is.TypeOf<Guid>());
-            Assert.That(id, Is.EqualTo(guid));
-        }
-
-        [Test]
-        public void IdentifierPropertyOpaque()
-        {
-            var bytes = new ByteString(new byte[] { 1, 2, 3 });
-            var nodeId = new NodeId(bytes);
-            object id = nodeId.Identifier;
-            Assert.That(id, Is.TypeOf<ByteString>());
-            Assert.That(id, Is.EqualTo(bytes));
-        }
-
-        [Test]
-        public void IdentifierPropertyNumeric()
-        {
-            var nodeId = new NodeId(42u);
-            object id = nodeId.Identifier;
-            Assert.That(id, Is.TypeOf<uint>());
-            Assert.That(id, Is.EqualTo(42u));
-        }
-#pragma warning restore CS0618
 
         [Test]
         public void IdentifierAsStringOpaque()
@@ -1901,65 +1842,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(result.IsNull, Is.False);
             Assert.That(result.NamespaceUri, Is.Null.Or.Empty);
         }
-#pragma warning disable CS0618 // Type or member is obsolete
-        [Test]
-        public void ObsoleteStringConstructor()
-        {
-            var nodeId = new NodeId("i=42");
-            Assert.That(nodeId.IdType, Is.EqualTo(IdType.Numeric));
-            Assert.That(nodeId, Is.EqualTo(new NodeId(42u)));
-        }
 
-        [Test]
-        public void ObsoleteObjectConstructorUint()
-        {
-            var nodeId = new NodeId((object)42u, 3);
-            Assert.That(nodeId.IdType, Is.EqualTo(IdType.Numeric));
-            Assert.That(nodeId.NamespaceIndex, Is.EqualTo(3));
-        }
-
-        [Test]
-        public void ObsoleteObjectConstructorNullString()
-        {
-            var nodeId = new NodeId((object)null!, 0);
-            Assert.That(nodeId.IdType, Is.EqualTo(IdType.String));
-        }
-
-        [Test]
-        public void ObsoleteObjectConstructorString()
-        {
-            var nodeId = new NodeId((object)"hello", 2);
-            Assert.That(nodeId.IdType, Is.EqualTo(IdType.String));
-            Assert.That(nodeId.NamespaceIndex, Is.EqualTo(2));
-        }
-
-        [Test]
-        public void ObsoleteObjectConstructorGuid()
-        {
-            var guid = Guid.NewGuid();
-            var nodeId = new NodeId((object)guid, 1);
-            Assert.That(nodeId.IdType, Is.EqualTo(IdType.Guid));
-            Assert.That(nodeId.NamespaceIndex, Is.EqualTo(1));
-        }
-
-        [Test]
-        public void ObsoleteObjectConstructorByteString()
-        {
-            var bytes = new ByteString(new byte[] { 5, 6 });
-            var nodeId = new NodeId((object)bytes, 4);
-            Assert.That(nodeId.IdType, Is.EqualTo(IdType.Opaque));
-            Assert.That(nodeId.NamespaceIndex, Is.EqualTo(4));
-        }
-
-        [Test]
-        public void ObsoleteObjectConstructorUnsupportedTypeThrows()
-        {
-#pragma warning disable IDE0004 // Remove Unnecessary Cast
-            Assert.Throws<ArgumentException>(() =>
-    new NodeId((object)3.14, 0));
-#pragma warning restore IDE0004 // Remove Unnecessary Cast
-        }
-#pragma warning restore CS0618
         [Test]
         public void SerializableNodeIdDefaultConstructor()
         {
