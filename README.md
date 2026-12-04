@@ -18,13 +18,16 @@ SPDX-License-Identifier: MIT
 [![HA Long-Haul](https://github.com/OPCFoundation/UA-.NETStandard/actions/workflows/sample-ha-longhaul.yml/badge.svg?branch=master&event=schedule)](https://github.com/OPCFoundation/UA-.NETStandard/actions/workflows/sample-ha-longhaul.yml?query=branch%3Amaster+event%3Aschedule)
 [![CTT Regression](https://github.com/OPCFoundation/UA-.NETStandard/actions/workflows/ctt.yml/badge.svg?branch=master&event=schedule)](https://github.com/OPCFoundation/UA-.NETStandard/actions/workflows/ctt.yml?query=branch%3Amaster+event%3Aschedule)
 
-> 🆕 **This is version 2.0 of the OPC UA .NET Standard Stack (current `master`).**
+> 🆕 **`master` is the development line for version 2.1 of the OPC UA .NET
+> Standard Stack.**
 >
-> Looking for the supported 1.x release? It lives on the
+> The released 2.0 line is developed on the
+> [`master20`](https://github.com/OPCFoundation/UA-.NETStandard/tree/master20)
+> branch and shipped from `release/2.0`. It receives fixes for the 2.0.x
+> patch releases. The 1.x line lives on
 > [`master378`](https://github.com/OPCFoundation/UA-.NETStandard/tree/master378)
-> branch (last release: `1.5.378`). All new feature work happens here on
-> `master`; `master378` continues to receive security and critical-bug
-> fixes for the 1.x line.
+> (last release: `1.5.378`) and continues to receive security and
+> critical-bug fixes. All new feature work happens here on `master`.
 
 The official OPC Foundation reference implementation of OPC UA for
 .NET — a cross-platform stack with client, server, PubSub,
