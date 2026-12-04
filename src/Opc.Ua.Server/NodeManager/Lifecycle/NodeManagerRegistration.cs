@@ -13,7 +13,7 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// The snapshot holds its slot, which retains its current generation and unresolved subscription items.
     /// </remarks>
-    public readonly record struct NodeManagerGenerationSnapshot
+    internal readonly record struct NodeManagerGenerationSnapshot
     {
         /// <summary>
         /// Creates a snapshot of a registration generation.
@@ -44,7 +44,7 @@ namespace Opc.Ua.Server
     /// References to the registration, its generation and NodeManager are weak. The snapshot holds its
     /// slot strongly, and the slot retains its current generation and unresolved subscription items.
     /// </remarks>
-    public readonly record struct NodeManagerRegistrationSnapshot
+    internal readonly record struct NodeManagerRegistrationSnapshot
     {
         /// <summary>
         /// Creates a snapshot of a registration.
@@ -186,7 +186,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Identifies one generation of a live NodeManager registration.
     /// </summary>
-    public sealed class NodeManagerRegistration
+    internal sealed class NodeManagerRegistration
     {
         /// <summary>
         /// Creates a registration for a generation assigned by the server's registry.

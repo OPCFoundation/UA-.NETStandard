@@ -19,8 +19,43 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// Call from the management host, not from an OPC UA method handler exposed to clients.
         /// Retains the serving runtime and policies. The host lifecycle worker owns commit and reports failures
         /// through telemetry; callers must not wait for publication from inside a device callback.
+        /// Capture <paramref name="predecessor"/> with <see cref="NodeManagerSlot.TryGetCurrent"/>; when the slot
+        /// has published another generation since, the replacement is rejected with
+        /// <see cref="StatusCodes.BadInvalidState"/>.
         /// </remarks>
+        /// <param name="lifecycle">The lifecycle that owns the device's NodeManager.</param>
+        /// <param name="predecessor">The exact generation to replace.</param>
+        /// <param name="cancellationToken">Cancels the replacement.</param>
+        /// <returns>Whether the worker accepted the replacement.</returns>
         public StatusCode QueueReplacement(
+            INodeManagerLifecycle lifecycle, NodeManagerSlotSnapshot predecessor,
+            CancellationToken cancellationToken = default)
+        {
+            if (lifecycle == null)
+            {
+                throw new ArgumentNullException(nameof(lifecycle));
+            }
+            NodeManagerSlot slot = predecessor.Slot ??
+                throw new ArgumentException("The predecessor snapshot has no slot.", nameof(predecessor));
+            NodeManagerGeneration? current = slot.Current;
+            if (current is null ||
+                current.Number != predecessor.Generation ||
+                !ReferenceEquals(current.NodeManager, predecessor.NodeManager))
+            {
+                return StatusCodes.BadInvalidState;
+            }
+            IEnumerable<string>? namespaceUris = current.NodeManager.NamespaceUris;
+            return QueueReplacement(
+                lifecycle,
+                new NodeManagerRegistration(
+                    current, namespaceUris is null ? default : namespaceUris.ToArrayOf()),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Submits an in-memory replacement for the exact registration handle.
+        /// </summary>
+        internal StatusCode QueueReplacement(
             INodeManagerLifecycle lifecycle, NodeManagerRegistration predecessor,
             CancellationToken cancellationToken = default)
         {

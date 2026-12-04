@@ -176,7 +176,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Adds asynchronous namespace-manager registration to master node managers.
     /// </summary>
-    public static class MasterNodeManagerNamespaceRegistrationExtensions
+    internal static class MasterNodeManagerNamespaceRegistrationExtensions
     {
         /// <summary>
         /// Registers a namespace alias from a durable-decision callback.

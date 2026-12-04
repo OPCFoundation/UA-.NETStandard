@@ -59,6 +59,7 @@ covers cross-cutting changes.
 - [Migrating from the classic subscription fast callbacks and DefaultSubscription](#migrating-from-the-classic-subscription-fast-callbacks-and-defaultsubscription)
 - [Migrating from the PublishSequenceNumbersToAcknowledge event](#migrating-from-the-publishsequencenumberstoacknowledge-event)
 - [XML codec options](#xml-codec-options)
+- [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
 - [Migrating from 1.05.377 to 1.05.378](#migrating-from-105377-to-105378)
   - [Asynchronous as default](#asynchronous-as-default)
   - [Observability](#observability)
@@ -288,6 +289,7 @@ are null.
 
 | From | To | Where to read |
 | --- | --- | --- |
+| `2.0.x` | `2.1` | [§ NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21) — 36 lifecycle types are internal; `NodeManagerSlot` is the only registration handle. |
 | `2.0.2` | `2.0.3` | [`migrate/2.0.3/`](migrate/2.0.3/README.md) — deprecations: `[Obsolete]` warnings (`UA0031`) point at the replacement APIs. The PubSub, WoT connectivity and Boiler sample factories are now asynchronous only, so direct `Create(...)` calls must move to `CreateAsync(...)`. |
 | `1.5.378` | `2.0.x` | [`migrate/2.0.x/`](migrate/2.0.x/README.md) — landing page and symptom-based thematic sub-doc index. |
 | `1.05.377` | `1.05.378` | [§ inline below](#migrating-from-105377-to-105378) — small enough to keep on this page. |
@@ -1702,6 +1704,105 @@ the root that the `XmlDecoder(Type, XmlReader, ...)` constructor reads. Once the
 decoder has read past that point it throws `InvalidOperationException`, because
 changing the option mid-document would decode one part of the document with
 different rules than the other.
+
+## NodeManager lifecycle public surface in 2.1
+
+2.1 shrinks the public NodeManager lifecycle API (`Opc.Ua.Server`,
+`NodeManager/Lifecycle/`) from 53 public types to 17. The types listed
+below are now `internal`. They remain available to the server's friend
+assemblies (for example WoT Connectivity and the server test suites)
+through `InternalsVisibleTo`. Application code moves to the replacement in
+the right-hand column. No `[Obsolete]` shim is provided because 2.1 is a
+breaking release.
+
+### Registration handles
+
+`NodeManagerSlot` is now the only public handle for a lifecycle-managed
+NodeManager. Use `slot.TryGetCurrent(out NodeManagerSlotSnapshot current)`
+to read its live generation and manager.
+
+| Removed from the public API | Use instead |
+| --- | --- |
+| `NodeManagerRegistration`, `INodeManagerLifecycle.Registrations` | `INodeManagerLifecycle.Slots` and `NodeManagerSlot.TryGetCurrent`. `registration.Id` becomes `slot.Id`; `registration.NodeManager`, `registration.Generation` and `registration.NamespaceUris` become `current.NodeManager`, `current.Generation` and `current.NodeManager.NamespaceUris`. |
+| `NodeManagerRegistrationSnapshot`, `LifecycleResult.Registrations`, `IPreparedChanges.Registrations` | `LifecycleResult.ChangedSlots` (new; the targeted slots in change order, including removals), then `TryGetCurrent` on the slot. `result.Registrations[0].Slot` becomes `result.ChangedSlots[0]`. |
+| `NodeManagerGenerationSnapshot`, `LifecycleResult.PublishedSlots` | `LifecycleResult.Slots`, then `TryGetCurrent`, captured right after the commit. |
+| `NodeManagerRetirementStatus`, `LifecycleResult.RetirementStatus` | `LifecycleResult.Retired.Status` (`RanToCompletion`, `Faulted`, `Canceled` or still running). |
+| `IRegistrationBoundNodeManagerFactory` | No replacement. Capture the predecessor's state when you prepare the reload of its slot. |
+
+### Lifecycle provider and callbacks
+
+| Removed from the public API | Use instead |
+| --- | --- |
+| `NodeManagerLifecycle` (the class) | `INodeManagerLifecycle`, from `StandardServer.NodeManagerLifecycle` or dependency injection. The class constructors were already internal. |
+| `INodeManagerCallbackLifecycle` | `INodeManagerLifecycle.CaptureChanges` and `PrepareAsync`. Service, Method, event-source, session and hosted-service callbacks already use these context-free members. Readiness initializers use `NodeManagerReadinessContext.PublishAsync`. |
+| `NodeManagerDecisionContext`, `IPreparedChanges.CommitWithDecisionAsync`, `CommitInMemoryAsync`, `DisposeAsync(NodeManagerDecisionContext)`, `OperationContext.PublicationDecision`, `MasterNodeManagerNamespaceRegistrationExtensions` | `IPreparedChanges.CommitAsync(decideAsync, ...)`. A durable decision delegate persists the decision only; it must not call back into the host or lifecycle that is publishing. |
+
+### Read images
+
+`INodeManagerReadImage` stays public because the public WoT Connectivity
+extension interfaces (`IWotRegistryReadImageProjection`,
+`IWotCanonicalViewReadImage` and the prepared publication interfaces) name it.
+Binding and selecting images is internal: `INodeManagerReadImageSource`,
+`NodeManagerReadImageExtensions`, `ILifecycleWriter.PrepareReadImagesAsync` and
+`IPreparedChanges.SetMetadata`. WoT Connectivity, their only consumer, reaches
+them through `InternalsVisibleTo`. Read the application state of a custom
+NodeManager from the NodeManager itself. `MasterNodeManager` now implements
+`INodeManagerReadImageSource` explicitly.
+
+### GDS and WoT Connectivity signatures
+
+| Changed member | Use instead |
+| --- | --- |
+| `ProvisionableDeviceNodeManagerFactory.QueueReplacement(INodeManagerLifecycle, NodeManagerRegistration, CancellationToken)` | The overload that takes the `NodeManagerSlotSnapshot` captured with `NodeManagerSlot.TryGetCurrent`. It returns `BadInvalidState` when the slot has published another generation since. |
+| `WotProjectionViewBuilder.CreateCanonicalNodeManagerFactory(WotCanonicalViewState, NodeManagerRegistration?)` | `CreateCanonicalNodeManagerFactory(WotCanonicalViewState)` for an addition. Replacing an exact View registration is internal to the WoT View projection host. |
+| `IWotPreparedViewPublication.BindPreparedRegistrations` | No replacement; only the built-in View projection host binds prepared registrations. |
+
+### Node override capabilities
+
+`INodeManagerNodeOverrides` and `INodeManagerOverrideBrowseCapability` are
+internal. Only the GDS server, a friend assembly, declared overrides.
+
+### Cleanup recovery
+
+NodeManager cleanup recovery is an internal host service. The server still
+retains NodeManager cleanup that failed, but applications no longer plug
+into it. The following types are internal:
+
+`INodeManagerCleanupParticipant`, `INodeManagerCleanupRecovery`,
+`INodeManagerCleanupAuthorization`, `INodeManagerCleanupVerifier`,
+`INodeManagerCleanupAudit`, `NodeManagerCleanupRecovery`,
+`NodeManagerCleanupResource`, `NodeManagerCleanupVerification`,
+`NodeManagerCleanupVerificationContext`, `NodeManagerCleanupFailure`,
+`NodeManagerCleanupAccess`, `NodeManagerCleanupConfirmation`,
+`NodeManagerCleanupOperation`, `NodeManagerCleanupFailureHandle`,
+`RetainedNodeManagerCleanupFailure`, `NodeManagerCleanupDiscoveryIssueKind`,
+`NodeManagerCleanupDiscoveryIssue`, `NodeManagerCleanupDiscoveryResult`,
+`NodeManagerCleanupAuthorization`, `NodeManagerCleanupAuditOutcome`,
+`NodeManagerCleanupAuditRecord`, `NodeManagerCleanupPostConfirmationException`,
+`NodeManagerCleanupConfirmationOutcomeUnknownException` and
+`NodeManagerCleanupDeferredException`.
+
+Remove registrations of the authorization, verifier and audit adapters from
+dependency injection, and stop resolving `INodeManagerCleanupRecovery`.
+Code that caught `NodeManagerCleanupDeferredException` catches
+`InvalidOperationException`; the deferred cleanup stays with the server.
+
+### What stays public
+
+| Type | Why it is public |
+| --- | --- |
+| `INodeManagerLifecycle` | The host control plane: `StandardServer.NodeManagerLifecycle` and the DI service. |
+| `ILifecycleCapture`, `ILifecycleWriter`, `IPreparedChanges` | Returned by `INodeManagerLifecycle`; prepare, persist a decision, then commit. |
+| `INodeManagerReadImage` | Named by the public WoT Connectivity read-image extension interfaces. |
+| `LifecycleChange`, `LifecycleChangeExtensions` | Describe additions, reloads and removals; `ApplyAsync`, `BeginAsync`, `AsAsync`. |
+| `LifecycleResult`, `NodeManagerReconciliationIssue`, `NodeManagerReconciliationStage` | The committed result, its reconciliation issues and `RetryReconciliationAsync`. |
+| `NodeManagerMonitoredItemTransitionMode` | Parameter of `LifecycleChange.Reload` and `Replace`. |
+| `NodeManagerLifecycleConflictException` | Thrown by `CommitAsync` when another publication won; callers prepare again. |
+| `NodeManagerAlreadyRegisteredException` | Thrown by public `MasterNodeManager` and lifecycle registration for a NodeManager that is already registered. |
+| `INodeManagerReadinessNotification`, `INodeManagerReadinessInitializer`, `NodeManagerReadinessContext` | NodeManager extension interfaces for awaited readiness. |
+| `INodeManagerReloadParticipant` | NodeManager extension interface for reload. |
+| `NodeManagerSlot`, `NodeManagerSlotSnapshot` | The stable handle and its live generation (outside `Lifecycle/`). |
+| `PredefinedNodeRegistration`, `IAllEventsSubscriptionAsyncNodeManager`, `AllEventsBinding`, `AsyncCustomNodeManager.AllEventsRootChange` (protected) | Parameters of overridable `AsyncCustomNodeManager` members and of the all-events NodeManager interface. |
 
 ## Migrating from 1.05.377 to 1.05.378
 

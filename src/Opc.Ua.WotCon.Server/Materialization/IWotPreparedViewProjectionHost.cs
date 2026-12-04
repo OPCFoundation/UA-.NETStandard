@@ -66,19 +66,26 @@ namespace Opc.Ua.WotCon.Server.Materialization
         ArrayOf<LifecycleChange> Changes { get; }
 
         /// <summary>
-        /// Binds the corresponding addition/replacement registrations after aggregate preparation.
-        /// Returns a complete candidate graph and all affected Resources, not only the selected parents.
-        /// No live mutation or durable publication occurs here.
-        /// </summary>
-        WotPreparedViewGraphState BindPreparedRegistrations(ArrayOf<NodeManagerRegistration> registrations);
-
-        /// <summary>
         /// Acknowledges the coordinator's committed publication through non-failing, non-I/O bookkeeping.
         /// It cannot allocate generations, change live Nodes, or make another persistence decision.
         /// Disposal must not undo the acknowledged publication.
         /// </summary>
         /// <param name="publication">The WoT committed publication state.</param>
         void OnPublished(WotCommittedPublicationState publication);
+    }
+
+    /// <summary>
+    /// Binds the server-internal registrations of a prepared View participant. The built-in View host
+    /// implements it next to <see cref="IWotPreparedViewPublication"/>.
+    /// </summary>
+    internal interface IWotPreparedViewRegistrationBinding
+    {
+        /// <summary>
+        /// Binds the corresponding addition/replacement registrations after aggregate preparation.
+        /// Returns a complete candidate graph and all affected Resources, not only the selected parents.
+        /// No live mutation or durable publication occurs here.
+        /// </summary>
+        WotPreparedViewGraphState BindPreparedRegistrations(ArrayOf<NodeManagerRegistration> registrations);
     }
 
     /// <summary>

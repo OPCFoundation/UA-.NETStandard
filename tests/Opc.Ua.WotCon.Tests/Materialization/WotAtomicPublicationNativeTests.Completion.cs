@@ -371,7 +371,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(created.Changed, Is.True, created.Message);
             var participant = new Mock<IWotPreparedViewPublication>(MockBehavior.Strict);
             participant.SetupGet(value => value.Changes).Returns(ArrayOf<LifecycleChange>.Empty);
-            participant.Setup(value => value.BindPreparedRegistrations(It.IsAny<ArrayOf<NodeManagerRegistration>>()))
+            participant.As<IWotPreparedViewRegistrationBinding>()
+                .Setup(value => value.BindPreparedRegistrations(It.IsAny<ArrayOf<NodeManagerRegistration>>()))
                 .Returns(new WotPreparedViewGraphState(ByteString.Empty, [], [unrelated.Xid]));
             participant.Setup(value => value.DisposeAsync()).Returns(default(ValueTask));
             var viewHost = new Mock<IWotPreparedViewProjectionHost>(MockBehavior.Strict);
