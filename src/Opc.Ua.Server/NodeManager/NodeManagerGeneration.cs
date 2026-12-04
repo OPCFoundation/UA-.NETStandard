@@ -2553,9 +2553,37 @@ namespace Opc.Ua.Server
                         : GetIdentity(synchronous.AsyncNodeManager);
                 }
                 // Facades over one plain synchronous manager share the first facade as identity.
-                return resource as IAsyncNodeManager ?? s_syncResourceIdentities.GetValue(resource, _ => manager);
+                return resource as IAsyncNodeManager ?? GetSharedSyncIdentity(resource, manager);
 #pragma warning restore CS0618, UA0031
             });
+        }
+
+        /// <summary>
+        /// Returns the live facade that first named a plain synchronous manager, or makes this one the identity.
+        /// </summary>
+        /// <remarks>
+        /// The facade is held weakly, so a caller that keeps the synchronous manager does not keep a released
+        /// candidate facade alive.
+        /// </remarks>
+        /// <param name="resource">The plain synchronous manager the facade exposes.</param>
+        /// <param name="manager">The facade asking for its identity.</param>
+        /// <returns>The identity shared by the live facades over <paramref name="resource"/>.</returns>
+#pragma warning disable CS0618, UA0031 // Plain synchronous managers still reach the runtime through SyncNodeManager.
+        private static IAsyncNodeManager GetSharedSyncIdentity(INodeManager resource, IAsyncNodeManager manager)
+#pragma warning restore CS0618, UA0031
+        {
+            lock (s_syncResourceIdentitiesLock)
+            {
+                WeakReference<IAsyncNodeManager> first = s_syncResourceIdentities.GetValue(
+                    resource,
+                    _ => new WeakReference<IAsyncNodeManager>(manager));
+                if (first.TryGetTarget(out IAsyncNodeManager? identity))
+                {
+                    return identity;
+                }
+                first.SetTarget(manager);
+                return manager;
+            }
         }
 
         /// <summary>
@@ -3226,11 +3254,14 @@ namespace Opc.Ua.Server
             new();
 #endif
 
-        /// <summary>The first facade seen for each plain synchronous manager, the identity every facade over it shares.</summary>
+        /// <summary>The first live facade seen for each plain synchronous manager, the identity every facade over it shares.</summary>
 #pragma warning disable CS0618, UA0031 // Plain synchronous managers still reach the runtime through SyncNodeManager.
-        private static readonly ConditionalWeakTable<INodeManager, IAsyncNodeManager> s_syncResourceIdentities =
+        private static readonly ConditionalWeakTable<INodeManager, WeakReference<IAsyncNodeManager>> s_syncResourceIdentities =
             new();
 #pragma warning restore CS0618, UA0031
+
+        /// <summary>Serializes reads and updates of <see cref="s_syncResourceIdentities"/>.</summary>
+        private static readonly Lock s_syncResourceIdentitiesLock = new();
 
         /// <summary>Serializes the cleanup of generations that no server registry associates.</summary>
         private static readonly Lock s_isolatedCleanupLock = new();
