@@ -427,19 +427,24 @@ have identified every maintained release line the defect affects (there may
 be more than one) and the current state of `master`.
 
 1. Start on the **oldest** affected maintained release branch. Branch, fix,
-   and open a PR against that release branch exactly as in
-   [Routine backport](#routine-backport) steps 1-3, except the fix itself is
-   authored fresh here rather than cherry-picked from an existing commit.
+   and open a PR against that release branch as in
+   [Routine backport](#routine-backport) steps 1-3, except that the fix itself
+   is authored fresh here rather than cherry-picked from an existing commit,
+   and that the target is always the release branch itself: for the 2.0 line
+   the hotfix goes straight to `release/2.0`, not through `master20`.
 
 2. Once merged there, forward-port the same fix (cherry-pick with `-x` from
    the release-branch commit this time) into every newer affected maintained
    release line, in ascending order, each through its own PR against that
-   line.
+   line. A fix merged into `release/2.0` is also forward-ported into
+   `master20` through its own PR, so 2.0 servicing work on `master20` has it
+   too.
 
 3. Forward-port the same fix into `master` last, through an ordinary PR.
 
 4. Track the forward-port chain to completion explicitly (for example in the
-   original issue or PR description): list every affected line, and do not
+   original issue or PR description): list every affected line (and
+   `master20` for a 2.0 hotfix), and do not
    consider the hotfix done until each one has a merged PR. A hotfix that
    never reaches `master` will keep reappearing on every future release of
    the older line.
