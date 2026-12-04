@@ -2,8 +2,8 @@ name: Images CI
 
 on:
   push:
-    branches: [ master, release/*, docker* ]
-    # No paths-ignore here either: every push to master or release/* must
+    branches: [ master, master20, release/*, docker* ]
+    # No paths-ignore here either: every push to master, master20 or release/* must
     # report `images summary`, which the Release ruleset requires before a
     # release branch can be cut from that commit. The discover job skips the
     # image builds for documentation- or test-only pushes instead.
