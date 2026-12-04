@@ -96,6 +96,9 @@ namespace Opc.Ua.Tools.Tests
                 ("OPCFoundation.NetStandard.Opc.Ua.Server", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.Client", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.Gds", false),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo.Debug", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.FdoExtra", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.PubSub", false),
                 // The general MCP host and its non-family extensions must
                 // never be swept in by a loose "starts with Mcp" match.
@@ -619,6 +622,7 @@ namespace Opc.Ua.Tools.Tests
             [
                 "Opc.Ua.XRegistry",
                 "Opc.Ua.WotCon",
+                "Opc.Ua.Gds.Fdo",
                 "Opc.Ua.Vision.OpenUsd",
                 "Opc.Ua.CranesHoists",
                 "Opc.Ua.Robotics",
@@ -1718,6 +1722,9 @@ namespace Opc.Ua.Tools.Tests
                 ("OPCFoundation.NetStandard.Opc.Ua.XRegistry.Debug", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.XRegistry.Client.Debug", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.WotCon", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo.Debug", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Server", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings.Mqtt", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.WotCon.Debug", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings.Mqtt.Debug", true),

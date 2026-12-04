@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # Release process
 
 This is the authoritative procedure for every release operation on this
@@ -41,7 +44,8 @@ without any other context.
 - **Preview-only families** - the XRegistry, WoT Connectivity,
   Robotics, CranesHoists, Redundancy, Positioning, OpenUSD, and AI package
   families, the Vision.OpenUsd renderer, the Robotics, CranesHoists, Positioning, WotCon and XRegistry MCP extensions, and the OpenUSD connector
-  tools. `version.targets` keeps these on a `-preview.N` suffix even when the
+  tools, plus the opt-in `Opc.Ua.Gds.Fdo` adapter (not base GDS).
+  `version.targets` keeps these on a `-preview.N` suffix even when the
   root version is an exact stable release. The full, single source of truth
   for which package IDs this covers is `_IsPreviewPackage` in
   `version.targets` (build-time) and `Test-PreviewPackageId` in

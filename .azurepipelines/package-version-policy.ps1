@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
 function Test-DebugPackageId {
     param([Parameter(Mandatory)][string]$PackageId)
 
@@ -10,6 +13,7 @@ function Test-PreviewPackageId {
     $baseId = $PackageId -replace '\.Debug$', ''
     return $baseId -match '^OPCFoundation\.NetStandard\.Opc\.Ua\.(XRegistry|WotCon|Vision\.OpenUsd|CranesHoists|Robotics|Redundancy|Positioning|OpenUsd|AI)(\.|$)' -or
         $baseId -in @(
+            'OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo',
             'OPCFoundation.NetStandard.Opc.Ua.Mcp.Robotics',
             'OPCFoundation.NetStandard.Opc.Ua.Mcp.CranesHoists',
             'OPCFoundation.NetStandard.Opc.Ua.Mcp.Positioning',
