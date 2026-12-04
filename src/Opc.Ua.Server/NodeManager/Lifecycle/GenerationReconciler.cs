@@ -371,19 +371,22 @@ namespace Opc.Ua.Server
                     if (bindingRecord.Binding is { } existing &&
                         ReferenceEquals(existing.Session, session))
                     {
-                        if (ReferenceEquals(existing.Identity, session.EffectiveIdentity))
+                        // Read the identity once: a concurrent activation may install another one, and the binding
+                        // must record the identity that was compared, so that activation's notification still sees
+                        // a change.
+                        IUserIdentity currentIdentity = session.EffectiveIdentity;
+                        if (ReferenceEquals(existing.Identity, currentIdentity))
                         {
                             return existing;
                         }
-                        if (unchangedIdentity && existing.Identity.Equals(session.EffectiveIdentity))
+                        if (unchangedIdentity && existing.Identity.Equals(currentIdentity))
                         {
                             // A reactivation that kept the identity may still install a new identity object. Only a
                             // generation that has not bound this session yet needs the callback; refresh the
                             // snapshot so a later reconciliation does not treat the new object as an identity change.
                             // The bound identity itself must be equivalent: a notification of an earlier identity
                             // change may still be on its way, and this activation then delivers that change.
-                            var refreshedBinding = new SessionBinding(
-                                session, session.EffectiveIdentity, existing.Generation);
+                            var refreshedBinding = new SessionBinding(session, currentIdentity, existing.Generation);
                             bindingRecord.Binding = refreshedBinding;
                             return refreshedBinding;
                         }
