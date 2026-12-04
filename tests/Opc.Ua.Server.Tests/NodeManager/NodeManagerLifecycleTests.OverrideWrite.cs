@@ -81,5 +81,56 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(response.Results[1], Is.Not.EqualTo(StatusCodes.BadNodeIdUnknown));
             }
         }
+
+        /// <summary>
+        /// A Write to a node whose override owner does not process it is not handed back to the
+        /// manager that owns the node: the override hides the node from the ordinary dispatch, so
+        /// the operation ends unprocessed and the original node keeps its value.
+        /// </summary>
+        [Test]
+        public async Task WriteToADeclinedOverrideIsNotWrittenByTheOriginalManagerAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var source = await AddContinuationOwnerAsync(kModelNamespaceUri, timeout.Token).ConfigureAwait(false);
+            // only the original manager has this node, so the overriding manager declines it.
+            var targetId = new NodeId(9100u, source.NamespaceIndex);
+            await source.Manager.AddBrowseDependencyTargetAsync(targetId, timeout.Token).ConfigureAwait(false);
+            var original = (BaseVariableState)RequireLifecycleValue(source.Manager.Find(targetId));
+            original.AccessLevel = AccessLevels.CurrentReadOrWrite;
+            original.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
+            int originalValue = original.Value.GetInt32();
+
+            LifecycleResult added = await CommitChangeAsync(
+                m_server.NodeManagerLifecycle,
+                LifecycleChange.Add(CreateTrackingNodeManagementFactory(
+                    kGeneration2Value,
+                    manager => manager.OverriddenNodeIds = [targetId])),
+                timeout.Token).ConfigureAwait(false);
+            Assert.That(added.CleanupFailure, Is.Null);
+
+            ArrayOf<WriteValue> nodesToWrite =
+            [
+                new WriteValue
+                {
+                    NodeId = targetId,
+                    AttributeId = Attributes.Value,
+                    Value = new DataValue(4711)
+                }
+            ];
+            RequestHeader requestHeader = m_requestHeader;
+            requestHeader.Timestamp = DateTimeUtc.Now;
+            WriteResponse response = await m_server.WriteAsync(
+                m_secureChannelContext,
+                requestHeader,
+                nodesToWrite,
+                RequestLifetime.None).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(response.Results.Count, Is.EqualTo(1));
+                Assert.That(response.Results[0], Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+                Assert.That(original.Value.GetInt32(), Is.EqualTo(originalValue));
+            }
+        }
     }
 }
