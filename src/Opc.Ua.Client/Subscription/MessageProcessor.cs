@@ -905,6 +905,20 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        /// <summary>
+        /// Like <see cref="ReleaseDeferredBodies(NotificationMessage)"/>; with
+        /// <paramref name="recycle"/> the arrays of structures the bodies rented while
+        /// they were decoded, such as the monitored item notifications, go back to their
+        /// pool. Only once the handlers of the message returned.
+        /// </summary>
+        private static void ReleaseDeferredBodies(NotificationMessage message, bool recycle)
+        {
+            for (int i = 0; i < message.NotificationData.Count; i++)
+            {
+                message.NotificationData[i].ReleaseDeferredBody(recycle);
+            }
+        }
+
         private void ClearPendingMessages()
         {
             foreach (IncomingMessage pending in m_pendingMessages.Values)
@@ -2014,6 +2028,8 @@ namespace Opc.Ua.Client.Subscriptions
                 return;
             }
 
+            // read once: the handlers of this message saw the same setting.
+            bool recycle = PoolNotifications;
             bool shouldAcknowledge = message.NotificationData.Count != 0;
             try
             {
@@ -2056,8 +2072,15 @@ namespace Opc.Ua.Client.Subscriptions
 
             // A message that waited in the queue is in an older generation by now: left
             // alone, it would keep what was just decoded alive until that generation is
-            // collected, although nothing can reach the message any more.
-            ReleaseDeferredBodies(message);
+            // collected, although nothing can reach the message any more. With pooling
+            // the handlers are done with the notifications: the arrays their decode
+            // rented go back to the pool and the message to its activator.
+            uint sequenceNumber = message.SequenceNumber;
+            ReleaseDeferredBodies(message, recycle);
+            if (recycle)
+            {
+                message.Reuse();
+            }
 
             // Acknowledge even when a handler threw. The acknowledgement only
             // tells the server it may drop the message from its retransmission
@@ -2072,7 +2095,7 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     await AckQueue.QueueAsync(this, MessageGeneration, new SubscriptionAcknowledgement
                     {
-                        SequenceNumber = message.SequenceNumber,
+                        SequenceNumber = sequenceNumber,
                         SubscriptionId = Id
                     }, ct).ConfigureAwait(false);
                 }
