@@ -59,6 +59,7 @@ covers cross-cutting changes.
 - [Hosted servers restrict anonymous sessions to read-only access](#hosted-servers-restrict-anonymous-sessions-to-read-only-access)
 - [Migrating from the classic subscription fast callbacks and DefaultSubscription](#migrating-from-the-classic-subscription-fast-callbacks-and-defaultsubscription)
 - [Migrating from the PublishSequenceNumbersToAcknowledge event](#migrating-from-the-publishsequencenumberstoacknowledge-event)
+- [XML codec options](#xml-codec-options)
 - [Migrating from 1.05.377 to 1.05.378](#migrating-from-105377-to-105378)
   - [Asynchronous as default](#asynchronous-as-default)
   - [Observability](#observability)
@@ -1722,6 +1723,38 @@ manager is created, or after the publication has released its reservation. Do
 not await a conflicting alias registration from a durable-decision callback
 either: `ChangeNamespaceRegistrationAsync` waits until that publication is
 released, so the callback deadlocks.
+
+## XML codec options
+
+`XmlDecoder` and `XmlEncoder` take their settings as immutable
+`XmlDecoderOptions` / `XmlEncoderOptions` records passed to the constructor,
+the same way `JsonDecoder` takes `JsonDecoderOptions`. The options a codec was
+built with are exposed through its `Options` property and cannot change while
+it encodes or decodes. Every constructor has an overload with a trailing
+options argument; the existing overloads use `XmlDecoderOptions.Default` /
+`XmlEncoderOptions.Default`.
+
+`XmlDecoder.TreatWhitespaceOnlyStringsAsEmpty` is obsolete. Pass the option to
+the constructor instead:
+
+```csharp
+// previously:
+// using var decoder = new XmlDecoder(element, context)
+// {
+//     TreatWhitespaceOnlyStringsAsEmpty = true
+// };
+using var decoder = new XmlDecoder(
+    element,
+    context,
+    new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true });
+```
+
+The obsolete setter still works while the reader is where it was when the
+decoder was constructed, including a reader the caller positioned beforehand and
+the root that the `XmlDecoder(Type, XmlReader, ...)` constructor reads. Once the
+decoder has read past that point it throws `InvalidOperationException`, because
+changing the option mid-document would decode one part of the document with
+different rules than the other.
 
 ## Migrating from 1.05.377 to 1.05.378
 

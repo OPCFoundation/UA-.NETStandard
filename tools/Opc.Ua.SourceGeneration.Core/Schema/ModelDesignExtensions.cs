@@ -1679,10 +1679,8 @@ namespace Opc.Ua.Schema.Model
                 // </opc:DefaultValue >
 
                 // hand-written designs may write empty strings as layout whitespace.
-                using var decoder = new XmlDecoder((XmlElement)defaultValue, context)
-                {
-                    TreatWhitespaceOnlyStringsAsEmpty = true
-                };
+                using var decoder = new XmlDecoder((XmlElement)defaultValue, context,
+                    new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true });
                 Variant variant = decoder.ReadVariantValue(null, default);
                 decodedValueType = variant.TypeInfo;
                 decodedValue = variant.AsBoxedObject(Variant.BoxingBehavior.Legacy);

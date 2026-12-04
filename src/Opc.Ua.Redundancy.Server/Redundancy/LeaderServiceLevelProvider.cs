@@ -226,7 +226,7 @@ namespace Opc.Ua.Redundancy.Server
             }
 
             uint clientCount = m_getConnectedClientCount?.Invoke() ??
-                (uint)((server as IServerInternal)?.SessionManager?.GetSessions().Count ?? 0);
+                (uint)((server as IServerInternal)?.TryGetSessionManager()?.GetSessions().Count ?? 0);
             byte maximumDecrement = (byte)(level - ServiceLevels.HealthyMinimum);
             byte decrement = clientCount > maximumDecrement ? maximumDecrement : (byte)clientCount;
             return (byte)(level - decrement);

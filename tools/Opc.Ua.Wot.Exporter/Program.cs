@@ -30,11 +30,13 @@ namespace Opc.Ua.Wot.Exporter
                 var services = new ServiceCollection();
                 services.AddSingleton<IWotUnitMappingProvider, WotQudtUnitMappingProvider>();
                 services.AddSingleton<IWotQuantityKindMappingProvider, WotCompanionQuantityKindMappingProvider>();
+                services.AddSingleton<Func<ExportStaging>>(_ => () => new ExportStaging());
                 services.AddSingleton(sp =>
                     new ExportCommand(
                         Console.Out, Console.Error,
                         sp.GetRequiredService<IWotUnitMappingProvider>(),
-                        sp.GetRequiredService<IWotQuantityKindMappingProvider>()));
+                        sp.GetRequiredService<IWotQuantityKindMappingProvider>(),
+                        stagingFactory: sp.GetRequiredService<Func<ExportStaging>>()));
                 using ServiceProvider provider = services.BuildServiceProvider();
                 return await provider.GetRequiredService<ExportCommand>()
                     .RunAsync(args, cancellation.Token).ConfigureAwait(false);

@@ -144,6 +144,13 @@ The entries are JSON Pointers to the emitted affordance names, with `/` and
 `~` escaped according to RFC 6901. `Mandatory` members and members without a
 modelling rule are not added. Thing Descriptions do not receive this array.
 
+When a projected type property or action has no supported modelling rule,
+the exporter reports `UnruledTypeAffordance`. It keeps the affordance and
+does not infer an optional rule from that member. Check the effective
+declaration, including inherited rules, before using the Thing Model as an
+instance contract. A missing rule can describe a type-associated node rather
+than an instance declaration.
+
 `tm:optional` lets standard W3C Thing Model processors recognize optional
 interactions. It does not replace `uav:modellingRule` or implement UA
 placeholder expansion. The UA annotation retains the distinction between an

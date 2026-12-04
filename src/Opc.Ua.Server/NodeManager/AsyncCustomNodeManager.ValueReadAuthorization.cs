@@ -316,7 +316,7 @@ namespace Opc.Ua.Server
                 return true;
             }
             using OperationContext context = CreateContext(session);
-            return server.SessionManager is SessionManager manager &&
+            return server.TryGetSessionManager() is SessionManager manager &&
                 manager.TryRefreshEffectiveIdentity(session, context.ChannelContext);
         }
 

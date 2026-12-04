@@ -359,7 +359,8 @@ namespace Opc.Ua.Wot
             try
             {
                 difference = await DocumentSetDifferenceAsync(
-                    nodeSet, readable, resolved, nodeResolver, cancellationToken).ConfigureAwait(false);
+                    nodeSet, readable, resolved, nodeResolver, sourceResidueApplied: false, cancellationToken)
+                    .ConfigureAwait(false);
                 if (candidate.Success &&
                     difference is null &&
                     resolved.PreservationMode != WotNodeSetPreservationMode.Always)
@@ -372,7 +373,8 @@ namespace Opc.Ua.Wot
                 foreach (WotDiagnostic diagnostic in candidate.Diagnostics)
                 {
                     if (diagnostic.Code is WotDiagnosticCode.QuantityKindEnriched or
-                        WotDiagnosticCode.EngineeringUnitSemanticConflict)
+                        WotDiagnosticCode.EngineeringUnitSemanticConflict or
+                        WotDiagnosticCode.UnruledTypeAffordance)
                     {
                         diagnostics.Add(diagnostic);
                     }
@@ -478,6 +480,7 @@ namespace Opc.Ua.Wot
             WotDocumentSet documents,
             WotNodeSetConverterOptions options,
             IWotNodeResolver? nodeResolver,
+            bool sourceResidueApplied,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -494,7 +497,9 @@ namespace Opc.Ua.Wot
                 }
                 return "The document set did not produce a NodeSet.";
             }
-            NodeSetComparisonResult comparison = CompareDocumentSet(source, reconstructed.Value!, options);
+            NodeSetComparisonResult comparison = sourceResidueApplied
+                ? CompareDocumentSetAfterApplyingResidue(source, reconstructed.Value!, options)
+                : ComparePreservedDocumentSet(source, reconstructed.Value!, options);
             return comparison.AreEquivalent ? null : comparison.Differences[0];
         }
 

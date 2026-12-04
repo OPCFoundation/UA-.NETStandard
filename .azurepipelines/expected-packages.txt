@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
 # Every modern NuGet package nuget-publish.yml is expected to produce from
 # `preview-pack.slnx` and explicit tool inner builds, one package id per line.
 #
@@ -46,6 +49,7 @@ OPCFoundation.NetStandard.Opc.Ua.Extrusion.Client
 OPCFoundation.NetStandard.Opc.Ua.Extrusion.Server
 OPCFoundation.NetStandard.Opc.Ua.Gds
 OPCFoundation.NetStandard.Opc.Ua.Gds.Client
+OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo
 OPCFoundation.NetStandard.Opc.Ua.Gds.Server
 OPCFoundation.NetStandard.Opc.Ua.GMS
 OPCFoundation.NetStandard.Opc.Ua.GMS.Client
