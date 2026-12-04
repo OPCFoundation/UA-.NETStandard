@@ -31,7 +31,8 @@ namespace Opc.Ua.Server
     /// so the shutdown does not block their thread.
     /// </remarks>
     public partial class StandardServer : SessionServerBase, IStandardServer, IAsyncDisposable, IServerSessionBindingProvider,
-        IRequestParkingPolicySource, IServerApplicationCertificateActivator, INodeManagerLifecycleHost
+        IRequestParkingPolicySource, IServerApplicationCertificateActivator, INodeManagerLifecycleHost,
+        ISessionEstablishmentHost
     {
         /// <inheritdoc/>
         public StandardServer(ITelemetryContext telemetry)
@@ -91,7 +92,10 @@ namespace Opc.Ua.Server
             m_admission = new SessionAdmission(this, TimeProvider);
             m_discoveryServices = new DiscoveryServices(this);
             m_configurationReload = new ConfigurationReload(this);
-            m_sessionEstablishment = new SessionEstablishment(this);
+            m_sessionEstablishment = new SessionEstablishment(
+                this,
+                m_admission,
+                m_logger);
             m_lifecycle = new ServerLifecycle(this);
             m_nodeManagerLifecycle = new NodeManagerLifecycle(this, TimeProvider, lifecycleWriterFactory);
             m_eventLogger = telemetry.CreateLogger(
@@ -650,49 +654,6 @@ namespace Opc.Ua.Server
                 SecurityPolicyRegistry);
         }
 
-        /// <summary>
-        /// Appends the EphemeralKey the activation installed for a used key when the
-        /// processed parameters do not carry an ECDHKey.
-        /// </summary>
-        internal static AdditionalParametersType? AppendUnsentEphemeralKey(
-            ISession session,
-            AdditionalParametersType? parameters)
-        {
-            if (session is not Session serverSession)
-            {
-                return parameters;
-            }
-
-            // An ECDHKey entry is already the answer: a new key, or a rejected
-            // ECDHPolicyUri (Bad_SecurityPolicyRejected), for which a pending
-            // replacement stays with the session for a later activation.
-            if (parameters != null)
-            {
-                foreach (KeyValuePair parameter in parameters.Parameters)
-                {
-                    if (parameter.Key == AdditionalParameterNames.ECDHKey)
-                    {
-                        return parameters;
-                    }
-                }
-            }
-
-            if (serverSession.TakeUnsentEphemeralKey() is not EphemeralKeyType key)
-            {
-                return parameters;
-            }
-
-            var entry = new KeyValuePair
-            {
-                Key = QualifiedName.From(AdditionalParameterNames.ECDHKey),
-                Value = new ExtensionObject(key)
-            };
-            return new AdditionalParametersType
-            {
-                Parameters = parameters == null ? [entry] : [.. parameters.Parameters, entry]
-            };
-        }
-
         /// <inheritdoc/>
         public override ValueTask<ActivateSessionResponse> ActivateSessionAsync(
             SecureChannelContext secureChannelContext,
@@ -724,32 +685,7 @@ namespace Opc.Ua.Server
         /// </returns>
         protected bool IsSecurityError(StatusCode error)
         {
-            return
-                error == StatusCodes.BadUserSignatureInvalid ||
-                error == StatusCodes.BadUserAccessDenied ||
-                error == StatusCodes.BadSecurityPolicyRejected ||
-                error == StatusCodes.BadSecurityModeRejected ||
-                error == StatusCodes.BadSecurityChecksFailed ||
-                error == StatusCodes.BadSecureChannelTokenUnknown ||
-                error == StatusCodes.BadSecureChannelIdInvalid ||
-                error == StatusCodes.BadNoValidCertificates ||
-                error == StatusCodes.BadIdentityTokenInvalid ||
-                error == StatusCodes.BadIdentityTokenRejected ||
-                error == StatusCodes.BadIdentityChangeNotSupported ||
-                error == StatusCodes.BadCertificateUseNotAllowed ||
-                error == StatusCodes.BadCertificateUriInvalid ||
-                error == StatusCodes.BadCertificateUntrusted ||
-                error == StatusCodes.BadCertificateTimeInvalid ||
-                error == StatusCodes.BadCertificateRevoked ||
-                error == StatusCodes.BadCertificateRevocationUnknown ||
-                error == StatusCodes.BadCertificateIssuerUseNotAllowed ||
-                error == StatusCodes.BadCertificateIssuerTimeInvalid ||
-                error == StatusCodes.BadCertificateIssuerRevoked ||
-                error == StatusCodes.BadCertificateIssuerRevocationUnknown ||
-                error == StatusCodes.BadCertificateInvalid ||
-                error == StatusCodes.BadCertificateHostNameInvalid ||
-                error == StatusCodes.BadCertificatePolicyCheckFailed ||
-                error == StatusCodes.BadApplicationSignatureInvalid;
+            return SessionEstablishment.IsSecurityError(error);
         }
 
         /// <summary>
