@@ -107,7 +107,8 @@ Every procedure below starts here.
    dotnet --version
    gh auth status
    ```
-   *Completion evidence*: a .NET 10 SDK version, and `gh` reports an
+   *Completion evidence*: a .NET 11 SDK version (`global.json` pins
+   `11.0.100` with `latestFeature` roll-forward), and `gh` reports an
    authenticated account with access to `OPCFoundation/UA-.NETStandard`.
    Promotion (`release.yml`) additionally requires the `release` GitHub
    Environment's approval; you cannot grant that to yourself; a repository
