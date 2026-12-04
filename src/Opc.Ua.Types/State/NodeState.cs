@@ -7302,8 +7302,8 @@ namespace Opc.Ua
         private static long s_rolePermissionsVersion;
 
         /// <summary>
-        /// Changes whenever node management adds or removes a node of the address space, and
-        /// whenever a node is marked deleted.
+        /// Changes whenever node management adds or removes a node of the address space, a node
+        /// manager registers or replaces a node, and whenever a node is marked deleted.
         /// </summary>
         /// <remarks>
         /// Event permission verdicts check the event type's NodeId, which can resolve to a

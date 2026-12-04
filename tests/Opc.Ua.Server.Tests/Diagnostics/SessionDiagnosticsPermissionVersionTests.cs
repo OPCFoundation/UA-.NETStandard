@@ -34,6 +34,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             Assert.That(manager.DiagnosticsEnabled, Is.True);
 
             long version = NodeState.RolePermissionsVersion;
+            long addressSpaceVersion = NodeState.AddressSpaceVersion;
 
             NodeId sessionId = await manager.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
@@ -42,6 +43,10 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 new SessionSecurityDiagnosticsDataType(),
                 UpdateCallback).ConfigureAwait(false);
             Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version), "CreateSession");
+
+            // the registered nodes still retire the event verdicts, which keep no instance of the
+            // event type and may have passed one of the new NodeIds while it was unknown.
+            Assert.That(NodeState.AddressSpaceVersion, Is.GreaterThan(addressSpaceVersion), "CreateSession");
 
             NodeId subscriptionId = await manager.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
@@ -56,6 +61,101 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             await manager.DeleteSessionDiagnosticsAsync(manager.SystemContext, sessionId)
                 .ConfigureAwait(false);
             Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version), "CloseSession");
+        }
+
+        /// <summary>
+        /// An event verdict cached while its event type NodeId was unknown (it passes the role
+        /// check) is computed again once a node manager registers a node at that NodeId, although
+        /// the generated factory that built the node initialized its role permissions without
+        /// moving <see cref="NodeState.RolePermissionsVersion"/>.
+        /// </summary>
+        [Test]
+        public async Task RegisteringNodeRetiresEventVerdictCachedForUnknownEventTypeAsync()
+        {
+            Mock<IServerInternal> server = CreateServerMock();
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new DiagnosticsNodeManager(server.Object, config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
+                .ConfigureAwait(false);
+
+            // a generated node that declares role permissions, at a NodeId no node uses yet.
+            var eventTypeId = new NodeId("not-yet-registered-event-type", 1);
+            BaseInstanceState restricted = manager.SystemContext
+                .CreateInstanceOfSessionDiagnosticsObjectType(
+                    browseName: new QualifiedName("Restricted", 1))
+                .SessionSecurityDiagnostics!;
+            Assert.That(restricted.RolePermissions.IsEmpty, Is.False);
+            restricted.NodeId = eventTypeId;
+
+            Mock<IServerInternal> eventServer = Tests.NodeManager.DeterministicServerMock.Create(
+                out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var sourceNodeId = new NodeId("event-source", 1);
+                var source = new BaseObjectState(null) { NodeId = sourceNodeId };
+                Mock.Get(eventServer.Object.NodeManager)
+                    .Setup(value => value.FindNodeInAddressSpaceAsync(sourceNodeId, It.IsAny<CancellationToken>()))
+                    .Returns(() => new ValueTask<NodeState?>(source));
+
+                // the role check passes while the event type is unknown and denies once it resolves.
+                bool registered = false;
+                int validations = 0;
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.Setup(value => value.ValidateEventRolePermissionsAsync(
+                        It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        Interlocked.Increment(ref validations);
+                        return new ValueTask<ServiceResult>(Volatile.Read(ref registered)
+                            ? new ServiceResult(StatusCodes.BadUserAccessDenied)
+                            : ServiceResult.Good);
+                    });
+
+                var notifier = new BaseObjectState(null) { NodeId = ObjectIds.Server };
+                Mock<IEventMonitoredItem> item = CreateEventMonitoredItemMock();
+                await using var monitored = new MonitoredNode2(nodeManager.Object, eventServer.Object, notifier);
+                monitored.Add(item.Object);
+
+                async Task ReportAsync()
+                {
+                    var notification = new BaseEventState(null);
+                    notification.EventType = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                    {
+                        Value = eventTypeId
+                    };
+                    notification.SourceNode = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                    {
+                        Value = sourceNodeId
+                    };
+                    await monitored.OnReportEventAsync(
+                        eventServer.Object.DefaultSystemContext, notifier, notification).ConfigureAwait(false);
+                    await monitored.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+
+                await ReportAsync().ConfigureAwait(false);
+                await ReportAsync().ConfigureAwait(false);
+                Assert.That(validations, Is.EqualTo(1), "the verdict for the unknown event type is cached");
+
+                long version = NodeState.RolePermissionsVersion;
+                await manager.AddPredefinedNodeAsync(restricted).ConfigureAwait(false);
+                Volatile.Write(ref registered, true);
+                Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version));
+
+                await ReportAsync().ConfigureAwait(false);
+
+                Assert.That(validations, Is.EqualTo(2), "registering the node retires the cached verdict");
+                item.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Exactly(2));
+            }
+        }
+
+        private static Mock<IEventMonitoredItem> CreateEventMonitoredItemMock()
+        {
+            var session = new Mock<ISession>();
+            session.Setup(s => s.EffectiveIdentity).Returns(new Mock<IUserIdentity>().Object);
+            var item = new Mock<IEventMonitoredItem>();
+            item.Setup(m => m.Id).Returns(1u);
+            item.Setup(m => m.Session).Returns(session.Object);
+            return item;
         }
 
         private static ServiceResult UpdateCallback(ISystemContext context, NodeState node, ref Variant value)

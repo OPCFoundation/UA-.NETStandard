@@ -1604,6 +1604,10 @@ namespace Opc.Ua.Server
                 PredefinedNodes.AddOrUpdate(activeNode.NodeId, activeNode, (key, _) => activeNode);
             }
 
+            // the NodeId may have been unknown, and an event verdict cached for an unknown event
+            // type passed the role check: the node's permissions now apply.
+            NodeState.InvalidateAddressSpaceVersion();
+
             if (activeNode is BaseTypeState type)
             {
                 AddTypesToTypeTree(type);

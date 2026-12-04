@@ -2126,6 +2126,9 @@ namespace Opc.Ua.Server
                 return false;
             }
             PredefinedNodes[nodeId] = node;
+            // event verdicts keep no instance of the event type, so they see the new node only
+            // through the address space version.
+            NodeState.InvalidateAddressSpaceVersion();
             RefreshComponentCache(nodeId, node);
             return true;
         }
@@ -4458,6 +4461,11 @@ namespace Opc.Ua.Server
             {
                 PredefinedNodes.AddOrUpdate(activeNode.NodeId, activeNode, (key, _) => activeNode);
             }
+
+            // the NodeId may have been unknown, and an event verdict cached for an unknown event
+            // type passed the role check: the node's permissions (initialized, not set, when a
+            // generated factory built it) now apply.
+            NodeState.InvalidateAddressSpaceVersion();
 
             // Keep any cached component view pointing at the current instance
             // when a node is re-registered/replaced at runtime.
