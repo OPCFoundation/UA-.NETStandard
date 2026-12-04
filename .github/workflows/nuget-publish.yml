@@ -46,7 +46,7 @@ permissions:
 # cannot cancel a package build someone asked for.
 concurrency:
   group: nuget-publish-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-dispatch-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ !(github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/develop/') || startsWith(github.ref, 'refs/tags/')) }}
+  cancel-in-progress: ${{ !(github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || github.ref == 'refs/heads/master20' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/develop/') || startsWith(github.ref, 'refs/tags/')) }}
 
 jobs:
   # Skips the two signed Windows builds for a feature branch that, as a whole,
@@ -92,7 +92,7 @@ jobs:
         shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PROTECTED_REF: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/develop/') || startsWith(github.ref, 'refs/tags/') }}
+          PROTECTED_REF: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || github.ref == 'refs/heads/master20' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/develop/') || startsWith(github.ref, 'refs/tags/') }}
         run: |
           $relevant = $true
           if ($env:EVENT_NAME -eq 'push' -and $env:PROTECTED_REF -ne 'true') {
