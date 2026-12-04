@@ -1,34 +1,8 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
@@ -53,6 +27,392 @@ namespace Opc.Ua.Client.Tests.ManagedSession
     [NonParallelizable]
     public sealed class ManagedSessionReconnectTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RecoveryDeliversUnchangedReadSnapshotForSurvivingSubscriptionAsync(bool transfer)
+        {
+            DateTimeUtc sourceTimestamp = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var unchanged = new DataValue(new Variant(42), StatusCodes.Good, sourceTimestamp);
+            await using var harness = new ManagedSessionReconnectHarness(TimeSpan.Zero)
+            {
+                RecoveryActivationStatus = transfer ? StatusCodes.BadSessionIdInvalid : StatusCodes.Good,
+                TransferStatus = StatusCodes.Good,
+                ResendStatus = StatusCodes.BadMethodInvalid,
+                SnapshotRead = (_, _) => new ValueTask<ArrayOf<DataValue>>([unchanged])
+            };
+            await harness.ConnectAsync(transfer).ConfigureAwait(false);
+            harness.ReplacementSession.Release();
+            ISubscription subscription = harness.AddSubscription(refreshValues: true);
+            CreateMonitoredItemsRequest items = await WaitForPhaseAsync(
+                harness.NextMonitoredItemsAsync().AsTask(), "initial monitored item").ConfigureAwait(false);
+            WirePublish publish = await WaitForPhaseAsync(harness.NextWirePublishAsync().AsTask(), "initial publish")
+                .ConfigureAwait(false);
+            harness.FirstNotification.Release();
+            uint handle = items.ItemsToCreate[0].RequestedParameters.ClientHandle;
+            publish.ReplyWithValue(handle, 42, sourceTimestamp: sourceTimestamp);
+            ReceivedData initial = await WaitForPhaseAsync(harness.NextNotificationAsync().AsTask(), "initial value")
+                .ConfigureAwait(false);
+            Assert.That(initial.Change.Value, Is.EqualTo(unchanged));
+            Assert.That(initial.Change.MonitoredItem, Is.Not.Null);
+
+            await RecoverForValueRefreshAsync(harness).ConfigureAwait(false);
+            ReceivedSnapshot snapshot = await WaitForPhaseAsync(
+                harness.NextSnapshotAsync().AsTask(), "fallback snapshot").ConfigureAwait(false);
+
+            Assert.That(snapshot.Subscription, Is.SameAs(subscription));
+            Assert.That(snapshot.Item, Is.SameAs(initial.Change.MonitoredItem));
+            Assert.That(snapshot.Value, Is.EqualTo(unchanged));
+            CallRequest resend = await WaitForPhaseAsync(harness.NextResendAsync().AsTask(), "resend call")
+                .ConfigureAwait(false);
+            NodeId token = new(transfer ? "token-2" : "token-1", 1);
+            Assert.That(resend.RequestHeader.AuthenticationToken, Is.EqualTo(token));
+            Assert.That(resend.MethodsToCall[0].InputArguments[0], Is.EqualTo(new Variant(SubscriptionId)));
+            ReadRequest read = harness.Requests.ToList().OfType<ReadRequest>()
+                .Single(x => x.NodesToRead[0].NodeId == new NodeId("Value", 1));
+            Assert.That(read.RequestHeader.AuthenticationToken, Is.EqualTo(token));
+            Assert.That(read.MaxAge, Is.Zero);
+            Assert.That(read.TimestampsToReturn, Is.EqualTo(TimestampsToReturn.Both));
+            Assert.That(harness.Requests.ToList().OfType<CreateSubscriptionRequest>().Count(), Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RecoveryDoesNotReadWhenDisabledOrResendSucceedsAsync(bool optedIn)
+        {
+            await using var harness = new ManagedSessionReconnectHarness(TimeSpan.Zero)
+            {
+                RecoveryActivationStatus = StatusCodes.Good
+            };
+            await harness.ConnectAsync(false).ConfigureAwait(false);
+            ISubscription subscription = harness.AddSubscription(refreshValues: optedIn);
+            await WaitForPhaseAsync(harness.NextMonitoredItemsAsync().AsTask(), "initial monitored item")
+                .ConfigureAwait(false);
+            await WaitForPhaseAsync(harness.NextWirePublishAsync().AsTask(), "initial publish").ConfigureAwait(false);
+            await RecoverForValueRefreshAsync(harness).ConfigureAwait(false);
+            if (optedIn)
+            {
+                await WaitForPhaseAsync(harness.NextResendAsync().AsTask(), "successful resend").ConfigureAwait(false);
+            }
+            await subscription.DisposeAsync().ConfigureAwait(false);
+
+            Assert.That(harness.Requests.ToList().OfType<CallRequest>().Count(
+                x => x.MethodsToCall[0].MethodId == MethodIds.Server_ResendData), Is.EqualTo(optedIn ? 1 : 0));
+            Assert.That(harness.Requests.ToList().OfType<ReadRequest>().Any(
+                x => x.NodesToRead[0].NodeId == new NodeId("Value", 1)), Is.False);
+        }
+
+        [Test]
+        public async Task RecoveryReadsOnlyThePartitionWhoseResendFailedAsync()
+        {
+            await using var harness = new ManagedSessionReconnectHarness(TimeSpan.Zero)
+            {
+                RecoveryActivationStatus = StatusCodes.Good,
+                ResendResult = id => id == SubscriptionId ? StatusCodes.Good : StatusCodes.BadMethodInvalid,
+                SnapshotRead = (_, _) => new ValueTask<ArrayOf<DataValue>>([new DataValue(new Variant(42))])
+            };
+            await harness.ConnectAsync(false).ConfigureAwait(false);
+            ISubscription subscription = harness.AddSubscription(refreshValues: true, maxItemsPerPartition: 1);
+            var secondNode = new NodeId("Value2", 1);
+            Assert.That(subscription.TryAddMonitoredItem("Second", secondNode, o => o, out IMonitoredItem? second),
+                Is.True);
+            for (int i = 0; i < 2; i++)
+            {
+                await WaitForPhaseAsync(harness.NextMonitoredItemsAsync().AsTask(), "partition monitored item")
+                    .ConfigureAwait(false);
+            }
+            await WaitForPhaseAsync(harness.NextWirePublishAsync().AsTask(), "initial publish").ConfigureAwait(false);
+
+            await RecoverForValueRefreshAsync(harness).ConfigureAwait(false);
+            ReceivedSnapshot snapshot = await WaitForPhaseAsync(
+                harness.NextSnapshotAsync().AsTask(), "snapshot from the failed partition").ConfigureAwait(false);
+            for (int i = 0; i < 2; i++)
+            {
+                await WaitForPhaseAsync(harness.NextResendAsync().AsTask(), "partition resend").ConfigureAwait(false);
+            }
+            Assert.That(snapshot.Subscription, Is.SameAs(subscription));
+            Assert.That(snapshot.Item, Is.SameAs(second));
+            Assert.That(harness.Requests.ToList().OfType<ReadRequest>()
+                .Where(x => x.NodesToRead[0].NodeId.NamespaceIndex == 1)
+                .Select(x => x.NodesToRead[0].NodeId), Is.EqualTo(new[] { secondNode }));
+        }
+
+        [Test]
+        public async Task PublishOvertakesBatchedSnapshotWithoutSyntheticAcknowledgementsAsync()
+        {
+            var initialSubscription = new AsyncOperationGate();
+            await using var harness = new ManagedSessionReconnectHarness(TimeSpan.Zero)
+            {
+                RecoveryActivationStatus = StatusCodes.Good,
+                ResendStatus = StatusCodes.BadMethodInvalid,
+                InitialSubscriptionResponse = initialSubscription
+            };
+            var firstRead = new TaskCompletionSource<ReadRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseRead = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var badNode = new NodeId("Bad", 1);
+            harness.SnapshotRead = async (read, ct) =>
+            {
+                if (read.NodesToRead[0].NodeId == badNode)
+                {
+                    return [DataValue.FromStatusCode(StatusCodes.BadNotReadable)];
+                }
+                if (firstRead.TrySetResult(read))
+                {
+                    await releaseRead.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+                return [new DataValue(new Variant(400))];
+            };
+            await harness.ConnectAsync(false).ConfigureAwait(false);
+            harness.Session.InnerSession.OperationLimits.MaxNodesPerRead = 1;
+            ISubscription subscription = harness.AddSubscription(refreshValues: true);
+            var secondNode = new NodeId("Value2", 1);
+            var encoding = new QualifiedName("Default Binary");
+            Assert.That(subscription.TryAddMonitoredItem("Second", secondNode,
+                o => o with { IndexRange = "1:2", Encoding = encoding }, out IMonitoredItem? second), Is.True);
+            Assert.That(subscription.TryAddMonitoredItem("Bad", badNode, o => o, out IMonitoredItem? bad), Is.True);
+            Assert.That(subscription.TryAddMonitoredItem(
+                "Third", new NodeId("Third", 1), o => o, out _), Is.True);
+            initialSubscription.Release();
+            CreateMonitoredItemsRequest request = await WaitForPhaseAsync(
+                harness.NextMonitoredItemsAsync().AsTask(), "initial monitored-item batch").ConfigureAwait(false);
+            List<MonitoredItemCreateRequest> items = request.ItemsToCreate.ToList();
+            Assert.That(items, Has.Count.EqualTo(4));
+            WirePublish publish = await WaitForPhaseAsync(harness.NextWirePublishAsync().AsTask(), "initial publish")
+                .ConfigureAwait(false);
+            harness.FirstNotification.Release();
+            await RecoverForValueRefreshAsync(harness).ConfigureAwait(false);
+            ReadRequest pending = await WaitForPhaseAsync(firstRead.Task, "first pending snapshot batch")
+                .ConfigureAwait(false);
+            MonitoredItemCreateRequest raced = items.Single(
+                x => x.ItemToMonitor.NodeId == pending.NodesToRead[0].NodeId);
+            publish.ReplyWithValue(raced.RequestedParameters.ClientHandle, 500);
+            ReceivedData notification = await WaitForPhaseAsync(
+                harness.NextNotificationAsync().AsTask(), "publish during snapshot read").ConfigureAwait(false);
+            Assert.That(notification.Change.Value.WrappedValue, Is.EqualTo(new Variant(500)));
+            uint removed = items.First(x => x.ItemToMonitor.NodeId != raced.ItemToMonitor.NodeId &&
+                x.ItemToMonitor.NodeId != badNode && x.ItemToMonitor.NodeId != secondNode)
+                .RequestedParameters.ClientHandle;
+            Assert.That(subscription.MonitoredItems.TryRemove(removed), Is.True);
+            releaseRead.TrySetResult(true);
+
+            ReceivedSnapshot snapshot = await WaitForPhaseAsync(
+                harness.NextSnapshotAsync().AsTask(), "snapshot of the unraced item").ConfigureAwait(false);
+            Assert.That(snapshot.Item, Is.Not.SameAs(notification.Change.MonitoredItem));
+            Assert.That(snapshot.Item, Is.Not.SameAs(bad));
+            Assert.That(snapshot.Item.ClientHandle, Is.Not.EqualTo(removed));
+            Assert.That(snapshot.Value.WrappedValue, Is.EqualTo(new Variant(400)));
+            ReadRequest secondRead = harness.Requests.ToList().OfType<ReadRequest>()
+                .Single(x => x.NodesToRead[0].NodeId == secondNode);
+            Assert.That(secondRead.NodesToRead[0].IndexRange, Is.EqualTo("1:2"));
+            Assert.That(secondRead.NodesToRead[0].DataEncoding, Is.EqualTo(encoding));
+            Assert.That(second!.Created, Is.True);
+            WirePublish acknowledgement = await WaitForPhaseAsync(
+                harness.NextWirePublishAsync().AsTask(), "publish acknowledgement").ConfigureAwait(false);
+            AssertAcknowledgement(acknowledgement.Request.SubscriptionAcknowledgements);
+        }
+
+        /// <summary>
+        /// An item added while an earlier item waits out its per-item retry backoff is created at once: the
+        /// new change cuts the backoff short (which, on the fake clock, would otherwise never elapse).
+        /// </summary>
+        [Test]
+        public async Task ItemAddedDuringPendingItemBackoffIsCreatedAtOnceAsync()
+        {
+            var flakyNode = new NodeId("Flaky", 1);
+            var lateNode = new NodeId("Late", 1);
+            bool lateAdded = false;
+            await using var harness = new ManagedSessionReconnectHarness(TimeSpan.Zero)
+            {
+                MonitoredItemCreateStatus = item => item.ItemToMonitor.NodeId == flakyNode &&
+                    !Volatile.Read(ref lateAdded) ? StatusCodes.BadResourceUnavailable : null
+            };
+            await harness.ConnectAsync(false).ConfigureAwait(false);
+            ISubscription subscription = harness.AddSubscription();
+            await WaitForPhaseAsync(harness.NextMonitoredItemsAsync().AsTask(), "initial monitored item")
+                .ConfigureAwait(false);
+            // The first retry backoff after a clean pass is the 250 ms base delay. Register before adding the item.
+            Task backoffStarted = harness.Clock.WaitForTimerCreatedAsync(TimeSpan.FromMilliseconds(250));
+            Assert.That(subscription.TryAddMonitoredItem("Flaky", flakyNode, o => o, out IMonitoredItem? flaky),
+                Is.True);
+            CreateMonitoredItemsRequest rejected = await WaitForPhaseAsync(
+                harness.NextMonitoredItemsAsync().AsTask(), "rejected monitored item").ConfigureAwait(false);
+            Assert.That(rejected.ItemsToCreate[0].ItemToMonitor.NodeId, Is.EqualTo(flakyNode));
+            // Wait until the rejecting pass has ended and its backoff started, so the late item cannot join that
+            // pass and arrives during the backoff.
+            await WaitForPhaseAsync(backoffStarted, "pending-item backoff started").ConfigureAwait(false);
+            Assert.That(ServiceResult.IsBad(flaky!.Error), Is.True);
+
+            Volatile.Write(ref lateAdded, true);
+            Assert.That(subscription.TryAddMonitoredItem("Late", lateNode, o => o, out IMonitoredItem? late),
+                Is.True);
+            await WaitForPhaseAsync(WaitUntilAsync(() => late!.Created),
+                "late monitored item created").ConfigureAwait(false);
+            // The rejected item keeps its retry deadline: it is retried once the backoff ends. Keep advancing:
+            // the state manager may register its backoff timer only after a single advance.
+            await WaitForPhaseAsync(AdvanceUntilAsync(harness.Clock, () => flaky!.Created),
+                "retried monitored item created").ConfigureAwait(false);
+
+        }
+        /// <summary>
+        /// New items that cut the retry backoff short do not retry an item that already failed: it keeps its
+        /// retry deadline, so a stream of additions cannot use up its retry budget before the server recovers.
+        /// </summary>
+        [Test]
+        public async Task SuccessiveAdditionsDoNotSpendPendingItemRetriesAsync()
+        {
+            var flakyNode = new NodeId("Flaky", 1);
+            int flakyAttempts = 0;
+            bool recovered = false;
+            await using var harness = new ManagedSessionReconnectHarness(TimeSpan.Zero)
+            {
+                MonitoredItemCreateStatus = item =>
+                {
+                    if (item.ItemToMonitor.NodeId != flakyNode)
+                    {
+                        return null;
+                    }
+                    Interlocked.Increment(ref flakyAttempts);
+                    return Volatile.Read(ref recovered) ? null : StatusCodes.BadResourceUnavailable;
+                }
+            };
+            await harness.ConnectAsync(false).ConfigureAwait(false);
+            ISubscription subscription = harness.AddSubscription();
+            await WaitForPhaseAsync(harness.NextMonitoredItemsAsync().AsTask(), "initial monitored item")
+                .ConfigureAwait(false);
+            Task backoffStarted = harness.Clock.WaitForTimerCreatedAsync(TimeSpan.FromMilliseconds(250));
+            Assert.That(subscription.TryAddMonitoredItem("Flaky", flakyNode, o => o, out IMonitoredItem? flaky),
+                Is.True);
+            await WaitForPhaseAsync(backoffStarted, "pending-item backoff started").ConfigureAwait(false);
+
+            // More additions than the item's retry budget (six attempts).
+            for (int i = 0; i < 8; i++)
+            {
+                Assert.That(subscription.TryAddMonitoredItem("Late" + i, new NodeId("Late" + i, 1), o => o,
+                    out IMonitoredItem? late), Is.True);
+                await WaitForPhaseAsync(WaitUntilAsync(() => late!.Created), "late monitored item " + i + " created")
+                    .ConfigureAwait(false);
+            }
+            Assert.That(Volatile.Read(ref flakyAttempts), Is.EqualTo(1),
+                "Additions during the backoff must not retry the rejected item.");
+            Assert.That(flaky!.Created, Is.False);
+
+            // The server recovers and the backoff ends: the retry still has budget left and succeeds.
+            Volatile.Write(ref recovered, true);
+            await WaitForPhaseAsync(AdvanceUntilAsync(harness.Clock, () => flaky.Created),
+                "retried monitored item created").ConfigureAwait(false);
+            Assert.That(Volatile.Read(ref flakyAttempts), Is.EqualTo(2));
+
+        }
+
+        /// <summary>
+        /// Removing an item while another item waits out its retry backoff deletes it on the server at once:
+        /// only deletes that already failed keep the retry deadline.
+        /// </summary>
+        [Test]
+        public async Task ItemRemovedDuringPendingItemBackoffIsDeletedAtOnceAsync()
+        {
+            var flakyNode = new NodeId("Flaky", 1);
+            int flakyAttempts = 0;
+            await using var harness = new ManagedSessionReconnectHarness(TimeSpan.Zero)
+            {
+                MonitoredItemCreateStatus = item =>
+                {
+                    if (item.ItemToMonitor.NodeId != flakyNode)
+                    {
+                        return null;
+                    }
+                    Interlocked.Increment(ref flakyAttempts);
+                    return StatusCodes.BadResourceUnavailable;
+                }
+            };
+            await harness.ConnectAsync(false).ConfigureAwait(false);
+            ISubscription subscription = harness.AddSubscription();
+            await WaitForPhaseAsync(harness.NextMonitoredItemsAsync().AsTask(), "initial monitored item")
+                .ConfigureAwait(false);
+            Assert.That(subscription.TryAddMonitoredItem("Keep", new NodeId("Keep", 1), o => o,
+                out IMonitoredItem? keep), Is.True);
+            await WaitForPhaseAsync(WaitUntilAsync(() => keep!.Created), "monitored item created")
+                .ConfigureAwait(false);
+            Task backoffStarted = harness.Clock.WaitForTimerCreatedAsync(TimeSpan.FromMilliseconds(250));
+            Assert.That(subscription.TryAddMonitoredItem("Flaky", flakyNode, o => o, out _), Is.True);
+            await WaitForPhaseAsync(backoffStarted, "pending-item backoff started").ConfigureAwait(false);
+
+            uint keepServerId = keep!.ServerId;
+            Assert.That(subscription.MonitoredItems.TryRemove(keep.ClientHandle), Is.True);
+            await WaitForPhaseAsync(WaitUntilAsync(() => harness.Requests.ToList()
+                    .OfType<DeleteMonitoredItemsRequest>()
+                    .Any(r => r.MonitoredItemIds.ToList().Contains(keepServerId))),
+                "removed monitored item deleted").ConfigureAwait(false);
+            Assert.That(Volatile.Read(ref flakyAttempts), Is.EqualTo(1),
+                "The removal must not retry the rejected item before its backoff ends.");
+        }
+
+        /// <summary>
+        /// Advances the fake clock in backoff-sized steps until the condition holds, so the wait does not depend
+        /// on whether the state manager registered its backoff timer before an advance.
+        /// </summary>
+        private static async Task AdvanceUntilAsync(ObservableFakeTimeProvider clock, Func<bool> condition)
+        {
+            for (int i = 0; i < 4000 && !condition(); i++)
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(250));
+                await Task.Delay(5).ConfigureAwait(false);
+            }
+            Assert.That(condition(), Is.True);
+        }
+
+        private static async Task WaitUntilAsync(Func<bool> condition)
+        {
+            for (int i = 0; i < 4000 && !condition(); i++)
+            {
+                await Task.Delay(5).ConfigureAwait(false);
+            }
+            Assert.That(condition(), Is.True);
+        }
+        [Test]
+        public async Task NewRecoveryInvalidatesPendingSnapshotAsync()
+        {
+            await using var harness = new ManagedSessionReconnectHarness(TimeSpan.Zero)
+            {
+                RecoveryActivationStatus = StatusCodes.Good,
+                ResendStatus = StatusCodes.BadMethodInvalid
+            };
+            var readStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseRead = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            harness.SnapshotRead = async (_, ct) =>
+            {
+                if (readStarted.TrySetResult(true))
+                {
+                    await releaseRead.Task.WaitAsync(ct).ConfigureAwait(false);
+                    return [new DataValue(new Variant(1))];
+                }
+                return [new DataValue(new Variant(2))];
+            };
+            await harness.ConnectAsync(false).ConfigureAwait(false);
+            harness.AddSubscription(refreshValues: true);
+            await WaitForPhaseAsync(harness.NextMonitoredItemsAsync().AsTask(), "initial monitored item")
+                .ConfigureAwait(false);
+            await WaitForPhaseAsync(harness.NextWirePublishAsync().AsTask(), "initial publish").ConfigureAwait(false);
+
+            await RecoverForValueRefreshAsync(harness).ConfigureAwait(false);
+            await WaitForPhaseAsync(readStarted.Task, "first snapshot read").ConfigureAwait(false);
+            await RecoverForValueRefreshAsync(harness).ConfigureAwait(false);
+            releaseRead.TrySetResult(true);
+
+            ReceivedSnapshot snapshot = await WaitForPhaseAsync(
+                harness.NextSnapshotAsync().AsTask(), "snapshot from the newer recovery").ConfigureAwait(false);
+            Assert.That(snapshot.Value.WrappedValue, Is.EqualTo(new Variant(2)));
+        }
+
+        private static async Task RecoverForValueRefreshAsync(ManagedSessionReconnectHarness harness)
+        {
+            Task recovery = harness.StartRecoveryAsync();
+            await WaitForPhaseAsync(harness.TransportReconnect.Entered, "held transport reconnect")
+                .ConfigureAwait(false);
+            harness.TransportReconnect.Release();
+            harness.RecoveryActivation.Release();
+            await WaitForPhaseAsync(recovery, "successful connection recovery").ConfigureAwait(false);
+        }
+
         /// <summary>
         /// Verifies that session recreation cancels and drains a publish parked at channel readiness,
         /// drops old-generation acknowledgements, and resumes the original subscription and publish worker.

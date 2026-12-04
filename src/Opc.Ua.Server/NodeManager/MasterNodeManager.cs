@@ -1,34 +1,12 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CS0618, UA0031 // The master still accepts, routes and unwraps legacy synchronous node managers.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -183,6 +161,7 @@ namespace Opc.Ua.Server
             GenerationReconciler = new GenerationReconciler(server);
 
             m_nodeManagers = routingTable ?? [];
+            NodeManagerGenerationRegistry.BindHost(server, m_nodeManagers);
             m_maxContinuationPointsPerBrowse = (uint)configuration.ServerConfiguration!
                 .MaxBrowseContinuationPoints;
 
@@ -206,7 +185,7 @@ namespace Opc.Ua.Server
                 {
                     throw new ArgumentException("An initial factory cannot be null.", nameof(initialFactories));
                 }
-                if (initialFactory is NodeManagerLifecycleExtensions.SyncFactoryAdapter)
+                if (initialFactory is LifecycleChangeExtensions.SyncFactoryAdapter)
                 {
                     foreach (string namespaceUri in initialFactory.NamespacesUris)
                     {
@@ -216,7 +195,7 @@ namespace Opc.Ua.Server
             }
             foreach (IAsyncNodeManagerFactory initialFactory in initialFactories)
             {
-                if (initialFactory is not NodeManagerLifecycleExtensions.SyncFactoryAdapter)
+                if (initialFactory is not LifecycleChangeExtensions.SyncFactoryAdapter)
                 {
                     foreach (string namespaceUri in initialFactory.NamespacesUris)
                     {
@@ -242,14 +221,14 @@ namespace Opc.Ua.Server
                 registeredManagers,
                 namespaceManagers);
             m_configurationSlot =
-                NodeManagerGenerationRegistry.GetOrCreate(configurationAndDiagnosticsManager).Slot;
+                Generations.GetRegistered(configurationAndDiagnosticsManager).Slot;
 
             // add the core node manager second because the diagnostics node manager takes priority.
             // always add the core node manager to the second of the list.
             ICoreNodeManager coreNodeManager = server.MainNodeManagerFactory.CreateCoreNodeManager((ushort)dynamicNamespaceIndex);
 
             m_nodeManagers.AddInitial(coreNodeManager);
-            m_coreSlot = NodeManagerGenerationRegistry.GetOrCreate(coreNodeManager).Slot;
+            m_coreSlot = Generations.GetRegistered(coreNodeManager).Slot;
 
             // register core node manager for default UA namespace.
             namespaceManagers[0].Add(coreNodeManager);
@@ -283,6 +262,12 @@ namespace Opc.Ua.Server
                 namespaceManagers,
                 server.TypeTree,
                 factory);
+
+            // Hosted managers reach this host through their slot, never by type-testing the server.
+            foreach (NodeManagerGeneration generation in m_nodeManagers.Revision.Generations)
+            {
+                generation.Slot.BindHost(this);
+            }
 
             m_serviceDispatch = new NodeManagerServiceDispatcher(
                 this, m_nodeManagers, server, configuration.ServerConfiguration, m_logger);
@@ -376,6 +361,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async Task DisposeNodeManagersAsync()
         {
+            await StopDeferredReferenceDrainAsync().ConfigureAwait(false);
             await PrepareNodeManagersForShutdownAsync().ConfigureAwait(false);
             await m_startupShutdownSemaphoreSlim.WaitAsync().ConfigureAwait(false);
             var errors = new List<Exception>();
@@ -383,19 +369,20 @@ namespace Opc.Ua.Server
             {
                 List<IAsyncNodeManager> nodeManagers = [.. m_nodeManagers];
                 m_nodeManagers.Clear();
-                m_dynamicExternalReferences.Clear();
+                m_dynamicExternalReferences = new(RefEqualityComparer.Default);
 
                 foreach (IAsyncNodeManager nodeManager in nodeManagers)
                 {
                     try
                     {
-                        ChangePreparer.Detach(nodeManager);
                         if (nodeManager is IAsyncDisposable asyncDisposable)
                         {
+                            ChangePreparer.Detach(nodeManager);
                             await asyncDisposable.DisposeAsync().ConfigureAwait(false);
                         }
                         else
                         {
+                            ChangePreparer.Detach(nodeManager);
                             (nodeManager as IDisposable)?.Dispose();
                         }
                     }
@@ -412,10 +399,43 @@ namespace Opc.Ua.Server
                 m_startupShutdownSemaphoreSlim.Dispose();
                 m_dynamicMutationSemaphore.Dispose();
                 m_namespaceRegistrationSemaphore.Dispose();
+                m_deferredReferenceDrainCancellation.Dispose();
+                m_addReferenceSemaphore.Dispose();
             }
             if (errors.Count > 0)
             {
                 throw new AggregateException("Node-manager disposal failed.", errors);
+            }
+        }
+
+        /// <summary>
+        /// Stops the deferred deletion drain and releases the queued owners before disposal.
+        /// </summary>
+        private async Task StopDeferredReferenceDrainAsync()
+        {
+            Task drain;
+            lock (m_deferredReferenceDrainLock)
+            {
+                m_deferredReferenceDrainStopped = true;
+                drain = m_deferredReferenceDrain;
+            }
+            m_deferredReferenceDrainCancellation.Cancel();
+            try
+            {
+                await drain.ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                m_logger.DeferredReferenceRemovalFailed(ex);
+            }
+            while (m_deferredReferencePrunes.TryDequeue(out _))
+            {
+            }
+            while (m_deferredServingRemovals.TryDequeue(out _))
+            {
+            }
+            while (m_deferredTypeRemovals.TryDequeue(out _))
+            {
             }
         }
 
@@ -546,9 +566,12 @@ namespace Opc.Ua.Server
             bool deleteSubscriptions,
             CancellationToken cancellationToken = default)
         {
+            NodeManagerCallbackPermit? callerPermit = GetExplicitCallbackPermit(context);
             using INodeManagerBatchAdmission admission =
                 await ((IDynamicNodeManagerBatchHost)this).AcquireCommitAdmissionAsync(
-                    CaptureLifecycleCallbackPermit(), cancellationToken).ConfigureAwait(false);
+                    callerPermit, cancellationToken)
+                    .ConfigureAwait(false);
+            NodeManagerAdmissionCapability callbackCapabilities = GetAdmissionCapabilities(admission);
             IAsyncNodeManager[] activeNodeManagers = [.. m_nodeManagers];
             NotificationDispatchLease[] dispatches =
                 GetSessionNotificationDispatches(activeNodeManagers);
@@ -563,26 +586,21 @@ namespace Opc.Ua.Server
                             sessionId,
                             cancellationToken,
                             deleteSubscriptions,
-                            async (sessionContext, callbackToken) =>
-                            {
-                                await using var callbackPermit = new NodeManagerCallbackPermit(
-                                    m_lifecycleCallbackPermit,
-                                    NodeManagerAdmissionCapability.ServerLifecycle |
-                                    NodeManagerAdmissionCapability.AddressSpaceMutation).ConfigureAwait(false);
-                                await dispatch.NodeManager.SessionClosingAsync(
-                                    sessionContext,
-                                    sessionId,
-                                    deleteSubscriptions,
-                                    callbackToken).ConfigureAwait(false);
-                            }).ConfigureAwait(false);
+                            (sessionContext, callbackToken) => InvokeSessionClosingAsync(
+                                dispatch.NodeManager,
+                                sessionContext,
+                                callbackCapabilities,
+                                callerPermit,
+                                sessionId,
+                                deleteSubscriptions,
+                                callbackToken)).ConfigureAwait(false);
                         if (!closed)
                         {
-                            await using var callbackPermit = new NodeManagerCallbackPermit(
-                                m_lifecycleCallbackPermit,
-                                NodeManagerAdmissionCapability.ServerLifecycle |
-                                NodeManagerAdmissionCapability.AddressSpaceMutation).ConfigureAwait(false);
-                            await dispatch.NodeManager.SessionClosingAsync(
+                            await InvokeSessionClosingAsync(
+                                dispatch.NodeManager,
                                 context,
+                                callbackCapabilities,
+                                callerPermit,
                                 sessionId,
                                 deleteSubscriptions,
                                 cancellationToken).ConfigureAwait(false);
@@ -602,19 +620,91 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <summary>
+        /// Invokes one manager's session-closing callback with an explicit, revocable callback permit.
+        /// </summary>
+        /// <remarks>
+        /// The permit travels in the <see cref="OperationContext"/> passed to the callback. A callback re-enters
+        /// lifecycle or node management under the closing admission by passing that context, or a context that
+        /// called <see cref="OperationContext.InheritNodeManagerAdmission"/> with it, to the context-taking APIs
+        /// (for example <see cref="INodeManagerCallbackLifecycle.PrepareFromCallbackAsync"/> or
+        /// <see cref="AddNodesAsync"/>). The permit expires when the callback returns.
+        /// </remarks>
+        private async ValueTask InvokeSessionClosingAsync(
+            IAsyncNodeManager nodeManager,
+            OperationContext context,
+            NodeManagerAdmissionCapability capabilities,
+            NodeManagerCallbackPermit? callerPermit,
+            NodeId sessionId,
+            bool deleteSubscriptions,
+            CancellationToken cancellationToken)
+        {
+            var permit = new NodeManagerCallbackPermit(capabilities, callerPermit, m_nodeManagementHostId);
+            // Internal callers close sessions without a request; the callback still needs a carrier.
+            using OperationContext? closingRequest = context is null
+                ? new OperationContext(new RequestHeader(), null, RequestType.CloseSession, RequestLifetime.None)
+                : null;
+            try
+            {
+                using var callbackContext = new OperationContext(context ?? closingRequest!, permit);
+                await nodeManager.SessionClosingAsync(
+                    callbackContext,
+                    sessionId,
+                    deleteSubscriptions,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await permit.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
         /// <inheritdoc/>
-        public virtual async ValueTask SessionActivatedAsync(
+        public virtual ValueTask SessionActivatedAsync(
             OperationContext context,
             NodeId sessionId,
             CancellationToken cancellationToken = default)
+        {
+            return NotifySessionActivatedAsync(context, sessionId, protocolSession: null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Notifies managers of the exact session that the stock activation path just validated.
+        /// </summary>
+        internal ValueTask NotifyRegisteredSessionActivatedAsync(
+            OperationContext context,
+            ISession session,
+            CancellationToken cancellationToken)
+        {
+            return NotifySessionActivatedAsync(context, session.Id, session, cancellationToken);
+        }
+
+        private async ValueTask NotifySessionActivatedAsync(
+            OperationContext context,
+            NodeId sessionId,
+            ISession? protocolSession,
+            CancellationToken cancellationToken)
         {
             IAsyncNodeManager[] activeNodeManagers = [.. m_nodeManagers];
             NotificationDispatchLease[] dispatches =
                 GetSessionNotificationDispatches(activeNodeManagers);
             try
             {
-                ISession? activatedSession = Server.SessionManager.GetSessions().FirstOrDefault(
-                    current => current.Id == sessionId);
+                ISessionManager sessions = Server.SessionManager;
+                ISession? activatedSession;
+                if (protocolSession is not null)
+                {
+                    if (SessionTermination.IsClosingOrClaimed(protocolSession) ||
+                        !SessionManager.ContainsRegisteredSession(sessions, protocolSession))
+                    {
+                        return;
+                    }
+                    activatedSession = protocolSession;
+                }
+                else
+                {
+                    activatedSession = sessions.GetSessions().FirstOrDefault(current => current.Id == sessionId);
+                }
                 if (activatedSession is null &&
                     !sessionId.IsNull &&
                     context.ActivationTargetSessionId == sessionId)
@@ -732,7 +822,7 @@ namespace Opc.Ua.Server
             {
                 if (nodeManager is INodeManagerShutdown)
                 {
-                    await NodeManagerGenerationRegistry.GetOrCreate(nodeManager).PrepareForShutdownAsync()
+                    await Generations.GetRegistered(nodeManager).PrepareForShutdownAsync()
                         .ConfigureAwait(false);
                 }
             }
@@ -750,8 +840,10 @@ namespace Opc.Ua.Server
             }
 
             ct.ThrowIfCancellationRequested();
+            IAsyncNodeManager suppressionOwner = GetReferenceOwnerIdentity(nodeManager);
             var candidate = new PreparedNodeManager(nodeManager, [], generation, replacedNodeManager);
             candidate.ValidateForPublication();
+            generation.Slot.BindHost(this);
             bool prepared = false;
             bool preparationStarted = false;
             try
@@ -762,14 +854,17 @@ namespace Opc.Ua.Server
                 }
                 preparationStarted = true;
                 SetPreparing(nodeManager, preparing: true);
-                SetExistingEventSubscriptionSuppression(nodeManager, suppress: true);
+                SetExistingEventSubscriptionSuppression(suppressionOwner, suppress: true);
                 Dictionary<NodeId, IList<IReference>> externalReferences = candidate.ExternalReferences;
+                ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(nodeManager);
+                stagingServer?.TrackExternalReferences(externalReferences);
                 await nodeManager
                     .CreateAddressSpaceAsync(externalReferences, ct)
                     .ConfigureAwait(false);
                 ChangePreparer.ValidateHistorianReadiness(nodeManager);
-                ChangePreparer.GetServer(nodeManager)?.AppendRootNotifierReferences(externalReferences);
-                ChangePreparer.GetServer(nodeManager)?.CaptureExternalReferences(externalReferences);
+                stagingServer?.AppendRootNotifierReferences(externalReferences);
+                stagingServer?.PruneStagedExternalReferences();
+                stagingServer?.CaptureExternalReferences(externalReferences);
                 prepared = true;
                 return candidate;
             }
@@ -777,24 +872,10 @@ namespace Opc.Ua.Server
                 ex is not OutOfMemoryException and
                     not NodeManagerAlreadyRegisteredException)
             {
-                if (ChangePreparer.GetServer(nodeManager)?.IsStaging != true)
+                if (preparationStarted)
                 {
-                    m_nodeManagers.RemoveNamespaceManager(nodeManager);
-                }
-                try
-                {
-                    ChangePreparer.Detach(nodeManager);
-                    await nodeManager
-                        .DeleteAddressSpaceAsync(CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception cleanupException) when (
-                    cleanupException is not OutOfMemoryException)
-                {
-                    throw new AggregateException(
-                        "NodeManager preparation and cleanup both failed.",
-                        ex,
-                        cleanupException);
+                    candidate.PreparationFailure = ex;
+                    return candidate;
                 }
                 throw;
             }
@@ -807,7 +888,7 @@ namespace Opc.Ua.Server
                 if (preparationStarted)
                 {
                     SetExistingEventSubscriptionSuppression(
-                        nodeManager,
+                        suppressionOwner,
                         suppress: false);
                 }
             }
@@ -825,10 +906,12 @@ namespace Opc.Ua.Server
 
             await FinalizeRetiredGenerationNotificationsAsync(nodeManager, ct)
                 .ConfigureAwait(false);
-            if (nodeManager is INodeManagerShutdown)
+            if (nodeManager is INodeManagerShutdown shutdown)
             {
-                await NodeManagerGenerationRegistry.GetOrCreate(nodeManager).PrepareForShutdownAsync()
-                    .ConfigureAwait(false);
+                // A manager the server never registered has no generation to share the preparation with.
+                await (Generations.TryGet(nodeManager, out NodeManagerGeneration? generation)
+                    ? generation!.PrepareForShutdownAsync()
+                    : shutdown.PrepareForShutdownAsync().AsTask()).ConfigureAwait(false);
             }
             // The lifecycle owns this detached generation. Its deletion may remove
             // dependent NodeManagers, so it must not serialize against their preparation.
@@ -847,11 +930,12 @@ namespace Opc.Ua.Server
 
             // Reclamation exclusively owns this detached manager's removed-reference list.
             // Reference callbacks may publish dependencies, so no publication semaphore may be held.
-            List<LocalReference> referencesToRemove = nodeManager switch
+            IAsyncNodeManager resourceOwner = GetReferenceOwnerIdentity(nodeManager);
+            List<LocalReference> referencesToRemove = resourceOwner switch
             {
                 AsyncCustomNodeManager asyncCustomNodeManager =>
                     asyncCustomNodeManager.GetRemovedExternalReferences(),
-                _ when nodeManager.SyncNodeManager is
+                _ when resourceOwner.SyncNodeManager is
                     CustomNodeManager2 customNodeManager =>
                     customNodeManager.GetRemovedExternalReferences(),
                 _ => []
@@ -884,15 +968,1369 @@ namespace Opc.Ua.Server
                 cleanup.Dispose();
             }
             m_inheritedReferenceCleanup.Remove(nodeManager);
-            if (nodeManager is AsyncCustomNodeManager asyncManagerToClear)
+            if (resourceOwner is AsyncCustomNodeManager asyncManagerToClear)
             {
                 asyncManagerToClear.ClearRemovedExternalReferences();
             }
-            else if (nodeManager.SyncNodeManager is
+            else if (resourceOwner.SyncNodeManager is
                 CustomNodeManager2 syncManagerToClear)
             {
                 syncManagerToClear.ClearRemovedExternalReferences();
             }
+            ChangePreparer.GetServer(nodeManager)?.ReleaseCapturedReferences();
+        }
+
+        /// <summary>
+        /// Removes a published manager's references and forgets its deleted-node contributions.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Node deletion must not wait for mutation admission: a lifecycle mutation that holds admission
+        /// or a decision window can await a deletion running on another flow. When admission is not
+        /// immediately available, the contribution pruning is queued before any await, so the next
+        /// publication or admitted mutation sees it. The queued pruning names the exact registered facade
+        /// rather than the resource, so a later generation of the same resource keeps its contribution.
+        /// </para>
+        /// <para>
+        /// A published owner then removes its serving references at once. A source node reserved by a
+        /// pending publication rejects a removal with <see cref="NodeReferencesReservedException"/> and
+        /// would reinstall its prepared references when the decision completes. Those references are
+        /// queued for a background drain that enters admission after the decision window closes. Any other
+        /// failure is returned to the caller. If the queued pruning has not been applied, it is withdrawn,
+        /// so the contribution stays registered and retirement cleanup still owns the references, as when
+        /// the admitted path fails. If publication already applied the pruning, the references that were
+        /// not removed are queued for the drain before the failure is returned.
+        /// </para>
+        /// </remarks>
+        /// <param name="owner">The manager that owned the deleted nodes.</param>
+        /// <param name="referencesToRemove">The references to remove.</param>
+        /// <param name="callbackPermit">
+        /// The admission of the internal flow that calls this method while it holds mutation admission, if any.
+        /// </param>
+        /// <param name="cancellationToken">The cancellation token for the deleting operation.</param>
+        internal async ValueTask RemoveManagedNodeReferencesAsync(
+            AsyncCustomNodeManager owner,
+            List<LocalReference> referencesToRemove,
+            NodeManagerCallbackPermit? callbackPermit,
+            CancellationToken cancellationToken)
+        {
+            using BatchAdmission? admission = AcquireAdmissionForServingRemoval(callbackPermit);
+            if (admission is null)
+            {
+                ChangePreparer.StagingServer? staging = ChangePreparer.GetServer(owner);
+                var prune = new DeferredReferencePrune(
+                    staging?.RegisteredFacade ?? GetPublishedRootNotifierOwner(owner),
+                    staging,
+                    [.. referencesToRemove]);
+                m_deferredReferencePrunes.Enqueue(prune);
+                try
+                {
+                    if (GetPublishedRootNotifierOwner(owner) is null)
+                    {
+                        owner.RetainRemovedExternalReferences(referencesToRemove);
+                        return;
+                    }
+                    var pendingRemovals = new List<DeferredServingReference>();
+                    try
+                    {
+                        await RemoveServingReferencesAsync(owner, referencesToRemove, pendingRemovals, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception) when (!prune.TryWithdraw())
+                    {
+                        EnqueueDeferredServingRemoval(owner, pendingRemovals, recheckAfterPublication: true);
+                        throw;
+                    }
+                    EnqueueDeferredServingRemoval(owner, pendingRemovals, recheckAfterPublication: true);
+                }
+                finally
+                {
+                    // Applies the queued pruning at once when no other flow holds admission now.
+                    using (BatchAdmission? settled = TryAcquireDynamicMutationAdmission(null))
+                    {
+                        if (settled is not null)
+                        {
+                            ApplyDeferredReferencePrunes();
+                        }
+                    }
+                    ScheduleDeferredReferenceDrain();
+                }
+                return;
+            }
+
+            ApplyDeferredReferencePrunes();
+            IAsyncNodeManager? registeredFacade = GetPublishedRootNotifierOwner(owner);
+            if (registeredFacade is null)
+            {
+                owner.RetainRemovedExternalReferences(referencesToRemove);
+                return;
+            }
+            var admittedRemovals = new List<DeferredServingReference>();
+            await RemoveServingReferencesAsync(owner, referencesToRemove, admittedRemovals, cancellationToken)
+                .ConfigureAwait(false);
+            PruneDynamicExternalReferences(registeredFacade, referencesToRemove);
+            ChangePreparer.GetServer(owner)?.DiscardCapturedReferences(referencesToRemove);
+            EnqueueDeferredServingRemoval(owner, admittedRemovals);
+            if (!m_deferredServingRemovals.IsEmpty)
+            {
+                ScheduleDeferredReferenceDrain();
+            }
+        }
+
+        /// <summary>
+        /// Removes serving references from each published source owner and records unfinished removals.
+        /// </summary>
+        /// <param name="owner">The manager that owned the target nodes.</param>
+        /// <param name="references">The references to remove.</param>
+        /// <param name="pendingRemovals">
+        /// Receives the source-specific work, including completed entries needed to avoid repeating callbacks.
+        /// </param>
+        /// <param name="cancellationToken">The cancellation token for the deleting operation.</param>
+        private async ValueTask RemoveServingReferencesAsync(
+            AsyncCustomNodeManager owner,
+            List<LocalReference> references,
+            List<DeferredServingReference> pendingRemovals,
+            CancellationToken cancellationToken)
+        {
+            using var context = new OperationContext(
+                new RequestHeader(), null, RequestType.DeleteReferences, RequestLifetime.None);
+            context.PinRouting(m_nodeManagers);
+            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+            var pending = new List<DeferredServingReference>();
+            foreach (LocalReference reference in references)
+            {
+                NodeState? target = reference.DeletedTarget is null ? owner.Find(reference.TargetId) : null;
+                foreach (IAsyncNodeManager source in GetReferenceSourceOwners(view, reference.SourceId))
+                {
+                    if (NodeManagerServiceDispatcher.CanDispatchTo(view, source, null))
+                    {
+                        pending.Add(new DeferredServingReference(
+                            reference, target, source, view.GetGeneration(source)));
+                    }
+                }
+            }
+
+            pendingRemovals.AddRange(pending);
+            await ConfigureLegacyReferenceSourcesAsync(context, pending, cancellationToken).ConfigureAwait(false);
+            IAsyncNodeManager ownerIdentity = GetReferenceOwnerIdentity(owner);
+            for (int ii = 0; ii < pending.Count; ii++)
+            {
+                if (pending[ii].Completed)
+                {
+                    continue;
+                }
+                try
+                {
+                    pending[ii].RecheckAfterPublication = !await RemoveServingReferenceAsync(
+                        context, owner, ownerIdentity, pending[ii], cancellationToken).ConfigureAwait(false);
+                    pending[ii].Completed = true;
+                }
+                catch (NodeReferencesReservedException)
+                {
+                    pending[ii].Completed = false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Queues serving removals for the drain with the target node instance each one was captured for.
+        /// </summary>
+        private void EnqueueDeferredServingRemoval(
+            AsyncCustomNodeManager owner,
+            List<DeferredServingReference> references,
+            bool recheckAfterPublication = false)
+        {
+            if (recheckAfterPublication)
+            {
+                foreach (DeferredServingReference reference in references)
+                {
+                    if (reference.RecheckAfterPublication)
+                    {
+                        reference.Completed = false;
+                    }
+                }
+            }
+            if (references.Count == 0 ||
+                (!recheckAfterPublication && references.All(reference => reference.Completed)))
+            {
+                return;
+            }
+            m_deferredServingRemovals.Enqueue(new DeferredServingRemoval(owner, references));
+        }
+
+        /// <summary>
+        /// Gets the published source routes for a reference.
+        /// </summary>
+        private static IReadOnlyList<IAsyncNodeManager> GetReferenceSourceOwners(
+            NodeManagerRoutingTable.RoutingSnapshot view,
+            NodeId sourceId)
+        {
+            if (view.VisibleNamespaceManagers.TryGetValue(
+                sourceId.NamespaceIndex, out IReadOnlyList<IAsyncNodeManager>? owners))
+            {
+                return owners;
+            }
+            return view.VisibleNodeManagers.Length < 2 ? [] : [view.VisibleNodeManagers[1]];
+        }
+
+        /// <summary>
+        /// Schedules removal of a type registration reserved by a lifecycle decision.
+        /// </summary>
+        internal void DeferTypeRemoval(NodeId typeId, long registrationVersion)
+        {
+            lock (m_deferredReferenceDrainLock)
+            {
+                if (m_deferredReferenceDrainStopped)
+                {
+                    throw new ObjectDisposedException(nameof(MasterNodeManager));
+                }
+                m_deferredTypeRemovals.Enqueue(new DeferredTypeRemoval(typeId, registrationVersion));
+            }
+            ScheduleDeferredReferenceDrain();
+        }
+
+        /// <summary>
+        /// Removes a captured type registration or queues it until the serving publication completes.
+        /// </summary>
+        internal static void RemoveTypeRegistration(
+            IServerInternal server,
+            TypeTable typeTree,
+            NodeId typeId,
+            long registrationVersion,
+            ChangePreparer.StagingServer? staging,
+            bool wasServing)
+        {
+            if (typeTree.TryRemoveRegistration(typeId, registrationVersion))
+            {
+                return;
+            }
+            if ((wasServing || staging is { IsStaging: false, IsDetached: false }) &&
+                server.TryGetNodeManager() is MasterNodeManager master)
+            {
+                master.DeferTypeRemoval(typeId, registrationVersion);
+                return;
+            }
+            if (!typeTree.TryRemoveRegistration(typeId, registrationVersion))
+            {
+                throw new InvalidOperationException(
+                    "The type table has a pending publication and cannot be changed.");
+            }
+        }
+
+        /// <summary>
+        /// Selects whether a deletion removes serving references while holding mutation admission.
+        /// </summary>
+        /// <remarks>
+        /// Serving removal invokes the source owners' released <see cref="IAsyncNodeManager.DeleteReferenceAsync"/>
+        /// callbacks. A callback can re-enter context-free, for example to add a replacement reference, and such
+        /// a call cannot borrow admission from the deleting flow, so it would wait for that flow forever. Only a
+        /// flow that supplies its own explicit admission keeps holding it across the callbacks; a context-free
+        /// deletion applies the already queued pruning, releases admission and takes the unadmitted path, whose
+        /// pruning is applied right after the removal when admission is free and otherwise by the drain.
+        /// </remarks>
+        /// <param name="callbackPermit">The calling flow's explicit admission, if any.</param>
+        /// <returns>The admission to hold across serving removal, or null for the unadmitted path.</returns>
+        private BatchAdmission? AcquireAdmissionForServingRemoval(NodeManagerCallbackPermit? callbackPermit)
+        {
+            BatchAdmission? admission = TryAcquireDynamicMutationAdmission(callbackPermit);
+            if (admission is null || callbackPermit is not null)
+            {
+                return admission;
+            }
+            using (admission)
+            {
+                ApplyDeferredReferencePrunes();
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Enters mutation admission without waiting for another holder or a pending lifecycle decision.
+        /// </summary>
+        /// <param name="callbackPermit">The calling flow's explicit admission, if any.</param>
+        /// <returns>The admission, or null if obtaining it would require a wait.</returns>
+        private BatchAdmission? TryAcquireDynamicMutationAdmission(NodeManagerCallbackPermit? callbackPermit)
+        {
+            if (Volatile.Read(ref m_lifecycleDecisionWindow) is not null)
+            {
+                return null;
+            }
+            NodeManagerCallbackPermit? permit = FindActiveCallbackPermit(callbackPermit);
+            if (permit is not null &&
+                (permit.Capabilities & NodeManagerAdmissionCapability.AddressSpaceMutation) != 0)
+            {
+                NodeManagerCallbackPermit.Borrow? borrow = permit.TryBorrow(permit.Capabilities);
+                try
+                {
+                    if (borrow is null)
+                    {
+                        return null;
+                    }
+                    var admission = new BatchAdmission(null, null, borrow);
+                    borrow = null;
+                    return admission;
+                }
+                finally
+                {
+                    borrow?.Dispose();
+                }
+            }
+            if (!m_dynamicMutationSemaphore.Wait(0, CancellationToken.None))
+            {
+                return null;
+            }
+            if (Volatile.Read(ref m_lifecycleDecisionWindow) is not null)
+            {
+                m_dynamicMutationSemaphore.Release();
+                return null;
+            }
+            return new BatchAdmission(m_dynamicMutationSemaphore, null);
+        }
+
+        /// <summary>
+        /// Applies contribution pruning queued by deletions that could not enter mutation admission.
+        /// </summary>
+        /// <remarks>
+        /// The caller must hold mutation admission or run inside the exclusive publication callback.
+        /// An entry is applied only to the exact facade that registered the contribution, and only if the
+        /// deleting flow has not withdrawn it after a failed removal. An entry whose facade is no longer
+        /// registered is dropped, so the queue does not keep a retired facade alive.
+        /// </remarks>
+        private void ApplyDeferredReferencePrunes()
+        {
+            while (m_deferredReferencePrunes.TryDequeue(out DeferredReferencePrune? prune))
+            {
+                if (prune.TryGetFacade(out IAsyncNodeManager? facade) &&
+                    m_dynamicExternalReferences.ContainsKey(facade) &&
+                    prune.TryComplete())
+                {
+                    PruneDynamicExternalReferences(facade, prune.References);
+                    prune.DiscardCapturedReferences();
+                }
+                else
+                {
+                    prune.TryComplete();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Starts one background drain of deferred deletion work unless one is already running.
+        /// </summary>
+        /// <remarks>
+        /// The drain starts without the caller's execution context, so it never inherits a callback
+        /// permit or a lifecycle decision from the deleting flow. A request made while a drain is running
+        /// is recorded, so that drain runs another pass instead of stopping after a failed one.
+        /// </remarks>
+        private void ScheduleDeferredReferenceDrain()
+        {
+            lock (m_deferredReferenceDrainLock)
+            {
+                if (m_deferredReferenceDrainStopped)
+                {
+                    return;
+                }
+                if (m_deferredReferenceDrainScheduled)
+                {
+                    m_deferredReferenceDrainRequested = true;
+                    return;
+                }
+                m_deferredReferenceDrainScheduled = true;
+                CancellationToken cancellationToken = m_deferredReferenceDrainCancellation.Token;
+                bool restoreFlow = !ExecutionContext.IsFlowSuppressed();
+                try
+                {
+                    if (restoreFlow)
+                    {
+                        ExecutionContext.SuppressFlow();
+                    }
+                    m_deferredReferenceDrain = Task.Run(
+                        () => DrainDeferredReferenceChangesAsync(cancellationToken),
+                        CancellationToken.None);
+                }
+                finally
+                {
+                    if (restoreFlow)
+                    {
+                        ExecutionContext.RestoreFlow();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Enters mutation admission after any decision window closes and applies the deferred deletion work.
+        /// </summary>
+        /// <remarks>
+        /// A removal still rejected by a reserved source node is retried after a delay that doubles up to
+        /// one second. Any other failure is logged and its removal stays queued. The drain then stops
+        /// unless a deletion or publication requested a drain during the failed pass; that request gets
+        /// another pass. Every exit clears the scheduled flag, and an exit caused by an unexpected
+        /// exception starts a new drain for a request it would otherwise drop.
+        /// </remarks>
+        /// <param name="cancellationToken">Cancelled when the node managers are disposed.</param>
+        private async Task DrainDeferredReferenceChangesAsync(CancellationToken cancellationToken)
+        {
+            bool scheduled = true;
+            bool restart = false;
+            try
+            {
+                TimeSpan delay = TimeSpan.Zero;
+                while (true)
+                {
+                    if (delay > TimeSpan.Zero)
+                    {
+                        await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                    }
+                    lock (m_deferredReferenceDrainLock)
+                    {
+                        // This pass covers every request made before it starts.
+                        m_deferredReferenceDrainRequested = false;
+                    }
+                    DeferredReferenceDrainOutcome outcome =
+                        await ApplyDeferredReferenceChangesAsync(cancellationToken).ConfigureAwait(false);
+                    lock (m_deferredReferenceDrainLock)
+                    {
+                        if (m_deferredReferenceDrainStopped ||
+                            (m_deferredReferencePrunes.IsEmpty &&
+                                m_deferredServingRemovals.IsEmpty &&
+                                m_deferredTypeRemovals.IsEmpty) ||
+                            (outcome == DeferredReferenceDrainOutcome.Faulted && !m_deferredReferenceDrainRequested))
+                        {
+                            m_deferredReferenceDrainScheduled = false;
+                            m_deferredReferenceDrainRequested = false;
+                            scheduled = false;
+                            return;
+                        }
+                    }
+                    delay = outcome == DeferredReferenceDrainOutcome.Reserved
+                        ? TimeSpan.FromMilliseconds(Math.Min(
+                            Math.Max(delay.TotalMilliseconds * 2, kDeferredReferenceRetryDelayMs),
+                            kDeferredReferenceMaxRetryDelayMs))
+                        : TimeSpan.Zero;
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+            catch (ObjectDisposedException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                m_logger.DeferredReferenceRemovalFailed(ex);
+            }
+            finally
+            {
+                if (scheduled)
+                {
+                    lock (m_deferredReferenceDrainLock)
+                    {
+                        m_deferredReferenceDrainScheduled = false;
+                        restart = m_deferredReferenceDrainRequested && !m_deferredReferenceDrainStopped;
+                        m_deferredReferenceDrainRequested = false;
+                    }
+                    if (restart)
+                    {
+                        ScheduleDeferredReferenceDrain();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Applies queued contribution pruning and retries the queued serving removals.
+        /// </summary>
+        /// <remarks>
+        /// Pruning and type removals run under mutation admission. The serving removals invoke the source owners'
+        /// released <see cref="IAsyncNodeManager.DeleteReferenceAsync"/> callbacks, which can re-enter context-free
+        /// and wait for admission, so they are retried after admission is released, like the unadmitted deletion
+        /// path. A source reserved by a pending publication rejects the removal and it stays queued.
+        /// </remarks>
+        /// <param name="cancellationToken">Cancelled when the node managers are disposed.</param>
+        /// <returns>Whether every queued removal completed, or why some remain queued.</returns>
+        private async Task<DeferredReferenceDrainOutcome> ApplyDeferredReferenceChangesAsync(
+            CancellationToken cancellationToken)
+        {
+            var outcome = DeferredReferenceDrainOutcome.Completed;
+            var removals = new List<DeferredServingRemoval>();
+            using (await AcquireDynamicMutationAdmissionAsync(null, cancellationToken).ConfigureAwait(false))
+            {
+                ApplyDeferredReferencePrunes();
+                if (m_deferredServingRemovals.IsEmpty && m_deferredTypeRemovals.IsEmpty)
+                {
+                    return DeferredReferenceDrainOutcome.Completed;
+                }
+                var retainedTypes = new List<DeferredTypeRemoval>();
+                try
+                {
+                    while (m_deferredTypeRemovals.TryDequeue(out DeferredTypeRemoval? typeRemoval))
+                    {
+                        bool completed = false;
+                        try
+                        {
+                            if (!Server.TypeTree.TryRemoveRegistration(
+                                typeRemoval.TypeId, typeRemoval.RegistrationVersion))
+                            {
+                                retainedTypes.Add(typeRemoval);
+                                outcome = DeferredReferenceDrainOutcome.Reserved;
+                            }
+                            completed = true;
+                        }
+                        finally
+                        {
+                            if (!completed)
+                            {
+                                m_deferredTypeRemovals.Enqueue(typeRemoval);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    foreach (DeferredTypeRemoval typeRemoval in retainedTypes)
+                    {
+                        m_deferredTypeRemovals.Enqueue(typeRemoval);
+                    }
+                }
+                while (m_deferredServingRemovals.TryDequeue(out DeferredServingRemoval? removal))
+                {
+                    removals.Add(removal);
+                }
+            }
+
+            var retained = new List<DeferredServingRemoval>();
+            int next = 0;
+            try
+            {
+                for (; next < removals.Count; next++)
+                {
+                    (DeferredServingRemoval? remaining, bool faulted) =
+                        await RetryDeferredServingRemovalAsync(removals[next], cancellationToken).ConfigureAwait(false);
+                    if (remaining is not null)
+                    {
+                        retained.Add(remaining);
+                        if (faulted)
+                        {
+                            outcome = DeferredReferenceDrainOutcome.Faulted;
+                        }
+                        else if (outcome == DeferredReferenceDrainOutcome.Completed)
+                        {
+                            outcome = DeferredReferenceDrainOutcome.Reserved;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                foreach (DeferredServingRemoval removal in retained)
+                {
+                    m_deferredServingRemovals.Enqueue(removal);
+                }
+                for (; next < removals.Count; next++)
+                {
+                    m_deferredServingRemovals.Enqueue(removals[next]);
+                }
+            }
+            return outcome;
+        }
+
+        /// <summary>
+        /// Retries one queued serving removal and returns the part that must stay queued.
+        /// </summary>
+        /// <remarks>
+        /// A reference is skipped when its target is no longer the node incarnation it was queued for:
+        /// the owner holds a different node under the identifier, a removed root notifier was registered
+        /// again, a deleted target was added again, or the identifier now routes to another resource.
+        /// </remarks>
+        /// <param name="removal">The queued removal.</param>
+        /// <param name="cancellationToken">Cancelled when the node managers are disposed.</param>
+        /// <returns>The references to keep queued and whether a failure other than a reservation occurred.</returns>
+        private async ValueTask<(DeferredServingRemoval? Remaining, bool Faulted)> RetryDeferredServingRemovalAsync(
+            DeferredServingRemoval removal,
+            CancellationToken cancellationToken)
+        {
+            using var context = new OperationContext(
+                new RequestHeader(), null, RequestType.DeleteReferences, RequestLifetime.None);
+            context.PinRouting(m_nodeManagers);
+            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+            Dictionary<LocalReference, List<DeferredServingReference>> groups =
+                GroupServingReferences(removal.References);
+            foreach (List<DeferredServingReference> group in groups.Values)
+            {
+                DeferredServingReference captured = group[0];
+                if (captured.LegacyGroup)
+                {
+                    continue;
+                }
+                foreach (IAsyncNodeManager source in GetReferenceSourceOwners(view, captured.Reference.SourceId))
+                {
+                    NodeManagerGeneration generation = view.GetGeneration(source);
+                    if (NodeManagerServiceDispatcher.CanDispatchTo(view, source, null) &&
+                        !group.Exists(candidate =>
+                            ReferenceEquals(candidate.Source, source) &&
+                            ReferenceEquals(candidate.Generation, generation)))
+                    {
+                        var addition = new DeferredServingReference(
+                            captured.Reference, captured.Target, source, generation);
+                        group.Add(addition);
+                        removal.References.Add(addition);
+                    }
+                }
+            }
+            try
+            {
+                await ConfigureLegacyReferenceSourcesAsync(context, removal.References, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (NodeReferencesReservedException)
+            {
+                return (removal, false);
+            }
+            catch (Exception ex) when (
+                ex is not OutOfMemoryException &&
+                !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+            {
+                m_logger.DeferredReferenceRemovalFailed(ex);
+                return (removal, true);
+            }
+            IAsyncNodeManager ownerIdentity = GetReferenceOwnerIdentity(removal.Owner);
+            bool faulted = false;
+            foreach (DeferredServingReference pending in removal.References)
+            {
+                if (pending.Completed)
+                {
+                    continue;
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    await RemoveServingReferenceAsync(
+                        context, removal.Owner, ownerIdentity, pending, cancellationToken).ConfigureAwait(false);
+                    pending.Completed = true;
+                }
+                catch (NodeReferencesReservedException)
+                {
+                    pending.Completed = false;
+                }
+                catch (Exception ex) when (
+                    ex is not OutOfMemoryException &&
+                    !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                {
+                    m_logger.DeferredReferenceRemovalFailed(ex);
+                    faulted = true;
+                }
+            }
+            return (removal.References.All(reference => reference.Completed) ? null : removal, faulted);
+        }
+
+        /// <summary>
+        /// Retains first-owner routing when a source exposes an opaque handle.
+        /// </summary>
+        private static async ValueTask ConfigureLegacyReferenceSourcesAsync(
+            OperationContext context,
+            List<DeferredServingReference> references,
+            CancellationToken cancellationToken)
+        {
+            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+            Dictionary<LocalReference, List<DeferredServingReference>> groups = GroupServingReferences(references);
+            foreach (List<DeferredServingReference> group in groups.Values)
+            {
+                if (group[0].LegacyGroup)
+                {
+                    continue;
+                }
+                DeferredServingReference? first = null;
+                bool opaque = false;
+                foreach (DeferredServingReference candidate in group)
+                {
+                    if (!Array.Exists(view.VisibleNodeManagers, manager => ReferenceEquals(manager, candidate.Source)) ||
+                        !ReferenceEquals(view.GetGeneration(candidate.Source), candidate.Generation) ||
+                        !NodeManagerServiceDispatcher.CanDispatchTo(view, candidate.Source, null))
+                    {
+                        continue;
+                    }
+                    if (!candidate.Generation.Gate.TryEnter(out int slot))
+                    {
+                        throw new InvalidOperationException("A reference source retired during discovery.");
+                    }
+                    try
+                    {
+                        object? handle = await candidate.Source.GetManagerHandleAsync(
+                            candidate.Reference.SourceId, cancellationToken).ConfigureAwait(false);
+                        if (handle is null)
+                        {
+                            continue;
+                        }
+                        first ??= candidate;
+                        if (handle is not NodeHandle { Validated: true, Node: not null })
+                        {
+                            opaque = true;
+                            break;
+                        }
+                    }
+                    finally
+                    {
+                        candidate.Generation.Gate.Exit(slot);
+                    }
+                }
+                if (opaque && first is not null)
+                {
+                    foreach (DeferredServingReference candidate in group)
+                    {
+                        candidate.LegacyGroup = true;
+                        candidate.UseLegacyRouting = ReferenceEquals(candidate, first);
+                        if (!candidate.UseLegacyRouting)
+                        {
+                            candidate.Completed = true;
+                            candidate.RecheckAfterPublication = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Groups source work by the captured reference instance.
+        /// </summary>
+        private static Dictionary<LocalReference, List<DeferredServingReference>> GroupServingReferences(
+            List<DeferredServingReference> references)
+        {
+            var groups = new Dictionary<LocalReference, List<DeferredServingReference>>(RefEqualityComparer.Default);
+            foreach (DeferredServingReference reference in references)
+            {
+                if (!groups.TryGetValue(reference.Reference, out List<DeferredServingReference>? group))
+                {
+                    groups.Add(reference.Reference, group = []);
+                }
+                group.Add(reference);
+            }
+            return groups;
+        }
+
+        /// <summary>
+        /// Removes a reference through the exact source facade captured for the removal.
+        /// </summary>
+        /// <returns>False when an absent source may need to be checked after publication.</returns>
+        private async ValueTask<bool> RemoveServingReferenceAsync(
+            OperationContext context,
+            AsyncCustomNodeManager owner,
+            IAsyncNodeManager ownerIdentity,
+            DeferredServingReference pending,
+            CancellationToken cancellationToken)
+        {
+            NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
+            if (pending.UseLegacyRouting)
+            {
+                if (!await IsDeferredServingTargetCurrentAsync(
+                    context, owner, ownerIdentity, pending, cancellationToken).ConfigureAwait(false))
+                {
+                    return true;
+                }
+                LocalReference reference = pending.Reference;
+                (object? handle, IAsyncNodeManager? source) = await m_serviceDispatch.GetManagerHandleAsync(
+                    context, reference.SourceId, cancellationToken).ConfigureAwait(false);
+                if (handle is null || source is null)
+                {
+                    return false;
+                }
+                ServiceResult result = await source.DeleteReferenceAsync(
+                    handle,
+                    reference.ReferenceTypeId,
+                    reference.IsInverse,
+                    reference.TargetId,
+                    false,
+                    cancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsBad(result))
+                {
+                    throw new ServiceResultException(result);
+                }
+                return true;
+            }
+            if (!Array.Exists(view.VisibleNodeManagers, manager => ReferenceEquals(manager, pending.Source)) ||
+                !ReferenceEquals(view.GetGeneration(pending.Source), pending.Generation))
+            {
+                return true;
+            }
+            if (!pending.Generation.Gate.TryEnter(out int slot))
+            {
+                throw new InvalidOperationException("The reference source retired during removal.");
+            }
+            try
+            {
+                if (!await IsDeferredServingTargetCurrentAsync(
+                        context, owner, ownerIdentity, pending, cancellationToken).ConfigureAwait(false))
+                {
+                    return true;
+                }
+
+                LocalReference reference = pending.Reference;
+                object? handle = await pending.Source.GetManagerHandleAsync(reference.SourceId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (handle is null)
+                {
+                    return false;
+                }
+                if (pending.SourceHandle is null)
+                {
+                    pending.SourceHandle = handle;
+                    pending.SourceNode = handle is NodeHandle { Validated: true, Node: { } node } ? node : null;
+                }
+                else if (pending.SourceNode is { } captured &&
+                    (handle is not NodeHandle { Validated: true, Node: { } current } ||
+                        !ReferenceEquals(captured, current)))
+                {
+                    return true;
+                }
+                if (!await IsDeferredServingTargetCurrentAsync(
+                        context, owner, ownerIdentity, pending, cancellationToken).ConfigureAwait(false))
+                {
+                    return true;
+                }
+                if (pending.SourceNode is { } source &&
+                    !source.ReferenceExists(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId))
+                {
+                    return false;
+                }
+
+                try
+                {
+                    ServiceResult result = await pending.Source.DeleteReferenceAsync(
+                        pending.SourceHandle ?? handle,
+                        reference.ReferenceTypeId,
+                        reference.IsInverse,
+                        reference.TargetId,
+                        false,
+                        cancellationToken).ConfigureAwait(false);
+                    if (ServiceResult.IsBad(result))
+                    {
+                        throw new ServiceResultException(result);
+                    }
+                }
+                catch (Exception failure) when (failure is not OutOfMemoryException)
+                {
+                    try
+                    {
+                        await RestoreReplacementReferenceAsync(owner, pending).ConfigureAwait(false);
+                    }
+                    catch (Exception restoration) when (restoration is not OutOfMemoryException)
+                    {
+                        throw new AggregateException(
+                            "Reference removal and replacement restoration both failed.", failure, restoration);
+                    }
+                    throw;
+                }
+                await RestoreReplacementReferenceAsync(owner, pending).ConfigureAwait(false);
+                return true;
+            }
+            finally
+            {
+                pending.Generation.Gate.Exit(slot);
+            }
+        }
+
+        /// <summary>
+        /// Restores a replacement's reciprocal reference if it was added during a removal callback.
+        /// </summary>
+        private async ValueTask RestoreReplacementReferenceAsync(
+            AsyncCustomNodeManager owner,
+            DeferredServingReference pending)
+        {
+            LocalReference reference = pending.Reference;
+            if (reference.DeletedTarget is not { } deleted)
+            {
+                return;
+            }
+            await RestoreReplacementReferenceAsync(
+                owner, deleted, reference, pending.Source, pending.SourceNode).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Restores a replacement's source reference after a callback removed it.
+        /// </summary>
+        private async ValueTask RestoreReplacementReferenceAsync(
+            AsyncCustomNodeManager owner,
+            NodeState deleted,
+            LocalReference reference,
+            IAsyncNodeManager sourceOwner,
+            NodeState? source)
+        {
+            bool replacementOwnsReference = ReplacementOwnsReference(owner, deleted, reference);
+            bool currentContributionOwnsReference =
+                ReferenceEquals(owner.Find(reference.TargetId), deleted) &&
+                deleted.ReferenceExists(
+                    reference.ReferenceTypeId, !reference.IsInverse, reference.SourceId) &&
+                HasReferenceContribution(reference);
+            if (!replacementOwnsReference && !currentContributionOwnsReference)
+            {
+                return;
+            }
+            if (source is not null)
+            {
+                object? current = await sourceOwner.GetManagerHandleAsync(reference.SourceId, CancellationToken.None)
+                    .ConfigureAwait(false);
+                if (current is not NodeHandle { Validated: true, Node: { } currentNode } ||
+                    !ReferenceEquals(currentNode, source) ||
+                    source.ReferenceExists(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId))
+                {
+                    return;
+                }
+            }
+            await sourceOwner.AddReferencesAsync(
+                CreateReferenceAddition(reference), CancellationToken.None).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Checks whether a queued removal still targets the node incarnation it was queued for.
+        /// </summary>
+        private async ValueTask<bool> IsDeferredServingTargetCurrentAsync(
+            OperationContext context,
+            AsyncCustomNodeManager owner,
+            IAsyncNodeManager ownerIdentity,
+            DeferredServingReference pending,
+            CancellationToken cancellationToken)
+        {
+            LocalReference reference = pending.Reference;
+            if (!ReferenceEquals(owner.Find(reference.TargetId), pending.Target))
+            {
+                return false;
+            }
+            if (pending.Target is not null &&
+                reference.SourceId == ObjectIds.Server &&
+                reference.ReferenceTypeId == ReferenceTypeIds.HasNotifier &&
+                !reference.IsInverse &&
+                owner.IsCurrentRootNotifier(pending.Target))
+            {
+                return false;
+            }
+            (object? targetHandle, IAsyncNodeManager? targetManager) =
+                await m_serviceDispatch.GetManagerHandleAsync(context, reference.TargetId, cancellationToken)
+                    .ConfigureAwait(false);
+            if (pending.Target is null)
+            {
+                return targetHandle is null;
+            }
+            return targetHandle is not null &&
+                ReferenceEquals(GetReferenceOwnerIdentity(targetManager!), ownerIdentity);
+        }
+
+        /// <summary>
+        /// Contribution pruning queued by a deletion that could not enter mutation admission.
+        /// </summary>
+        /// <remarks>
+        /// The entry refers to the exact registered facade weakly, so a queued entry never keeps a retired
+        /// facade or its resource alive. A registered facade is held strongly by its contribution.
+        /// </remarks>
+        private sealed class DeferredReferencePrune
+        {
+            /// <summary>
+            /// Creates an entry for the facade that registered the deleted references.
+            /// </summary>
+            /// <param name="facade">The registered facade, or null when the owner has none.</param>
+            /// <param name="staging">The server that captured the contribution, if any.</param>
+            /// <param name="references">A copy of the deleted references.</param>
+            public DeferredReferencePrune(
+                IAsyncNodeManager? facade,
+                ChangePreparer.StagingServer? staging,
+                List<LocalReference> references)
+            {
+                m_facade = facade is null ? null : new WeakReference<IAsyncNodeManager>(facade);
+                m_staging = staging is null ? null : new WeakReference<ChangePreparer.StagingServer>(staging);
+                References = references;
+            }
+
+            /// <summary>
+            /// Gets the deleted references to prune from the contribution.
+            /// </summary>
+            public List<LocalReference> References { get; }
+
+            /// <summary>
+            /// Gets the registered facade if it is still alive.
+            /// </summary>
+            public bool TryGetFacade([NotNullWhen(true)] out IAsyncNodeManager? facade)
+            {
+                facade = null;
+                return m_facade?.TryGetTarget(out facade) == true;
+            }
+
+            /// <summary>
+            /// Discards captured references after their registered contribution is pruned.
+            /// </summary>
+            public void DiscardCapturedReferences()
+            {
+                if (m_staging?.TryGetTarget(out ChangePreparer.StagingServer? staging) == true)
+                {
+                    staging.DiscardCapturedReferences(References);
+                }
+            }
+
+            /// <summary>
+            /// Marks the entry as applied or dropped unless the deleting flow withdrew it first.
+            /// </summary>
+            /// <returns>True when this call settled the entry.</returns>
+            public bool TryComplete()
+            {
+                return Interlocked.CompareExchange(ref m_state, kCompleted, kPending) == kPending;
+            }
+
+            /// <summary>
+            /// Withdraws the entry after a failed removal unless it was already applied or dropped.
+            /// </summary>
+            /// <returns>True when the contribution stays registered.</returns>
+            public bool TryWithdraw()
+            {
+                return Interlocked.CompareExchange(ref m_state, kWithdrawn, kPending) == kPending;
+            }
+
+            private const int kPending = 0;
+            private const int kCompleted = 1;
+            private const int kWithdrawn = 2;
+            private readonly WeakReference<IAsyncNodeManager>? m_facade;
+            private readonly WeakReference<ChangePreparer.StagingServer>? m_staging;
+            private int m_state;
+        }
+
+        /// <summary>
+        /// Serving removals that must be retried after a pending publication or a failed retry.
+        /// </summary>
+        /// <param name="Owner">The manager whose deleted nodes the references target.</param>
+        /// <param name="References">The references to remove with their captured targets.</param>
+        private sealed record DeferredServingRemoval(
+            AsyncCustomNodeManager Owner,
+            List<DeferredServingReference> References);
+
+        /// <summary>
+        /// A serving removal bound to its source generation and target incarnation.
+        /// </summary>
+        private sealed class DeferredServingReference(
+            LocalReference reference,
+            NodeState? target,
+            IAsyncNodeManager source,
+            NodeManagerGeneration generation)
+        {
+            /// <summary>
+            /// Gets the reference to remove.
+            /// </summary>
+            public LocalReference Reference { get; } = reference;
+
+            /// <summary>
+            /// Gets the owner's target when queued, or null when it was deleted.
+            /// </summary>
+            public NodeState? Target { get; } = target;
+
+            /// <summary>
+            /// Gets the exact source facade.
+            /// </summary>
+            public IAsyncNodeManager Source { get; } = source;
+
+            /// <summary>
+            /// Gets the source generation captured by the routing view.
+            /// </summary>
+            public NodeManagerGeneration Generation { get; } = generation;
+
+            /// <summary>
+            /// Gets or sets the source handle captured before the first removal attempt.
+            /// </summary>
+            public object? SourceHandle { get; set; }
+
+            /// <summary>
+            /// Gets or sets the physical source node, when exposed by the handle.
+            /// </summary>
+            public NodeState? SourceNode { get; set; }
+
+            /// <summary>
+            /// Gets or sets whether this source has completed its removal.
+            /// </summary>
+            public bool Completed { get; set; }
+
+            /// <summary>
+            /// Gets or sets whether an absent source needs checking after publication.
+            /// </summary>
+            public bool RecheckAfterPublication { get; set; }
+
+            /// <summary>
+            /// Gets or sets whether this reference uses the opaque-owner routing path.
+            /// </summary>
+            public bool LegacyGroup { get; set; }
+
+            /// <summary>
+            /// Gets or sets whether this entry performs the legacy first-owner removal.
+            /// </summary>
+            public bool UseLegacyRouting { get; set; }
+        }
+
+        /// <summary>
+        /// Identifies a captured type registration without retaining its node manager.
+        /// </summary>
+        private sealed record DeferredTypeRemoval(NodeId TypeId, long RegistrationVersion);
+
+        /// <summary>
+        /// Describes the result of one deferred deletion pass.
+        /// </summary>
+        private enum DeferredReferenceDrainOutcome
+        {
+            /// <summary>Every queued removal completed or was skipped.</summary>
+            Completed,
+
+            /// <summary>A reserved source node rejected at least one removal.</summary>
+            Reserved,
+
+            /// <summary>At least one removal failed for another reason.</summary>
+            Faulted
+        }
+
+        /// <summary>
+        /// Removes deleted references from a registered owner's contributions without mutating the published copy.
+        /// </summary>
+        private void PruneDynamicExternalReferences(
+            IAsyncNodeManager registeredOwner,
+            List<LocalReference> referencesToRemove)
+        {
+            if (!m_dynamicExternalReferences.TryGetValue(
+                registeredOwner, out Dictionary<NodeId, IList<IReference>>? contributed))
+            {
+                return;
+            }
+            var removed = new Dictionary<
+                (NodeId SourceId, NodeId ReferenceTypeId, bool IsInverse, NodeId TargetId),
+                List<LocalReference>>();
+            foreach (LocalReference reference in referencesToRemove)
+            {
+                var key = (reference.SourceId, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
+                if (!removed.TryGetValue(key, out List<LocalReference>? matches))
+                {
+                    removed.Add(key, matches = []);
+                }
+                matches.Add(reference);
+            }
+
+            var remaining = new Dictionary<NodeId, IList<IReference>>(contributed.Count);
+            bool changed = false;
+            foreach (KeyValuePair<NodeId, IList<IReference>> source in contributed)
+            {
+                var retained = new List<IReference>(source.Value.Count);
+                foreach (IReference reference in source.Value)
+                {
+                    if (!reference.TargetId.IsAbsolute &&
+                        removed.TryGetValue(
+                            (source.Key, reference.ReferenceTypeId, reference.IsInverse,
+                                (NodeId)reference.TargetId),
+                            out List<LocalReference>? matches) &&
+                        matches.Exists(removedReference =>
+                            removedReference.DeletedTarget is null ||
+                            reference is not OwnedExternalReference owned ||
+                            ReferenceEquals(removedReference.DeletedTarget, owned.TargetNode)))
+                    {
+                        changed = true;
+                    }
+                    else
+                    {
+                        retained.Add(reference);
+                    }
+                }
+                remaining.Add(source.Key, retained);
+            }
+            if (changed)
+            {
+                m_dynamicExternalReferences =
+                    new Dictionary<IAsyncNodeManager, Dictionary<NodeId, IList<IReference>>>(
+                        m_dynamicExternalReferences, RefEqualityComparer.Default)
+                    {
+                        [registeredOwner] = remaining
+                    };
+            }
+        }
+
+        /// <summary>
+        /// Publishes a current root's Server reference under address-space mutation admission.
+        /// </summary>
+        internal async ValueTask<bool> PublishManagedRootNotifierReferenceAsync(
+            AsyncCustomNodeManager owner,
+            IAsyncNodeManager registeredFacade,
+            NodeState notifier,
+            CancellationToken cancellationToken)
+        {
+            using (await AcquireDynamicMutationAdmissionAsync(null, cancellationToken).ConfigureAwait(false))
+            {
+                if (!IsPublishedNodeManager(registeredFacade) || !owner.IsCurrentRootNotifier(notifier))
+                {
+                    return false;
+                }
+                if (Server.TryGetServerObject()?.ReferenceExists(
+                    ReferenceTypeIds.HasNotifier, false, notifier.NodeId) == true)
+                {
+                    return true;
+                }
+
+                await AddReferencesAsync(
+                    ObjectIds.Server,
+                    [
+                        new ReferenceNode
+                        {
+                            ReferenceTypeId = ReferenceTypeIds.HasNotifier,
+                            IsInverse = false,
+                            TargetId = notifier.NodeId
+                        }
+                    ],
+                    cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Removes a withdrawn private root reference without disturbing another published owner.
+        /// </summary>
+        internal async ValueTask RemoveWithdrawnRootNotifierReferenceAsync(
+            AsyncCustomNodeManager owner,
+            IAsyncNodeManager registeredFacade,
+            NodeId notifierId,
+            CancellationToken cancellationToken)
+        {
+            using (INodeManagerBatchAdmission admission = await AcquireDynamicMutationAdmissionAsync(
+                null, cancellationToken).ConfigureAwait(false))
+            {
+                ApplyDeferredReferencePrunes();
+                if (!IsPublishedNodeManager(registeredFacade) || owner.IsRootNotifier(notifierId) ||
+                    HasOtherRootNotifierContribution(registeredFacade, notifierId))
+                {
+                    return;
+                }
+
+                (object? handle, IAsyncNodeManager? currentOwner) =
+                    await LookupManagerHandleAsync(notifierId, cancellationToken).ConfigureAwait(false);
+                if ((handle is not null && !ReferenceEquals(currentOwner, registeredFacade)) ||
+                    owner.IsRootNotifier(notifierId) ||
+                    Server.TryGetServerObject()?.ReferenceExists(
+                        ReferenceTypeIds.HasNotifier, false, notifierId) != true)
+                {
+                    return;
+                }
+                // The removal borrows this flow's admission explicitly instead of deferring behind it.
+                var permit = new NodeManagerCallbackPermit(GetAdmissionCapabilities(admission));
+                try
+                {
+                    await RemoveManagedNodeReferencesAsync(
+                        owner,
+                        [new LocalReference(ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, notifierId)],
+                        permit,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await permit.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Checks whether another contribution still owns the Server reference.
+        /// </summary>
+        private bool HasOtherRootNotifierContribution(IAsyncNodeManager registeredFacade, NodeId notifierId)
+        {
+            if (ContainsRootNotifierContribution(m_foundationExternalReferences, notifierId))
+            {
+                return true;
+            }
+            foreach (KeyValuePair<IAsyncNodeManager, Dictionary<NodeId, IList<IReference>>> contribution in
+                m_dynamicExternalReferences)
+            {
+                if (!ReferenceEquals(contribution.Key, registeredFacade) &&
+                    ContainsRootNotifierContribution(contribution.Value, notifierId))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Finds a Server-object notifier reference in a contribution set.
+        /// </summary>
+        private static bool ContainsRootNotifierContribution(
+            Dictionary<NodeId, IList<IReference>>? contributions,
+            NodeId notifierId)
+        {
+            if (contributions is null ||
+                !contributions.TryGetValue(ObjectIds.Server, out IList<IReference>? references))
+            {
+                return false;
+            }
+            foreach (IReference reference in references)
+            {
+                if (reference.ReferenceTypeId == ReferenceTypeIds.HasNotifier &&
+                    !reference.IsInverse &&
+                    !reference.TargetId.IsAbsolute &&
+                    (NodeId)reference.TargetId == notifierId)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Gets whether the exact candidate facade appears in the published routing view.
+        /// </summary>
+        internal bool IsPublishedNodeManager(IAsyncNodeManager nodeManager)
+        {
+            NodeManagerRoutingTable.RoutingSnapshot snapshot = m_nodeManagers.Revision;
+            foreach (IAsyncNodeManager published in snapshot.VisibleNodeManagers)
+            {
+                if (ReferenceEquals(published, nodeManager))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Resolves a root's published owner while preserving exact prepared-facade ownership.
+        /// </summary>
+        internal IAsyncNodeManager? GetPublishedRootNotifierOwner(AsyncCustomNodeManager owner)
+        {
+            NodeManagerRoutingTable.RoutingSnapshot snapshot = m_nodeManagers.Revision;
+            ChangePreparer.StagingServer? staging = ChangePreparer.GetServer(owner);
+            if (staging is not null)
+            {
+                IAsyncNodeManager? registeredFacade = staging.RegisteredFacade;
+                foreach (IAsyncNodeManager published in snapshot.VisibleNodeManagers)
+                {
+                    if (ReferenceEquals(published, registeredFacade))
+                    {
+                        return published;
+                    }
+                }
+                return null;
+            }
+
+            IAsyncNodeManager identity = GetReferenceOwnerIdentity(owner);
+            IAsyncNodeManager? registered = null;
+            foreach (IAsyncNodeManager published in snapshot.VisibleNodeManagers)
+            {
+                if (!ReferenceEquals(GetReferenceOwnerIdentity(published), identity))
+                {
+                    continue;
+                }
+                if (registered is not null)
+                {
+                    throw new InvalidOperationException(
+                        "More than one published NodeManager facade owns the root-notifier resource.");
+                }
+                registered = published;
+            }
+            return registered;
+        }
+
+        /// <summary>
+        /// Resolves the resource behind a registered facade for reference cleanup.
+        /// </summary>
+        internal static IAsyncNodeManager GetReferenceOwnerIdentity(IAsyncNodeManager manager)
+        {
+            IAsyncNodeManager identity = NodeManagerGenerationRegistry.GetIdentity(manager);
+            return identity.SyncNodeManager is SyncNodeManagerAdapter synchronous
+                ? NodeManagerGenerationRegistry.GetIdentity(synchronous.AsyncNodeManager)
+                : identity;
         }
 
         async ValueTask IDynamicNodeManagerHost.AbortAsync(
@@ -920,9 +2358,7 @@ namespace Opc.Ua.Server
             try
             {
                 await ((IDynamicNodeManagerHost)this)
-                    .DestroyAddressSpaceAsync(
-                        prepared.NodeManager,
-                        ct: ct)
+                    .DestroyAddressSpaceAsync(prepared.NodeManager, ct)
                     .ConfigureAwait(false);
             }
             finally
@@ -943,8 +2379,13 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(nodeManager));
             }
 
-            if (m_dynamicExternalReferences.Remove(nodeManager))
+            if (m_dynamicExternalReferences.ContainsKey(nodeManager))
             {
+                var remaining =
+                    new Dictionary<IAsyncNodeManager, Dictionary<NodeId, IList<IReference>>>(
+                        m_dynamicExternalReferences, RefEqualityComparer.Default);
+                remaining.Remove(nodeManager);
+                m_dynamicExternalReferences = remaining;
                 m_nodeManagers.Remove(nodeManager);
             }
         }
@@ -982,7 +2423,11 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(nodeManager));
             }
 
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            // A manager the server never registered or prepared has no admissions or event bindings to drain.
+            if (!Generations.TryGet(nodeManager, out NodeManagerGeneration? generation) || generation is null)
+            {
+                return;
+            }
             if (generation.Gate.State == NodeManagerGenerationState.Prepared)
             {
                 generation.Gate.Abort();
@@ -1045,7 +2490,8 @@ namespace Opc.Ua.Server
                     if (revision.TryGetGeneration(nodeManager, out NodeManagerGeneration? generation) &&
                         generation!.Gate.TryEnter(out int slot))
                     {
-                        var dispatch = new NotificationDispatchLease(this, generation, monitoredItems, slot);
+                        var dispatch = new NotificationDispatchLease(
+                            this, nodeManager, generation, monitoredItems, slot);
                         try
                         {
                             dispatches.Add(dispatch);
@@ -1080,28 +2526,47 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        async ValueTask IDynamicNodeManagerHost.ResolveUnresolvedSourcesAsync(
+        ValueTask IDynamicNodeManagerHost.ResolveUnresolvedSourcesAsync(
             IAsyncNodeManager nodeManager,
             IReadOnlyCollection<NodeId>? nodeIds,
             CancellationToken cancellationToken)
         {
-            if ((!Server.IsRunning && !NodeManagerReadinessScope.Allows(Server)) ||
-                GetVisibleNodeManager(nodeManager) is not { } visibleNodeManager)
+            if (!Server.IsRunning ||
+                GetLiveGeneration(nodeManager) is not { } generation)
             {
-                return;
+                return default;
             }
+            return ResolveUnresolvedSourcesAsync(generation, nodeIds, cancellationToken);
+        }
 
-            NodeManagerSlot slot = NodeManagerGenerationRegistry.GetOrCreate(visibleNodeManager).Slot;
+        /// <inheritdoc/>
+        ValueTask IDynamicNodeManagerHost.ResolvePublishedSourcesAsync(
+            NodeManagerGeneration generation,
+            CancellationToken cancellationToken)
+        {
+            return ReferenceEquals(GetLiveGeneration(generation.NodeManager), generation)
+                ? ResolveUnresolvedSourcesAsync(generation, null, cancellationToken)
+                : default;
+        }
+
+        private async ValueTask ResolveUnresolvedSourcesAsync(
+            NodeManagerGeneration generation,
+            IReadOnlyCollection<NodeId>? nodeIds,
+            CancellationToken cancellationToken)
+        {
             await ResolveMonitoredItemSourcesAsync(
-                visibleNodeManager,
-                GetUnresolvedMonitoredItems(slot, nodeIds),
+                generation.NodeManager,
+                GetUnresolvedMonitoredItems(generation.Slot, nodeIds),
+                unresolvedOnly: false,
+                generation,
                 cancellationToken).ConfigureAwait(false);
-            if (NodeManagerGenerationRegistry.TryGetOwnerlessSlot(Server, out NodeManagerSlot? ownerless))
+            if (Generations.TryGetOwnerlessSlot(out NodeManagerSlot? ownerless))
             {
                 await ResolveMonitoredItemSourcesAsync(
-                    visibleNodeManager,
+                    generation.NodeManager,
                     GetUnresolvedMonitoredItems(ownerless, nodeIds),
                     unresolvedOnly: true,
+                    generation,
                     cancellationToken).ConfigureAwait(false);
             }
         }
@@ -1141,7 +2606,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             return ResolveMonitoredItemSourcesAsync(
-                nodeManager, monitoredItems, unresolvedOnly: false, cancellationToken);
+                nodeManager, monitoredItems, unresolvedOnly: false, expectedGeneration: null, cancellationToken);
         }
 
         /// <summary>
@@ -1150,15 +2615,18 @@ namespace Opc.Ua.Server
         /// <param name="nodeManager">The node manager associated with the operation.</param>
         /// <param name="monitoredItems">The monitored items included in the operation.</param>
         /// <param name="unresolvedOnly">Whether to skip items rebound since the recovery snapshot was taken.</param>
+        /// <param name="expectedGeneration">The exact target when recovering on behalf of publication.</param>
         /// <param name="cancellationToken">The token used to cancel the operation.</param>
         private async ValueTask ResolveMonitoredItemSourcesAsync(
             IAsyncNodeManager nodeManager,
             IReadOnlyList<IMonitoredItem> monitoredItems,
             bool unresolvedOnly,
+            NodeManagerGeneration? expectedGeneration,
             CancellationToken cancellationToken)
         {
-            IAsyncNodeManager? visibleNodeManager = GetVisibleNodeManager(nodeManager);
-            if (visibleNodeManager is not INodeManagerMonitoredItemSource nodeManagerLifecycle)
+            NodeManagerGeneration? generation = GetLiveGeneration(nodeManager);
+            if (generation?.NodeManager is not INodeManagerMonitoredItemSource nodeManagerLifecycle ||
+                (expectedGeneration is not null && !ReferenceEquals(generation, expectedGeneration)))
             {
                 return;
             }
@@ -1169,8 +2637,11 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
                 var itemLifecycle = (IMonitoredItemGenerationBinding)monitoredItem;
                 long sourceRevision = itemLifecycle.SourceRevision;
-                if (unresolvedOnly && (!itemLifecycle.IsSourceUnavailable ||
-                    itemLifecycle.IsDisposed || itemLifecycle.IsRemoved || itemLifecycle.IsTerminal))
+                if (unresolvedOnly &&
+                    (!itemLifecycle.IsSourceUnavailable ||
+                        itemLifecycle.IsDisposed ||
+                        itemLifecycle.IsRemoved ||
+                        itemLifecycle.IsTerminal))
                 {
                     continue;
                 }
@@ -1252,15 +2723,22 @@ namespace Opc.Ua.Server
                 statusCode == StatusCodes.BadFilterLiteralInvalid;
         }
 
-        private IAsyncNodeManager? GetVisibleNodeManager(IAsyncNodeManager nodeManager)
+        private NodeManagerGeneration? GetLiveGeneration(IAsyncNodeManager nodeManager)
         {
             return m_nodeManagers.Revision.TryGetGeneration(nodeManager, out NodeManagerGeneration? generation) &&
                 generation!.Gate.State == NodeManagerGenerationState.Live
-                    ? generation.NodeManager
+                    ? generation
                     : null;
         }
 
         /// <inheritdoc/>
+#if NET5_0_OR_GREATER
+        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
+            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
+            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
+#else
+        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
+#endif
         public void RegisterNamespaceManager(string namespaceUri, INodeManager nodeManager)
         {
             RegisterNamespaceManager(namespaceUri, nodeManager.ToAsyncNodeManager());
@@ -1289,23 +2767,22 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            ThrowIfNamespaceRegistrationFromDecision();
-            m_namespaceRegistrationSemaphore.Wait();
-            try
-            {
-                int index = Server.NamespaceUris.GetIndexOrAppend(namespaceUri);
-                m_nodeManagers.RegisterNamespace(
-                    index,
-                    preparingNodeManager ?? nodeManager,
-                    visible: preparingNodeManager is null);
-            }
-            finally
-            {
-                m_namespaceRegistrationSemaphore.Release();
-            }
+            ThrowIfNamespaceRegistrationFromGetter();
+            ChangeNamespaceRegistration(
+                namespaceUri, preparingNodeManager ?? nodeManager,
+                register: true, visible: preparingNodeManager is null);
+
+            ServerUrisVersion.Update(Server);
         }
 
         /// <inheritdoc/>
+#if NET5_0_OR_GREATER
+        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
+            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
+            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
+#else
+        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
+#endif
         public bool UnregisterNamespaceManager(string namespaceUri, INodeManager nodeManager)
         {
             return UnregisterNamespaceManager(namespaceUri, null, nodeManager);
@@ -1317,7 +2794,10 @@ namespace Opc.Ua.Server
             return UnregisterNamespaceManager(namespaceUri, nodeManager, null);
         }
 
-        private bool UnregisterNamespaceManager(string namespaceUri, IAsyncNodeManager? asyncNodeManager, INodeManager? nodeManager)
+        private bool UnregisterNamespaceManager(
+            string namespaceUri,
+            IAsyncNodeManager? asyncNodeManager,
+            INodeManager? nodeManager)
         {
             if (string.IsNullOrEmpty(namespaceUri))
             {
@@ -1331,26 +2811,145 @@ namespace Opc.Ua.Server
 
             IAsyncNodeManager candidate = asyncNodeManager ?? nodeManager!.ToAsyncNodeManager();
             ChangePreparer.StagingServer? staging =
-                ChangePreparer.GetServer(GetPreparingNodeManager(candidate) ?? candidate);
+                ChangePreparer.GetServer(GetPreparingNodeManager(candidate, nodeManager) ?? candidate);
             if (staging is { IsStaging: true })
             {
                 return staging.UnstageNamespaceRegistration(namespaceUri);
             }
 
-            ThrowIfNamespaceRegistrationFromDecision();
-            m_namespaceRegistrationSemaphore.Wait();
-            try
+            ThrowIfNamespaceRegistrationFromGetter();
+            return ChangeNamespaceRegistration(namespaceUri, candidate, register: false, visible: true);
+        }
+
+        /// <summary>
+        /// Applies unrelated aliases to both reserved images and waits only for conflicting namespace changes.
+        /// </summary>
+        private bool ChangeNamespaceRegistration(
+            string namespaceUri,
+            IAsyncNodeManager nodeManager,
+            bool register,
+            bool visible)
+        {
+            while (true)
             {
-                int namespaceIndex = Server.NamespaceUris.GetIndex(namespaceUri);
-                return namespaceIndex >= 0 && m_nodeManagers.UnregisterNamespace(
-                    namespaceIndex,
-                    asyncNodeManager,
-                    nodeManager);
+                SemaphoreSlim released;
+                NamespacePublication waiting;
+                m_namespaceRegistrationSemaphore.Wait();
+                try
+                {
+                    if (TryChangeNamespaceRegistration(
+                        namespaceUri, nodeManager, register, visible, out bool changed,
+                        out NamespacePublication? publication))
+                    {
+                        return changed;
+                    }
+                    waiting = publication;
+                    released = waiting.AddWaiter();
+                }
+                finally
+                {
+                    m_namespaceRegistrationSemaphore.Release();
+                }
+                using (released)
+                {
+                    try
+                    {
+                        released.Wait();
+                    }
+                    finally
+                    {
+                        m_namespaceRegistrationSemaphore.Wait();
+                        try
+                        {
+                            waiting.RemoveWaiter(released);
+                        }
+                        finally
+                        {
+                            m_namespaceRegistrationSemaphore.Release();
+                        }
+                    }
+                }
             }
-            finally
+        }
+
+        /// <summary>
+        /// Applies namespace changes asynchronously, without borrowing a thread for a conflicting decision wait.
+        /// </summary>
+        private async ValueTask<bool> ChangeNamespaceRegistrationAsync(
+            string namespaceUri,
+            IAsyncNodeManager nodeManager,
+            bool register,
+            bool visible,
+            CancellationToken cancellationToken)
+        {
+            while (true)
             {
-                m_namespaceRegistrationSemaphore.Release();
+                Task released;
+                await m_namespaceRegistrationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    if (TryChangeNamespaceRegistration(
+                        namespaceUri, nodeManager, register, visible, out bool changed,
+                        out NamespacePublication? publication))
+                    {
+                        return changed;
+                    }
+                    released = publication.WhenReleased;
+                }
+                finally
+                {
+                    m_namespaceRegistrationSemaphore.Release();
+                }
+                await released.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Attempts one namespace mutation or identifies the exact publication whose release makes it admissible.
+        /// </summary>
+        private bool TryChangeNamespaceRegistration(
+            string namespaceUri,
+            IAsyncNodeManager nodeManager,
+            bool register,
+            bool visible,
+            out bool changed,
+            [NotNullWhen(false)] out NamespacePublication? blockingPublication)
+        {
+            NamespacePublication? publication = m_namespacePublication;
+            int namespaceIndex = Server.NamespaceUris.GetIndex(namespaceUri);
+            if (publication is not null &&
+                (publication.ReservedUris.Contains(namespaceUri) ||
+                    publication.Routes.ConflictsWithNamespace(namespaceIndex, nodeManager)))
+            {
+                changed = false;
+                blockingPublication = publication;
+                return false;
+            }
+            blockingPublication = null;
+            if (register && namespaceIndex < 0)
+            {
+                namespaceIndex = publication is not null
+                    ? publication.Namespaces.GetIndexOrAppend(namespaceUri)
+                    : Server.NamespaceUris.GetIndexOrAppend(namespaceUri);
+            }
+            if (namespaceIndex < 0)
+            {
+                changed = false;
+            }
+            else if (publication is not null)
+            {
+                changed = publication.Routes.ChangeNamespace(namespaceIndex, nodeManager, register, visible);
+            }
+            else if (register)
+            {
+                m_nodeManagers.RegisterNamespace(namespaceIndex, nodeManager, visible);
+                changed = true;
+            }
+            else
+            {
+                changed = m_nodeManagers.UnregisterNamespace(namespaceIndex, nodeManager, null);
+            }
+            return true;
         }
 
         private static void ValidatePreparedNodeManager(PreparedNodeManager prepared)
@@ -1363,31 +2962,56 @@ namespace Opc.Ua.Server
         }
 
         private static void SetExistingEventSubscriptionSuppression(
-            IAsyncNodeManager nodeManager,
+            IAsyncNodeManager resourceOwner,
             bool suppress)
         {
-            if (nodeManager is AsyncCustomNodeManager asyncCustomNodeManager)
+            if (resourceOwner is AsyncCustomNodeManager asyncCustomNodeManager)
             {
                 asyncCustomNodeManager.SuppressExistingEventSubscriptions = suppress;
             }
-            else if (nodeManager.SyncNodeManager is CustomNodeManager2 customNodeManager)
+            else if (resourceOwner.SyncNodeManager is CustomNodeManager2 customNodeManager)
             {
                 customNodeManager.SuppressExistingEventSubscriptions = suppress;
             }
         }
 
+        /// <summary>
+        /// Determines whether the exact facade is present in the current routing view.
+        /// </summary>
+        internal bool IsExactlyRegisteredNodeManager(IAsyncNodeManager nodeManager)
+        {
+            return m_nodeManagers.Revision.NodeManagers.Any(candidate => ReferenceEquals(candidate, nodeManager));
+        }
+
         private IAsyncNodeManager? GetPreparingNodeManager(
-            IAsyncNodeManager nodeManager)
+            IAsyncNodeManager nodeManager,
+            INodeManager? legacyNodeManager = null)
         {
             lock (m_preparingNodeManagersLock)
             {
-                return m_preparingNodeManagers.FirstOrDefault(candidate =>
-                    ReferenceEquals(candidate, nodeManager) ||
-                    (candidate.SyncNodeManager is { } candidateSync &&
-                        nodeManager.SyncNodeManager is { } nodeManagerSync &&
-                        ReferenceEquals(
-                            candidateSync,
-                            nodeManagerSync)));
+                IAsyncNodeManager identity = NodeManagerGenerationRegistry.GetGenerationIdentity(nodeManager);
+                IAsyncNodeManager? exact = m_preparingNodeManagers.FirstOrDefault(candidate =>
+                    ReferenceEquals(NodeManagerGenerationRegistry.GetGenerationIdentity(candidate), identity));
+                if (exact is not null || legacyNodeManager is null)
+                {
+                    return exact;
+                }
+
+                // Only an explicit legacy call may match a candidate through its synchronous view.
+                IAsyncNodeManager? legacyMatch = null;
+                foreach (IAsyncNodeManager candidate in m_preparingNodeManagers)
+                {
+                    if (!ReferenceEquals(candidate.SyncNodeManager, legacyNodeManager))
+                    {
+                        continue;
+                    }
+                    if (legacyMatch is not null)
+                    {
+                        return null;
+                    }
+                    legacyMatch = candidate;
+                }
+                return legacyMatch;
             }
         }
 
@@ -1455,6 +3079,13 @@ namespace Opc.Ua.Server
             Volatile.Read(ref m_shutdownCompletedNodeManagerCount);
 
         /// <inheritdoc/>
+#if NET5_0_OR_GREATER
+        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
+            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
+            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
+#else
+        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
+#endif
         public IReadOnlyList<INodeManager> NodeManagers
             => [.. m_nodeManagers.Select(manager => manager.SyncNodeManager)];
 
@@ -1486,15 +3117,18 @@ namespace Opc.Ua.Server
             /// Captures one generation admission and the monitored items covered by the dispatch.
             /// </summary>
             /// <param name="owner">The master node manager responsible for releasing this dispatch lease.</param>
+            /// <param name="nodeManager">The exact routed manager receiving the callback.</param>
             /// <param name="generation">The generation admitted by the lease.</param>
             /// <param name="monitoredItems">The monitored items included in the operation.</param>
             /// <param name="slot">The striped generation gate slot released by this lease.</param>
             public NotificationDispatchLease(
                 MasterNodeManager owner,
+                IAsyncNodeManager nodeManager,
                 NodeManagerGeneration generation,
                 IEventMonitoredItem[] monitoredItems,
                 int slot)
             {
+                m_nodeManager = nodeManager;
                 Generation = generation;
                 MonitoredItems = monitoredItems;
                 var emission = new SourceEmissionAdmission(owner, generation, slot);
@@ -1504,7 +3138,9 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets the node manager receiving the notification dispatch.
             /// </summary>
-            public IAsyncNodeManager NodeManager => Generation.NodeManager;
+            /// <exception cref="ObjectDisposedException">The notification dispatch lease has been released.</exception>
+            public IAsyncNodeManager NodeManager => Volatile.Read(ref m_nodeManager) ??
+                throw new ObjectDisposedException(nameof(NotificationDispatchLease));
 
             /// <summary>
             /// Gets the exact generation protected by this lease.
@@ -1540,8 +3176,20 @@ namespace Opc.Ua.Server
             /// <inheritdoc />
             public void Dispose()
             {
-                m_origin.Dispose();
+                try
+                {
+                    m_origin.Dispose();
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref m_nodeManager, null);
+                }
             }
+
+            /// <summary>
+            /// The routed callback owner, released when the dispatch ends.
+            /// </summary>
+            private IAsyncNodeManager? m_nodeManager;
 
             /// <summary>
             /// Owns the dispatch admission and revokes any escaped refresh targets.
@@ -1561,35 +3209,31 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Acquires mutation admission without retaining it while a durable lifecycle decision is pending.
         /// </summary>
+        /// <param name="callbackPermit">The callback's exact host admission, if it is still active.</param>
         /// <param name="cancellationToken">The cancellation token for the waiting service operation.</param>
-        /// <returns>
-        /// True when this call acquired mutation admission; false when an active callback already owns it.
-        /// </returns>
-        private async ValueTask<bool> AcquireDynamicMutationAdmissionAsync(CancellationToken cancellationToken)
+        /// <returns>The owned or borrowed address-space mutation admission.</returns>
+        private async ValueTask<INodeManagerBatchAdmission> AcquireDynamicMutationAdmissionAsync(
+            NodeManagerCallbackPermit? callbackPermit,
+            CancellationToken cancellationToken)
         {
-            ThrowIfNodeManagementFromDecision();
-            if (HasActiveCallbackPermit(
-                    CaptureLifecycleCallbackPermit(),
-                    NodeManagerAdmissionCapability.AddressSpaceMutation))
+            while (true)
             {
-                Task? pendingDecision = Volatile.Read(ref m_lifecycleDecisionCompletion)?.Task;
+                Task? pendingDecision = Volatile.Read(ref m_lifecycleDecisionWindow)?.Completion.Task;
                 if (pendingDecision is not null)
                 {
                     await pendingDecision.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    continue;
                 }
-                return false;
-            }
 
-            while (true)
-            {
-                await m_dynamicMutationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-                Task? pending = Volatile.Read(ref m_lifecycleDecisionCompletion)?.Task;
-                if (pending is null)
+                INodeManagerBatchAdmission admission = await AcquireHostAdmissionAsync(
+                    callbackPermit,
+                    NodeManagerAdmissionCapability.AddressSpaceMutation,
+                    cancellationToken).ConfigureAwait(false);
+                if (Volatile.Read(ref m_lifecycleDecisionWindow) is null)
                 {
-                    return true;
+                    return admission;
                 }
-                m_dynamicMutationSemaphore.Release();
-                await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
+                admission.Dispose();
             }
         }
 
@@ -1599,8 +3243,7 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">The cancellation token for the waiting service operation.</param>
         private async ValueTask WaitForLifecycleDecisionAsync(CancellationToken cancellationToken)
         {
-            ThrowIfNodeManagementFromDecision();
-            while (Volatile.Read(ref m_lifecycleDecisionCompletion)?.Task is { } pending)
+            while (Volatile.Read(ref m_lifecycleDecisionWindow)?.Completion.Task is { } pending)
             {
                 await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -1609,45 +3252,33 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Opens the mutation-admission window before releasing lifecycle semaphores for a durable decision.
         /// </summary>
-        private void BeginLifecycleDecisionWindow()
+        /// <param name="reservation">The reservation that owns the durable decision.</param>
+        private void BeginLifecycleDecisionWindow(LifecycleWriter.Mutation.DecisionWindow reservation)
         {
-            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (Interlocked.CompareExchange(ref m_lifecycleDecisionCompletion, completion, null) is not null)
+            var window = new LifecycleDecisionWindow(reservation);
+            if (Interlocked.CompareExchange(ref m_lifecycleDecisionWindow, window, null) is not null)
             {
                 throw new InvalidOperationException("A lifecycle decision window is already active.");
             }
-            m_currentLifecycleDecision.Value = completion.Task;
         }
 
         /// <summary>
         /// Closes the mutation-admission window after prepared routes and references are released.
         /// </summary>
+        /// <exception cref="InvalidOperationException">There is no active decision window.</exception>
         private void EndLifecycleDecisionWindow()
         {
-            TaskCompletionSource<bool>? completion = Interlocked.Exchange(
-                ref m_lifecycleDecisionCompletion,
-                null);
-            if (completion is null)
-            {
+            LifecycleDecisionWindow window = Interlocked.Exchange(ref m_lifecycleDecisionWindow, null) ??
                 throw new InvalidOperationException("No lifecycle decision window is active.");
-            }
-            m_currentLifecycleDecision.Value = null;
-            completion.TrySetResult(true);
+            window.Completion.TrySetResult(true);
         }
 
         /// <summary>
-        /// Rejects serving namespace changes from callbacks inside their own publication reservation.
+        /// Rejects serving namespace mutation from a legacy namespace getter.
         /// </summary>
-        private void ThrowIfNamespaceRegistrationFromDecision()
+        private void ThrowIfNamespaceRegistrationFromGetter()
         {
-            Task? current = m_currentLifecycleDecision.Value;
-            if (current is not null &&
-                ReferenceEquals(current, Volatile.Read(ref m_lifecycleDecisionCompletion)?.Task))
-            {
-                throw new InvalidOperationException(
-                    "Namespace registration cannot change serving routes from the durable decision callback.");
-            }
-            if (m_currentNamespacePublication.Value is { IsCompleted: false })
+            if (Volatile.Read(ref m_namespacePublicationOwner)?.IsRoutePreparationThread == true)
             {
                 throw new InvalidOperationException(
                     "Namespace registration cannot change serving routes from a lifecycle publication callback.");
@@ -1655,20 +3286,21 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Rejects node-management re-entry from the durable decision callback that is waiting for completion.
+        /// Rejects address-space mutation from the exact decision whose reservation it would wait for.
         /// </summary>
-        private void ThrowIfNodeManagementFromDecision()
+        internal void ThrowIfDecisionReservesAddressSpace(NodeManagerDecisionContext? context)
         {
-            ThrowIfNodeManagementFromDecision(m_currentLifecycleDecision.Value is { IsCompleted: false });
-        }
-
-        private static void ThrowIfNodeManagementFromDecision(bool isLifecycleDecision)
-        {
-            if (isLifecycleDecision)
+            if (IsDecisionReservingAddressSpace(context))
             {
                 throw new InvalidOperationException(
-                    "Node management cannot modify serving routes from the durable decision callback.");
+                    "The address space cannot change from the durable decision callback.");
             }
+        }
+
+        private bool IsDecisionReservingAddressSpace(NodeManagerDecisionContext? context)
+        {
+            return context is not null &&
+                Volatile.Read(ref m_lifecycleDecisionWindow)?.Reservation.Includes(context) == true;
         }
 
         /// <summary>
@@ -1693,28 +3325,112 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Captures the active callback permit for a lifecycle preparation started from a manager callback.
+        /// Captures the capabilities that remain owned by an admission.
         /// </summary>
-        /// <returns>The current callback permit, if present.</returns>
-        internal NodeManagerCallbackPermit? CaptureLifecycleCallbackPermit()
+        /// <param name="admission">The admission to inspect.</param>
+        /// <returns>The capabilities that a nested callback may pass to its children.</returns>
+        private static NodeManagerAdmissionCapability GetAdmissionCapabilities(INodeManagerBatchAdmission admission)
         {
-            return m_lifecycleCallbackPermit.Value;
+            NodeManagerAdmissionCapability capabilities = NodeManagerAdmissionCapability.None;
+            if (admission.Includes(NodeManagerAdmissionCapability.AddressSpaceMutation))
+            {
+                capabilities |= NodeManagerAdmissionCapability.AddressSpaceMutation;
+            }
+            if (admission.Includes(NodeManagerAdmissionCapability.ServerLifecycle))
+            {
+                capabilities |= NodeManagerAdmissionCapability.ServerLifecycle;
+            }
+            return capabilities;
+        }
+
+        /// <summary>
+        /// Accepts only a permit issued by this host; foreign contexts carry no admission here.
+        /// </summary>
+        internal NodeManagerCallbackPermit? GetExplicitCallbackPermit(OperationContext? context)
+        {
+            NodeManagerCallbackPermit? permit = context?.NodeManagerCallbackPermit;
+            return permit?.HostId == m_nodeManagementHostId ? permit : null;
         }
 
         private readonly ILogger m_logger;
         private readonly SemaphoreSlim m_dynamicMutationSemaphore = new(1, 1);
+
+        /// <summary>The first delay before retrying a removal rejected by a reserved source node.</summary>
+        private const double kDeferredReferenceRetryDelayMs = 10;
+
+        /// <summary>The longest delay between retries of a removal rejected by a reserved source node.</summary>
+        private const double kDeferredReferenceMaxRetryDelayMs = 1000;
+
+        /// <summary>Contribution pruning deferred by deletions that could not enter mutation admission.</summary>
+        private readonly ConcurrentQueue<DeferredReferencePrune> m_deferredReferencePrunes = new();
+
+        /// <summary>Serving removals that a reserved source node or a failed retry left unfinished.</summary>
+        private readonly ConcurrentQueue<DeferredServingRemoval> m_deferredServingRemovals = new();
+
+        /// <summary>Type removals waiting for a lifecycle publication decision.</summary>
+        private readonly ConcurrentQueue<DeferredTypeRemoval> m_deferredTypeRemovals = new();
+
+        /// <summary>Guards scheduling and stopping of the deferred deletion drain.</summary>
+        private readonly Lock m_deferredReferenceDrainLock = new();
+
+        /// <summary>Cancels the deferred deletion drain when the node managers are disposed.</summary>
+        private readonly CancellationTokenSource m_deferredReferenceDrainCancellation = new();
+
+        /// <summary>The most recently started deferred deletion drain.</summary>
+        private Task m_deferredReferenceDrain = Task.CompletedTask;
+
+        /// <summary>True while a deferred deletion drain is running or about to run.</summary>
+        private bool m_deferredReferenceDrainScheduled;
+
+        /// <summary>True when a drain was requested while one was running, after its current pass began.</summary>
+        private bool m_deferredReferenceDrainRequested;
+
+        /// <summary>True once disposal stopped the deferred deletion drain.</summary>
+        private bool m_deferredReferenceDrainStopped;
+
         private readonly SemaphoreSlim m_startupShutdownSemaphoreSlim = new(1, 1);
         private readonly SemaphoreSlim m_namespaceRegistrationSemaphore = new(1, 1);
+
+        /// <summary>The exact reservation accepting unrelated aliases while its durable decision is pending.</summary>
+        private NamespacePublication? m_namespacePublication;
+
+        /// <summary>
+        /// Serializes the AddReferences data-model checks with the reference mutations they guard.
+        /// </summary>
+        private readonly SemaphoreSlim m_addReferenceSemaphore = new(1, 1);
+
+        /// <summary>
+        /// Gets the generation registry of this server, owned by its routing table.
+        /// </summary>
+        internal NodeManagerGenerationRegistry Generations => m_nodeManagers.Generations;
+
         private readonly NodeManagerRoutingTable m_nodeManagers;
 
         /// <summary>The boundary supplied before the host is bound to the server.</summary>
         private readonly INodeManagerHostBoundary? m_hostBoundary;
-        private readonly AsyncLocal<NodeManagerCallbackPermit?> m_lifecycleCallbackPermit = new();
-        private TaskCompletionSource<bool>? m_lifecycleDecisionCompletion;
-        private readonly AsyncLocal<Task?> m_currentLifecycleDecision = new();
+        private readonly Guid m_nodeManagementHostId = Guid.NewGuid();
+        private LifecycleDecisionWindow? m_lifecycleDecisionWindow;
 
-        /// <summary>Marks this execution context's namespace reservation until it is released.</summary>
-        private readonly AsyncLocal<Task?> m_currentNamespacePublication = new();
+        /// <summary>The publication owning namespace admission, including before the decision starts.</summary>
+        private LifecycleWriter.Mutation.DecisionWindow? m_namespacePublicationOwner;
+
+        /// <summary>
+        /// Couples the published host wait with the exact decision owner until reservations are released.
+        /// </summary>
+        /// <param name="reservation">The reservation that owns the durable decision.</param>
+        private sealed class LifecycleDecisionWindow(LifecycleWriter.Mutation.DecisionWindow reservation)
+        {
+            /// <summary>
+            /// The reservation owning this window.
+            /// </summary>
+            public LifecycleWriter.Mutation.DecisionWindow Reservation { get; } = reservation;
+
+            /// <summary>
+            /// Completes after the host releases the window.
+            /// </summary>
+            public TaskCompletionSource<bool> Completion { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         /// <summary>
         /// Identifies the system configuration and diagnostics role across view changes.
@@ -1731,11 +3447,13 @@ namespace Opc.Ua.Server
 
         private readonly HashSet<object> m_shutdownCompletedNodeManagers =
             new(RefEqualityComparer.Default);
+
         private int m_shutdownCompletedNodeManagerCount;
         private readonly List<IAsyncNodeManager> m_preparingNodeManagers = [];
         private readonly Lock m_preparingNodeManagersLock = new();
+
         private volatile Dictionary<IAsyncNodeManager, Dictionary<NodeId, IList<IReference>>>
-            m_dynamicExternalReferences = [];
+            m_dynamicExternalReferences = new(RefEqualityComparer.Default);
         private Dictionary<NodeId, IList<IReference>>? m_foundationExternalReferences;
 
         private readonly Lock m_retiringEventGenerationsLock = new();
@@ -1753,6 +3471,83 @@ namespace Opc.Ua.Server
         /// Allows repeated asynchronous disposal calls to await the same cleanup work.
         /// </summary>
         private Task m_disposalTask = Task.CompletedTask;
+
+        /// <summary>
+        /// Keeps namespace admission and its synchronous waiters attached to one exact routing publication.
+        /// </summary>
+        private sealed class NamespacePublication
+        {
+            /// <summary>
+            /// Captures the reserved route image, string-table owner and unpublished namespace suffix.
+            /// </summary>
+            public NamespacePublication(
+                NodeManagerRoutingTable.PreparedRoutes routes,
+                StringTable.Publication namespaces,
+                IEnumerable<string> reservedUris)
+            {
+                Routes = routes;
+                Namespaces = namespaces;
+                ReservedUris = new HashSet<string>(reservedUris, StringComparer.Ordinal);
+            }
+
+            /// <summary>
+            /// Gets the exact routing reservation that accepts permitted alias mutations.
+            /// </summary>
+            public NodeManagerRoutingTable.PreparedRoutes Routes { get; }
+
+            /// <summary>
+            /// Gets the exact namespace reservation that preserves staged namespace indices.
+            /// </summary>
+            public StringTable.Publication Namespaces { get; }
+
+            /// <summary>
+            /// Gets the unpublished URI suffix whose registration must await the decision.
+            /// </summary>
+            public HashSet<string> ReservedUris { get; }
+
+            /// <summary>
+            /// Gets completion after all reservations belonging to the decision have been released.
+            /// </summary>
+            public Task WhenReleased => m_released.Task;
+
+            /// <summary>
+            /// Creates a synchronous compatibility waiter owned and disposed by its registration call.
+            /// </summary>
+            public SemaphoreSlim AddWaiter()
+            {
+                var waiter = new SemaphoreSlim(0, 1);
+                m_waiters.Add(waiter);
+                return waiter;
+            }
+
+            /// <summary>
+            /// Removes a completed or interrupted compatibility waiter before its caller disposes it.
+            /// </summary>
+            public void RemoveWaiter(SemaphoreSlim waiter)
+            {
+                m_waiters.Remove(waiter);
+            }
+
+            /// <summary>
+            /// Releases conflicting registration calls after publication or abandonment has released all reservations.
+            /// </summary>
+            public void ReleaseWaiters()
+            {
+                foreach (SemaphoreSlim waiter in m_waiters)
+                {
+                    waiter.Release();
+                }
+                m_waiters.Clear();
+                m_released.TrySetResult(true);
+            }
+
+            /// <summary>Waiters accessed only within the host's short namespace mutation admission.</summary>
+            private readonly List<SemaphoreSlim> m_waiters = [];
+
+            /// <summary>Completion for cancellable asynchronous namespace admission.</summary>
+            private readonly TaskCompletionSource<bool> m_released =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
     }
 
     /// <summary>
@@ -1768,11 +3563,25 @@ namespace Opc.Ua.Server
             NodeId referenceTypeId,
             bool isInverse,
             NodeId targetId)
+            : this(sourceId, referenceTypeId, isInverse, targetId, deletedTarget: null)
+        {
+        }
+
+        /// <summary>
+        /// Captures a reference removed with its target node.
+        /// </summary>
+        internal LocalReference(
+            NodeId sourceId,
+            NodeId referenceTypeId,
+            bool isInverse,
+            NodeId targetId,
+            NodeState? deletedTarget)
         {
             SourceId = sourceId;
             ReferenceTypeId = referenceTypeId;
             IsInverse = isInverse;
             TargetId = targetId;
+            DeletedTarget = deletedTarget;
         }
 
         /// <summary>
@@ -1794,6 +3603,31 @@ namespace Opc.Ua.Server
         /// The target of the reference.
         /// </summary>
         public NodeId TargetId { get; }
+
+        /// <summary>
+        /// Gets the exact target removed when this cleanup was captured, if known.
+        /// </summary>
+        internal NodeState? DeletedTarget { get; }
+    }
+
+    /// <summary>
+    /// Retains the exact target that owns an external-reference contribution.
+    /// </summary>
+    internal sealed class OwnedExternalReference : NodeStateReference
+    {
+        /// <summary>
+        /// Creates a contribution without exposing its target as local source storage.
+        /// </summary>
+        internal OwnedExternalReference(NodeId referenceTypeId, bool isInverse, NodeState target)
+            : base(referenceTypeId, isInverse, target.NodeId)
+        {
+            TargetNode = target;
+        }
+
+        /// <summary>
+        /// Gets the target instance that registered this contribution.
+        /// </summary>
+        internal NodeState TargetNode { get; }
     }
 
     /// <summary>
@@ -2076,6 +3910,15 @@ namespace Opc.Ua.Server
         [LoggerMessage(EventId = ServerEventIds.MasterNodeManager + 25, Level = LogLevel.Error,
             Message = "NodeManager failed a node-management operation.")]
         public static partial void NodeManagementOperationFailed(this ILogger logger, Exception ex);
+
+        /// <summary>
+        /// Logs a failure while removing serving references deferred by a node deletion.
+        /// </summary>
+        /// <param name="logger">The logger receiving the diagnostic messages.</param>
+        /// <param name="ex">The exception that caused the failure.</param>
+        [LoggerMessage(EventId = ServerEventIds.MasterNodeManager + 26, Level = LogLevel.Error,
+            Message = "Removing references deferred by a node deletion failed.")]
+        public static partial void DeferredReferenceRemovalFailed(this ILogger logger, Exception ex);
 
         /// <summary>
         /// Logs an authorization check in which the current user has no granted role.

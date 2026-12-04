@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -43,6 +17,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
     [Category("NodeManager")]
     public sealed class MonitoredItemBatchIsolationRegressionTests
     {
+        /// <summary>
+        /// A concurrent source release finishes deletion, but a missing item with a live source remains invalid.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task DeleteRechecksSourceAfterOwnerReportsMissingItemAsync(bool sourceReleased)
+        {
+            using var harness = new BatchHarness(partial: false);
+            harness.SimulateSourceReleaseDuringDelete(sourceReleased);
+            await harness.DispatchAsync(setMode: false, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(harness.Errors[0].StatusCode, Is.EqualTo(
+                sourceReleased ? StatusCodes.Good : StatusCodes.BadMonitoredItemIdInvalid));
+        }
+
         /// <summary>
         /// Verifies that one owner's failure preserves completed item results and still dispatches later owners.
         /// </summary>
@@ -128,11 +116,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 owner.SetupGet(value => value.NamespaceUris).Returns([uri]);
                 owner.Setup(value => value.GetManagerHandleAsync(
                         source.NodeId, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<object>(source));
+                    .Returns(new ValueTask<object?>(source));
                 owner.Setup(value => value.GetNodeMetadataAsync(
                         It.IsAny<OperationContext>(), It.IsAny<object>(),
                         It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<NodeMetadata>(new NodeMetadata(source, source.NodeId)
+                    .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(source, source.NodeId)
                     {
                         NodeClass = NodeClass.Object,
                         EventNotifier = EventNotifiers.SubscribeToEvents
@@ -297,10 +285,25 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     item.SetupGet(value => value.Id).Returns((uint)i + 1);
                     item.SetupGet(value => value.NodeManager).Returns(m_owners[i + 1]);
                     item.SetupGet(value => value.ManagerHandle).Returns(new NodeHandle());
+                    bool monitorsAllEvents = i == 0 && allEvents;
                     item.SetupGet(value => value.MonitoredItemType).Returns(
-                        i == 0 && allEvents
+                        monitorsAllEvents
                             ? MonitoredItemTypeMask.Events | MonitoredItemTypeMask.AllEvents
                             : MonitoredItemTypeMask.Events);
+                    item.SetupGet(value => value.MonitoringAllEvents).Returns(monitorsAllEvents);
+                    if (monitorsAllEvents)
+                    {
+                        // Deletion releases existing subscriptions; it cannot invent bindings for this mock item.
+                        foreach (IAsyncNodeManager owner in m_owners)
+                        {
+                            Assert.That(m_master.TryGetCurrentGeneration(owner, out NodeManagerGeneration? generation),
+                                Is.True);
+                            GenerationEventBindingRecord? binding = generation!.GetEventBinding(
+                                item.Object, unsubscribe: false);
+                            Assert.That(binding, Is.Not.Null);
+                            binding!.State = GenerationEventBindingState.Bound;
+                        }
+                    }
                     m_items[i] = item.Object;
                 }
                 m_items[2] = null!;
@@ -323,6 +326,32 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     await m_master.DeleteMonitoredItemsAsync(context, 1, m_items, Errors, ct).ConfigureAwait(false);
                 }
+            }
+
+            /// <summary>
+            /// Controls whether the source is detached by the time the owner reports that the item is missing.
+            /// </summary>
+            public void SimulateSourceReleaseDuringDelete(bool sourceReleased)
+            {
+                var item = new Mock<IMonitoredItem>();
+                Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+                bool detached = false;
+                binding.SetupGet(value => value.IsRemoved).Returns(true);
+                binding.SetupGet(value => value.IsSourceUnavailable).Returns(() => detached);
+                item.SetupGet(value => value.NodeManager).Returns(m_owners[0]);
+                m_items[0] = item.Object;
+                Mock.Get(m_owners[0]).Setup(value => value.DeleteMonitoredItemsAsync(
+                        It.IsAny<OperationContext>(), It.IsAny<IList<IMonitoredItem>>(),
+                        It.IsAny<IList<bool>>(), It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns((OperationContext _, IList<IMonitoredItem> _, IList<bool> processed,
+                        IList<ServiceResult> errors, CancellationToken _) =>
+                    {
+                        detached = sourceReleased;
+                        processed[0] = true;
+                        errors[0] = StatusCodes.BadMonitoredItemIdInvalid;
+                        return default;
+                    });
             }
 
             /// <summary>

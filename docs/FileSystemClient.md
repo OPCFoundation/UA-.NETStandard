@@ -460,12 +460,30 @@ continuation's lookahead reference. It does not snapshot the directory or
 apply the materialized binder's `MaxEntries` limit. Named-child lookup scans
 without retaining unrelated entries and stops when it finds a match.
 
-The cursor is disposed exactly once on exhaustion, cancellation, or
-continuation release. Cancellation affects only the active page; cancelling
-an already completed page does not cancel later pages. Synchronous
-continuation release starts and observes asynchronous cursor cleanup without
-blocking its caller. The system surfaces provider failures instead of
-returning an empty directory.
+Each opened cursor receives one disposal attempt on exhaustion, cancellation,
+or continuation release. Cancellation affects only the active page; cancelling
+an already completed page does not cancel later pages. Synchronous continuation
+release starts asynchronous cursor cleanup and does not wait for incomplete
+cleanup to finish. Provider failures during enumeration are reported rather
+than returned as an empty directory.
+
+The host registers each cursor before opening it. Address-space deletion closes
+new cursor admission and waits for registered cursors and their cleanup before
+closing the node manager's file handles. Direct node-manager disposal can
+request file-handle shutdown while cursor cleanup is still pending. If cursor
+disposal fails, the host retains the exact
+cursor and error and does not retry disposal. Deletion reports the failure and
+leaves the nodes in place until an authorized host verifies cleanup through
+[NodeManager cleanup recovery](NodeManagers.md#recovering-retained-cleanup).
+Active browsers must receive distinct enumerator instances, including across
+mounts. A second browser is rejected if the provider returns an enumerator
+that is still active or retained after failed cleanup; it does not dispose
+the first browser's enumerator.
+
+Synchronous continuation release cannot report an asynchronous cleanup
+failure; it is logged and remains available to the host's recovery service.
+If the node manager's bounded disposal wait expires, `NodeManagerCleanupDeferredException`
+provides a completion task for the still-owned cleanup.
 
 Before Delete or MoveOrCopy reaches an arbitrary provider, the lazy host
 validates the decoded provider path. Separator-only root aliases resolve to
@@ -505,6 +523,16 @@ EOF; later `SetPosition` calls can seek backwards. Erase truncates before the
 handle is published. The physical provider uses `FileAccess.ReadWrite` and
 `FileShare.None` for combined access, with `Create` for erase and `OpenOrCreate`
 otherwise.
+
+A mount bounds the files it keeps open through `FileType.Open`, because every
+open holds a provider stream until it is closed or its session ends.
+`FileSystemNodeManager.MaxOpenFilesPerSession` and
+`FileDirectoryBindingOptions.MaxOpenFilesPerSession` (64 by default) limit the
+files one session keeps open in the mount; `MaxOpenFiles` (1024 by default)
+limits the files all sessions keep open in it. Zero means no limit. An open
+beyond a limit fails with `BadTooManyOperations`, and a closed file, or the end
+of its session, releases its place. A Read allocates at most the bytes left
+after the position of a seekable stream.
 
 Each handle serializes Read, Write, GetPosition, and SetPosition. Explicit Close
 stops admission, drains operations already admitted, then closes the stream.
@@ -555,7 +583,7 @@ whose targets are inside the mount, dangling links, and the configured root
 and every existing ancestor of that root. Use a physical root path without
 linked ancestors (for example, avoid the `/var` alias on systems where it is
 a symlink). The checks run before root creation and again on operations.
-On .NET 8 and later, the ReferenceServer resolves system temporary-directory
+On .NET 10 and later, the ReferenceServer resolves system temporary-directory
 aliases before selecting its default mount; provider-relative links remain rejected.
 Enumeration fails on a linked entry rather than exposing its target metadata.
 Recursive copy, move, and delete validate the source tree one directory level

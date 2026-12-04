@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # OPC UA WoT Connectivity (OPC 10100-1)
 
 This repository implements the OPC UA **WoT Connectivity** companion specification (OPC 10100-1, "WoT Connectivity for OPC UA") through the model, client, server, and protocol-binding libraries plus integration tests and runnable aggregation samples:
@@ -7,7 +10,7 @@ This repository implements the OPC UA **WoT Connectivity** companion specificati
 | `Opc.Ua.WotCon`                  | Source-generated information model (NodeStates, NodeIds, generated ObjectType client proxies) generated once from the combined **WoT Connectivity 1.1** NodeSet2 (incorporating the OPC 10100-1 v1.02 model plus additive registry nodes in one namespace) and the draft **xRegistry** base NodeSet2 (see §11) |
 | `Opc.Ua.WotCon.Server`           | Server-side node manager (`WotConnectivityNodeManager` → `AsyncCustomNodeManager`) and the extensible provider model |
 | `Opc.Ua.WotCon.Client`           | Client wrappers + extension methods that compose the generated proxies without inheritance, covering both the OPC 10100-1 v1.02 asset-connection surface (`WotConnectivityClient`) and the WoT Connectivity 1.1 registry surface (`WotRegistryClient`, see §11.8) |
-| `Opc.Ua.WotCon.Bindings`         | Protocol-binding abstractions, planners, codecs, credential references, HTTP/Modbus/OPC UA executors on net8+, and the generic target-mapping channel factory |
+| `Opc.Ua.WotCon.Bindings`         | Protocol-binding abstractions, planners, codecs, credential references, HTTP/Modbus/OPC UA executors on net10+, and the generic target-mapping channel factory |
 | `Opc.Ua.WotCon.Bindings.Mqtt`    | Optional MQTT executor package |
 | `Opc.Ua.WotCon.Tests`            | NUnit tests covering the TD parser, mappers, simulated provider, discovery facade |
 
@@ -84,7 +87,7 @@ options.Bindings.Add(new MyHttpWotAssetProviderFactory());
 options.Bindings.Add(new MyModbusWotAssetProviderFactory());
 options.Discovery = new MyDiscoveryProvider();   // optional
 
-server.NodeManagerFactories.Add(new WotConnectivityNodeManagerFactory(options));
+server.AddNodeManager(new WotConnectivityNodeManagerFactory(options));
 ```
 
 The factory advertises two namespaces:
@@ -868,7 +871,7 @@ for arbitrary federated or non-registry providers. Validate reports unperformed 
 
 ### 11.4 Binder integration seam
 
-`IWotBinderRegistry` is the runtime-neutral seam the coordinator uses during Prepare/Activate/Deactivate. `WotProtocolBinderRegistry` implements that seam and `IWotBindingChannelFactory`, compiling immutable plans from the registered binders and opening channels through independently registered executors. The base `Opc.Ua.WotCon.Bindings` package ships all eight planners and bundles HTTP, Modbus TCP, and OPC UA executors on `net8.0`, `net9.0`, and `net10.0`; MQTT remains in `Opc.Ua.WotCon.Bindings.Mqtt`. The base package retains the full `net48;net8.0;net9.0;net10.0` matrix, where planner-only validation remains available even when concrete executor namespaces are not compiled.
+`IWotBinderRegistry` is the runtime-neutral seam the coordinator uses during Prepare/Activate/Deactivate. `WotProtocolBinderRegistry` implements that seam and `IWotBindingChannelFactory`, compiling immutable plans from the registered binders and opening channels through independently registered executors. The base `Opc.Ua.WotCon.Bindings` package ships all eight planners and bundles HTTP, Modbus TCP, and OPC UA executors on `net10.0` and `net11.0`; MQTT remains in `Opc.Ua.WotCon.Bindings.Mqtt`. The base package retains the full `net48;net10.0;net11.0` matrix, where planner-only validation remains available even when concrete executor namespaces are not compiled.
 
 The generic projection runtime is implemented in `Opc.Ua.WotCon.Server.Materialization`. It resolves affordance-level OPC 10101 target mappings against freshly imported runtime NodeSets, wires async read/write handlers, opens one lazy channel per compiled form per generation, lets local monitored items sample the same read handler, supports reflection-free structured field mapping, and disposes channels with their owning generation.
 
@@ -1613,6 +1616,20 @@ through `prepared.SetMetadata(image)`, so one durable decision publishes both
 the new topology and its registry read image.
 Per-generation binding records coordinate callbacks without global binding admission;
 publication still awaits reconciliation and readiness before returning.
+
+For the immediate compatibility path, `LifecycleWotViewProjectionHost.InitializationResult`
+exposes the native, non-owning result of its shared View owner's initialization.
+If that committed initialization reports reconciliation issues, explicitly call
+`await viewHost.RetryReconciliationAsync(ct)` to retry only unfinished native stages.
+This does not prepare another manager, repeat the decision or republish routing;
+before initialization it is a no-op. Concurrent retries join native work, and
+canceling a caller's wait does not cancel admitted recovery. Subsequent `ApplyAsync`
+handles report current issues and omit warnings only after recovery; already returned
+handles remain immutable. `InitializationResult.CleanupFailure` retains the original
+failure even after `Issues` becomes empty. Superseded or non-retryable issues remain
+unresolved warnings, and a failure without issue evidence is not assumed recovered.
+Canonical publication recovery remains the source coordinator's responsibility.
+
 The default lifecycle and file registry with
 genuine immutable-content leases support the four modes. Immediate-only custom
 hosts and `InMemoryWotRegistryStore` do not provide Refresh publication;

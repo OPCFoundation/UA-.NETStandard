@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
@@ -187,7 +161,8 @@ namespace Opc.Ua.Bindings
                 // channel's timer a pending operation would wait forever.
                 foreach (KeyValuePair<uint, WriteOperation> operation in m_requests.ToArray())
                 {
-                    operation.Value.Fault(StatusCodes.BadSecureChannelClosed);
+                    operation.Value.TryFault(
+                        operation.Key, true, new ServiceResult(StatusCodes.BadSecureChannelClosed));
                 }
                 m_requests.Clear();
                 m_handshakeOperation?.Dispose();
@@ -449,53 +424,75 @@ namespace Opc.Ua.Bindings
 
             using Activity? activity = CachedActivitySource.StartActivity();
             WriteOperation? operation = null;
+            bool startWriter = false;
 
             // a request that waits for the gate (another request or a response is being
             // processed) must not block its thread: a blocking wait spins first, and with
             // many concurrent requests on one channel the spinning took a fifth of the CPU.
-            using (await Gate.EnterAsync(ct).ConfigureAwait(false))
-            {
-                // Queue the operation while connecting and it will be played once connected.
-                if (State == TcpChannelState.Connecting)
-                {
-                    operation = BeginOperation(timeout, null, null);
-                    QueueConnectOperation(operation, timeout, request);
-                }
-                else
-                {
-                    if (State != TcpChannelState.Open)
-                    {
-                        throw new ServiceResultException(StatusCodes.BadConnectionClosed);
-                    }
-
-                    m_logger.UaSCClientLog5(ChannelId);
-
-                    if (m_reconnecting)
-                    {
-                        throw ServiceResultException.Create(
-                            StatusCodes.BadRequestInterrupted,
-                            "Attempting to reconnect to the server.");
-                    }
-
-                    // send request.
-                    operation = BeginOperation(timeout, null, null);
-                    SendRequest(operation, request);
-                }
-            }
             try
             {
-                await operation.WaitForCompletionAsync(ct).ConfigureAwait(false);
+                using (await Gate.EnterAsync(ct).ConfigureAwait(false))
+                {
+                    // Queue the operation while connecting and it will be played once connected.
+                    if (State == TcpChannelState.Connecting)
+                    {
+                        operation = BeginOperation(timeout, null, null);
+                        QueueConnectOperation(operation, timeout, request);
+                    }
+                    else
+                    {
+                        if (State != TcpChannelState.Open)
+                        {
+                            throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+                        }
+
+                        m_logger.UaSCClientLog5(ChannelId);
+
+                        if (m_reconnecting)
+                        {
+                            throw ServiceResultException.Create(
+                                StatusCodes.BadRequestInterrupted,
+                                "Attempting to reconnect to the server.");
+                        }
+
+                        // send request: the operation is reused once the response was
+                        // read here and the write reported its completion.
+                        operation = BeginPooledOperation(timeout);
+                        startWriter = SendRequest(operation, request);
+                    }
+                }
             }
             finally
             {
-                OperationCompleted(operation);
+                // the writer sends on this thread once the gate is released: a queued
+                // writer would wake a pool worker that finds no work (see StartWriterInline)
+                if (startWriter)
+                {
+                    StartWriterInline();
+                }
             }
-            IEncodeable? body = operation.MessageBody;
+            IEncodeable? body;
+            try
+            {
+                try
+                {
+                    await operation.WaitForCompletionAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    OperationCompleted(operation);
+                }
+                body = operation.MessageBody;
 
-            // the operation is often promoted while it waits (a Publish waits for the
-            // publishing interval); a dead old operation that still referenced the
-            // response would keep it alive through every collection until a full one.
-            operation.MessageBody = null;
+                // the operation is often promoted while it waits (a Publish waits for the
+                // publishing interval); a dead old operation that still referenced the
+                // response would keep it alive through every collection until a full one.
+                operation.MessageBody = null;
+            }
+            finally
+            {
+                ReleaseOperation(operation, WriteOperation.kWaitHold);
+            }
             if (body is not IServiceResponse response)
             {
                 throw ServiceResultException.Create(
@@ -733,7 +730,10 @@ namespace Opc.Ua.Bindings
             byte[] buffer = BinaryEncoder.EncodeMessage(request, Quotas.MessageContext);
 
             ClientChannelCertificate = ClientCertificate?.RawData;
-            ServerChannelCertificate = ServerCertificate?.RawData;
+            if (m_requestedSecurityMode == MessageSecurityMode.None)
+            {
+                ServerChannelCertificate = ServerCertificate?.RawData;
+            }
 
             m_oscRequestSignature = null;
 
@@ -916,6 +916,11 @@ namespace Opc.Ua.Bindings
                     throw new ServiceResultException(StatusCodes.BadNonceInvalid);
                 }
 
+                if (m_requestedSecurityMode != MessageSecurityMode.None)
+                {
+                    ServerChannelCertificate = serverCertificate?.RawData;
+                }
+
                 // log security information.
                 if (State == TcpChannelState.Opening)
                 {
@@ -1043,15 +1048,20 @@ namespace Opc.Ua.Bindings
             int bytesWritten,
             ServiceResult result)
         {
-            // Only a failed write needs the gate. Successful writes are reported
-            // inline by the writer and must not wait for it.
-            if (state is WriteOperation operation && ServiceResult.IsBad(result))
+            if (state is WriteOperation operation)
             {
-                using (Gate.Enter())
+                // Only a failed write needs the gate. Successful writes are reported
+                // inline by the writer and must not wait for it.
+                if (ServiceResult.IsBad(result))
                 {
-                    operation.Fault(result);
-                    ForceReconnectCore(result);
+                    using (Gate.Enter())
+                    {
+                        // the write's hold keeps a pooled operation on this request
+                        operation.Fault(result);
+                        ForceReconnectCore(result);
+                    }
                 }
+                ReleaseOperation(operation, WriteOperation.kWriteHold);
             }
 
             base.HandleWriteComplete(buffers, state, bytesWritten, result);
@@ -1232,9 +1242,23 @@ namespace Opc.Ua.Bindings
         /// <exception cref="ServiceResultException"></exception>
         private async void OnScheduledHandshakeAsync(object? state)
         {
+            // An async void handler must never throw, because the exception
+            // would escape on the thread pool. A channel without an endpoint
+            // (a reverse channel before ConnectAsync) has nothing to reconnect to.
             if (m_via == null)
             {
-                throw ServiceResultException.Unexpected("Endpoint not defined.");
+                m_logger.UaSCClientLog23(null, ChannelId);
+                try
+                {
+                    Shutdown(ServiceResult.Create(
+                        StatusCodes.BadNotConnected,
+                        "Endpoint not defined."));
+                }
+                catch (Exception e)
+                {
+                    m_logger.UaSCClientLog23(e, ChannelId);
+                }
+                return;
             }
             try
             {
@@ -1375,11 +1399,18 @@ namespace Opc.Ua.Bindings
             catch (Exception e)
             {
                 m_logger.UaSCClientLog23(e, ChannelId);
-                ForceReconnect(
-                    ServiceResult.Create(
-                        e,
-                        StatusCodes.BadUnexpectedError,
-                        "Unexpected error reconnecting or renewing a token."));
+                try
+                {
+                    ForceReconnect(
+                        ServiceResult.Create(
+                            e,
+                            StatusCodes.BadUnexpectedError,
+                            "Unexpected error reconnecting or renewing a token."));
+                }
+                catch (Exception inner)
+                {
+                    m_logger.UaSCClientLog23(inner, ChannelId);
+                }
             }
         }
 
@@ -1446,10 +1477,13 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Sends a request to the server.
         /// </summary>
+        /// <returns>True if the writer must be started (see
+        /// <see cref="UaSCUaBinaryChannel.BeginWriteMessageDeferred"/>).</returns>
         /// <exception cref="ServiceResultException"></exception>
-        private void SendRequest(WriteOperation operation, IServiceRequest request)
+        private bool SendRequest(WriteOperation operation, IServiceRequest request)
         {
             bool success = false;
+            bool startWriter = false;
             BufferCollection? buffers = null;
 
             try
@@ -1471,7 +1505,7 @@ namespace Opc.Ua.Bindings
                     true,
                     out bool limitsExceeded);
 
-                BeginWriteMessage(buffers, operation);
+                startWriter = BeginWriteMessageDeferred(buffers, operation);
                 buffers = null;
                 success = true;
 
@@ -1494,8 +1528,12 @@ namespace Opc.Ua.Bindings
                 if (!success)
                 {
                     OperationCompleted(operation);
+
+                    // no write was queued, so none reports its completion
+                    ReleaseOperation(operation, WriteOperation.kWriteHold);
                 }
             }
+            return startWriter;
         }
 
         /// <summary>
@@ -1529,7 +1567,7 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private void Shutdown(ServiceResult reason)
         {
-            if (State == TcpChannelState.Closed)
+            if (State == TcpChannelState.Closed && Transport == null)
             {
                 return;
             }
@@ -1554,6 +1592,17 @@ namespace Opc.Ua.Bindings
             // channel may already be closed
             if (State == TcpChannelState.Closed)
             {
+                // A reverse channel receives on its transport before it is
+                // connected. Release that transport, so a later ConnectAsync
+                // fails at once instead of waiting on a transport that no
+                // longer receives.
+                IUaSCByteTransport? attached = Transport;
+                if (attached != null)
+                {
+                    Transport = null;
+                    m_logger.UaSCClientLog27(ChannelId, attached.RemoteEndpoint);
+                    attached.Close();
+                }
                 return;
             }
 
@@ -1573,8 +1622,8 @@ namespace Opc.Ua.Bindings
             // cancel all requests.
             foreach (KeyValuePair<uint, WriteOperation> operation in m_requests.ToArray())
             {
-                operation.Value
-                    .Fault(new ServiceResult(StatusCodes.BadSecureChannelClosed, reason));
+                operation.Value.TryFault(
+                    operation.Key, true, new ServiceResult(StatusCodes.BadSecureChannelClosed, reason));
             }
             m_requests.Clear();
 
@@ -1649,8 +1698,8 @@ namespace Opc.Ua.Bindings
             // cancel all requests.
             foreach (KeyValuePair<uint, WriteOperation> operation in m_requests.ToArray())
             {
-                operation.Value
-                    .Fault(new ServiceResult(StatusCodes.BadSecureChannelClosed, reason));
+                operation.Value.TryFault(
+                    operation.Key, true, new ServiceResult(StatusCodes.BadSecureChannelClosed, reason));
             }
             m_requests.Clear();
 
@@ -1757,6 +1806,36 @@ namespace Opc.Ua.Bindings
         /// <exception cref="ServiceResultException"></exception>
         private WriteOperation BeginOperation(int timeout, AsyncCallback? callback, object? state)
         {
+            return BeginOperationCore(timeout, callback, state, pooled: false);
+        }
+
+        /// <summary>
+        /// Creates an operation like <see cref="BeginOperation"/>, reusing one released by an
+        /// earlier request. The caller releases the hold of its waiter with
+        /// <see cref="ReleaseOperation"/> once it has read the result, and the write
+        /// releases its own in <see cref="HandleWriteComplete"/>.
+        /// </summary>
+        /// <remarks>
+        /// Only an operation without callback whose write is queued right away qualifies:
+        /// an operation queued until the channel connects, or a handshake, is referenced
+        /// from elsewhere.
+        /// </remarks>
+        /// <exception cref="ServiceResultException"></exception>
+        private WriteOperation BeginPooledOperation(int timeout)
+        {
+            return BeginOperationCore(timeout, null, null, pooled: true);
+        }
+
+        /// <summary>
+        /// Creates or rents an operation and adds it to the pending operations.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private WriteOperation BeginOperationCore(
+            int timeout,
+            AsyncCallback? callback,
+            object? state,
+            bool pooled)
+        {
             uint requestId = Utils.IncrementIdentifier(ref m_lastRequestId);
             if (requestId == 0)
             {
@@ -1768,10 +1847,12 @@ namespace Opc.Ua.Bindings
                 deadline = TimeProvider.GetTimestamp() +
                     (timeout * TimeProvider.TimestampFrequency / 1000);
             }
-            var operation = new WriteOperation(callback, state, m_logger, TimeProvider, deadline)
-            {
-                RequestId = requestId
-            };
+            WriteOperation operation = pooled
+                ? RentOperation(requestId, deadline)
+                : new WriteOperation(callback, state, m_logger, TimeProvider, deadline)
+                {
+                    RequestId = requestId
+                };
             lock (m_timeoutLock)
             {
                 // Dispose fails the operations it finds after it stopped the timer;
@@ -1796,6 +1877,46 @@ namespace Opc.Ua.Bindings
                 }
             }
             return operation;
+        }
+
+        /// <summary>
+        /// Takes a released operation from the pool for a request, or creates a pooled one.
+        /// </summary>
+        private WriteOperation RentOperation(uint requestId, long deadline)
+        {
+            WriteOperation?[] pool = m_operationPool;
+            for (int ii = 0; ii < pool.Length; ii++)
+            {
+                if (Volatile.Read(ref pool[ii]) != null &&
+                    Interlocked.Exchange(ref pool[ii], null) is { } pooled &&
+                    pooled.TryRenew(requestId, deadline))
+                {
+                    return pooled;
+                }
+            }
+            var operation = new WriteOperation(m_logger, TimeProvider);
+            operation.TryRenew(requestId, deadline);
+            return operation;
+        }
+
+        /// <summary>
+        /// Releases the hold of the waiter or of the write on a pooled operation, and
+        /// returns the operation to the pool once both holds are released.
+        /// </summary>
+        private void ReleaseOperation(WriteOperation operation, int hold)
+        {
+            if (!operation.TryRelease(hold))
+            {
+                return;
+            }
+            WriteOperation?[] pool = m_operationPool;
+            for (int ii = 0; ii < pool.Length; ii++)
+            {
+                if (Interlocked.CompareExchange(ref pool[ii], operation, null) == null)
+                {
+                    return;
+                }
+            }
         }
 
         /// <summary>
@@ -1866,9 +1987,12 @@ namespace Opc.Ua.Bindings
             foreach (KeyValuePair<uint, WriteOperation> entry in m_requests)
             {
                 WriteOperation operation = entry.Value;
-                if (!operation.TimeOutIfExpired(now) && operation.TimeoutDeadline < next)
+                // read before the id check: a pooled operation renewed later for another
+                // request fails the check, so the deadline used is always this request's.
+                long deadline = operation.TimeoutDeadline;
+                if (!operation.TimeOutIfExpired(entry.Key, now) && deadline < next)
                 {
-                    next = operation.TimeoutDeadline;
+                    next = deadline;
                 }
             }
 
@@ -1957,7 +2081,10 @@ namespace Opc.Ua.Bindings
 
                     try
                     {
-                        SendRequest(request.Operation, request.Request);
+                        if (SendRequest(request.Operation, request.Request))
+                        {
+                            ScheduleWriter();
+                        }
                     }
                     catch (Exception e)
                     {
@@ -2123,7 +2250,7 @@ namespace Opc.Ua.Bindings
             {
                 m_logger.InvalidResponseSequence(ChannelId, sequenceNumber);
                 var error = new ServiceResult(StatusCodes.BadSequenceNumberInvalid);
-                operation?.Fault(true, error);
+                operation?.TryFault(requestId, true, error);
                 ForceReconnect(error);
                 return false;
             }
@@ -2152,7 +2279,7 @@ namespace Opc.Ua.Bindings
                     }
 
                     // report a fault.
-                    operation.Fault(true, error);
+                    operation.TryFault(requestId, true, error);
                     return true;
                 }
 
@@ -2165,39 +2292,42 @@ namespace Opc.Ua.Bindings
 
                 // get response: a response in one chunk, which most are, is decoded
                 // from that chunk without a collection of the chunks.
+                IServiceResponse? response;
                 if (IsSingleChunkMessage(messageBody, isServerContext: false))
                 {
                     singleChunk = messageBody;
-                    operation.MessageBody = DecodeMessage<IServiceResponse>(singleChunk, Quotas.MessageContext);
+                    response = DecodeMessage<IServiceResponse>(singleChunk, Quotas.MessageContext);
                 }
                 else
                 {
                     chunksToProcess = GetSavedChunks(requestId, messageBody, false, gateHeld: false);
-                    operation.MessageBody = ParseResponse(chunksToProcess);
+                    response = ParseResponse(chunksToProcess);
                 }
 
-                if (operation.MessageBody == null)
+                if (response == null)
                 {
-                    operation.Fault(
+                    operation.TryFault(
+                        requestId,
                         true,
-                        StatusCodes.BadStructureMissing,
-                        "Could not parse response body.");
+                        ServiceResult.Create(StatusCodes.BadStructureMissing, "Could not parse response body."));
                     return true;
                 }
 
-                // is complete.
-                operation.Complete(true, 0);
+                // is complete, unless the request ended meanwhile.
+                operation.TryCompleteResponse(requestId, response);
                 return true;
             }
             catch (Exception e)
             {
                 // log a callstack to get a hint on where the decoder failed.
                 m_logger.UaSCClientLog36(e);
-                operation.Fault(
+                operation.TryFault(
+                    requestId,
                     true,
-                    e,
-                    StatusCodes.BadUnknownResponse,
-                    "Unexpected error processing response.");
+                    ServiceResult.Create(
+                        e,
+                        StatusCodes.BadUnknownResponse,
+                        "Unexpected error processing response."));
                 return true;
             }
             finally
@@ -2211,6 +2341,19 @@ namespace Opc.Ua.Bindings
         private Uri? m_via;
         private uint m_lastRequestId;
         private readonly ConcurrentDictionary<uint, WriteOperation> m_requests;
+
+        /// <summary>
+        /// Operations of finished requests, reused by later requests (see
+        /// <see cref="RentOperation"/>); a slot is null when it holds none.
+        /// </summary>
+        private readonly WriteOperation?[] m_operationPool = new WriteOperation?[kOperationPoolSize];
+
+        /// <summary>
+        /// The most operations the pool keeps: enough for the requests a channel usually
+        /// has outstanding at once; an operation released while the pool is full is left
+        /// to the garbage collector.
+        /// </summary>
+        private const int kOperationPoolSize = 16;
         private WriteOperation? m_handshakeOperation;
         private ChannelToken? m_requestedToken;
         private ITimer? m_handshakeTimer;
@@ -2218,7 +2361,9 @@ namespace Opc.Ua.Bindings
         private ITimer? m_timeoutTimer;
         private long m_nextTimeoutScan = long.MaxValue;
         private bool m_reconnecting;
-        private int m_waitBetweenReconnects;
+        // reconnects stay disabled before ConnectAsync, e.g. while a reverse
+        // channel already receives.
+        private int m_waitBetweenReconnects = Timeout.Infinite;
         private readonly IUaSCByteTransportFactory m_transportFactory;
         private int m_transportReceiveBufferSize;
         private readonly string m_implementationString;

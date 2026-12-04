@@ -1,31 +1,7 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CS0618, UA0031 // Dispatch still serves the legacy GetManagerHandle(out INodeManager) lookup.
 
 using System;
 using System.Collections.Generic;
@@ -59,6 +35,37 @@ namespace Opc.Ua.Server
         private const int MaxRelativePathElements = 4096;
 
         /// <summary>
+        /// The largest request whose permission attribute cache uses the default NodeId
+        /// comparer. With every key in one bucket chain, filling it costs at most about
+        /// 32k hash comparisons, which is negligible; larger requests use
+        /// <see cref="RandomizedNodeIdComparer"/>.
+        /// </summary>
+        internal const int MaxValidationCacheDefaultComparerCount = 256;
+
+        /// <summary>
+        /// The work one browse path may cost: node expansions plus the targets they yield.
+        /// </summary>
+        internal const int MaxTranslateBrowsePathWork = 100_000;
+
+        /// <summary>
+        /// The work one TranslateBrowsePathsToNodeIds request may cost over all of its paths.
+        /// </summary>
+        internal const int MaxTranslateBrowsePathsRequestWork = 1_000_000;
+
+        /// <summary>
+        /// The remaining work of one TranslateBrowsePathsToNodeIds request.
+        /// </summary>
+        private sealed class TranslateBrowsePathBudget
+        {
+            public TranslateBrowsePathBudget(int remaining)
+            {
+                Remaining = remaining;
+            }
+
+            public int Remaining { get; set; }
+        }
+
+        /// <summary>
         /// Initializes the dispatcher over the owning master node manager's routing table.
         /// </summary>
         public NodeManagerServiceDispatcher(
@@ -73,12 +80,21 @@ namespace Opc.Ua.Server
             Server = server ?? throw new ArgumentNullException(nameof(server));
             m_configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            Func<NodeId, CancellationToken, ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>> lookup =
+            // Delegates bind to the most derived override, so the declaring type identifies an override point
+            // that a derived master actually replaced. The context overload is preferred; the obsolete
+            // context-free overload is honored only when it is the one replaced.
+            Func<OperationContext?, NodeId, CancellationToken,
+                ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>> contextLookup =
                 owner.GetManagerHandleAsync;
-            if (owner.GetType() != typeof(MasterNodeManager))
+            Func<NodeId, CancellationToken, ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>> legacyLookup =
+                owner.GetManagerHandleAsync;
+            if (contextLookup.Method.DeclaringType != typeof(MasterNodeManager))
             {
-                m_handleLookupOverride = lookup;
-                m_legacyLookupContext = new AsyncLocal<LegacyLookupScope?>();
+                m_handleLookupOverride = contextLookup;
+            }
+            else if (legacyLookup.Method.DeclaringType != typeof(MasterNodeManager))
+            {
+                m_handleLookupOverride = (_, nodeId, cancellationToken) => legacyLookup(nodeId, cancellationToken);
             }
         }
 
@@ -95,6 +111,18 @@ namespace Opc.Ua.Server
         private NodeManagerRoutingTable.RoutingSnapshot GetRouting(OperationContext context)
         {
             return context.RoutingSnapshot ?? m_nodeManagers.Revision;
+        }
+
+        /// <summary>
+        /// Applies readiness admission to the generation selected by this dispatch.
+        /// </summary>
+        internal static bool CanDispatchTo(
+            NodeManagerRoutingTable.RoutingSnapshot snapshot,
+            IAsyncNodeManager nodeManager,
+            NodeManagerReadinessScope? readiness)
+        {
+            return snapshot.FindPendingReadiness(nodeManager) is not { } generation ||
+                readiness?.Includes(generation) == true;
         }
 
         /// <summary>
@@ -124,37 +152,34 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
-            return m_handleLookupOverride is null
-                ? ResolveManagerHandleAsync(nodeId, snapshot, cancellationToken)
-                : GetOverriddenManagerHandleAsync(nodeId, snapshot, cancellationToken);
+            return m_handleLookupOverride is null || snapshot.NodeOverrides.ContainsKey(nodeId)
+                ? ResolveManagerHandleAsync(nodeId, snapshot, context.Readiness, cancellationToken)
+                : GetOverriddenManagerHandleAsync(context, nodeId, snapshot, context.Readiness, cancellationToken);
         }
 
         /// <summary>
-        /// Honors external legacy lookup owners without crossing managed routing revisions.
+        /// Honors a derived master's lookup override without crossing managed routing revisions.
         /// </summary>
+        /// <remarks>
+        /// The context overload receives the operation context, so an override that delegates to the base
+        /// lookup resolves through the operation's routing image and readiness. An override of the obsolete
+        /// context-free overload receives no context; its base delegation resolves on live routing.
+        /// </remarks>
+        /// <param name="context">The operation selecting routes.</param>
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="snapshot">The view selecting eligible owners.</param>
+        /// <param name="readiness">The operation's initializer, if any.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
         private async ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetOverriddenManagerHandleAsync(
+            OperationContext context,
             NodeId nodeId,
             NodeManagerRoutingTable.RoutingSnapshot snapshot,
+            NodeManagerReadinessScope? readiness,
             CancellationToken cancellationToken)
         {
-            AsyncLocal<LegacyLookupScope?> lookupContext = m_legacyLookupContext!;
-            LegacyLookupScope? previousContext = lookupContext.Value;
-            var scope = new LegacyLookupScope(snapshot);
-            lookupContext.Value = scope;
-            (object? handle, IAsyncNodeManager? nodeManager) result;
-            try
-            {
-                result = await m_handleLookupOverride!(nodeId, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                scope.Expire();
-                lookupContext.Value = previousContext;
-            }
+            (object? handle, IAsyncNodeManager? nodeManager) result =
+                await m_handleLookupOverride!(context, nodeId, cancellationToken).ConfigureAwait(false);
             if (result.nodeManager is null)
             {
                 return result;
@@ -163,14 +188,15 @@ namespace Opc.Ua.Server
             {
                 if (ReferenceEquals(manager, result.nodeManager))
                 {
-                    return snapshot.CanDispatchTo(manager) ? result : (null, null);
+                    return CanDispatchTo(snapshot, manager, readiness) ? result : (null, null);
                 }
             }
             foreach (IAsyncNodeManager manager in m_nodeManagers.Revision.VisibleNodeManagers)
             {
                 if (ReferenceEquals(manager, result.nodeManager))
                 {
-                    return await ResolveManagerHandleAsync(nodeId, snapshot, cancellationToken).ConfigureAwait(false);
+                    return await ResolveManagerHandleAsync(nodeId, snapshot, readiness, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
             // External proxy owners are controlled by the override, not the managed routing lifetime.
@@ -195,6 +221,15 @@ namespace Opc.Ua.Server
             int index = nodeId.NamespaceIndex;
             NodeManagerRoutingTable.RoutingSnapshot snapshot = m_nodeManagers.Revision;
             var routing = m_nodeManagers.GetDispatchView(snapshot);
+            if (snapshot.NodeOverrides.TryGetValue(nodeId, out IAsyncNodeManager? overrideManager))
+            {
+                if (!CanDispatchTo(snapshot, overrideManager, null))
+                {
+                    return null;
+                }
+                nodeManager = overrideManager.SyncNodeManager;
+                return nodeManager.GetManagerHandle(nodeId);
+            }
 
             // check if node managers are registered - use the core node manager if unknown.
             if (!routing.NamespaceManagers.TryGetValue(index, out IReadOnlyList<IAsyncNodeManager>? nodeManagers))
@@ -204,7 +239,7 @@ namespace Opc.Ua.Server
                 {
                     return null;
                 }
-                if (!snapshot.CanDispatchTo(routing.NodeManagers[1]))
+                if (!CanDispatchTo(snapshot, routing.NodeManagers[1], null))
                 {
                     return null;
                 }
@@ -221,7 +256,7 @@ namespace Opc.Ua.Server
 
             foreach (IAsyncNodeManager asyncNodeManager in nodeManagers!)
             {
-                if (!snapshot.CanDispatchTo(asyncNodeManager))
+                if (!CanDispatchTo(snapshot, asyncNodeManager, null))
                 {
                     continue;
                 }
@@ -239,14 +274,23 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Resolves a node's handle and owning asynchronous node manager through the namespace routing table.
+        /// Resolves a node's handle and owning asynchronous node manager through the namespace routing table,
+        /// without consulting a derived master's lookup override.
         /// </summary>
-        internal ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+        /// <param name="context">
+        /// The operation whose routing image and readiness select the owners, or null for live routing.
+        /// </param>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        internal ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> ResolveManagerHandleCoreAsync(
+            OperationContext? context,
             NodeId nodeId,
             CancellationToken cancellationToken = default)
         {
-            return ResolveManagerHandleAsync(
-                nodeId, m_legacyLookupContext?.Value?.Snapshot, cancellationToken);
+            return context is null
+                ? ResolveManagerHandleAsync(nodeId, null, null, cancellationToken)
+                : ResolveManagerHandleAsync(nodeId, GetRouting(context), context.Readiness, cancellationToken);
         }
 
         /// <summary>
@@ -254,67 +298,125 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="snapshot">The explicit routing view, or null for live routing.</param>
+        /// <param name="readiness">The operation's initializer, if any.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        private async ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> ResolveManagerHandleAsync(
+        private ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> ResolveManagerHandleAsync(
             NodeId nodeId,
             NodeManagerRoutingTable.RoutingSnapshot? snapshot,
+            NodeManagerReadinessScope? readiness,
+            CancellationToken cancellationToken)
+        {
+            ValueTask<(object? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> pending =
+                ResolveNodeOrHandleAsync(nodeId, snapshot, readiness, findNode: false, cancellationToken);
+            if (pending.IsCompletedSuccessfully)
+            {
+                (object? handle, IAsyncNodeManager? nodeManager, _) = pending.Result;
+                return new ValueTask<(object?, IAsyncNodeManager?)>((handle, nodeManager));
+            }
+            return AwaitHandleAsync(pending);
+
+            static async ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> AwaitHandleAsync(
+                ValueTask<(object? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> pending)
+            {
+                (object? handle, IAsyncNodeManager? nodeManager, _) = await pending.ConfigureAwait(false);
+                return (handle, nodeManager);
+            }
+        }
+
+        /// <summary>
+        /// Resolves a node like <see cref="ResolveManagerHandleAsync"/>; with
+        /// <paramref name="findNode"/>, an <see cref="AsyncCustomNodeManager"/> with the default
+        /// handle lookup returns its in-memory node instead of a new handle (see
+        /// <see cref="AsyncCustomNodeManager.FindNodeWithDefaultLookup"/>).
+        /// </summary>
+        private async ValueTask<(object? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> ResolveNodeOrHandleAsync(
+            NodeId nodeId,
+            NodeManagerRoutingTable.RoutingSnapshot? snapshot,
+            NodeManagerReadinessScope? readiness,
+            bool findNode,
             CancellationToken cancellationToken)
         {
             object? handle;
+            NodeState? node;
 
             // null node ids have no manager.
             if (nodeId.IsNull)
             {
-                return (null, null);
+                return (null, null, null);
             }
 
             // use the namespace index to select the node manager.
             int index = nodeId.NamespaceIndex;
             snapshot ??= m_nodeManagers.Revision;
             var routing = m_nodeManagers.GetDispatchView(snapshot);
+            if (snapshot.NodeOverrides.TryGetValue(nodeId, out IAsyncNodeManager? overrideManager))
+            {
+                if (!CanDispatchTo(snapshot, overrideManager, readiness))
+                {
+                    return (null, null, null);
+                }
+                handle = await overrideManager.GetManagerHandleAsync(nodeId, cancellationToken)
+                    .ConfigureAwait(false);
+                return handle is null ? (null, null, null) : (handle, overrideManager, null);
+            }
 
             // check if node managers are registered - use the core node manager if unknown.
             if (!routing.NamespaceManagers.TryGetValue(index, out IReadOnlyList<IAsyncNodeManager>? nodeManagers))
             {
                 if (routing.NodeManagers.Length < 2)
                 {
-                    return (null, null);
+                    return (null, null, null);
                 }
                 IAsyncNodeManager core = routing.NodeManagers[1];
-                if (!snapshot.CanDispatchTo(core))
+                if (!CanDispatchTo(snapshot, core, readiness))
                 {
-                    return (null, null);
+                    return (null, null, null);
+                }
+                if ((node = FindNode(core, nodeId, findNode)) != null)
+                {
+                    return (null, core, node);
                 }
                 handle = await core.GetManagerHandleAsync(nodeId, cancellationToken)
                     .ConfigureAwait(false);
 
                 if (handle != null)
                 {
-                    return (handle, core);
+                    return (handle, core, null);
                 }
-                return (null, null);
+                return (null, null, null);
             }
 
             // index the list: an enumerator through the interface is allocated per node.
             for (int ii = 0; ii < nodeManagers!.Count; ii++)
             {
                 IAsyncNodeManager asyncNodeManager = nodeManagers[ii];
-                if (!snapshot.CanDispatchTo(asyncNodeManager))
+                if (!CanDispatchTo(snapshot, asyncNodeManager, readiness))
                 {
                     continue;
+                }
+                if ((node = FindNode(asyncNodeManager, nodeId, findNode)) != null)
+                {
+                    return (null, asyncNodeManager, node);
                 }
                 handle = await asyncNodeManager.GetManagerHandleAsync(nodeId, cancellationToken)
                     .ConfigureAwait(false);
 
                 if (handle != null)
                 {
-                    return (handle, asyncNodeManager);
+                    return (handle, asyncNodeManager, null);
                 }
             }
 
             // node not recognized.
-            return (null, null);
+            return (null, null, null);
+
+            static NodeState? FindNode(IAsyncNodeManager nodeManager, NodeId nodeId, bool findNode)
+            {
+                return findNode && nodeManager is AsyncCustomNodeManager custom
+                    ? custom.FindNodeWithDefaultLookup(nodeId)
+                    : null;
+            }
         }
 
         /// <summary>
@@ -331,6 +433,7 @@ namespace Opc.Ua.Server
             bool diagnosticsExist = false;
             var results = new List<BrowsePathResult>(browsePaths.Count);
             var diagnosticInfos = new List<DiagnosticInfo>(browsePaths.Count);
+            var budget = new TranslateBrowsePathBudget(MaxTranslateBrowsePathsRequestWork);
 
             for (int ii = 0; ii < browsePaths.Count; ii++)
             {
@@ -350,12 +453,17 @@ namespace Opc.Ua.Server
                 // need to trap unexpected exceptions to handle bugs in the node managers.
                 try
                 {
-                    error = await TranslateBrowsePathAsync(context, browsePath, result, cancellationToken)
+                    error = await TranslateBrowsePathAsync(context, browsePath, result, budget, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadContinuationPointInvalid)
+                {
+                    error = e.StatusCode;
+                    result.Targets = [];
                 }
                 catch (Exception e)
                 {
@@ -363,6 +471,12 @@ namespace Opc.Ua.Server
                         e,
                         StatusCodes.BadUnexpectedError,
                         "Unexpected error translating browse path.");
+                }
+
+                // a walk stopped by the timeout or a cancellation ends the request.
+                if (StatusCode.IsBad(context.OperationStatus))
+                {
+                    throw new ServiceResultException(context.OperationStatus);
                 }
 
                 if (ServiceResult.IsGood(error))
@@ -473,14 +587,38 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Validates and follows a single browse path, adding matching targets to its result.
         /// </summary>
-        internal async ValueTask<ServiceResult> TranslateBrowsePathAsync(
+        internal ValueTask<ServiceResult> TranslateBrowsePathAsync(
             OperationContext context,
             BrowsePath browsePath,
             BrowsePathResult result,
             CancellationToken cancellationToken)
         {
+            return TranslateBrowsePathAsync(
+                context,
+                browsePath,
+                result,
+                new TranslateBrowsePathBudget(MaxTranslateBrowsePathWork),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Validates and follows a single browse path, adding matching targets to its result
+        /// and charging the work to the budget of its request.
+        /// </summary>
+        private async ValueTask<ServiceResult> TranslateBrowsePathAsync(
+            OperationContext context,
+            BrowsePath browsePath,
+            BrowsePathResult result,
+            TranslateBrowsePathBudget budget,
+            CancellationToken cancellationToken)
+        {
             Debug.Assert(browsePath != null);
             Debug.Assert(result != null);
+
+            if (budget.Remaining <= 0)
+            {
+                return StatusCodes.BadQueryTooComplex;
+            }
 
             // check for valid start node.
             (object? sourceHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(
@@ -537,15 +675,20 @@ namespace Opc.Ua.Server
             {
                 List<BrowsePathTarget> targets = [];
                 // translate path only if validation is passing
-                await TranslateBrowsePathAsync(
+                StatusCode walkResult = await TranslateBrowsePathAsync(
                     context,
                     nodeManager,
                     sourceHandle,
                     relativePath,
                     targets,
                     0,
+                    budget,
                     cancellationToken)
                 .ConfigureAwait(false);
+                if (StatusCode.IsBad(walkResult))
+                {
+                    return walkResult;
+                }
                 result!.Targets = targets;
             }
 
@@ -555,14 +698,26 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Processes the relative path depth first without growing the execution stack.
         /// </summary>
+        /// <remarks>
+        /// Each (node, path index) state is expanded at most once, and each target is
+        /// returned once, so the work is bounded by the nodes reached times the path
+        /// elements instead of by the product of the fan-outs along the path. As long as
+        /// every step yields at most one target the walk is a chain whose states all have
+        /// a different index, so the visited set is only created once a step branches.
+        /// The work is charged to <paramref name="budget"/> and capped per path.
+        /// </remarks>
+        /// <returns><see cref="StatusCodes.Good"/>, <see cref="StatusCodes.BadQueryTooComplex"/>
+        /// when the walk exceeds its work budget, or the bad operation status of the request
+        /// when it timed out or was cancelled.</returns>
         /// <exception cref="ServiceResultException"></exception>
-        private async ValueTask TranslateBrowsePathAsync(
+        private async ValueTask<StatusCode> TranslateBrowsePathAsync(
             OperationContext context,
             IAsyncNodeManager? nodeManager,
             object? sourceHandle,
             RelativePath relativePath,
             List<BrowsePathTarget> targets,
             int index,
+            TranslateBrowsePathBudget budget,
             CancellationToken cancellationToken)
         {
             Debug.Assert(nodeManager != null);
@@ -570,11 +725,19 @@ namespace Opc.Ua.Server
             Debug.Assert(relativePath != null);
             Debug.Assert(targets != null);
 
+            int lastIndex = relativePath.Elements.Count - 1;
+            int pathWork = 0;
+            HashSet<(ExpandedNodeId Target, int Index)>? visited = null;
             var pending = new Stack<(IAsyncNodeManager? Manager, object? Handle, ExpandedNodeId Target, int Index)>();
             pending.Push((nodeManager, sourceHandle, default, index));
             while (pending.Count != 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                StatusCode operationStatus = context.OperationStatus;
+                if (StatusCode.IsBad(operationStatus))
+                {
+                    return operationStatus;
+                }
                 (IAsyncNodeManager? manager, object? handle, ExpandedNodeId nextTarget, int nextIndex) = pending.Pop();
                 if (nextTarget.IsAbsolute)
                 {
@@ -677,18 +840,50 @@ namespace Opc.Ua.Server
                         targetIds.Add(externalTarget);
                     }
                 }
-                if (nextIndex != relativePath.Elements.Count - 1)
+
+                // charge the expansion and every target it produced.
+                int work = 1 + targetIds.Count + externalTargetIds.Count;
+                pathWork += work;
+                budget.Remaining -= work;
+                if (pathWork > MaxTranslateBrowsePathWork || budget.Remaining < 0)
+                {
+                    return StatusCodes.BadQueryTooComplex;
+                }
+
+                if (visited == null && targetIds.Count > 1)
+                {
+                    visited = [];
+                }
+
+                if (nextIndex != lastIndex)
                 {
                     // Reverse pushes preserve the recursive walk's target ordering,
-                    // including partial paths that lead to another server.
+                    // including partial paths that lead to another server. Branches that
+                    // converge expand their shared state once, from the first push.
+                    if (visited == null)
+                    {
+                        for (int ii = targetIds.Count - 1; ii >= 0; ii--)
+                        {
+                            pending.Push((null, null, targetIds[ii], nextIndex + 1));
+                        }
+                        continue;
+                    }
                     for (int ii = targetIds.Count - 1; ii >= 0; ii--)
                     {
-                        pending.Push((null, null, targetIds[ii], nextIndex + 1));
+                        if (visited.Add((targetIds[ii], nextIndex + 1)))
+                        {
+                            pending.Push((null, null, targetIds[ii], nextIndex + 1));
+                        }
                     }
                     continue;
                 }
                 foreach (ExpandedNodeId targetId in targetIds)
                 {
+                    // the same target reached on another branch is returned once.
+                    if (visited != null && !visited.Add((targetId, lastIndex + 1)))
+                    {
+                        continue;
+                    }
                     try
                     {
                         (object? targetHandle, IAsyncNodeManager? targetNodeManager) = await GetManagerHandleAsync(
@@ -701,7 +896,8 @@ namespace Opc.Ua.Server
                             // role permissions and access restrictions (Part 3 8.56). The
                             // metadata is always read, so a target whose metadata cannot be
                             // resolved is dropped even for requests without a session.
-                            (ServiceResult serviceResult, _) = await ValidatePermissionsAndGetMetadataAsync(
+                            (ServiceResult serviceResult, NodeMetadata? targetMetadata) =
+                                await ValidatePermissionsAndGetMetadataAsync(
                                     context,
                                     targetNodeManager,
                                     targetHandle,
@@ -711,7 +907,7 @@ namespace Opc.Ua.Server
                                     metadataRequired: true,
                                     cancellationToken)
                                 .ConfigureAwait(false);
-                            if (ServiceResult.IsBad(serviceResult))
+                            if (ServiceResult.IsBad(serviceResult) || targetMetadata == null)
                             {
                                 continue;
                             }
@@ -730,6 +926,8 @@ namespace Opc.Ua.Server
                     });
                 }
             }
+
+            return StatusCodes.Good;
         }
 
         /// <summary>
@@ -760,7 +958,7 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadViewIdUnknown);
                 }
 
-                NodeMetadata metadata = await viewManager.GetNodeMetadataAsync(
+                NodeMetadata? metadata = await viewManager.GetNodeMetadataAsync(
                         context,
                         viewHandle,
                         BrowseResultMask.NodeClass,
@@ -795,23 +993,19 @@ namespace Opc.Ua.Server
 
             uint continuationPointsAssigned = 0;
 
+            // the references kept for the response are charged against the response byte
+            // budget of the service while they are fetched.
+            bool hasResponseBudget = context.ResponseBytesRemaining >= 0;
+
             for (int ii = 0; ii < nodesToBrowse.Count; ii++)
             {
                 // check if request has timed out or been cancelled.
                 if (StatusCode.IsBad(context.OperationStatus))
                 {
-                    // release all allocated continuation points.
-                    foreach (BrowseResult current in results)
-                    {
-                        if (current != null && !current.ContinuationPoint.IsEmpty)
-                        {
-                            ContinuationPoint? cp = context.Session?
-                                .ContinuationPoints.RestoreBrowse(current.ContinuationPoint);
-                            cp?.Dispose();
-                        }
-                    }
-
-                    throw new ServiceResultException(context.OperationStatus);
+                    throw ReleaseContinuationPoints(
+                        context,
+                        results,
+                        new ServiceResultException(context.OperationStatus));
                 }
 
                 BrowseDescription nodeToBrowse = nodesToBrowse[ii];
@@ -832,7 +1026,7 @@ namespace Opc.Ua.Server
                     error = await BrowseAsync(
                         context,
                         view,
-                        maxReferencesPerNode,
+                        LimitReferencesPerNode(maxReferencesPerNode, context.ResponseBytesRemaining),
                         m_owner.MaxContinuationPointsPerBrowse == 0 ||
                         continuationPointsAssigned < m_owner.MaxContinuationPointsPerBrowse,
                         nodeToBrowse,
@@ -851,6 +1045,18 @@ namespace Opc.Ua.Server
                 if (!result.ContinuationPoint.IsEmpty)
                 {
                     continuationPointsAssigned++;
+                }
+
+                // a response that exceeds the message size limit cannot be sent.
+                if (hasResponseBudget &&
+                    !context.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
+                {
+                    throw ReleaseContinuationPoints(
+                        context,
+                        results,
+                        new ServiceResultException(
+                            StatusCodes.BadResponseTooLarge,
+                            "The references of the Browse exceed the response size limit."));
                 }
 
                 // check for error.
@@ -877,24 +1083,57 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Creates the attribute cache for a request with more than one node, and returns
-        /// <c>null</c> for a request with one node: its permission attributes are read once
-        /// either way, so the caller validates with <c>permissionsOnly</c> instead of
-        /// allocating a cache it never hits.
+        /// Limits the references fetched for one node to what the rest of the response
+        /// byte budget can still hold: one more reference than the budget fits at the
+        /// smallest reference size. A node with more references gets a continuation point
+        /// and its result exceeds the budget, so no node keeps more references than the
+        /// response could carry.
         /// </summary>
-        /// <typeparam name="T">One of the types used in the service calls (ReadValueId, WriteValue).</typeparam>
-        /// <param name="nodesList">The collection of nodes on which the service operates upon</param>
-        /// <returns>The cache, or <c>null</c> for a request with at most one node.</returns>
-        private static Dictionary<NodeId, Variant[]>? PrepareValidationCacheForMany<T>(ArrayOf<T> nodesList)
+        /// <param name="requested">The limit of the client; zero means no limit.</param>
+        /// <param name="remaining">The bytes left in the response byte budget; negative
+        /// when the call has no budget.</param>
+        internal static uint LimitReferencesPerNode(uint requested, long remaining)
         {
-            if (nodesList.Count <= 1)
+            if (remaining < 0)
             {
-                return null;
+                return requested;
             }
-
-            PrepareValidationCache(nodesList, out Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributes);
-            return uniqueNodesServiceAttributes;
+            long limit = Math.Min(uint.MaxValue, (remaining / ResponseSizeEstimator.MinReferenceDescriptionSize) + 1);
+            return requested == 0 || requested > limit ? (uint)limit : requested;
         }
+
+        /// <summary>
+        /// Releases the continuation points assigned to the results of a Browse that fails.
+        /// A point whose release fails does not stop the release of the others.
+        /// </summary>
+        /// <returns>The failure of the Browse, or an <see cref="AggregateException"/> of it
+        /// and the release failures.</returns>
+        private static Exception ReleaseContinuationPoints(
+            OperationContext context,
+            List<BrowseResult> results,
+            ServiceResultException failure)
+        {
+            List<Exception>? cleanupFailures = null;
+            foreach (BrowseResult current in results)
+            {
+                if (current == null || current.ContinuationPoint.IsEmpty)
+                {
+                    continue;
+                }
+                try
+                {
+                    context.Session?.ContinuationPoints.RestoreBrowse(current.ContinuationPoint)?.Dispose();
+                }
+                catch (Exception cleanupFailure) when (cleanupFailure is not OutOfMemoryException)
+                {
+                    (cleanupFailures ??= [failure]).Add(cleanupFailure);
+                }
+            }
+            return cleanupFailures is null
+                ? failure
+                : new AggregateException("Browse and continuation cleanup failed.", cleanupFailures);
+        }
+
 
         /// <summary>
         /// Prepares a cache per NodeManager and unique NodeId that holds the attributes needed to validate AccessRestrictions and RolePermissions.
@@ -905,7 +1144,7 @@ namespace Opc.Ua.Server
         /// <param name="nodesList">The collection of nodes on which the service operates upon</param>
         /// <param name="uniqueNodesServiceAttributes">The resulting cache that holds the attribute values needed by the validation process</param>
         /// <exception cref="ArgumentException"></exception>
-        private static void PrepareValidationCache<T>(
+        internal static void PrepareValidationCache<T>(
             ArrayOf<T> nodesList,
             out Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributes)
         {
@@ -922,7 +1161,13 @@ namespace Opc.Ua.Server
             }
 
             // uniqueNodesServiceAttributes is the place where the attributes for each unique nodeId are kept on the services
-            uniqueNodesServiceAttributes = new Dictionary<NodeId, Variant[]>(nodesList.Count);
+            // the ids are chosen by the client, so a large cache must not bucket them on a
+            // hash the client can target (hash flooding makes filling it quadratic). The
+            // randomized comparer costs an interface call per lookup, so a small request,
+            // whose worst case stays cheap, keeps the default comparer.
+            uniqueNodesServiceAttributes = nodesList.Count > MaxValidationCacheDefaultComparerCount
+                ? new Dictionary<NodeId, Variant[]>(nodesList.Count, RandomizedNodeIdComparer.Instance)
+                : new Dictionary<NodeId, Variant[]>(nodesList.Count);
             for (int i = 0; i < nodesList.Count; i++)
             {
                 NodeId nodeId = default;
@@ -966,6 +1211,7 @@ namespace Opc.Ua.Server
             var diagnosticInfos = new List<DiagnosticInfo>(continuationPoints.Count);
 
             uint continuationPointsAssigned = 0;
+            bool hasResponseBudget = context.ResponseBytesRemaining >= 0;
 
             try
             {
@@ -1001,6 +1247,10 @@ namespace Opc.Ua.Server
 
                         if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null)
                         {
+                            // the restored page keeps the limit of its Browse: an earlier page of
+                            // this response can have used most of the budget.
+                            cp.MaxResultsToReturn = LimitReferencesPerNode(
+                                cp.MaxResultsToReturn, context.ResponseBytesRemaining);
                             ContinuationPoint fetching = cp;
                             cp = null;
                             try
@@ -1008,7 +1258,7 @@ namespace Opc.Ua.Server
                                 var page = await FetchReferencesAsync(
                                     context,
                                     m_owner.MaxContinuationPointsPerBrowse == 0 ||
-                                        continuationPointsAssigned < m_owner.MaxContinuationPointsPerBrowse,
+                                    continuationPointsAssigned < m_owner.MaxContinuationPointsPerBrowse,
                                     fetching,
                                     result.References,
                                     cancellationToken).ConfigureAwait(false);
@@ -1036,6 +1286,15 @@ namespace Opc.Ua.Server
                     finally
                     {
                         cp?.Dispose();
+                    }
+
+                    // a response that exceeds the message size limit cannot be sent.
+                    if (hasResponseBudget &&
+                        !context.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadResponseTooLarge,
+                            "The references of the BrowseNext exceed the response size limit.");
                     }
                     result.StatusCode = error.StatusCode;
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
@@ -1134,6 +1393,7 @@ namespace Opc.Ua.Server
             using var owner = new ContinuationPointOwner(new ContinuationPoint
             {
                 Generation = GetGenerationReference(context, nodeManager!).Reference,
+                OverrideOwners = CaptureOverrideOwners(GetRouting(context)),
                 View = view,
                 NodeToBrowse = handle,
                 RequestedNodeId = nodeToBrowse.NodeId,
@@ -1187,6 +1447,13 @@ namespace Opc.Ua.Server
             bool saved = false;
             try
             {
+                // One snapshot for both checks: a point without override owners skips target
+                // tracking because ValidateOverrideOwners rejects any override in this snapshot.
+                NodeManagerRoutingTable.RoutingSnapshot routing = GetRouting(context);
+                IReadOnlyDictionary<NodeId, NodeManagerGenerationReference> overrideOwners =
+                    cp.OverrideOwners ??= CaptureOverrideOwners(routing);
+                cp.ValidateOverrideOwners(routing);
+                cp.ValidateOverrideTargets(routing);
                 IAsyncNodeManager nodeManager = cp.Manager;
                 var nodeClassMask = (NodeClass)cp.NodeClassMask;
                 BrowseResultMask resultMask = cp.ResultMask;
@@ -1203,13 +1470,18 @@ namespace Opc.Ua.Server
                     if (currentCp is not null)
                     {
                         currentCp.Generation = generation;
+                        currentCp.OverrideOwners = overrideOwners;
+                        currentCp.ShareOverrideDependencies(cp);
                     }
 
                     var referencesToKeep = new List<ReferenceDescription>(referenceList.Count);
                     for (int ii = 0; ii < referenceList.Count; ii++)
                     {
                         ReferenceDescription reference = referenceList[ii];
-                        if (reference.Unfiltered)
+                        cp.ValidateOverrideTarget(GetRouting(context), reference.NodeId);
+                        if (reference.Unfiltered ||
+                            (!reference.NodeId.IsAbsolute &&
+                                GetRouting(context).NodeOverrides.ContainsKey((NodeId)reference.NodeId)))
                         {
                             if (reference.NodeId.IsAbsolute)
                             {
@@ -1261,6 +1533,26 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Captures weak generation identities needed to validate deferred browse targets.
+        /// </summary>
+        private static IReadOnlyDictionary<NodeId, NodeManagerGenerationReference> CaptureOverrideOwners(
+            NodeManagerRoutingTable.RoutingSnapshot snapshot)
+        {
+            if (snapshot.NodeOverrides.Count == 0)
+            {
+                return s_noOverrideOwners;
+            }
+            return snapshot.NodeOverrides.ToDictionary(
+                entry => entry.Key, entry => snapshot.GetGeneration(entry.Value).Reference);
+        }
+
+        /// <summary>
+        /// The shared owner map of points created while no node override is registered.
+        /// </summary>
+        private static readonly IReadOnlyDictionary<NodeId, NodeManagerGenerationReference> s_noOverrideOwners =
+            new Dictionary<NodeId, NodeManagerGenerationReference>();
+
+        /// <summary>
         /// Selects the translation of the target DisplayNames that the session
         /// prefers (OPC 10000-4 5.4).
         /// </summary>
@@ -1297,11 +1589,12 @@ namespace Opc.Ua.Server
         {
             if (GetRouting(context).TryGetGeneration(nodeManager, out NodeManagerGeneration? generation))
             {
-                return generation ?? throw new InvalidOperationException(
-                    "A routing view resolved a NodeManager without a generation.");
+                return generation ??
+                    throw new InvalidOperationException(
+                        "A routing view resolved a NodeManager without a generation.");
             }
             // Legacy lookup overrides may return a proxy owner outside the managed routing view.
-            return NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            return m_nodeManagers.Generations.GetOrCreate(nodeManager);
         }
 
         /// <summary>
@@ -1314,7 +1607,7 @@ namespace Opc.Ua.Server
             ArrayOf<string> preferredLocales = context.PreferredLocales;
             if (resourceManager == null ||
                 preferredLocales.Count == 0 ||
-                value.WrappedValue.TypeInfo.BuiltInType != BuiltInType.LocalizedText)
+                !ResourceManager.CanTranslateValue(value.WrappedValue))
             {
                 return value;
             }
@@ -1358,7 +1651,7 @@ namespace Opc.Ua.Server
                 }
 
                 // fetch the node attributes.
-                NodeMetadata metadata = await nodeManager!.GetNodeMetadataAsync(context, handle, resultMask, cancellationToken)
+                NodeMetadata? metadata = await nodeManager!.GetNodeMetadataAsync(context, handle, resultMask, cancellationToken)
                     .ConfigureAwait(false);
 
                 if (metadata == null)
@@ -1423,9 +1716,19 @@ namespace Opc.Ua.Server
             }
             NodeManagerRoutingTable.RoutingSnapshot snapshot =
                 context?.RoutingSnapshot ?? m_nodeManagers.Revision;
+            NodeManagerReadinessScope? readiness = context?.Readiness;
+            if (snapshot.NodeOverrides.TryGetValue(nodeId, out IAsyncNodeManager? overrideManager))
+            {
+                if (!CanDispatchTo(snapshot, overrideManager, readiness))
+                {
+                    return null;
+                }
+                return (await overrideManager.GetManagerHandleAsync(nodeId, cancellationToken)
+                    .ConfigureAwait(false) as NodeHandle)?.Node;
+            }
             foreach (IAsyncNodeManager nodeManager in snapshot.VisibleNodeManagers)
             {
-                if (!snapshot.CanDispatchTo(nodeManager))
+                if (!CanDispatchTo(snapshot, nodeManager, readiness))
                 {
                     continue;
                 }
@@ -1443,157 +1746,283 @@ namespace Opc.Ua.Server
         /// Validates and dispatches attribute reads, applying timestamp selection and collecting diagnostics.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        internal async ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)> ReadAsync(
+        internal ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)> ReadAsync(
             OperationContext context,
             double maxAge,
             TimestampsToReturn timestampsToReturn,
             ArrayOf<ReadValueId> nodesToRead,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
-            if (maxAge < 0)
+            return ReadCoreAsync(context, maxAge, timestampsToReturn, nodesToRead, null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads like <see cref="ReadAsync"/> into a <see cref="ReadResultBuffer"/> whose
+        /// values become the results of the response.
+        /// </summary>
+        /// <param name="context">The operation context.</param>
+        /// <param name="maxAge">The maximum age of the values.</param>
+        /// <param name="timestampsToReturn">The timestamps to return.</param>
+        /// <param name="nodesToRead">The nodes to read.</param>
+        /// <param name="buffer">An empty buffer of one entry per node to read, which this
+        /// method owns from now on: it returns the buffer when the read fails, and
+        /// otherwise hands it back to the caller with the result values.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The result values, a slice of <paramref name="buffer"/>, and the
+        /// diagnostics.</returns>
+        /// <exception cref="ServiceResultException"></exception>
+        internal ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)> ReadPooledAsync(
+            OperationContext context,
+            double maxAge,
+            TimestampsToReturn timestampsToReturn,
+            ArrayOf<ReadValueId> nodesToRead,
+            ReadResultBuffer buffer,
+            CancellationToken cancellationToken = default)
+        {
+            return ReadCoreAsync(context, maxAge, timestampsToReturn, nodesToRead, buffer, cancellationToken);
+        }
+
+        /// <summary>
+        /// Validates and dispatches attribute reads, applying timestamp selection and
+        /// collecting diagnostics, into exact arrays or into <paramref name="buffer"/>.
+        /// </summary>
+        /// <param name="context">The operation context.</param>
+        /// <param name="maxAge">The maximum age of the values.</param>
+        /// <param name="timestampsToReturn">The timestamps to return.</param>
+        /// <param name="nodesToRead">The nodes to read.</param>
+        /// <param name="buffer">The buffer to read into, returned when the read fails, or
+        /// <c>null</c> to allocate the result arrays.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="ServiceResultException"></exception>
+        /// <exception cref="ArgumentException"><paramref name="buffer"/> does not have one
+        /// entry per node to read.</exception>
+        private async ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)> ReadCoreAsync(
+            OperationContext context,
+            double maxAge,
+            TimestampsToReturn timestampsToReturn,
+            ArrayOf<ReadValueId> nodesToRead,
+            ReadResultBuffer? buffer,
+            CancellationToken cancellationToken)
+        {
+            try
             {
-                throw new ServiceResultException(StatusCodes.BadMaxAgeInvalid);
-            }
-
-            if (timestampsToReturn is < TimestampsToReturn.Source or > TimestampsToReturn.Neither)
-            {
-                throw new ServiceResultException(StatusCodes.BadTimestampsToReturnInvalid);
-            }
-
-            // The node managers fill the results by index, so arrays serve as the result
-            // lists and become the response arrays without a copy. The diagnostics array is
-            // only allocated for the first operation diagnostic.
-            bool diagnosticsExist = false;
-            var values = new DataValue[nodesToRead.Count];
-            DiagnosticInfo[]? diagnosticInfos = null;
-            var errors = new ServiceResult[nodesToRead.Count];
-
-            bool validItems = false;
-
-            m_logger.MasterNodeManagerReadCountCount(nodesToRead.Count);
-
-            Dictionary<NodeId, Variant[]>? uniqueNodesReadAttributes = PrepareValidationCacheForMany(nodesToRead);
-
-            (IAsyncNodeManager[] dispatchOrder,
-                IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> namespaceManagers) =
-                m_nodeManagers.GetDispatchView(context.RoutingSnapshot);
-            var routes = new NamespaceRoutes();
-
-            for (int ii = 0; ii < nodesToRead.Count; ii++)
-            {
-                // pre-validate and pre-parse parameter.
-                errors[ii] = (await ValidateReadRequestAsync(
-                    context,
-                    nodesToRead[ii],
-                    uniqueNodesReadAttributes,
-                    permissionsOnly: uniqueNodesReadAttributes == null,
-                    routeHandle: true,
-                    cancellationToken)
-                    .ConfigureAwait(false))!;
-
-                // return error status.
-                if (ServiceResult.IsBad(errors[ii]))
+                using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+                if (maxAge < 0)
                 {
-                    nodesToRead[ii].Processed = true;
+                    throw new ServiceResultException(StatusCodes.BadMaxAgeInvalid);
                 }
-                // found at least one valid item.
+
+                if (timestampsToReturn is < TimestampsToReturn.Source or > TimestampsToReturn.Neither)
+                {
+                    throw new ServiceResultException(StatusCodes.BadTimestampsToReturnInvalid);
+                }
+
+                // The node managers fill the results by index, so arrays serve as the result
+                // lists and become the response arrays without a copy, or the response carries
+                // the pooled buffer. The node managers see lists of exactly one entry per node.
+                // The diagnostics array is only allocated for the first operation diagnostic.
+                bool diagnosticsExist = false;
+                DataValue[] values;
+                IList<DataValue> valueList;
+                ServiceResult[] errors;
+                IList<ServiceResult> errorList;
+                DiagnosticInfo[]? diagnosticInfos = null;
+
+                // a request with more than one node caches the permission attributes of the node
+                // of the previous value: clients read the attributes of a node one after another,
+                // and a cache of every node of the request costs a dictionary sized for it.
+                Dictionary<NodeId, Variant[]>? uniqueNodesReadAttributes;
+                if (buffer == null)
+                {
+                    valueList = values = new DataValue[nodesToRead.Count];
+                    errorList = errors = new ServiceResult[nodesToRead.Count];
+                    uniqueNodesReadAttributes = nodesToRead.Count > 1 ? new Dictionary<NodeId, Variant[]>(1) : null;
+                }
                 else
                 {
-                    nodesToRead[ii].Processed = false;
-                    validItems = true;
-                    routes.Include(namespaceManagers, nodesToRead[ii].NodeId);
-                }
-            }
-
-            // call each node manager that serves the namespace of a valid item.
-            if (validItems)
-            {
-                foreach (IAsyncNodeManager nodeManager in dispatchOrder)
-                {
-                    if (!routes.Includes(nodeManager) || !GetRouting(context).CanDispatchTo(nodeManager))
+                    if (buffer.Count != nodesToRead.Count)
                     {
-                        continue;
+                        throw new ArgumentException(
+                            "The buffer must have one entry per node to read.", nameof(buffer));
+                    }
+                    values = buffer.Values;
+                    valueList = buffer.ValueList;
+                    errors = buffer.Errors;
+                    errorList = buffer.ErrorList;
+                    uniqueNodesReadAttributes = nodesToRead.Count > 1 ? buffer.AttributeCache : null;
+                }
+
+                bool validItems = false;
+
+                m_logger.MasterNodeManagerReadCountCount(nodesToRead.Count);
+
+                (IAsyncNodeManager[] dispatchOrder,
+                    IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> namespaceManagers) =
+                    m_nodeManagers.GetDispatchView(context.RoutingSnapshot);
+                var routes = new NamespaceRoutes();
+
+                for (int ii = 0; ii < nodesToRead.Count; ii++)
+                {
+                    if (uniqueNodesReadAttributes != null &&
+                        !uniqueNodesReadAttributes.ContainsKey(nodesToRead[ii].NodeId))
+                    {
+                        uniqueNodesReadAttributes.Clear();
                     }
 
-                    await nodeManager.ReadAsync(
+                    // pre-validate and pre-parse parameter.
+                    errors[ii] = (await ValidateReadRequestAsync(
                         context,
-                        maxAge,
-                        nodesToRead,
-                        values,
-                        errors,
-                        cancellationToken).ConfigureAwait(false);
-                }
-            }
+                        nodesToRead[ii],
+                        uniqueNodesReadAttributes,
+                        permissionsOnly: uniqueNodesReadAttributes == null,
+                        routeHandle: true,
+                        cancellationToken)
+                        .ConfigureAwait(false))!;
 
-            // process results.
-            for (int ii = 0; ii < nodesToRead.Count; ii++)
-            {
-                DataValue value = values[ii];
-
-                // set an error code for nodes that were not handled by any node manager.
-                if (!nodesToRead[ii].Processed)
-                {
-                    value = values[ii] = DataValue.FromStatusCode(
-                        StatusCodes.BadNodeIdUnknown,
-                        DateTime.UtcNow);
-                    errors[ii] = new ServiceResult(values[ii].StatusCode);
-                }
-
-                // update the diagnostic info and ensure the status code in the data value is the same as the error code.
-                if (errors[ii] != null && errors[ii].Code != StatusCodes.Good)
-                {
-                    if (value.IsNull)
+                    // return error status.
+                    if (ServiceResult.IsBad(errors[ii]))
                     {
-                        value = values[ii] = DataValue.FromStatusCode(errors[ii].Code, DateTime.UtcNow);
+                        nodesToRead[ii].Processed = true;
                     }
-
-                    value = values[ii] = value.WithStatus(errors[ii].Code);
-
-                    if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
+                    // found at least one valid item.
+                    else
                     {
-                        (diagnosticInfos ??= new DiagnosticInfo[nodesToRead.Count])[ii] =
-                            ServerUtils.CreateDiagnosticInfo(
-                                Server,
-                                context,
-                                errors[ii],
-                                m_logger)!;
-                        diagnosticsExist = true;
+                        nodesToRead[ii].Processed = false;
+                        validItems = true;
+                        routes.Include(namespaceManagers, nodesToRead[ii].NodeId);
                     }
                 }
 
-                // select the translations the session prefers (Part 4 5.4) for the
-                // DisplayName, Description, InverseName and localized text values.
-                value = values[ii] = TranslateValue(context, value);
-
-                // apply the timestamp filters.
-                if (timestampsToReturn is not TimestampsToReturn.Server and not TimestampsToReturn.Both)
+                // call each node manager that serves the namespace of a valid item.
+                if (validItems)
                 {
-                    value = values[ii] = value.WithServerTimestamp(DateTimeUtc.MinValue);
+                    NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
+                    // the values kept for the response are charged against the response byte
+                    // budget of the service while they are read: by the node managers that
+                    // charge their values themselves, and here for the others.
+                    int count = nodesToRead.Count;
+                    bool[]? unread = context.ResponseBytesRemaining >= 0
+                        ? System.Buffers.ArrayPool<bool>.Shared.Rent(count)
+                        : null;
+                    try
+                    {
+                        if (snapshot.NodeOverrides.Count != 0)
+                        {
+                            await ReadWithOverridesAsync(
+                                snapshot, dispatchOrder, routes, context, maxAge, nodesToRead, values, valueList,
+                                errorList, unread, cancellationToken).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            // the common case captures nothing: a closure here would be allocated by every Read.
+                            foreach (IAsyncNodeManager nodeManager in dispatchOrder)
+                            {
+                                if (!routes.Includes(nodeManager) ||
+                                    !CanDispatchTo(snapshot, nodeManager, context.Readiness))
+                                {
+                                    continue;
+                                }
+
+                                await ReadWithBudgetAsync(
+                                    nodeManager, context, maxAge, nodesToRead, values, valueList, errorList, unread,
+                                    cancellationToken).ConfigureAwait(false);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        if (unread != null)
+                        {
+                            System.Buffers.ArrayPool<bool>.Shared.Return(unread);
+                        }
+                    }
                 }
 
-                if (timestampsToReturn is not TimestampsToReturn.Source and not TimestampsToReturn.Both)
+                // process results.
+                for (int ii = 0; ii < nodesToRead.Count; ii++)
                 {
-                    _ = values[ii] = value.WithSourceTimestamp(DateTimeUtc.MinValue);
+                    DataValue value = values[ii];
+
+                    // set an error code for nodes that were not handled by any node manager.
+                    if (!nodesToRead[ii].Processed)
+                    {
+                        value = values[ii] = DataValue.FromStatusCode(
+                            StatusCodes.BadNodeIdUnknown,
+                            DateTime.UtcNow);
+                        errors[ii] = new ServiceResult(values[ii].StatusCode);
+                    }
+
+                    // update the diagnostic info and ensure the status code in the data value is the same as the error code.
+                    if (errors[ii] != null && errors[ii].Code != StatusCodes.Good)
+                    {
+                        if (value.IsNull)
+                        {
+                            value = values[ii] = DataValue.FromStatusCode(errors[ii].Code, DateTime.UtcNow);
+                        }
+
+                        value = values[ii] = value.WithStatus(errors[ii].Code);
+
+                        if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
+                        {
+                            (diagnosticInfos ??= new DiagnosticInfo[nodesToRead.Count])[ii] =
+                                ServerUtils.CreateDiagnosticInfo(
+                                    Server,
+                                    context,
+                                    errors[ii],
+                                    m_logger)!;
+                            diagnosticsExist = true;
+                        }
+                    }
+
+                    // select the translations the session prefers (Part 4 5.4) for the
+                    // DisplayName, Description, InverseName and localized text values.
+                    value = values[ii] = TranslateValue(context, value);
+
+                    // apply the timestamp filters.
+                    if (timestampsToReturn is not TimestampsToReturn.Server and not TimestampsToReturn.Both)
+                    {
+                        value = values[ii] = value.WithServerTimestamp(DateTimeUtc.MinValue);
+                    }
+
+                    if (timestampsToReturn is not TimestampsToReturn.Source and not TimestampsToReturn.Both)
+                    {
+                        _ = values[ii] = value.WithSourceTimestamp(DateTimeUtc.MinValue);
+                    }
                 }
+
+                // clear the diagnostics array if no diagnostics requested or no errors occurred.
+                UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
+
+                ArrayOf<DiagnosticInfo> diagnostics = default;
+                if (diagnosticInfos != null)
+                {
+                    diagnostics = diagnosticInfos;
+                }
+
+                if (buffer == null)
+                {
+                    return (values, diagnostics);
+                }
+
+                // the operation results and the attribute cache are not part of the response.
+                buffer.ReleaseDispatchState();
+                return (buffer.Results, diagnostics);
             }
-
-            // clear the diagnostics array if no diagnostics requested or no errors occurred.
-            UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
-
-            ArrayOf<DiagnosticInfo> diagnostics = default;
-            if (diagnosticInfos != null)
+            catch when (buffer != null)
             {
-                diagnostics = diagnosticInfos;
+                // every node manager call has completed: none of them writes the buffer any more.
+                buffer.Return();
+                throw;
             }
-
-            return (values, diagnostics);
         }
 
         /// <summary>
         /// Validates history read requests and dispatches reads or continuation releases to the node managers.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
+        /// <exception cref="InvalidOperationException">
+        /// A session-backed history dispatch needs continuation ownership, but its history request is unavailable.
+        /// </exception>
         private async ValueTask<(ArrayOf<HistoryReadResult> values, ArrayOf<DiagnosticInfo> diagnosticInfos)>
             HistoryReadCoreAsync(
             OperationContext context,
@@ -1601,6 +2030,8 @@ namespace Opc.Ua.Server
             TimestampsToReturn timestampsToReturn,
             bool releaseContinuationPoints,
             ArrayOf<HistoryReadValueId> nodesToRead,
+            HashSet<ByteString>? clientTokens,
+            IDisposable? historyRequest,
             List<HistoryReadResult> results,
             CancellationToken cancellationToken = default)
         {
@@ -1622,6 +2053,9 @@ namespace Opc.Ua.Server
 
             // pre-validate items.
             bool validItems = false;
+            bool eventFilterTooLarge =
+                details is ReadEventDetails { Filter: { } readEventFilter } &&
+                ExceedsSelectClauseLimit(readEventFilter);
             // create empty list of errors.
             var errors = new List<ServiceResult>(nodesToRead.Count);
             for (int ii = 0; ii < nodesToRead.Count; ii++)
@@ -1638,9 +2072,21 @@ namespace Opc.Ua.Server
                 if (!nodesToRead[ii].ContinuationPoint.IsEmpty &&
                     context.Session?.ContinuationPoints is SessionContinuationPoints holder)
                 {
-                    (result, errors[ii]) = await ReadHistoryContinuationAsync(
-                        context, holder, nodesToRead[ii], details!, timestampsToReturn,
-                        releaseContinuationPoints, ii, nodesToRead.Count, cancellationToken).ConfigureAwait(false);
+                    if (eventFilterTooLarge && !releaseContinuationPoints)
+                    {
+                        // a resumed read passes the filter of the request on to the node
+                        // manager, so the limit applies here too. The point cannot be
+                        // resumed with this filter, so it is released rather than kept.
+                        holder.ReleaseHistory(nodesToRead[ii].ContinuationPoint);
+                        result = new HistoryReadResult();
+                        errors[ii] = StatusCodes.BadEventFilterInvalid;
+                    }
+                    else
+                    {
+                        (result, errors[ii]) = await ReadHistoryContinuationAsync(
+                            context, holder, nodesToRead[ii], clientTokens, historyRequest, details!, timestampsToReturn,
+                            releaseContinuationPoints, ii, nodesToRead.Count, cancellationToken).ConfigureAwait(false);
+                    }
                     nodesToRead[ii].Processed = true;
                     if (ServiceResult.IsBad(errors[ii]))
                     {
@@ -1659,6 +2105,13 @@ namespace Opc.Ua.Server
                 // pre-validate and pre-parse parameter.
                 errors[ii] = (await ValidateHistoryReadRequestAsync(context, nodesToRead[ii], cancellationToken)
                     .ConfigureAwait(false))!;
+
+                // the event filter is kept by the continuation points of the request, so its
+                // select clauses are limited for every node manager, legacy ones included.
+                if (eventFilterTooLarge && !ServiceResult.IsBad(errors[ii]))
+                {
+                    errors[ii] = StatusCodes.BadEventFilterInvalid;
+                }
 
                 // return error status.
                 if (ServiceResult.IsBad(errors[ii]))
@@ -1691,38 +2144,78 @@ namespace Opc.Ua.Server
             // call each node manager.
             if (validItems)
             {
-                foreach (IAsyncNodeManager nodeManager in GetRouting(context).VisibleNodeManagers)
+                NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
+                if (snapshot.NodeOverrides.Count != 0)
                 {
-                    if (!GetRouting(context).CanDispatchTo(nodeManager))
+                    await DispatchOverridesAsync(
+                        snapshot, nodesToRead, static item => item.NodeId,
+                        static item => item.Processed, static (item, value) => item.Processed = value,
+                        DispatchHistoryAsync, context.Readiness).ConfigureAwait(false);
+                }
+                foreach (IAsyncNodeManager nodeManager in snapshot.VisibleNodeManagers)
+                {
+                    if (!CanDispatchTo(snapshot, nodeManager, context.Readiness))
                     {
                         continue;
                     }
+                    await DispatchWithoutOverridesAsync(
+                        snapshot, nodesToRead, static item => item.NodeId,
+                        static item => item.Processed, static (item, value) => item.Processed = value,
+                        () => DispatchHistoryAsync(nodeManager)).ConfigureAwait(false);
+                }
+
+                async ValueTask DispatchHistoryAsync(IAsyncNodeManager nodeManager)
+                {
                     var pending = new bool[nodesToRead.Count];
                     for (int ii = 0; ii < pending.Length; ii++)
                     {
                         pending[ii] = !nodesToRead[ii].Processed;
                     }
-                    await nodeManager.HistoryReadAsync(
-                        context,
-                        details!,
-                        timestampsToReturn,
-                        releaseContinuationPoints,
-                        nodesToRead,
-                        results,
-                        errors,
-                        cancellationToken).ConfigureAwait(false);
-                    if (context.Session?.ContinuationPoints is SessionContinuationPoints continuationPoints)
+                    SessionContinuationPoints? continuationPoints = !releaseContinuationPoints
+                        ? context.Session?.ContinuationPoints as SessionContinuationPoints
+                        : null;
+                    IDisposable? currentRequest = continuationPoints is not null
+                        ? historyRequest ?? throw new InvalidOperationException("The history request is unavailable.")
+                        : null;
+                    NodeManagerGeneration? generation = continuationPoints is not null && currentRequest is not null
+                        ? GetRouting(context).GetGeneration(nodeManager)
+                        : null;
+                    using IDisposable? historyDispatch =
+                        continuationPoints is not null && currentRequest is not null && generation is not null
+                            ? continuationPoints.BeginHistoryDispatch(currentRequest, generation)
+                            : null;
+                    // Each callback gets its own context so work it leaves running keeps this callback's flow.
+                    using (var callbackContext = new OperationContext(
+                        context, context.HistoryFlow.WithDispatch(historyDispatch)))
                     {
-                        NodeManagerGeneration generation = GetRouting(context).GetGeneration(nodeManager);
+                        await nodeManager.HistoryReadAsync(
+                            callbackContext,
+                            details!,
+                            timestampsToReturn,
+                            releaseContinuationPoints,
+                            nodesToRead,
+                            results,
+                            errors,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    if (continuationPoints is not null &&
+                        currentRequest is not null &&
+                        generation is not null &&
+                        historyDispatch is not null)
+                    {
                         for (int ii = 0; ii < pending.Length; ii++)
                         {
                             if (pending[ii] &&
                                 nodesToRead[ii].Processed &&
-                                results[ii] is { ContinuationPoint.IsEmpty: false } page)
+                                results[ii] is { ContinuationPoint.IsEmpty: false } page &&
+                                !continuationPoints.TryBindHistoryResult(
+                                    currentRequest, historyDispatch, page.ContinuationPoint, generation))
                             {
-                                continuationPoints.BindHistoryGeneration(
-                                    page.ContinuationPoint,
-                                    generation);
+                                results[ii] = new HistoryReadResult
+                                {
+                                    StatusCode = StatusCodes.BadContinuationPointInvalid
+                                };
+                                errors[ii] = StatusCodes.BadContinuationPointInvalid;
                             }
                         }
                     }
@@ -1773,30 +2266,36 @@ namespace Opc.Ua.Server
         /// operations, since the response that would carry them is never sent. This includes the
         /// points a node manager saved before it faulted without assigning them to a result.
         /// </summary>
-        private void ReleaseUnreturnedHistoryContinuationPoints(
+        /// <remarks>
+        /// For the built-in session store, an unrecognized result token is reported without
+        /// attempting to release a potentially unrelated point by token.
+        /// </remarks>
+        /// <returns>The cleanup or attribution failures, or null if none were reported.</returns>
+        private List<Exception>? ReleaseUnreturnedHistoryContinuationPoints(
             OperationContext context,
             SessionContinuationPoints? sessionContinuationPoints,
             IDisposable? historyRequest,
-            ArrayOf<HistoryReadValueId> nodesToRead,
+            HashSet<ByteString>? clientTokens,
             List<HistoryReadResult> results)
         {
+            var failures = new List<Exception>();
             if (sessionContinuationPoints != null && historyRequest != null)
             {
                 try
                 {
                     sessionContinuationPoints.ReleaseSavedHistory(historyRequest);
                 }
-                catch (Exception e)
+                catch (Exception e) when (e is not OutOfMemoryException)
                 {
-                    // cleanup must not replace the error that faulted the request.
                     m_logger.HistoryContinuationReleaseFailed(e);
+                    failures.Add(e);
                 }
             }
 
             ISessionContinuationPoints? continuationPoints = context.Session?.ContinuationPoints;
             if (continuationPoints == null)
             {
-                return;
+                return failures.Count == 0 ? null : failures;
             }
             for (int ii = 0; ii < results.Count; ii++)
             {
@@ -1804,22 +2303,30 @@ namespace Opc.Ua.Server
                 // skip a point the client supplied itself: it was not created by this request.
                 if (result == null ||
                     result.ContinuationPoint.IsEmpty ||
-                    (ii < nodesToRead.Count &&
-                        nodesToRead[ii] != null &&
-                        nodesToRead[ii].ContinuationPoint.Equals(result.ContinuationPoint)))
+                    IsClientSupplied(clientTokens, result) ||
+                    sessionContinuationPoints?.IsSavedByHistoryRequest(
+                        historyRequest, result.ContinuationPoint) == true)
                 {
+                    continue;
+                }
+                if (continuationPoints is SessionContinuationPoints)
+                {
+                    InvalidOperationException failure = CreateUnattributedHistoryContinuationFailure();
+                    m_logger.HistoryContinuationReleaseFailed(failure);
+                    failures.Add(failure);
                     continue;
                 }
                 try
                 {
                     continuationPoints.ReleaseHistory(result.ContinuationPoint);
                 }
-                catch (Exception e)
+                catch (Exception e) when (e is not OutOfMemoryException)
                 {
-                    // cleanup must not replace the error that faulted the request.
                     m_logger.HistoryContinuationReleaseFailed(e);
+                    failures.Add(e);
                 }
             }
+            return failures.Count == 0 ? null : failures;
         }
 
         /// <summary>
@@ -1836,10 +2343,8 @@ namespace Opc.Ua.Server
             int count = nodesToWrite.Count;
 
             bool diagnosticsExist = false;
-            var results = new List<StatusCode>(count);
-            var diagnosticInfos = new List<DiagnosticInfo>(count);
-
-            Dictionary<NodeId, Variant[]>? uniqueNodesReadAttributes = PrepareValidationCacheForMany(nodesToWrite);
+            var results = new StatusCode[count];
+            DiagnosticInfo[]? diagnosticInfos = null;
 
             (IAsyncNodeManager[] dispatchOrder,
                 IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> namespaceManagers) =
@@ -1848,18 +2353,18 @@ namespace Opc.Ua.Server
 
             // add placeholder for each result.
             bool validItems = false;
+            ServerSystemContext? auditContext = null;
 
             for (int ii = 0; ii < count; ii++)
             {
-                StatusCode result = StatusCodes.Good;
-                DiagnosticInfo? diagnosticInfo = null;
-
                 // pre-validate and pre-parse parameter. Validate also access rights and role permissions
+                // without an attribute cache: a Write mostly writes each node once, so the
+                // permission attributes are read into the array of the thread, as for one value.
                 ServiceResult? error = await ValidateWriteRequestAsync(
                     context,
                     nodesToWrite[ii],
-                    uniqueNodesReadAttributes,
-                    permissionsOnly: uniqueNodesReadAttributes == null,
+                    uniqueNodesServiceAttributes: null,
+                    permissionsOnly: true,
                     cancellationToken)
                     .ConfigureAwait(false);
 
@@ -1867,12 +2372,25 @@ namespace Opc.Ua.Server
                 if (ServiceResult.IsBad(error))
                 {
                     nodesToWrite[ii].Processed = true;
-                    result = error!.Code;
+                    results[ii] = error!.Code;
+
+                    // Part 4 §6.5.8: a rejected write (for example Bad_UserAccessDenied)
+                    // is a failed invocation and is audited like one.
+                    if (Server.Auditing)
+                    {
+                        Server.ReportAuditWriteUpdateEvent(
+                            auditContext ??= Server.DefaultSystemContext.Copy(context),
+                            nodesToWrite[ii],
+                            default,
+                            error!.StatusCode,
+                            m_logger);
+                    }
 
                     // add diagnostics if requested.
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
                     {
-                        diagnosticInfo = ServerUtils.CreateDiagnosticInfo(Server, context, error, m_logger);
+                        (diagnosticInfos ??= new DiagnosticInfo[count])[ii] =
+                            ServerUtils.CreateDiagnosticInfo(Server, context, error, m_logger)!;
                         diagnosticsExist = true;
                     }
                 }
@@ -1883,29 +2401,50 @@ namespace Opc.Ua.Server
                     validItems = true;
                     routes.Include(namespaceManagers, nodesToWrite[ii].NodeId);
                 }
-
-                results.Add(result);
-                diagnosticInfos.Add(diagnosticInfo!);
             }
 
             // call each node manager.
             if (validItems)
             {
-                var errors = new List<ServiceResult>(count);
-                errors.AddRange(new ServiceResult[count]);
+                var errors = new ServiceResult[count];
 
+                NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
+                if (snapshot.NodeOverrides.Count != 0)
+                {
+                    await DispatchOverridesAsync(
+                        snapshot,
+                        nodesToWrite,
+                        static item => item.NodeId,
+                        static item => item.Processed,
+                        static (item, processed) => item.Processed = processed,
+                        manager => manager.WriteAsync(context, nodesToWrite, errors, cancellationToken),
+                        context.Readiness)
+                        .ConfigureAwait(false);
+                }
                 foreach (IAsyncNodeManager nodeManager in dispatchOrder)
                 {
-                    if (!routes.Includes(nodeManager) || !GetRouting(context).CanDispatchTo(nodeManager))
+                    if (!routes.Includes(nodeManager) ||
+                        !CanDispatchTo(GetRouting(context), nodeManager, context.Readiness))
                     {
                         continue;
                     }
 
-                    await nodeManager.WriteAsync(
-                        context,
-                        nodesToWrite,
-                        errors,
-                        cancellationToken).ConfigureAwait(false);
+                    if (snapshot.NodeOverrides.Count == 0)
+                    {
+                        await nodeManager.WriteAsync(context, nodesToWrite, errors, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await DispatchWithoutOverridesAsync(
+                            snapshot,
+                            nodesToWrite,
+                            static item => item.NodeId,
+                            static item => item.Processed,
+                            static (item, processed) => item.Processed = processed,
+                            () => nodeManager.WriteAsync(context, nodesToWrite, errors, cancellationToken))
+                            .ConfigureAwait(false);
+                    }
                 }
 
                 for (int ii = 0; ii < nodesToWrite.Count; ii++)
@@ -1913,6 +2452,17 @@ namespace Opc.Ua.Server
                     if (!nodesToWrite[ii].Processed)
                     {
                         errors[ii] = StatusCodes.BadNodeIdUnknown;
+
+                        // no node manager handled the write, so none audited it.
+                        if (Server.Auditing)
+                        {
+                            Server.ReportAuditWriteUpdateEvent(
+                                auditContext ??= Server.DefaultSystemContext.Copy(context),
+                                nodesToWrite[ii],
+                                default,
+                                StatusCodes.BadNodeIdUnknown,
+                                m_logger);
+                        }
                     }
 
                     if (errors[ii] != null && errors[ii].Code != StatusCodes.Good)
@@ -1922,7 +2472,7 @@ namespace Opc.Ua.Server
                         // add diagnostics if requested.
                         if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
                         {
-                            diagnosticInfos[ii] = ServerUtils.CreateDiagnosticInfo(
+                            (diagnosticInfos ??= new DiagnosticInfo[count])[ii] = ServerUtils.CreateDiagnosticInfo(
                                 Server,
                                 context,
                                 errors[ii],
@@ -1941,7 +2491,12 @@ namespace Opc.Ua.Server
             // clear the diagnostics array if no diagnostics requested or no errors occurred.
             UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
 
-            return (results, diagnosticInfos);
+            ArrayOf<DiagnosticInfo> diagnostics = default;
+            if (diagnosticInfos != null)
+            {
+                diagnostics = diagnosticInfos;
+            }
+            return (results, diagnostics);
         }
 
         /// <summary>
@@ -1999,6 +2554,7 @@ namespace Opc.Ua.Server
                 errors.Add(null!);
             }
 
+            ServerSystemContext? historyAuditContext = null;
             for (int ii = 0; ii < nodesToUpdate.Count; ii++)
             {
                 HistoryUpdateResult? result = null;
@@ -2022,6 +2578,22 @@ namespace Opc.Ua.Server
                 {
                     nodesToUpdate[ii].Processed = true;
                     result = new HistoryUpdateResult { StatusCode = error!.Code };
+
+                    // Part 4 §6.5.8: failed HistoryUpdate invocations are audited too.
+                    if (Server.Auditing && inputErrors[ii] == null)
+                    {
+                        // annotations are updated with UpdateStructureDataDetails on the
+                        // Annotations property and audited as annotation updates.
+                        bool isAnnotationUpdate = nodesToUpdate[ii] is UpdateStructureDataDetails &&
+                            Historian.HistorianDispatcher.IsAnnotationsProperty(await FindNodeInAddressSpaceAsync(
+                                nodesToUpdate[ii].NodeId, cancellationToken).ConfigureAwait(false));
+                        Server.ReportAuditHistoryUpdateRejectedEvent(
+                            historyAuditContext ??= Server.DefaultSystemContext.Copy(context),
+                            nodesToUpdate[ii],
+                            error.Code,
+                            m_logger,
+                            isAnnotationUpdate);
+                    }
 
                     // add diagnostics if requested.
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
@@ -2047,20 +2619,30 @@ namespace Opc.Ua.Server
                 foreach (Type detailsType in detailTypes)
                 {
                     NodeManagerRoutingTable.RoutingSnapshot routing = GetRouting(context);
+                    ArrayOf<HistoryUpdateDetails> updateItems = [.. nodesToUpdate];
+                    if (routing.NodeOverrides.Count != 0)
+                    {
+                        await DispatchOverridesAsync(
+                            routing, updateItems, static item => item.NodeId,
+                            static item => item.Processed, static (item, value) => item.Processed = value,
+                            manager => manager.HistoryUpdateAsync(
+                                context, detailsType, nodesToUpdate, results, errors, cancellationToken),
+                            context.Readiness)
+                            .ConfigureAwait(false);
+                    }
                     foreach (IAsyncNodeManager nodeManager in routing.VisibleNodeManagers)
                     {
-                        if (!routing.CanDispatchTo(nodeManager))
+                        if (!CanDispatchTo(routing, nodeManager, context.Readiness))
                         {
                             continue;
                         }
 
-                        await nodeManager.HistoryUpdateAsync(
-                            context,
-                            detailsType,
-                            nodesToUpdate,
-                            results,
-                            errors,
-                            cancellationToken).ConfigureAwait(false);
+                        await DispatchWithoutOverridesAsync(
+                            routing, updateItems, static item => item.NodeId,
+                            static item => item.Processed, static (item, value) => item.Processed = value,
+                            () => nodeManager.HistoryUpdateAsync(
+                                context, detailsType, nodesToUpdate, results, errors, cancellationToken))
+                            .ConfigureAwait(false);
                     }
                 }
 
@@ -2130,6 +2712,7 @@ namespace Opc.Ua.Server
 
             // add placeholder for each result.
             bool validItems = false;
+            ServerSystemContext? callAuditContext = null;
 
             for (int ii = 0; ii < methodsToCall.Count; ii++)
             {
@@ -2159,7 +2742,7 @@ namespace Opc.Ua.Server
                     {
                         foreach (IAsyncNodeManager nodeManager in namespaceManagers)
                         {
-                            if (!routing.CanDispatchTo(nodeManager))
+                            if (!CanDispatchTo(routing, nodeManager, context.Readiness))
                             {
                                 errors[ii] = StatusCodes.BadServerTooBusy;
                                 break;
@@ -2171,6 +2754,23 @@ namespace Opc.Ua.Server
                 if (ServiceResult.IsBad(errors[ii]))
                 {
                     methodsToCall[ii].Processed = true;
+
+                    // Part 4 §6.5.9: a rejected call (for example Bad_UserAccessDenied)
+                    // is a failed invocation and is audited like one. The call never
+                    // reached the method, which owns the knowledge of which arguments are
+                    // secret (private keys, passwords, credential secrets; Part 12 §7.10.3),
+                    // so the input arguments are not copied into the audit event.
+                    if (Server.Auditing)
+                    {
+                        Server.ReportAuditUpdateMethodEvent(
+                            callAuditContext ??= Server.DefaultSystemContext.Copy(context),
+                            methodsToCall[ii].ObjectId,
+                            methodsToCall[ii].MethodId,
+                            default,
+                            "Method/Call",
+                            errors[ii].StatusCode,
+                            m_logger);
+                    }
 
                     // add diagnostics if requested.
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
@@ -2194,15 +2794,53 @@ namespace Opc.Ua.Server
             // call each node manager.
             if (validItems)
             {
-                foreach (IAsyncNodeManager nodeManager in GetRouting(context).VisibleNodeManagers)
+                NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
+                if (snapshot.NodeOverrides.Count != 0)
                 {
-                    await nodeManager.CallAsync(
-                        context,
+                    await DispatchOverridesAsync(
+                        snapshot,
                         methodsToCall,
-                        results,
-                        errors,
-                        cancellationToken).ConfigureAwait(false);
+                        static item => item.ObjectId,
+                        static item => item.Processed,
+                        static (item, processed) => item.Processed = processed,
+                        manager => context.ResponseBudgetExceeded
+                            ? default
+                            : manager.CallAsync(context, methodsToCall, results, errors, cancellationToken),
+                        context.Readiness)
+                        .ConfigureAwait(false);
                 }
+                foreach (IAsyncNodeManager nodeManager in snapshot.VisibleNodeManagers)
+                {
+                    if (context.ResponseBudgetExceeded)
+                    {
+                        break;
+                    }
+                    if (snapshot.NodeOverrides.Count == 0)
+                    {
+                        await nodeManager.CallAsync(context, methodsToCall, results, errors, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await DispatchWithoutOverridesAsync(
+                            snapshot,
+                            methodsToCall,
+                            static item => item.ObjectId,
+                            static item => item.Processed,
+                            static (item, processed) => item.Processed = processed,
+                            () => nodeManager.CallAsync(
+                                context, methodsToCall, results, errors, cancellationToken))
+                            .ConfigureAwait(false);
+                    }
+                }
+            }
+
+            // a response that exceeds the response byte budget cannot be sent.
+            if (context.ResponseBudgetExceeded)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadResponseTooLarge,
+                    "The results of the Call exceed the response size limit.");
             }
 
             for (int ii = 0; ii < methodsToCall.Count; ii++)
@@ -2399,12 +3037,28 @@ namespace Opc.Ua.Server
                     cancellationToken.ThrowIfCancellationRequested();
 
                     // create items for data access.
-                    foreach (IAsyncNodeManager nodeManager in GetRouting(context).VisibleNodeManagers)
+                    NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
+                    if (snapshot.NodeOverrides.Count != 0)
                     {
-                        if (!GetRouting(context).CanDispatchTo(nodeManager))
+                        await DispatchOverridesAsync(
+                            snapshot, itemsToCreate, static item => item.ItemToMonitor.NodeId,
+                            static item => item.Processed, static (item, value) => item.Processed = value,
+                            DispatchMonitoredItemsAsync, context.Readiness).ConfigureAwait(false);
+                    }
+                    foreach (IAsyncNodeManager nodeManager in snapshot.VisibleNodeManagers)
+                    {
+                        if (!CanDispatchTo(snapshot, nodeManager, context.Readiness))
                         {
                             continue;
                         }
+                        await DispatchWithoutOverridesAsync(
+                            snapshot, itemsToCreate, static item => item.ItemToMonitor.NodeId,
+                            static item => item.Processed, static (item, value) => item.Processed = value,
+                            () => DispatchMonitoredItemsAsync(nodeManager)).ConfigureAwait(false);
+                    }
+
+                    async ValueTask DispatchMonitoredItemsAsync(IAsyncNodeManager nodeManager)
+                    {
                         await nodeManager.CreateMonitoredItemsAsync(
                                 context,
                                 subscriptionId,
@@ -2496,6 +3150,12 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    if (ExceedsSelectClauseLimit(filter!))
+                    {
+                        errors[ii] = StatusCodes.BadEventFilterInvalid;
+                        continue;
+                    }
+
                     // validate the event filter.
                     EventFilter.Result result = filter!.Validate(
                         new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
@@ -2530,7 +3190,7 @@ namespace Opc.Ua.Server
                         errors[ii] = StatusCodes.BadNodeIdUnknown;
                         continue;
                     }
-                    NodeMetadata nodeMetadata;
+                    NodeMetadata? nodeMetadata;
                     try
                     {
                         nodeMetadata = await nodeManager!.GetNodeMetadataAsync(
@@ -2546,7 +3206,16 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    // no metadata means the node does not exist: refuse rather than
+                    // create an item whose ReceiveEvents permission was never checked.
+                    if (nodeMetadata == null)
+                    {
+                        errors[ii] = StatusCodes.BadNodeIdUnknown;
+                        continue;
+                    }
+
                     errors[ii] = MasterNodeManager.ValidateRolePermissions(
+                        Server,
                         context,
                         nodeMetadata,
                         PermissionType.ReceiveEvents,
@@ -2606,7 +3275,8 @@ namespace Opc.Ua.Server
                     error = await SetEventSubscriptionAsync(
                         eventManagers[ii], context, subscriptionId, monitoredItem, false, cancellationToken,
                         refreshExisting: false)
-                        .ConfigureAwait(false) ?? ServiceResult.Good;
+                        .ConfigureAwait(false) ??
+                        ServiceResult.Good;
                     if (monitoredItem.MonitoringAllEvents &&
                         error.StatusCode == StatusCodes.BadNotSupported)
                     {
@@ -2655,7 +3325,7 @@ namespace Opc.Ua.Server
                     bool captured = false;
                     for (int ii = 0; ii < eventManagers.Count; ii++)
                     {
-                        captured |= NodeManagerRoutingTable.AreSameManager(manager, eventManagers[ii]);
+                        captured |= ReferenceEquals(manager, eventManagers[ii]);
                     }
                     if (!captured)
                     {
@@ -2747,7 +3417,7 @@ namespace Opc.Ua.Server
             }
             if (!m_owner.TryGetCurrentGeneration(nodeManager, out NodeManagerGeneration? generation))
             {
-                if (!unsubscribe || !NodeManagerGenerationRegistry.TryGet(nodeManager, out generation))
+                if (!unsubscribe || !m_nodeManagers.Generations.TryGet(nodeManager, out generation))
                 {
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 }
@@ -2764,8 +3434,8 @@ namespace Opc.Ua.Server
                 return m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation!,
                     monitoredItem,
-                    (remove, ct) => nodeManager.SubscribeToAllEventsAsync(
-                        context, subscriptionId, monitoredItem, remove, ct),
+                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                        nodeManager, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: true,
                     cancellationToken);
             }
@@ -2800,8 +3470,8 @@ namespace Opc.Ua.Server
                 return await m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (remove, ct) => generation.NodeManager.SubscribeToAllEventsAsync(
-                        context, subscriptionId, monitoredItem, remove, ct),
+                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                        generation.NodeManager, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: false,
                     cancellationToken,
                     refreshExisting: refreshExisting).ConfigureAwait(false);
@@ -3186,6 +3856,12 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
+                if (ExceedsSelectClauseLimit(filter!))
+                {
+                    errors[ii] = StatusCodes.BadEventFilterInvalid;
+                    continue;
+                }
+
                 // validate the event filter.
                 EventFilter.Result result = filter!.Validate(
                     new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
@@ -3229,8 +3905,14 @@ namespace Opc.Ua.Server
                             ServiceResult ownerResult = await DispatchEventSubscriptionAsync(
                                 dispatch.NodeManager,
                                 monitoredItem,
-                                (unsubscribe, ct) => dispatch.NodeManager.SubscribeToAllEventsAsync(
-                                    context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, ct),
+                                (unsubscribe, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                                    dispatch.NodeManager,
+                                    context,
+                                    monitoredItem.SubscriptionId,
+                                    monitoredItem,
+                                    unsubscribe,
+                                    binding,
+                                    ct),
                                 allEvents: true,
                                 unsubscribe: false,
                                 cancellationToken).ConfigureAwait(false);
@@ -3253,7 +3935,7 @@ namespace Opc.Ua.Server
                         subscriptionResult = await DispatchEventSubscriptionAsync(
                             owner,
                             monitoredItem,
-                            (unsubscribe, ct) => owner.SubscribeToEventsAsync(
+                            (unsubscribe, _, ct) => owner.SubscribeToEventsAsync(
                                 context, handle, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, ct),
                             allEvents: false,
                             unsubscribe: false,
@@ -3552,7 +4234,8 @@ namespace Opc.Ua.Server
                     itemsToDelete,
                     processedItems,
                     errors,
-                    (owner, ownedItems) => owner.DeleteMonitoredItemsAsync(
+                    (owner, ownedItems) => DeleteMonitoredItemsFromOwnerAsync(
+                        owner,
                         context,
                         itemsToDelete,
                         ownedItems,
@@ -3565,10 +4248,69 @@ namespace Opc.Ua.Server
             // fill results for unknown nodes.
             for (int ii = 0; ii < errors.Count; ii++)
             {
+                // Retirement can release the native source after the initial detached check.
+                // A subscription that already withdrew this item cannot bind it to a new source.
+                if (itemsToDelete[ii] is IMonitoredItemGenerationBinding
+                    {
+                        IsRemoved: true,
+                        IsSourceUnavailable: true
+                    } &&
+                    (itemsToDelete[ii].MonitoredItemType & MonitoredItemTypeMask.Events) == 0 &&
+                    (ServiceResult.IsGood(errors[ii]) || errors[ii].StatusCode == StatusCodes.BadMonitoredItemIdInvalid))
+                {
+                    errors[ii] = ServiceResult.Good;
+                    continue;
+                }
                 if (!processedItems[ii])
                 {
                     errors[ii] = StatusCodes.BadMonitoredItemIdInvalid;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Deletes the data monitored items one owning NodeManager holds. The owner is read
+        /// from each item before the NodeManager takes its monitored-item lock, so a lifecycle
+        /// handoff (Replace or Remove) can release the item's source in between. The
+        /// subscription has already removed the item, and the handoff releases a removed item
+        /// instead of adopting it, so such an item counts as deleted rather than as
+        /// <see cref="StatusCodes.BadMonitoredItemIdInvalid"/>.
+        /// </summary>
+        private static async ValueTask DeleteMonitoredItemsFromOwnerAsync(
+            IAsyncNodeManager owner,
+            OperationContext context,
+            IList<IMonitoredItem> itemsToDelete,
+            IList<bool> ownedItems,
+            IList<ServiceResult> errors,
+            CancellationToken cancellationToken)
+        {
+            bool[] offered = new bool[ownedItems.Count];
+            for (int ii = 0; ii < offered.Length; ii++)
+            {
+                offered[ii] = !ownedItems[ii];
+            }
+
+            await owner.DeleteMonitoredItemsAsync(
+                    context,
+                    itemsToDelete,
+                    ownedItems,
+                    errors,
+                    cancellationToken)
+                .ConfigureAwait(false);
+
+            for (int ii = 0; ii < offered.Length; ii++)
+            {
+                if (!offered[ii] ||
+                    (ownedItems[ii] && errors[ii]?.StatusCode != StatusCodes.BadMonitoredItemIdInvalid) ||
+                    itemsToDelete[ii] is not IMonitoredItemGenerationBinding { IsRemoved: true } ||
+                    ReferenceEquals(itemsToDelete[ii].NodeManager, owner))
+                {
+                    continue;
+                }
+
+                // The source moved away from the owner while the delete was in flight.
+                ownedItems[ii] = true;
+                errors[ii] = ServiceResult.Good;
             }
         }
 
@@ -3619,11 +4361,13 @@ namespace Opc.Ua.Server
                             ServiceResult unsubscribe = await DispatchEventSubscriptionAsync(
                                 dispatch.NodeManager,
                                 monitoredItem,
-                                (remove, ct) => dispatch.NodeManager.SubscribeToAllEventsAsync(
+                                (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                                    dispatch.NodeManager,
                                     context,
                                     subscriptionId,
                                     monitoredItem,
                                     remove,
+                                    binding,
                                     ct),
                                 allEvents: true,
                                 unsubscribe: true,
@@ -3656,7 +4400,7 @@ namespace Opc.Ua.Server
                         result = await DispatchEventSubscriptionAsync(
                             owningNodeManager,
                             monitoredItem,
-                            (unsubscribe, ct) => owningNodeManager.SubscribeToEventsAsync(
+                            (unsubscribe, _, ct) => owningNodeManager.SubscribeToEventsAsync(
                                 context, sourceHandle, subscriptionId, monitoredItem, unsubscribe, ct),
                             allEvents: false,
                             unsubscribe: true,
@@ -4156,10 +4900,10 @@ namespace Opc.Ua.Server
 
                 // check access rights and role permissions of the method that is
                 // executed, which can be the declaration on a type definition.
-                return await ValidatePermissionsAsync(
+                return await ValidateMethodPermissionsAsync(
                         operationContext,
-                        method.NodeId,
-                        PermissionType.Call,
+                        nodeManager,
+                        method,
                         uniqueNodesReadAttributes,
                         permissionsOnly,
                         cancellationToken)
@@ -4167,6 +4911,69 @@ namespace Opc.Ua.Server
             }
 
             return StatusCodes.Good;
+        }
+
+        /// <summary>
+        /// Validates the Call permission on the method a Call executes.
+        /// </summary>
+        /// <remarks>
+        /// The object's node manager found <paramref name="method"/>, so it exists even when
+        /// its NodeId is not routed to a node manager: a type declaration in a namespace
+        /// without an owner, or an instance method that was never indexed. The permissions of
+        /// such a method are evaluated on the MethodState itself rather than skipped or
+        /// refused.
+        /// </remarks>
+        private async ValueTask<ServiceResult> ValidateMethodPermissionsAsync(
+            OperationContext context,
+            IAsyncNodeManager objectOwner,
+            MethodState method,
+            Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributes,
+            bool permissionsOnly,
+            CancellationToken cancellationToken)
+        {
+            if (context.Session == null && context.UserIdentity == null && context.ChannelContext == null)
+            {
+                return StatusCodes.Good;
+            }
+
+            (object? nodeHandle, IAsyncNodeManager? nodeManager, NodeState? node) =
+                await ResolveNodeForValidationAsync(context, method.NodeId, cancellationToken)
+                    .ConfigureAwait(false);
+
+            if (nodeManager != null && (nodeHandle != null || node != null))
+            {
+                return await ValidatePermissionsAsync(
+                        context,
+                        method.NodeId,
+                        nodeManager,
+                        nodeHandle,
+                        node,
+                        PermissionType.Call,
+                        uniqueNodesServiceAttributes,
+                        permissionsOnly,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            AsyncCustomNodeManager? evaluator =
+                objectOwner as AsyncCustomNodeManager ??
+                Server.TryGetCoreNodeManager() as AsyncCustomNodeManager;
+            if (evaluator == null)
+            {
+                // a legacy owner without an asynchronous evaluator keeps the 2.0 behaviour.
+                return StatusCodes.Good;
+            }
+
+            return await evaluator.ValidatePermissionsAsync(
+                    context,
+                    method.NodeId,
+                    method,
+                    PermissionType.Call,
+                    uniqueNodesServiceAttributes,
+                    permissionsOnly,
+                    m_logger,
+                    cancellationToken)
+                .ConfigureAwait(false);
         }
 
         /// <summary>
@@ -4272,11 +5079,9 @@ namespace Opc.Ua.Server
                 return StatusCodes.Good;
             }
 
-            (object? nodeHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(
-                    context,
-                    readValueId.NodeId,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            (object? nodeHandle, IAsyncNodeManager? nodeManager, NodeState? node) =
+                await ResolveNodeForValidationAsync(context, readValueId.NodeId, cancellationToken)
+                    .ConfigureAwait(false);
 
             if (nodeManager is AsyncCustomNodeManager owner &&
                 nodeHandle is NodeHandle { Validated: true, Node: not null } resolved &&
@@ -4288,8 +5093,10 @@ namespace Opc.Ua.Server
 
             return await ValidatePermissionsAsync(
                     context,
+                    readValueId.NodeId,
                     nodeManager,
                     nodeHandle,
+                    node,
                     requestedPermission,
                     uniqueNodesReadAttributes,
                     permissionsOnly,
@@ -4403,14 +5210,16 @@ namespace Opc.Ua.Server
         {
             if (context.Session != null || context.UserIdentity != null || context.ChannelContext != null)
             {
-                (object? nodeHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(
-                    context, nodeId, cancellationToken)
-                    .ConfigureAwait(false);
+                (object? nodeHandle, IAsyncNodeManager? nodeManager, NodeState? node) =
+                    await ResolveNodeForValidationAsync(context, nodeId, cancellationToken)
+                        .ConfigureAwait(false);
 
                 return await ValidatePermissionsAsync(
                         context,
+                        nodeId,
                         nodeManager,
                         nodeHandle,
+                        node,
                         requestedPermision,
                         uniqueNodesServiceAttributes,
                         permissionsOnly,
@@ -4418,6 +5227,69 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             }
             return StatusCodes.Good;
+        }
+
+        /// <summary>
+        /// Resolves a node for a permission check like
+        /// <see cref="GetManagerHandleAsync(OperationContext, NodeId, CancellationToken)"/>, but
+        /// returns the in-memory node of an <see cref="AsyncCustomNodeManager"/> with the default
+        /// handle lookup without allocating a handle.
+        /// </summary>
+        private async ValueTask<(object? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> ResolveNodeForValidationAsync(
+            OperationContext context,
+            NodeId nodeId,
+            CancellationToken cancellationToken)
+        {
+            NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
+            if (m_handleLookupOverride is null)
+            {
+                return await ResolveNodeOrHandleAsync(nodeId, snapshot, context.Readiness, findNode: true,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            (object? handle, IAsyncNodeManager? nodeManager) =
+                await GetOverriddenManagerHandleAsync(context, nodeId, snapshot, context.Readiness, cancellationToken)
+                    .ConfigureAwait(false);
+            return (handle, nodeManager, null);
+        }
+
+        /// <summary>
+        /// Validates the permissions of a node that
+        /// <see cref="ResolveNodeForValidationAsync"/> resolved: the in-memory node, or the handle.
+        /// </summary>
+        private ValueTask<ServiceResult> ValidatePermissionsAsync(
+            OperationContext context,
+            NodeId nodeId,
+            IAsyncNodeManager? nodeManager,
+            object? nodeHandle,
+            NodeState? node,
+            PermissionType requestedPermission,
+            Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributes,
+            bool permissionsOnly,
+            CancellationToken cancellationToken)
+        {
+            if (node != null)
+            {
+                return ((AsyncCustomNodeManager)nodeManager!).ValidatePermissionsAsync(
+                    context,
+                    nodeId,
+                    node,
+                    requestedPermission,
+                    uniqueNodesServiceAttributes,
+                    permissionsOnly,
+                    m_logger,
+                    cancellationToken);
+            }
+
+            return ValidatePermissionsAsync(
+                context,
+                nodeManager,
+                nodeHandle,
+                requestedPermission,
+                uniqueNodesServiceAttributes,
+                permissionsOnly,
+                cancellationToken);
         }
 
         /// <summary>
@@ -4447,6 +5319,21 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Retrieves node metadata and validates session-specific permissions and access restrictions.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// A call without a session, user identity or secure channel is an internal call and
+        /// is not checked. A client request fails closed: when no node manager resolves the
+        /// node, or the node manager returns no metadata for it, the result is
+        /// <see cref="StatusCodes.BadNodeIdUnknown"/> rather than Good, so permissions are never
+        /// skipped for a node the operation may still reach. Null metadata means the node does
+        /// not exist (see <see cref="IAsyncNodeManager.GetNodeMetadataAsync"/>).
+        /// </para>
+        /// <para>
+        /// With <paramref name="metadataRequired"/> a resolved node without metadata returns
+        /// Good and <c>null</c> metadata, and the caller maps that to its own result
+        /// (for example <see cref="StatusCodes.BadSourceNodeIdInvalid"/>).
+        /// </para>
+        /// </remarks>
         internal async ValueTask<(ServiceResult result, NodeMetadata? metadata)>
             ValidatePermissionsAndGetMetadataAsync(
                 OperationContext context,
@@ -4458,12 +5345,17 @@ namespace Opc.Ua.Server
                 bool metadataRequired,
                 CancellationToken cancellationToken)
         {
-            if (nodeManager == null ||
-                nodeHandle == null ||
-                (context.Session == null &&
-                    context.UserIdentity == null &&
-                    context.ChannelContext == null &&
-                    !metadataRequired))
+            bool clientRequest =
+                context.Session != null ||
+                context.UserIdentity != null ||
+                context.ChannelContext != null;
+
+            if (nodeManager == null || nodeHandle == null)
+            {
+                return (clientRequest ? StatusCodes.BadNodeIdUnknown : StatusCodes.Good, null);
+            }
+
+            if (!clientRequest && !metadataRequired)
             {
                 return (StatusCodes.Good, null);
             }
@@ -4531,7 +5423,7 @@ namespace Opc.Ua.Server
 
             if (nodeMetadata == null)
             {
-                return (StatusCodes.Good, nodeMetadata);
+                return (metadataRequired ? StatusCodes.Good : StatusCodes.BadNodeIdUnknown, null);
             }
 
             return (
@@ -4548,6 +5440,7 @@ namespace Opc.Ua.Server
             PermissionType requestedPermission)
         {
             ServiceResult result = MasterNodeManager.ValidateRolePermissions(
+                Server,
                 context,
                 nodeMetadata,
                 requestedPermission,
@@ -4609,7 +5502,7 @@ namespace Opc.Ua.Server
         private async ValueTask<ServiceResult> DispatchEventSubscriptionAsync(
             IAsyncNodeManager owner,
             IEventMonitoredItem monitoredItem,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> operation,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> operation,
             bool allEvents,
             bool unsubscribe,
             CancellationToken cancellationToken)
@@ -4625,11 +5518,12 @@ namespace Opc.Ua.Server
                         monitoredItem,
                         operation,
                         unsubscribe,
-                        cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
+                        cancellationToken).ConfigureAwait(false) ??
+                        ServiceResult.Good;
                 }
                 else
                 {
-                    result = await operation(unsubscribe, cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
+                    result = await operation(unsubscribe, null, cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
                 }
                 if (allEvents && result.StatusCode == StatusCodes.BadNotSupported)
                 {
@@ -4652,9 +5546,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Releases a deleted item's binding on a retired generation through its binding record. The record is
-        /// removed even when the release fails, because the deleted item can no longer be retried; the failure is
-        /// reported to the client instead.
+        /// Releases a deleted item's binding on a retired generation. Failed releases are reported to the
+        /// client and keep the item alive until retirement retries the binding.
         /// </summary>
         private async ValueTask<ServiceResult> ReleaseRetiringEventBindingAsync(
             OperationContext context,
@@ -4670,10 +5563,11 @@ namespace Opc.Ua.Server
                 ServiceResult result = await m_owner.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (remove, ct) => owner.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, remove, ct),
+                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                        owner, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: true,
-                    cancellationToken,
-                    retainFailedRelease: false).ConfigureAwait(false) ?? ServiceResult.Good;
+                    cancellationToken).ConfigureAwait(false) ??
+                    ServiceResult.Good;
                 if (result.StatusCode == StatusCodes.BadNotSupported)
                 {
                     return ServiceResult.Good;
@@ -4715,47 +5609,224 @@ namespace Opc.Ua.Server
         private readonly ServerConfiguration m_configuration;
 
         /// <summary>
-        /// The optional legacy virtual lookup, bound once rather than inspected on a hot path.
+        /// Returns whether an event filter has more select clauses than the server accepts
+        /// (<see cref="ServerConfiguration.MaxSelectClauseParameters"/>, zero for no limit).
         /// </summary>
-        private readonly Func<NodeId, CancellationToken,
-            ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>>? m_handleLookupOverride;
-
-        /// <summary>
-        /// Carries the captured view through a legacy virtual lookup that delegates to the base implementation.
-        /// </summary>
-        private readonly AsyncLocal<LegacyLookupScope?>? m_legacyLookupContext;
-
-        /// <summary>
-        /// Carries only the caller-pinned routing image and revokes escaped legacy lookup contexts on return.
-        /// </summary>
-        /// <param name="snapshot">The image pinned by the calling operation.</param>
-        private sealed class LegacyLookupScope(NodeManagerRoutingTable.RoutingSnapshot snapshot)
+        private bool ExceedsSelectClauseLimit(EventFilter filter)
         {
-            /// <summary>
-            /// Gets the caller's routing image while its legacy override is active.
-            /// </summary>
-            internal NodeManagerRoutingTable.RoutingSnapshot? Snapshot => Volatile.Read(ref m_snapshot);
-
-            /// <summary>
-            /// Releases routing selection in every execution context that captured this invocation.
-            /// </summary>
-            internal void Expire()
-            {
-                Volatile.Write(ref m_snapshot, null);
-            }
-
-            /// <summary>The caller-pinned image, or null after the override returns.</summary>
-            private NodeManagerRoutingTable.RoutingSnapshot? m_snapshot = snapshot;
+            int maxSelectClauses = m_configuration.MaxSelectClauseParameters;
+            return maxSelectClauses > 0 && filter.SelectClauses.Count > maxSelectClauses;
         }
 
         /// <summary>
-        /// The namespace routes of the valid operations of one service call, so that the call
-        /// skips node managers that cannot own any of its nodes.
+        /// The derived master's lookup override, bound once rather than inspected on a hot path.
+        /// </summary>
+        private readonly Func<OperationContext?, NodeId, CancellationToken,
+            ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>>? m_handleLookupOverride;
+
+        /// <summary>
+        /// Reads through the override owners first and then the other node managers without the overrides.
+        /// </summary>
+        private static async ValueTask ReadWithOverridesAsync(
+            NodeManagerRoutingTable.RoutingSnapshot snapshot,
+            IAsyncNodeManager[] dispatchOrder,
+            NamespaceRoutes routes,
+            OperationContext context,
+            double maxAge,
+            ArrayOf<ReadValueId> nodesToRead,
+            DataValue[] values,
+            IList<DataValue> valueList,
+            IList<ServiceResult> errorList,
+            bool[]? unread,
+            CancellationToken cancellationToken)
+        {
+            await DispatchOverridesAsync(
+                snapshot,
+                nodesToRead,
+                static item => item.NodeId,
+                static item => item.Processed,
+                static (item, processed) => item.Processed = processed,
+                nodeManager => ReadWithBudgetAsync(
+                    nodeManager, context, maxAge, nodesToRead, values, valueList, errorList, unread,
+                    cancellationToken),
+                context.Readiness).ConfigureAwait(false);
+            foreach (IAsyncNodeManager nodeManager in dispatchOrder)
+            {
+                if (!routes.Includes(nodeManager) ||
+                    !CanDispatchTo(snapshot, nodeManager, context.Readiness))
+                {
+                    continue;
+                }
+
+                await DispatchWithoutOverridesAsync(
+                    snapshot,
+                    nodesToRead,
+                    static item => item.NodeId,
+                    static item => item.Processed,
+                    static (item, processed) => item.Processed = processed,
+                    () => ReadWithBudgetAsync(
+                        nodeManager, context, maxAge, nodesToRead, values, valueList, errorList, unread,
+                        cancellationToken))
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Reads through one node manager and charges the values it did not charge itself against the
+        /// response budget.
+        /// </summary>
+        private static async ValueTask ReadWithBudgetAsync(
+            IAsyncNodeManager nodeManager,
+            OperationContext context,
+            double maxAge,
+            ArrayOf<ReadValueId> nodesToRead,
+            DataValue[] values,
+            IList<DataValue> valueList,
+            IList<ServiceResult> errorList,
+            bool[]? unread,
+            CancellationToken cancellationToken)
+        {
+            int count = nodesToRead.Count;
+            long remaining = 0;
+            if (unread != null)
+            {
+                // Snapshot after routing masks are applied, so masked items are never charged.
+                for (int ii = 0; ii < count; ii++)
+                {
+                    unread[ii] = !nodesToRead[ii].Processed;
+                }
+                remaining = context.ResponseBytesRemaining;
+            }
+
+            await nodeManager.ReadAsync(
+                context, maxAge, nodesToRead, valueList, errorList, cancellationToken).ConfigureAwait(false);
+
+            if (unread == null)
+            {
+                return;
+            }
+
+            // A manager that left the budget unchanged did not charge its own results.
+            if (context.ResponseBytesRemaining == remaining)
+            {
+                long responseBytes = 0;
+                for (int ii = 0; ii < count && responseBytes <= remaining; ii++)
+                {
+                    if (unread[ii] && nodesToRead[ii].Processed)
+                    {
+                        responseBytes += ResponseSizeEstimator.EstimateValue(values[ii]);
+                    }
+                }
+                context.TryChargeResponse(responseBytes);
+            }
+            if (context.ResponseBudgetExceeded)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadResponseTooLarge,
+                    "The values of the Read exceed the response size limit.");
+            }
+        }
+
+        /// <summary>
+        /// Dispatches only exact override requests to each owner in the selected routing view.
+        /// </summary>
+        /// <typeparam name="T">The service request item type.</typeparam>
+        private static async ValueTask DispatchOverridesAsync<T>(
+            NodeManagerRoutingTable.RoutingSnapshot snapshot,
+            ArrayOf<T> items,
+            Func<T, NodeId> nodeId,
+            Func<T, bool> processed,
+            Action<T, bool> setProcessed,
+            Func<IAsyncNodeManager, ValueTask> dispatch,
+            NodeManagerReadinessScope? readiness)
+        {
+            foreach (IAsyncNodeManager manager in snapshot.NodeOverrides.Values.Distinct())
+            {
+                if (!CanDispatchTo(snapshot, manager, readiness))
+                {
+                    continue;
+                }
+                var masked = new List<T>();
+                bool selected = false;
+                foreach (T item in items)
+                {
+                    if (processed(item))
+                    {
+                        continue;
+                    }
+                    if (snapshot.NodeOverrides.TryGetValue(nodeId(item), out IAsyncNodeManager? owner) &&
+                        ReferenceEquals(owner, manager))
+                    {
+                        selected = true;
+                    }
+                    else
+                    {
+                        setProcessed(item, true);
+                        masked.Add(item);
+                    }
+                }
+                try
+                {
+                    if (selected)
+                    {
+                        await dispatch(manager).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    foreach (T item in masked)
+                    {
+                        setProcessed(item, false);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Excludes exact override requests from the ordinary manager dispatch.
+        /// </summary>
+        /// <typeparam name="T">The service request item type.</typeparam>
+        private static async ValueTask DispatchWithoutOverridesAsync<T>(
+            NodeManagerRoutingTable.RoutingSnapshot snapshot,
+            ArrayOf<T> items,
+            Func<T, NodeId> nodeId,
+            Func<T, bool> processed,
+            Action<T, bool> setProcessed,
+            Func<ValueTask> dispatch)
+        {
+            if (snapshot.NodeOverrides.Count == 0)
+            {
+                await dispatch().ConfigureAwait(false);
+                return;
+            }
+            var masked = new List<T>();
+            foreach (T item in items)
+            {
+                if (!processed(item) && snapshot.NodeOverrides.ContainsKey(nodeId(item)))
+                {
+                    setProcessed(item, true);
+                    masked.Add(item);
+                }
+            }
+            try
+            {
+                await dispatch().ConfigureAwait(false);
+            }
+            finally
+            {
+                foreach (T item in masked)
+                {
+                    setProcessed(item, false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Collects namespace routes for valid operations in a service call.
         /// </summary>
         /// <remarks>
-        /// Every node manager registered for a requested namespace is still called in dispatch
-        /// order, so a node claimed by several node managers of one namespace is processed by
-        /// the same node manager as before. A namespace without a route calls every node manager.
+        /// Every manager registered for a requested namespace is called in dispatch order.
+        /// A namespace without a route calls every manager.
         /// </remarks>
         private struct NamespaceRoutes
         {
@@ -4822,11 +5893,14 @@ namespace Opc.Ua.Server
                 return false;
             }
 
+            /// <summary>
+            /// Matches by reference: a routing view's namespace routes hold its registered owner objects.
+            /// </summary>
             private static bool Contains(IReadOnlyList<IAsyncNodeManager> route, IAsyncNodeManager nodeManager)
             {
                 for (int ii = 0; ii < route.Count; ii++)
                 {
-                    if (NodeManagerRoutingTable.AreSameManager(route[ii], nodeManager))
+                    if (ReferenceEquals(route[ii], nodeManager))
                     {
                         return true;
                     }

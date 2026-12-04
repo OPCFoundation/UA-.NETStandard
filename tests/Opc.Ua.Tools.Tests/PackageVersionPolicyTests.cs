@@ -1,33 +1,7 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
-#if NET10_0
+#if NET10_0_OR_GREATER
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1349,7 +1323,7 @@ namespace Opc.Ua.Tools.Tests
             [
                 .. workflow[..checkout]
                     .Split('\n')
-                    .Where(l => !l.TrimStart().StartsWith('#'))
+                    .Where(l => !l.TrimStart().StartsWith('#', StringComparison.Ordinal))
             ];
 
             Assert.Multiple(
@@ -1361,7 +1335,7 @@ namespace Opc.Ua.Tools.Tests
                         "No repository script may run before the candidate checkout.");
                     Assert.That(
                         workflow[checkout..],
-                        Does.StartWith("uses: actions/checkout@v6"),
+                        Does.StartWith("uses: actions/checkout@v7"),
                         "The candidate checkout must be the first checkout in the job.");
                     Assert.That(
                         workflow.Substring(checkout, Math.Min(200, workflow.Length - checkout)),
@@ -1467,7 +1441,7 @@ namespace Opc.Ua.Tools.Tests
                 () =>
                 {
                     Assert.That(versions, Has.Length.EqualTo(8));
-                    Assert.That(versions, Is.All.EqualTo("0.16.6-alpha"));
+                    Assert.That(versions, Is.All.EqualTo("0.17.0-alpha"));
                 });
         }
 
@@ -1584,7 +1558,7 @@ namespace Opc.Ua.Tools.Tests
                     Is.Zero,
                     $"package-version-policy.ps1 script failed:\n{output}\n{error}");
 
-                return JsonDocument.Parse(output).RootElement;
+                return JsonElement.Parse(output);
             }
             finally
             {
@@ -1592,19 +1566,12 @@ namespace Opc.Ua.Tools.Tests
             }
         }
 
+        /// <summary>
+        /// Resolves the checkout containing the package-version policy.
+        /// </summary>
         private static string FindRepositoryRoot()
         {
-            string? current = TestContext.CurrentContext.TestDirectory;
-            while (!string.IsNullOrWhiteSpace(current))
-            {
-                if (File.Exists(Path.Combine(current, "version.targets")))
-                {
-                    return current;
-                }
-                current = Directory.GetParent(current)?.FullName;
-            }
-
-            throw new InvalidOperationException("Could not find the repository root.");
+            return RepositoryTestRoot.Find(Path.Combine(".azurepipelines", "package-version-policy.ps1"));
         }
 
         /// <summary>

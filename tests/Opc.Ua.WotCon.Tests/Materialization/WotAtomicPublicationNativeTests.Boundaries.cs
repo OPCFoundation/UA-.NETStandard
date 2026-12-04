@@ -1,31 +1,7 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
 
 using System;
 using System.Collections.Generic;
@@ -96,14 +72,17 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         }
                         mutations++;
                     }
-                    return new ValueTask<object>(result: null!);
+                    return new ValueTask<object?>(result: null!);
                 });
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(owner => owner.CreateAsync(
                 It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IAsyncNodeManager>(probe.Object));
-            NodeManagerRegistration registration = await m_server.NodeManagerLifecycle.AddAsync(
-                factory.Object, null, ct).ConfigureAwait(false);
+            LifecycleResult publication = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [LifecycleChange.Add(factory.Object)], ct).ConfigureAwait(false);
+            Assert.That(publication.CleanupFailure, Is.Null);
+            Assert.That(publication.Registrations[0].TryGetRegistration(out NodeManagerRegistration? registration),
+                Is.True);
             var converter = new Mock<IWotDocumentConverter>(MockBehavior.Strict);
             converter.Setup(value => value.ConvertAsync(
                 It.IsAny<WotResource>(), It.IsAny<ByteString>(), It.IsAny<WotRegistrySnapshot>(),
@@ -148,11 +127,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 }
                 else
                 {
-                    await Assert.ThatAsync(async () => await coordinator.RefreshAsync(
-                        HandoffRequest("real-reference-conflict"), ct).ConfigureAwait(false),
-                        Throws.TypeOf<InvalidOperationException>()
-                            .With.Message.EqualTo("Serving references changed during preparation."))
+                    InvalidOperationException? failure = await Assert.CatchAsync<InvalidOperationException>(
+                        async () => await coordinator.RefreshAsync(
+                            HandoffRequest("real-reference-conflict"), ct).ConfigureAwait(false))
                         .ConfigureAwait(false);
+                    Assert.That(failure!.GetType().FullName,
+                        Is.EqualTo("Opc.Ua.Server.NodeManagerLifecycleConflictException"));
+                    Assert.That(failure.Message, Is.EqualTo("Serving references changed during preparation."));
                     Assert.That(coordinator.Generation, Is.Zero);
                     Assert.That(m_registry.Current, Is.SameAs(before));
                     Assert.That((await ReadNodeClassAsync(Root(resource)).ConfigureAwait(false)).StatusCode,
@@ -171,11 +152,15 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 m_failDecision = false;
                 objects.RemoveReference(Ua.ReferenceTypeIds.Organizes, false, Ua.ObjectIds.ViewsFolder);
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                await using IPreparedNodeManagerBatch removal = await m_server.NodeManagerLifecycle.PrepareAsync(
-                    [NodeManagerBatchChange.Remove(registration)], cleanup.Token).ConfigureAwait(false);
-                NodeManagerBatchResult removed = await removal.CommitAsync(_ => default, cleanup.Token)
+                ILifecycleCapture capture = m_server.NodeManagerLifecycle.CaptureChanges();
+                await using ILifecycleWriter writer = await capture.BeginAsync(cleanup.Token).ConfigureAwait(false);
+                Assert.That(m_server.NodeManagerLifecycle.Registrations.Contains(
+                    current => ReferenceEquals(current, registration)), Is.True);
+                await using IPreparedChanges removal = await writer.PrepareAsync(
+                    [LifecycleChange.Remove(registration!.Slot)], cleanup.Token).ConfigureAwait(false);
+                LifecycleResult removed = await removal.CommitAsync(_ => default, cleanup.Token)
                     .ConfigureAwait(false);
-                await removed.Retirement.WaitAsync(cleanup.Token).ConfigureAwait(false);
+                await removed.Retired.WaitAsync(cleanup.Token).ConfigureAwait(false);
             }
         }
 
@@ -198,7 +183,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     Assert.That(m_registry.Current, Is.SameAs(before));
                     if (++attempts <= conflicts)
                     {
-                        throw new InvalidOperationException("Serving references changed during batch preparation.");
+                        throw new NodeManagerLifecycleConflictException(
+                            "Serving references changed during batch preparation.");
                     }
                 }
             };
@@ -221,7 +207,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             else
             {
                 await Assert.ThatAsync(async () => await coordinator.RefreshAsync(HandoffRequest("reference-conflict"))
-                    .ConfigureAwait(false), Throws.TypeOf<InvalidOperationException>()
+                    .ConfigureAwait(false), Throws.TypeOf<NodeManagerLifecycleConflictException>()
                     .With.Message.EqualTo("Serving references changed during batch preparation.")).ConfigureAwait(false);
 
                 Assert.That(coordinator.Generation, Is.Zero);
@@ -234,13 +220,71 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Verifies that an unrelated publication error is propagated immediately without retry.
+        /// Verifies that an unload without activation units rebuilds its publication after a
+        /// predecision reference conflict and stops at the publication budget.
         /// </summary>
-        /// <param name="message">The unrelated or similar-but-not-exact failure diagnostic.</param>
+        /// <param name="conflicts">The number of predecision conflicts injected before success.</param>
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(3)]
+        public async Task UnloadPublicationRetriesPredecisionReferenceConflictsWithinThePublicationBudget(
+            int conflicts)
+        {
+            m_coordinator.Dispose();
+            var host = new PausableWotProjectionHost(new LifecycleWotProjectionHost(m_server.NodeManagerLifecycle));
+            m_coordinator = new WotMaterializationCoordinator(m_registry, host, documentConverter: m_converter)
+            {
+                ServerNamespaceUris = m_server.CurrentInstance.NamespaceUris,
+                DeletePolicy = WoTDeletePolicyEnum.Force
+            };
+            WotResource resource = await AddAsync("unload-conflict").ConfigureAwait(false);
+            WotRefreshResult loaded = await m_coordinator.RefreshAsync(HandoffRequest("unload-conflict-load"))
+                .ConfigureAwait(false);
+            Assert.That(loaded.NewGeneration, Is.EqualTo(1u));
+            WotRegistrySnapshot before = m_registry.Current;
+            int disposedBefore = host.DisposedPublications;
+            int attempts = 0;
+            host.BeforeCommit = () =>
+            {
+                if (++attempts <= conflicts)
+                {
+                    throw new NodeManagerLifecycleConflictException("Serving references changed during preparation.");
+                }
+            };
+
+            if (conflicts < 3)
+            {
+                WotRegistryMutationResult result = await m_coordinator.SetEnabledAsync(
+                    resource.GroupId, resource.ResourceId, false).ConfigureAwait(false);
+
+                Assert.That(result.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), result.Message);
+                Assert.That(m_registry.Current.FindResourceByXid(resource.Xid)!.Enabled, Is.False);
+                Assert.That((await ReadNodeClassAsync(Root(resource)).ConfigureAwait(false)).StatusCode,
+                    Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            }
+            else
+            {
+                await Assert.ThatAsync(async () => await m_coordinator.SetEnabledAsync(
+                    resource.GroupId, resource.ResourceId, false).ConfigureAwait(false),
+                    Throws.TypeOf<NodeManagerLifecycleConflictException>()
+                    .With.Message.EqualTo("Serving references changed during preparation.")).ConfigureAwait(false);
+
+                Assert.That(m_registry.Current, Is.SameAs(before));
+                Assert.That((await ReadNodeClassAsync(Root(resource)).ConfigureAwait(false)).StatusCode,
+                    Is.EqualTo(StatusCodes.Good));
+            }
+            Assert.That(attempts, Is.EqualTo(Math.Min(conflicts + 1, 3)));
+            Assert.That(host.DisposedPublications - disposedBefore, Is.EqualTo(attempts));
+        }
+
+        /// <summary>
+        /// Verifies that a publication error that is not a lifecycle conflict is propagated immediately without retry,
+        /// even when its message matches a conflict diagnostic.
+        /// </summary>
+        /// <param name="message">The diagnostic of the plain <see cref="InvalidOperationException"/>.</param>
         [TestCase("Unrelated publication failure.")]
-        [TestCase("Serving references changed during preparation. Unrelated failure.")]
-        [TestCase("Serving references changed during batch preparation. Unrelated failure.")]
-        [TestCase("serving references changed during preparation.")]
+        [TestCase("Serving references changed during preparation.")]
+        [TestCase("Serving references changed during batch preparation.")]
         public async Task UnrelatedPredecisionFailuresAreNotRetried(string message)
         {
             await AddAsync("unrelated").ConfigureAwait(false);
@@ -271,15 +315,15 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Verifies that a conflict-shaped error after the decision cannot cause a committed publication to replay.
+        /// Verifies that a lifecycle conflict raised after the decision cannot cause a committed publication to replay.
         /// </summary>
-        /// <param name="message">The exact reference-conflict diagnostic raised after publication.</param>
+        /// <param name="message">The conflict diagnostic raised after publication.</param>
         [TestCase("Serving references changed during batch preparation.")]
         [TestCase("Serving references changed during preparation.")]
         public async Task ReferenceConflictAfterDecisionIsNotRetried(string message)
         {
             WotResource resource = await AddAsync("committed").ConfigureAwait(false);
-            var failure = new InvalidOperationException(message);
+            var failure = new NodeManagerLifecycleConflictException(message);
             int attempts = 0;
             var host = new PausableWotProjectionHost(new LifecycleWotProjectionHost(m_server.NodeManagerLifecycle))
             {

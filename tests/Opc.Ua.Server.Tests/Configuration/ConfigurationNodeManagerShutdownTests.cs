@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -267,22 +241,13 @@ namespace Opc.Ua.Server.Tests
             ConfigurationNodeManager manager,
             NodeId sessionId)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "ApplyChangesAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method ApplyChangesAsync not found.");
-
-            var valueTask = (ValueTask<ServiceResult>)method.Invoke(
-                manager,
-                [
-                    CreateAdminContextForSession(sessionId),
-                    null,
-                    NodeId.Null,
-                    ArrayOf<Variant>.Empty,
-                    new List<Variant>(),
-                    CancellationToken.None
-                ])!;
-            return await valueTask.ConfigureAwait(false);
+            return await manager.PushConfiguration.ApplyChanges.ApplyChangesAsync(
+                CreateAdminContextForSession(sessionId),
+                null!,
+                NodeId.Null,
+                ArrayOf<Variant>.Empty,
+                [],
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         private static void InvokeRegisterPendingRotation(
@@ -290,38 +255,24 @@ namespace Opc.Ua.Server.Tests
             NodeId certificateType,
             Certificate oldCertificateWithKey)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "RegisterPendingRotation",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method RegisterPendingRotation not found.");
-            method.Invoke(manager, [certificateType, oldCertificateWithKey]);
+            manager.CertificatePush.RegisterPendingRotation(certificateType, oldCertificateWithKey);
         }
 
         private static Task GetPendingApplyChangesTask(ConfigurationNodeManager manager)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_pendingApplyChangesTask",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_pendingApplyChangesTask not found.");
-            return (Task)field.GetValue(manager)!;
+            return manager.PushConfiguration.ApplyChanges.PendingApplyChangesTask;
         }
 
         private static IPushConfigurationTransactionCoordinator GetCoordinator(ConfigurationNodeManager manager)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_coordinator", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_coordinator not found.");
-            return (IPushConfigurationTransactionCoordinator)field.GetValue(manager)!;
+            return manager.PushConfiguration.Coordinator;
         }
 
         private static void ReplaceEffectHandler(
             ConfigurationNodeManager manager,
             IPushConfigurationTrustListEffectHandler handler)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_trustListEffectHandler", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_trustListEffectHandler not found.");
-            field.SetValue(manager, handler);
+            manager.PushConfiguration.TrustMaterial.EffectHandler = handler;
         }
 
         private static SessionSystemContext CreateAdminContextForSession(NodeId sessionId)

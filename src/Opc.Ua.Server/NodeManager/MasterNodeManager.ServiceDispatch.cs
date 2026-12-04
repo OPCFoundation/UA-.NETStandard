@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -142,6 +116,13 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+#if NET5_0_OR_GREATER
+        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
+            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
+            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
+#else
+        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
+#endif
         public virtual object? GetManagerHandle(NodeId nodeId, out INodeManager? nodeManager)
         {
             return m_serviceDispatch.GetManagerHandle(nodeId, out nodeManager);
@@ -159,11 +140,62 @@ namespace Opc.Ua.Server
             return result.handle;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Resolves a node's handle and owning node manager on live routing.
+        /// </summary>
+        /// <remarks>
+        /// This is the implementation of <see cref="IMasterNodeManager.GetManagerHandleAsync"/>, which remains
+        /// the context-free lookup for callers. Overriding it is obsolete: the override receives no operation
+        /// context, so service dispatch cannot pass the operation's routing image or readiness through it, and a
+        /// call to the base implementation resolves on live routing. Override
+        /// <see cref="GetManagerHandleAsync(OperationContext, NodeId, CancellationToken)"/> instead. The base
+        /// implementation calls that overload without a context.
+        /// </remarks>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        [Obsolete("Override GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken) instead; this " +
+            "overload receives no routing image. Callers use IMasterNodeManager.GetManagerHandleAsync or the " +
+            "context overload.")]
         public virtual ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>
             GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default)
         {
-            return m_serviceDispatch.GetManagerHandleAsync(nodeId, cancellationToken);
+            return GetManagerHandleAsync(null, nodeId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Resolves a node's handle and owning node manager for an operation.
+        /// </summary>
+        /// <remarks>
+        /// Service dispatch calls this overload with the operation's context, so an override that delegates to
+        /// the base implementation resolves through the routing image the operation pinned and the readiness it
+        /// carries. A null context resolves on live routing, which is what the context-free lookup
+        /// <see cref="IMasterNodeManager.GetManagerHandleAsync"/> does.
+        /// </remarks>
+        /// <param name="context">The operation selecting routes, or null for live routing.</param>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        public virtual ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            OperationContext? context,
+            NodeId nodeId,
+            CancellationToken cancellationToken = default)
+        {
+            return m_serviceDispatch.ResolveManagerHandleCoreAsync(context, nodeId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Performs a context-free lookup through the overridable lookup chain.
+        /// </summary>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        private ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> LookupManagerHandleAsync(
+            NodeId nodeId,
+            CancellationToken cancellationToken)
+        {
+            // Honors an override of either overload; the obsolete overload forwards to the context overload.
+            return ((IMasterNodeManager)this).GetManagerHandleAsync(nodeId, cancellationToken);
         }
 
         /// <summary>
@@ -173,9 +205,9 @@ namespace Opc.Ua.Server
         /// The query reads the live routing, so a caller inside a dispatched service call, such as a method
         /// callback that has just published a NodeManager, sees what was committed after the call captured its
         /// routing image. The result is a live published-existence answer only. It is not a retained captured
-        /// service handle: the handle resolved by the lookup is discarded, the ambient captured routing image is
-        /// not promoted, and the answer must not be used to perform later service operations. The lookup goes
-        /// through <see cref="GetManagerHandleAsync"/> exactly once.
+        /// service handle: the handle resolved by the lookup is discarded and the answer must not be used to
+        /// perform later service operations. The lookup goes through
+        /// <see cref="IMasterNodeManager.GetManagerHandleAsync"/> exactly once.
         /// </remarks>
         /// <param name="nodeId">The node to look up.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
@@ -184,7 +216,7 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken = default)
         {
-            (object? handle, IAsyncNodeManager? _) = await GetManagerHandleAsync(nodeId, cancellationToken)
+            (object? handle, IAsyncNodeManager? _) = await LookupManagerHandleAsync(nodeId, cancellationToken)
                 .ConfigureAwait(false);
             return handle is not null;
         }
@@ -392,6 +424,71 @@ namespace Opc.Ua.Server
                 nodesToRead,
                 cancellationToken);
         }
+
+        /// <summary>
+        /// Whether a Read service call may read through <see cref="ReadPooledAsync"/>:
+        /// only when <see cref="ReadAsync"/> is not overridden, because an override may keep
+        /// the results it got from the base implementation.
+        /// </summary>
+        internal bool PoolsReadResults
+        {
+            get
+            {
+                int state = Volatile.Read(ref m_poolsReadResults);
+                if (state == 0)
+                {
+                    state = IsReadAsyncOverridden() ? 2 : 1;
+                    Volatile.Write(ref m_poolsReadResults, state);
+                }
+                return state == 1;
+            }
+        }
+
+        /// <summary>
+        /// Reads like <see cref="ReadAsync"/> into <paramref name="buffer"/>, a rented buffer
+        /// of one entry per node to read. The buffer is returned when the read fails;
+        /// otherwise the caller owns it with the result values and returns it once the
+        /// response that carries them was sent.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        internal ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)> ReadPooledAsync(
+            OperationContext context,
+            double maxAge,
+            TimestampsToReturn timestampsToReturn,
+            ArrayOf<ReadValueId> nodesToRead,
+            ReadResultBuffer buffer,
+            CancellationToken cancellationToken = default)
+        {
+            return m_serviceDispatch.ReadPooledAsync(
+                context,
+                maxAge,
+                timestampsToReturn,
+                nodesToRead,
+                buffer,
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Whether the runtime type overrides <see cref="ReadAsync"/>. A delegate to the
+        /// virtual method binds the most derived override. When the method cannot be
+        /// inspected, the read is treated as overridden and not pooled.
+        /// </summary>
+        private bool IsReadAsyncOverridden()
+        {
+            try
+            {
+                Func<OperationContext, double, TimestampsToReturn, ArrayOf<ReadValueId>, CancellationToken,
+                    ValueTask<(ArrayOf<DataValue> values, ArrayOf<DiagnosticInfo> diagnosticInfos)>> read = ReadAsync;
+                return read.Method.DeclaringType != typeof(MasterNodeManager);
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+
+        // 0 = not determined, 1 = pooled, 2 = overridden.
+        private int m_poolsReadResults;
 
         /// <inheritdoc/>
         public virtual ValueTask<(ArrayOf<HistoryReadResult> values, ArrayOf<DiagnosticInfo> diagnosticInfos)> HistoryReadAsync(
@@ -1057,11 +1154,31 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Validates the role permissions
+        /// Validates the role permissions without the role permissions the server applies to
+        /// namespaces that configure none (<see cref="StandardServer.NamespaceDefaultRolePermissions"/>),
+        /// which only the server's own permission checks can supply.
         /// </summary>
+        /// <remarks>
+        /// <c>null</c> metadata imposes no restriction and returns Good. Callers that
+        /// must fail closed check for missing metadata themselves.
+        /// </remarks>
         protected internal static ServiceResult ValidateRolePermissions(
             OperationContext context,
-            NodeMetadata nodeMetadata,
+            NodeMetadata? nodeMetadata,
+            PermissionType requestedPermission,
+            ILogger? logger = null)
+        {
+            return ValidateRolePermissions(null, context, nodeMetadata, requestedPermission, logger);
+        }
+
+        /// <summary>
+        /// Validates the role permissions of metadata a node manager supplied, applying the role
+        /// permissions of <paramref name="server"/> for namespaces that configure none.
+        /// </summary>
+        internal static ServiceResult ValidateRolePermissions(
+            IServerInternal? server,
+            OperationContext context,
+            NodeMetadata? nodeMetadata,
             PermissionType requestedPermission,
             ILogger? logger = null)
         {
@@ -1072,6 +1189,7 @@ namespace Opc.Ua.Server
             }
 
             return ValidateRolePermissions(
+                server,
                 context,
                 PermissionMetadata.From(nodeMetadata),
                 requestedPermission,
@@ -1079,9 +1197,71 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Validates the requested permission against the role permissions the server applies to
+        /// nodes that have none, for the roles granted to the caller.
+        /// </summary>
+        private static ServiceResult ValidateServerDefault(
+            OperationContext context,
+            NodeId nodeId,
+            ArrayOf<RolePermissionType> serverDefault,
+            PermissionType requestedPermission,
+            ILogger? logger)
+        {
+            ArrayOf<NodeId> grantedRoleIds = context?.UserIdentity?.GrantedRoleIds ?? default;
+            if (grantedRoleIds.IsEmpty)
+            {
+                logger?.CurrentUserHasNoGrantedRole();
+                return ServiceResult.Create(
+                    StatusCodes.BadUserAccessDenied,
+                    "Current user has no granted role.");
+            }
+
+            PermissionType actualPermissions = PermissionType.None;
+            for (int ii = 0; ii < serverDefault.Count; ii++)
+            {
+                RolePermissionType rolePermission = serverDefault[ii];
+                for (int jj = 0; jj < grantedRoleIds.Count; jj++)
+                {
+                    if (rolePermission.RoleId == grantedRoleIds[jj])
+                    {
+                        actualPermissions |= (PermissionType)rolePermission.Permissions;
+                        if ((actualPermissions & requestedPermission) == requestedPermission)
+                        {
+                            return StatusCodes.Good;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            logger?.RolePermissionsValidationFailedForNodeNodeId(
+                nodeId,
+                requestedPermission,
+                actualPermissions);
+
+            return ServiceResult.Create(
+                StatusCodes.BadUserAccessDenied,
+                "The requested permission {0} is not granted for node id {1}.",
+                requestedPermission,
+                nodeId);
+        }
+
+        /// <summary>
+        /// The role permissions <paramref name="server"/> applies to a node without role
+        /// permissions in a namespace without default role permissions; empty when it applies none.
+        /// </summary>
+        internal static ArrayOf<RolePermissionType> GetNamespaceDefaultRolePermissions(IServerInternal? server)
+        {
+            return server is IServerNamespaceDefaultPermissionsProvider provider
+                ? provider.NamespaceDefaultRolePermissions
+                : default;
+        }
+
+        /// <summary>
         /// Validates the role permissions
         /// </summary>
         internal static ServiceResult ValidateRolePermissions(
+            IServerInternal? server,
             OperationContext context,
             in PermissionMetadata nodeMetadata,
             PermissionType requestedPermission,
@@ -1125,8 +1305,22 @@ namespace Opc.Ua.Server
 
             if (userRolePermissions.IsEmpty && rolePermissions.IsEmpty)
             {
-                // there is no restriction from role permissions
-                return StatusCodes.Good;
+                // neither the node nor its namespace restricts the node: the role permissions the
+                // server applies to such nodes decide. Namespace 0 carries its permissions on the
+                // nodes and never takes them. A node or namespace that grants roles anything,
+                // including through user role permissions only, is evaluated as configured.
+                ArrayOf<RolePermissionType> serverDefault = nodeMetadata.NodeId.NamespaceIndex != 0
+                    ? GetNamespaceDefaultRolePermissions(server)
+                    : default;
+                if (serverDefault.IsEmpty)
+                {
+                    // there is no restriction from role permissions
+                    return StatusCodes.Good;
+                }
+
+                // this is the check of every node a server without configured permissions
+                // serves: the few entries are compared directly, without the lookups below.
+                return ValidateServerDefault(context, nodeMetadata.NodeId, serverDefault, requestedPermission, logger);
             }
 
             // group all permissions defined in rolePermissions by RoleId

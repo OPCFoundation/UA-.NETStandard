@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.IO;
@@ -1990,16 +1964,179 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext messageContext = CreateMockContext();
             const string xml = "<Root xmlns=\"urn:test\"><A> <!-- c -->x</A><B> </B></Root>";
             using var reader = XmlReader.Create(new StringReader(xml));
-            using var decoder = new XmlDecoder(reader, messageContext)
-            {
-                TreatWhitespaceOnlyStringsAsEmpty = true
-            };
+            using var decoder = new XmlDecoder(reader, messageContext,
+                new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true });
             decoder.PushNamespace("urn:test");
             decoder.ReadStartElement();
 
             Assert.That(decoder.ReadString("A"), Is.EqualTo(" x"));
             Assert.That(decoder.ReadString("B"), Is.Empty);
         }
+
+        [Test]
+        public void ConstructorWithoutOptionsUsesDefaultOptions()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            using var reader = XmlReader.Create(new StringReader("<Root xmlns=\"urn:test\"/>"));
+            using var decoder = new XmlDecoder(reader, messageContext);
+
+            Assert.That(decoder.Options, Is.SameAs(XmlDecoderOptions.Default));
+            Assert.That(decoder.Options.TreatWhitespaceOnlyStringsAsEmpty, Is.False);
+            Assert.That(decoder.Options.RequireCompleteValue, Is.False);
+            Assert.That(decoder.Options.AllowOpaqueValues, Is.False);
+        }
+
+        [Test]
+        public void StreamConstructorWithoutOptionsUsesDefaultOptions()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes("<Root xmlns=\"urn:test\"/>"));
+            using var decoder = new XmlDecoder(stream, messageContext);
+
+            Assert.That(decoder.Options, Is.SameAs(XmlDecoderOptions.Default));
+        }
+
+        [Test]
+        public void ConstructorRejectsNullOptions()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            using var reader = XmlReader.Create(new StringReader("<Root xmlns=\"urn:test\"/>"));
+
+            Assert.Throws<ArgumentNullException>(() => _ = new XmlDecoder(reader, messageContext, null!));
+        }
+
+        [Test]
+        public void OptionsArePassedThroughEveryConstructor()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            var options = new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true };
+            const string xml = "<Root xmlns=\"urn:test\"><B> </B></Root>";
+            var document = new XmlDocument { XmlResolver = null };
+            using (var xmlReader = XmlReader.Create(new StringReader(xml), CoreUtils.DefaultXmlReaderSettings()))
+            {
+                document.Load(xmlReader);
+            }
+
+            using var fromStream = new XmlDecoder(
+                new MemoryStream(Encoding.UTF8.GetBytes(xml)), messageContext, options);
+            using var fromSystemElement = new XmlDecoder(document.DocumentElement!, messageContext, options);
+            using var fromElement = new XmlDecoder(
+                XmlElement.From(xml), messageContext, options);
+            using var fromType = new XmlDecoder(
+                null, XmlReader.Create(new StringReader(xml)), messageContext, options);
+
+            Assert.That(fromStream.Options, Is.SameAs(options));
+            Assert.That(fromSystemElement.Options, Is.SameAs(options));
+            Assert.That(fromElement.Options, Is.SameAs(options));
+            Assert.That(fromType.Options, Is.SameAs(options));
+            Assert.That(fromType.ReadString("B"), Is.Empty);
+        }
+
+        [Test]
+        public void OptionsWithExpressionLeavesOriginalUnchanged()
+        {
+            var options = new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true };
+            XmlDecoderOptions derived = options with { TreatWhitespaceOnlyStringsAsEmpty = false };
+
+            Assert.That(options.TreatWhitespaceOnlyStringsAsEmpty, Is.True);
+            Assert.That(derived.TreatWhitespaceOnlyStringsAsEmpty, Is.False);
+            Assert.That(XmlDecoderOptions.Default.TreatWhitespaceOnlyStringsAsEmpty, Is.False);
+            Assert.That(options, Is.EqualTo(new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true }));
+        }
+
+#pragma warning disable CS0618 // Type or member is obsolete
+        [Test]
+        public void ObsoleteWhitespacePropertyCanBeSetBeforeReading()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            const string xml = "<Root xmlns=\"urn:test\"><B> </B></Root>";
+            using var reader = XmlReader.Create(new StringReader(xml));
+            using var decoder = new XmlDecoder(reader, messageContext)
+            {
+                TreatWhitespaceOnlyStringsAsEmpty = true
+            };
+
+            Assert.That(decoder.Options.TreatWhitespaceOnlyStringsAsEmpty, Is.True);
+            Assert.That(XmlDecoderOptions.Default.TreatWhitespaceOnlyStringsAsEmpty, Is.False);
+            decoder.PushNamespace("urn:test");
+            decoder.ReadStartElement();
+            Assert.That(decoder.ReadString("B"), Is.Empty);
+        }
+
+        [Test]
+        public void ObsoleteWhitespacePropertyCanBeSetOnAPositionedReader()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            const string xml = "<Doc><Root xmlns=\"urn:test\"><B> </B></Root></Doc>";
+            using var reader = XmlReader.Create(new StringReader(xml));
+            Assert.That(reader.ReadToFollowing("Root", "urn:test"), Is.True);
+            using var decoder = new XmlDecoder(reader, messageContext)
+            {
+                TreatWhitespaceOnlyStringsAsEmpty = true
+            };
+
+            decoder.PushNamespace("urn:test");
+            decoder.ReadStartElement();
+            Assert.That(decoder.ReadString("B"), Is.Empty);
+        }
+
+        [Test]
+        public void ObsoleteWhitespacePropertyCanBeSetAfterTheTypeConstructor()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            const string xml = "<Root xmlns=\"urn:test\"><B> </B></Root>";
+            using var reader = XmlReader.Create(new StringReader(xml));
+            using var decoder = new XmlDecoder(null, reader, messageContext)
+            {
+                TreatWhitespaceOnlyStringsAsEmpty = true
+            };
+
+            Assert.That(decoder.ReadString("B"), Is.Empty);
+        }
+
+        [Test]
+        public void ObsoleteWhitespacePropertyCannotChangeWhileDecoding()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            const string xml = "<Root xmlns=\"urn:test\"><A> </A><B> </B></Root>";
+            using var reader = XmlReader.Create(new StringReader(xml));
+            using var decoder = new XmlDecoder(reader, messageContext);
+            decoder.PushNamespace("urn:test");
+            decoder.ReadStartElement();
+            Assert.That(decoder.ReadString("A"), Is.EqualTo(" "));
+
+            Assert.Throws<InvalidOperationException>(() => decoder.TreatWhitespaceOnlyStringsAsEmpty = true);
+            Assert.That(decoder.Options, Is.SameAs(XmlDecoderOptions.Default));
+            Assert.That(decoder.ReadString("B"), Is.EqualTo(" "));
+        }
+
+        [Test]
+        public void ObsoleteWhitespacePropertyCannotChangeOnSameNameSiblingWithoutLineInfo()
+        {
+            ServiceMessageContext messageContext = CreateMockContext();
+            var document = new XmlDocument();
+            document.PreserveWhitespace = true;
+            using (var source = XmlReader.Create(
+                new StringReader("<Root xmlns=\"urn:test\"><A> </A><A> </A></Root>"),
+                CoreUtils.DefaultXmlReaderSettings()))
+            {
+                document.Load(source);
+            }
+            // XmlNodeReader has no line information, and after the first <A> it
+            // stands on a sibling with the same name, depth and node type.
+            using var reader = new XmlNodeReader(document);
+            reader.MoveToContent();
+            reader.Read();
+            Assert.That(reader.LocalName, Is.EqualTo("A"));
+            using var decoder = new XmlDecoder(reader, messageContext);
+            decoder.PushNamespace("urn:test");
+            Assert.That(decoder.ReadString("A"), Is.EqualTo(" "));
+            Assert.That(reader.LocalName, Is.EqualTo("A"));
+
+            Assert.Throws<InvalidOperationException>(() => decoder.TreatWhitespaceOnlyStringsAsEmpty = true);
+            Assert.That(decoder.ReadString("A"), Is.EqualTo(" "));
+        }
+#pragma warning restore CS0618 // Type or member is obsolete
 
         [Test]
         public void ReadFieldRejectsNilElementWithContent()

@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -47,8 +21,17 @@ namespace Opc.Ua
         /// Initializes the object with default values.
         /// </summary>
         public XmlEncoder(IServiceMessageContext context)
+            : this(context, XmlEncoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with encoder options.
+        /// </summary>
+        public XmlEncoder(IServiceMessageContext context, XmlEncoderOptions options)
         {
             Context = context;
+            Options = options ?? throw new ArgumentNullException(nameof(options));
             m_destination = new StringBuilder();
             m_nestingLevel = 0;
 
@@ -64,7 +47,20 @@ namespace Opc.Ua
         /// Initializes the object with a system type to encode and a XML writer.
         /// </summary>
         public XmlEncoder(Type systemType, XmlWriter writer, IServiceMessageContext context)
-            : this(TypeInfo.GetXmlName(systemType)!, writer, context)
+            : this(TypeInfo.GetXmlName(systemType)!, writer, context, XmlEncoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with a system type to encode, a XML writer and
+        /// encoder options.
+        /// </summary>
+        public XmlEncoder(
+            Type systemType,
+            XmlWriter writer,
+            IServiceMessageContext context,
+            XmlEncoderOptions options)
+            : this(TypeInfo.GetXmlName(systemType)!, writer, context, options)
         {
         }
 
@@ -72,8 +68,22 @@ namespace Opc.Ua
         /// Initializes the object with a system type to encode and a XML writer.
         /// </summary>
         public XmlEncoder(XmlQualifiedName root, XmlWriter writer, IServiceMessageContext context)
+            : this(root, writer, context, XmlEncoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with the root element name, a XML writer and
+        /// encoder options.
+        /// </summary>
+        public XmlEncoder(
+            XmlQualifiedName root,
+            XmlWriter writer,
+            IServiceMessageContext context,
+            XmlEncoderOptions options)
         {
             Context = context;
+            Options = options ?? throw new ArgumentNullException(nameof(options));
             if (writer == null)
             {
                 m_destination = new StringBuilder();
@@ -263,9 +273,9 @@ namespace Opc.Ua
         public bool UseReversibleEncoding => true;
 
         /// <summary>
-        /// Preserves explicit null and whitespace String values during lossless value rewriting.
+        /// The immutable options the encoder was constructed with.
         /// </summary>
-        internal bool PreserveStringValues { get; set; }
+        public XmlEncoderOptions Options { get; }
 
         /// <summary>
         /// Pushes a namespace onto the namespace stack.
@@ -286,7 +296,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void EncodeMessage<T>(T message) where T : IEncodeable, new()
         {
-            if (EqualityComparer<T>.Default.Equals(message, default!))
+            if (message is null)
             {
                 throw new ArgumentNullException(nameof(message));
             }
@@ -303,7 +313,7 @@ namespace Opc.Ua
         public void EncodeMessage<T>(T message, ExpandedNodeId encodeableTypeId)
             where T : IEncodeable
         {
-            if (EqualityComparer<T>.Default.Equals(message, default!))
+            if (message is null)
             {
                 throw new ArgumentNullException(nameof(message));
             }
@@ -434,7 +444,7 @@ namespace Opc.Ua
 
         private void WriteString(string? fieldName, string? value, bool isArrayElement)
         {
-            if (BeginField(fieldName, value == null, true, isArrayElement || PreserveStringValues))
+            if (BeginField(fieldName, value == null, true, isArrayElement || Options.PreserveStringValues))
             {
                 // check the length.
                 EncodingLimits.CheckStringLength(Context.MaxStringLength, value);
@@ -465,7 +475,7 @@ namespace Opc.Ua
         {
             int start = 0;
             int index;
-            while ((index = value.IndexOf('\r', start)) >= 0)
+            while ((index = value.IndexOf('\r', start, StringComparison.Ordinal)) >= 0)
             {
                 if (index > start)
                 {
@@ -1035,7 +1045,8 @@ namespace Opc.Ua
             CheckAndIncrementNestingLevel();
             try
             {
-                if (BeginField(fieldName, EqualityComparer<T>.Default.Equals(value, default!), true))
+                // a value type is never null, also when it equals its default.
+                if (BeginField(fieldName, value is null, true))
                 {
                     value?.Encode(this);
 

@@ -1,33 +1,8 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -85,6 +60,39 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Creates the context of an operation the server performs on its own, not on
+        /// behalf of a Session or a client request: for example deleting an expired
+        /// subscription.
+        /// </summary>
+        /// <remarks>
+        /// The context has no Session, no channel and no identity, and
+        /// <see cref="IsServerInitiated"/> is <see langword="true"/>. A manager that
+        /// checks the calling Session owns what it changes skips that check for it.
+        /// The caller disposes the context.
+        /// </remarks>
+        /// <returns>The context.</returns>
+        public static OperationContext CreateServerInitiated()
+        {
+            return new OperationContext(
+                new RequestHeader
+                {
+                    ReturnDiagnostics = (int)DiagnosticsMasks.OperationSymbolicIdAndText
+                },
+                null,
+                RequestType.Unknown,
+                RequestLifetime.None)
+            {
+                IsServerInitiated = true
+            };
+        }
+
+        /// <summary>
+        /// Whether the server performs the operation on its own, not on behalf of a
+        /// Session; see <see cref="CreateServerInitiated"/>.
+        /// </summary>
+        public bool IsServerInitiated { get; private init; }
+
+        /// <summary>
         /// Initializes the context with a session.
         /// </summary>
         /// <param name="requestHeader">The request header.</param>
@@ -106,7 +114,7 @@ namespace Opc.Ua.Server
 
             ChannelContext = secureChannelContext;
             Session = session ?? throw new ArgumentNullException(nameof(session));
-            (UserIdentity, NotificationAuthorization) = CaptureNotificationContext(session);
+            (UserIdentity, NotificationAuthorization, m_sessionClientUserId) = CaptureNotificationContext(session);
             PreferredLocales = session.PreferredLocales;
             DiagnosticsMask = (DiagnosticsMasks)requestHeader.ReturnDiagnostics;
             AuditEntryId = requestHeader.AuditEntryId!;
@@ -134,7 +142,7 @@ namespace Opc.Ua.Server
         {
             ChannelContext = null!;
             Session = session ?? throw new ArgumentNullException(nameof(session));
-            (UserIdentity, NotificationAuthorization) = CaptureNotificationContext(session);
+            (UserIdentity, NotificationAuthorization, m_sessionClientUserId) = CaptureNotificationContext(session);
             PreferredLocales = session.PreferredLocales;
             DiagnosticsMask = diagnosticsMasks;
             AuditEntryId = null!;
@@ -178,7 +186,7 @@ namespace Opc.Ua.Server
 
             if (Session != null)
             {
-                (UserIdentity, NotificationAuthorization) = CaptureNotificationContext(Session);
+                (UserIdentity, NotificationAuthorization, m_sessionClientUserId) = CaptureNotificationContext(Session);
                 PreferredLocales = Session.PreferredLocales;
             }
 
@@ -208,6 +216,44 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Gives one node-management callback its own permit without transferring request ownership.
+        /// </summary>
+        internal OperationContext(OperationContext request, NodeManagerCallbackPermit callbackPermit)
+        {
+            ChannelContext = request.ChannelContext;
+            Session = request.Session;
+            NotificationAuthorization = request.NotificationAuthorization;
+            m_sessionClientUserId = request.m_sessionClientUserId;
+            UserIdentity = request.UserIdentity;
+            PreferredLocales = request.PreferredLocales;
+            DiagnosticsMask = request.DiagnosticsMask;
+            AuditEntryId = request.AuditEntryId;
+            ClientTimestamp = request.ClientTimestamp;
+            RequestId = request.RequestId;
+            RequestType = request.RequestType;
+            ClientHandle = request.ClientHandle;
+            OperationDeadline = request.OperationDeadline;
+            RequestLifetime = request.RequestLifetime;
+            Readiness = request.Readiness;
+            PublicationDecision = request.PublicationDecision;
+            NodeManagerCallbackPermit = callbackPermit;
+            HistoryFlow = request.HistoryFlow;
+            m_callbackRequest = Volatile.Read(ref request.m_callbackRequest) ?? request;
+        }
+
+        /// <summary>
+        /// Gives one HistoryRead manager callback its own history flow, so work the callback leaves running
+        /// keeps the flow of that callback instead of the one the request context holds later. Routing,
+        /// admission and the response byte budget stay those of the request.
+        /// </summary>
+        internal OperationContext(OperationContext request, SessionContinuationPoints.HistoryFlow historyFlow)
+            : this(request, request.NodeManagerCallbackPermit!)
+        {
+            HistoryFlow = historyFlow;
+            m_responseBudgetOwner = request.m_responseBudgetOwner ?? request;
+        }
+
+        /// <summary>
         /// The context for the secure channel used to send the request.
         /// </summary>
         /// <value>The channel context.</value>
@@ -228,22 +274,60 @@ namespace Opc.Ua.Server
         /// Gets the routing view explicitly owned by this operation, if it is dispatching a service.
         /// Internal subscriber contexts without a service scope use live routing.
         /// </summary>
-        internal NodeManagerRoutingTable.RoutingSnapshot? RoutingSnapshot { get; private set; }
+        internal NodeManagerRoutingTable.RoutingSnapshot? RoutingSnapshot
+        {
+            get => Volatile.Read(ref m_callbackRequest)?.RoutingSnapshot ?? m_routingSnapshot;
+            private set => m_routingSnapshot = value;
+        }
+
+        /// <summary>
+        /// Gets or sets the local initializer that admitted this request, independently of its routing view.
+        /// </summary>
+        internal NodeManagerReadinessScope? Readiness { get; set; }
+
+        /// <summary>
+        /// Identifies a local durable decision when its callback invokes node management.
+        /// </summary>
+        public NodeManagerDecisionContext? PublicationDecision { get; init; }
+
+        /// <summary>
+        /// Gets or sets the revocable permit for a node-management callback.
+        /// </summary>
+        internal NodeManagerCallbackPermit? NodeManagerCallbackPermit { get; set; }
+
+        /// <summary>
+        /// Gets or sets the HistoryRead request, manager callback and resumed read that history continuation
+        /// calls made through this context belong to. The dispatcher sets it around each manager callback.
+        /// </summary>
+        internal SessionContinuationPoints.HistoryFlow HistoryFlow { get; set; }
+
+        /// <summary>
+        /// Passes a node-management callback's admission to a nested local operation.
+        /// </summary>
+        /// <param name="callbackContext">The operation context supplied to the callback.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="callbackContext"/> is null.</exception>
+        public void InheritNodeManagerAdmission(OperationContext callbackContext)
+        {
+            NodeManagerCallbackPermit = (callbackContext ??
+                throw new ArgumentNullException(nameof(callbackContext))).NodeManagerCallbackPermit;
+        }
 
         /// <summary>
         /// Gets whether this operation currently owns a routing-view pin.
         /// </summary>
         internal bool HasRoutingPin =>
-            Volatile.Read(ref m_routingPinState) is
-                kRoutingPinActive or kRoutingPinTemporary or kRoutingPinDisposedActive or kRoutingPinCohortOwned;
+            Volatile.Read(ref m_callbackRequest)?.HasRoutingPin ??
+            (Volatile.Read(ref m_routingPinState) is
+                kRoutingPinActive or kRoutingPinTemporary or kRoutingPinDisposedActive or kRoutingPinCohortOwned);
 
         /// <summary>
         /// Gets whether this operation's pin protects the currently selected routing view.
         /// </summary>
         internal bool RoutingPinMatchesSnapshot =>
-            RoutingSnapshot is { } snapshot &&
-            HasRoutingPin &&
-            ReferenceEquals(Volatile.Read(ref m_routingEpoch), snapshot.Epoch);
+            Volatile.Read(ref m_callbackRequest)?.RoutingPinMatchesSnapshot ??
+            (m_routingSnapshot is { } snapshot &&
+             HasRoutingPin &&
+             ReferenceEquals(Volatile.Read(ref m_routingEpoch), snapshot.Epoch));
 
         /// <summary>
         /// The lifetime of the request.
@@ -317,6 +401,140 @@ namespace Opc.Ua.Server
         internal bool ClientCertificateErrorAccepted { get; set; }
 
         /// <summary>
+        /// Starts the response byte budget of the service call: the results the call
+        /// keeps for its response are charged against <paramref name="maxResponseBytes"/>
+        /// while they are built, so a response that cannot fit the message size limit
+        /// is refused before all of it is built. Zero or less disables the budget, which
+        /// is the default: the services that send their results start it, in-process
+        /// callers of the node managers do not.
+        /// </summary>
+        /// <param name="maxResponseBytes">The response size limit in bytes.</param>
+        internal void StartResponseBudget(int maxResponseBytes)
+        {
+            // an unused budget is kept negated until the first charge.
+            Volatile.Write(
+                ref ResponseBudget,
+                maxResponseBytes <= 0 ? kNoResponseBudget :
+                maxResponseBytes == int.MaxValue ? -int.MaxValue : -(maxResponseBytes + 1));
+        }
+
+        /// <summary>
+        /// Starts a response byte budget that has nothing left before any result is
+        /// charged, for a response whose reserved framing alone exceeds the message size
+        /// limit: no result value fits, and the reserved framing that results do not use
+        /// is not returned to it (<see cref="CreditResponse(long)"/>), because the deficit
+        /// of the framing cannot be recorded.
+        /// </summary>
+        internal void StartExhaustedResponseBudget()
+        {
+            Volatile.Write(ref ResponseBudget, kResponseBudgetExhausted);
+        }
+
+        /// <summary>
+        /// Whether the budget was started exhausted
+        /// (<see cref="StartExhaustedResponseBudget"/>) and nothing was charged since:
+        /// results may not use the framing reserved for them for values.
+        /// </summary>
+        internal bool ResponseBudgetExhausted =>
+            Volatile.Read(ref ResponseBudget) == kResponseBudgetExhausted;
+
+        /// <summary>
+        /// Whether the call has a response byte budget that nothing was charged against
+        /// yet: a result that does not fit it cannot fit any response of the call.
+        /// </summary>
+        internal bool ResponseBudgetUnused
+        {
+            get
+            {
+                int current = Volatile.Read(ref ResponseBudget);
+                return current < 0 && current != kResponseBudgetExceeded;
+            }
+        }
+
+        /// <summary>
+        /// Charges result bytes against the response byte budget.
+        /// </summary>
+        /// <param name="bytes">A lower bound of the encoded size of the result.</param>
+        /// <returns><c>false</c> once the charged bytes exceed the budget.</returns>
+        internal bool TryChargeResponse(long bytes)
+        {
+            int current = Volatile.Read(ref ResponseBudget);
+            while (true)
+            {
+                if (current == kNoResponseBudget)
+                {
+                    return true;
+                }
+                if (current == kResponseBudgetExceeded)
+                {
+                    return false;
+                }
+                if (bytes == 0)
+                {
+                    return true;
+                }
+                long remaining = (current < 0 ? -(long)current : current) - bytes;
+                int next = remaining < 1 ? kResponseBudgetExceeded : (int)remaining;
+                int observed = Interlocked.CompareExchange(ref ResponseBudget, next, current);
+                if (observed == current)
+                {
+                    return next != kResponseBudgetExceeded;
+                }
+                current = observed;
+            }
+        }
+
+        /// <summary>
+        /// Returns bytes to the response byte budget that it reserved for framing the
+        /// response does not hold (the continuation point of a result that is complete).
+        /// A budget that nothing was charged against stays unused, an exceeded budget
+        /// stays exceeded.
+        /// </summary>
+        /// <param name="bytes">The reserved bytes the response does not hold.</param>
+        internal void CreditResponse(long bytes)
+        {
+            if (bytes <= 0)
+            {
+                return;
+            }
+            int current = Volatile.Read(ref ResponseBudget);
+            while (current != kNoResponseBudget &&
+                current != kResponseBudgetExceeded &&
+                current != kResponseBudgetExhausted)
+            {
+                long next = Math.Min(
+                    (current < 0 ? -(long)current : current) + bytes,
+                    int.MaxValue);
+                int stored = current < 0 ? -(int)next : (int)next;
+                int observed = Interlocked.CompareExchange(ref ResponseBudget, stored, current);
+                if (observed == current)
+                {
+                    return;
+                }
+                current = observed;
+            }
+        }
+
+        /// <summary>
+        /// The bytes left in the response byte budget, or -1 when the call has no budget.
+        /// </summary>
+        internal long ResponseBytesRemaining
+        {
+            get
+            {
+                int current = Volatile.Read(ref ResponseBudget);
+                return current == kNoResponseBudget ? -1 :
+                    current == kResponseBudgetExceeded ? 0 :
+                    current < 0 ? -(long)current - 1L : current - 1L;
+            }
+        }
+
+        /// <summary>
+        /// Whether the results charged so far exceed the response byte budget.
+        /// </summary>
+        internal bool ResponseBudgetExceeded => Volatile.Read(ref ResponseBudget) == kResponseBudgetExceeded;
+
+        /// <summary>
         /// Updates the status code (thread safe).
         /// </summary>
         /// <param name="statusCode">The status code.</param>
@@ -349,6 +567,16 @@ namespace Opc.Ua.Server
         /// <value>The user identity.</value>
         public IUserIdentity UserIdentity { get; }
 
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The ClientUserId of the Session's user, captured together with
+        /// <see cref="UserIdentity"/> when the context was created, or of
+        /// <see cref="UserIdentity"/> when the operation has no Session.
+        /// </remarks>
+        public string? ClientUserId => Session != null
+            ? m_sessionClientUserId
+            : ClientUserIdResolver.ResolveIdentity(UserIdentity);
+
         /// <summary>
         /// The locales to use for the operation.
         /// </summary>
@@ -372,6 +600,10 @@ namespace Opc.Ua.Server
         {
             get
             {
+                if (Volatile.Read(ref m_callbackRequest) is { } request)
+                {
+                    return request.StringTable;
+                }
                 StringTable? table = Volatile.Read(ref m_stringTable);
                 if (table != null)
                 {
@@ -387,7 +619,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The string table if anything asked for it, else <c>null</c>.
         /// </summary>
-        internal StringTable? CreatedStringTable => Volatile.Read(ref m_stringTable);
+        internal StringTable? CreatedStringTable =>
+            Volatile.Read(ref m_callbackRequest)?.CreatedStringTable ?? Volatile.Read(ref m_stringTable);
 
         /// <summary>
         /// When the request times out.
@@ -431,6 +664,11 @@ namespace Opc.Ua.Server
         {
             if (disposing)
             {
+                if (Interlocked.Exchange(ref m_callbackRequest, null) is not null)
+                {
+                    Readiness = null;
+                    NodeManagerCallbackPermit = null;
+                }
                 try
                 {
                     System.Threading.Interlocked.Exchange(ref m_requestScope, null)?.Dispose();
@@ -471,6 +709,11 @@ namespace Opc.Ua.Server
         /// <param name="routingTable">The routing table providing the current published view.</param>
         internal void PinRouting(NodeManagerRoutingTable routingTable)
         {
+            if (Volatile.Read(ref m_callbackRequest) is { } request)
+            {
+                request.PinRouting(routingTable);
+                return;
+            }
             if (routingTable is null)
             {
                 throw new ArgumentNullException(nameof(routingTable));
@@ -520,6 +763,10 @@ namespace Opc.Ua.Server
         /// <returns>The scope releasing this service's temporary ownership.</returns>
         internal RoutingScope CaptureRouting(NodeManagerRoutingTable routingTable)
         {
+            if (Volatile.Read(ref m_callbackRequest) is { } request)
+            {
+                return request.CaptureRouting(routingTable);
+            }
             if (routingTable is null)
             {
                 throw new ArgumentNullException(nameof(routingTable));
@@ -699,13 +946,12 @@ namespace Opc.Ua.Server
         /// metadata, reference descriptions) otherwise clone the system context once for
         /// every call or node of a request. The copies are equal for one request and
         /// node manager, so one copy is kept per template. A request that touches several
-        /// node managers keeps one copy for each template, so they do not evict each other.
-        /// Ordinary operations live for one service request and are disposed at its end: they
-        /// retain the first copy directly and the others in a lock-free list, which allocates one
-        /// entry per further template and nothing the garbage collector has to finalize or track
-        /// with a handle. Shared subscriber operations are retained by sessions and monitored
-        /// items, so they weakly key every copy and retired templates can be collected while the
-        /// operation remains live. Disposing releases the cache.
+        /// node managers keeps one copy for each live template, so they do not evict each other.
+        /// An ordinary request owning a routing pin retains its copies until disposal, alongside
+        /// its pinned manager generations. Unpinned and borrowed operations weakly key copies
+        /// beyond the first. Shared subscriber operations weakly key every copy so retired
+        /// templates can be collected while the operation remains live. Copies cached before
+        /// pinning keep their identity and weak ownership. Disposing releases the cache.
         /// </remarks>
         /// <param name="template">The node manager's system context.</param>
         internal ServerSystemContext GetSystemContext(ServerSystemContext template)
@@ -714,7 +960,7 @@ namespace Opc.Ua.Server
             {
                 // Ordinary request contexts keep their first copy directly, avoiding a cache entry
                 // on the single-manager hot path. Shared subscriber contexts use weak keys instead.
-                ServerSystemContext? first = m_firstSystemContext;
+                ServerSystemContext? first = Volatile.Read(ref m_firstSystemContext);
                 if (first != null && ReferenceEquals(first.CopiedFrom, template))
                 {
                     return first;
@@ -727,13 +973,21 @@ namespace Opc.Ua.Server
 
                     // a concurrent caller may have published a copy for another template.
                     first = System.Threading.Interlocked.CompareExchange(ref m_firstSystemContext, firstCopy, null);
+                    if (Volatile.Read(ref m_weakSystemContextCache) != 0)
+                    {
+                        Interlocked.CompareExchange(ref m_firstSystemContext, null, firstCopy);
+                    }
                     if (first == null || ReferenceEquals(first.CopiedFrom, template))
                     {
                         return first ?? firstCopy;
                     }
                 }
 
-                return GetListedSystemContext(template);
+                if (Volatile.Read(ref m_routingPinState) == kRoutingPinActive &&
+                    Volatile.Read(ref m_systemContextCache) is null)
+                {
+                    return GetListedSystemContext(template);
+                }
             }
 
             SystemContextCache? cache = Volatile.Read(ref m_systemContextCache);
@@ -763,7 +1017,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Returns the copy for a template after the first of an ordinary request context.
+        /// Returns the copy for a template after the first of a request owning its routing pin.
         /// </summary>
         /// <remarks>
         /// A per-request <see cref="ConditionalWeakTable{TKey, TValue}"/> made every request
@@ -796,6 +1050,10 @@ namespace Opc.Ua.Server
                 SystemContextEntry? current = Interlocked.CompareExchange(ref m_systemContextList, added, head);
                 if (ReferenceEquals(current, head))
                 {
+                    if (Volatile.Read(ref m_weakSystemContextCache) != 0)
+                    {
+                        Interlocked.CompareExchange(ref m_systemContextList, null, added);
+                    }
                     return copy;
                 }
 
@@ -813,14 +1071,17 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Captures built-in Session identity and epoch atomically, retaining support for custom sessions.
         /// </summary>
-        private static (IUserIdentity Identity, NotificationAuthorization? Authorization) CaptureNotificationContext(
-            ISession session)
+        private static (IUserIdentity Identity, NotificationAuthorization? Authorization, string? ClientUserId)
+            CaptureNotificationContext(ISession session)
         {
             return session is Session concreteSession
                 ? concreteSession.CaptureNotificationContext()
-                : (session.EffectiveIdentity, Opc.Ua.Server.NotificationAuthorization.Capture(session));
+                : (session.EffectiveIdentity,
+                    Opc.Ua.Server.NotificationAuthorization.Capture(session),
+                    ClientUserIdResolver.ResolveSession(session));
         }
 
+        private readonly string? m_sessionClientUserId;
         private int m_tableSlot = RequestTable<OperationContext>.kNoSlot;
         private int m_weakSystemContextCache;
 
@@ -830,7 +1091,7 @@ namespace Opc.Ua.Server
         private ServerSystemContext? m_firstSystemContext;
 
         /// <summary>
-        /// The copies after the first of an ordinary request context, newest first.
+        /// The copies after the first of a request owning its routing pin, newest first.
         /// </summary>
         private SystemContextEntry? m_systemContextList;
 
@@ -881,28 +1142,39 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// Permission checks read the DefaultAccessRestrictions, DefaultRolePermissions
         /// and DefaultUserRolePermissions of the node's namespace for every node of a
-        /// request, which took two server-wide locks and deep-copied the role permission
-        /// array per node. One read per namespace and request is enough. Contexts that
-        /// are not a service request (monitored item and session contexts, which can be
-        /// kept for a long time) remember nothing, so a changed default applies to them
-        /// at once.
+        /// request. Static defaults are remembered server-wide by
+        /// <see cref="NamespaceDefaultPermissionCache"/>; this cache keeps the defaults
+        /// that depend on the caller (read callbacks) for one service request. Contexts
+        /// that are not a service request (monitored item and session contexts, which can
+        /// be kept for a long time) remember nothing here, so a changed dynamic default
+        /// applies to them at once. Entries are indexed by namespace index: a slot array
+        /// for the first <see cref="kDefaultPermissionSlots"/> namespaces, sized to the highest
+        /// index seen, and a concurrent dictionary beyond it.
         /// </remarks>
         internal bool TryGetDefaultPermissions(
             ushort namespaceIndex,
             out NamespaceDefaultPermissions permissions)
         {
-            NamespaceDefaultPermissions[]? entries = m_defaultPermissions;
-            if (entries != null)
+            StrongBox<NamespaceDefaultPermissions>? entry = null;
+            if (namespaceIndex < kDefaultPermissionSlots)
             {
-                long generation = NamespaceDefaultPermissionReader.Generation;
-                foreach (NamespaceDefaultPermissions entry in entries)
+                StrongBox<NamespaceDefaultPermissions>?[]? slots = Volatile.Read(ref m_defaultPermissionSlots);
+                if (slots != null && namespaceIndex < slots.Length)
                 {
-                    if (entry.NamespaceIndex == namespaceIndex && entry.Generation == generation)
-                    {
-                        permissions = entry;
-                        return true;
-                    }
+                    entry = Volatile.Read(ref slots[namespaceIndex]);
                 }
+            }
+            else
+            {
+                ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? overflow =
+                    Volatile.Read(ref m_defaultPermissionOverflow);
+                overflow?.TryGetValue(namespaceIndex, out entry);
+            }
+
+            if (entry != null && entry.Value.Generation == NamespaceDefaultPermissionReader.Generation)
+            {
+                permissions = entry.Value;
+                return true;
             }
 
             permissions = default;
@@ -911,6 +1183,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Remembers the namespace default permissions for the rest of this service request.
+        /// Node managers can validate nodes of one request concurrently: each slot is replaced
+        /// as a whole, and a lost update only costs a second read.
         /// </summary>
         internal void SetDefaultPermissions(NamespaceDefaultPermissions permissions)
         {
@@ -922,19 +1196,63 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            // copy on write: node managers can validate nodes of one request concurrently,
-            // and a lost update only costs a second read.
-            NamespaceDefaultPermissions[]? entries = m_defaultPermissions;
-            if (entries == null)
+            var entry = new StrongBox<NamespaceDefaultPermissions>(permissions);
+            ushort namespaceIndex = permissions.NamespaceIndex;
+            if (namespaceIndex < kDefaultPermissionSlots)
             {
-                m_defaultPermissions = [permissions];
+                StrongBox<NamespaceDefaultPermissions>?[] slots = GetDefaultPermissionSlots(namespaceIndex);
+
+                Volatile.Write(ref slots[namespaceIndex], entry);
                 return;
             }
 
-            var updated = new NamespaceDefaultPermissions[entries.Length + 1];
-            Array.Copy(entries, updated, entries.Length);
-            updated[entries.Length] = permissions;
-            m_defaultPermissions = updated;
+            ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? overflow =
+                Volatile.Read(ref m_defaultPermissionOverflow);
+            if (overflow == null)
+            {
+                overflow = new ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>();
+                overflow = Interlocked.CompareExchange(ref m_defaultPermissionOverflow, overflow, null) ?? overflow;
+            }
+
+            overflow[namespaceIndex] = entry;
+        }
+
+        /// <summary>
+        /// Returns a slot array that holds <paramref name="namespaceIndex"/>, sized to the
+        /// highest index seen so a request over a few low namespaces allocates little. A
+        /// store into an array that a concurrent grow just replaced is lost; that only costs
+        /// a second read.
+        /// </summary>
+        private StrongBox<NamespaceDefaultPermissions>?[] GetDefaultPermissionSlots(ushort namespaceIndex)
+        {
+            while (true)
+            {
+                StrongBox<NamespaceDefaultPermissions>?[]? slots = Volatile.Read(ref m_defaultPermissionSlots);
+                if (slots != null && namespaceIndex < slots.Length)
+                {
+                    return slots;
+                }
+
+                int length = slots?.Length ?? 4;
+                while (length <= namespaceIndex)
+                {
+                    length *= 2;
+                }
+
+                var grown = new StrongBox<NamespaceDefaultPermissions>?[Math.Min(length, kDefaultPermissionSlots)];
+                if (slots != null)
+                {
+                    for (int ii = 0; ii < slots.Length; ii++)
+                    {
+                        grown[ii] = Volatile.Read(ref slots[ii]);
+                    }
+                }
+
+                if (ReferenceEquals(Interlocked.CompareExchange(ref m_defaultPermissionSlots, grown, slots), slots))
+                {
+                    return grown;
+                }
+            }
         }
 
         /// <summary>
@@ -945,7 +1263,8 @@ namespace Opc.Ua.Server
         internal void DisableDefaultPermissionCache()
         {
             m_defaultPermissionCacheDisabled = true;
-            m_defaultPermissions = null;
+            Volatile.Write(ref m_defaultPermissionSlots, null);
+            Volatile.Write(ref m_defaultPermissionOverflow, null);
         }
 
         /// <summary>
@@ -1128,10 +1447,36 @@ namespace Opc.Ua.Server
             private bool m_disposed;
         }
 
+        /// <summary>
+        /// The response byte budget: <see cref="kNoResponseBudget"/>, the bytes left plus
+        /// one (negated while nothing was charged), or <see cref="kResponseBudgetExceeded"/>.
+        /// </summary>
+        private int m_responseBudget;
+
+        /// <summary>
+        /// The request context whose budget a per-callback context charges, or <c>null</c> for its own.
+        /// </summary>
+        private readonly OperationContext? m_responseBudgetOwner;
+
+        /// <summary>
+        /// The budget this context charges.
+        /// </summary>
+        private ref int ResponseBudget => ref (m_responseBudgetOwner ?? this).m_responseBudget;
+        private const int kNoResponseBudget = 0;
+        private const int kResponseBudgetExceeded = int.MinValue;
+
+        /// <summary>
+        /// An unused budget with no bytes left, which only
+        /// <see cref="StartExhaustedResponseBudget"/> starts: every other unused budget
+        /// has at least one byte left.
+        /// </summary>
+        private const int kResponseBudgetExhausted = -1;
         private StringTable? m_stringTable;
         private IDisposable? m_requestScope;
         private RequestManager? m_requestCompletion;
         private IDisposable? m_sessionlessLease;
+        private OperationContext? m_callbackRequest;
+        private NodeManagerRoutingTable.RoutingSnapshot? m_routingSnapshot;
         private AddressSpaceEpoch? m_routingEpoch;
         private int m_routingPinSlot = -1;
         private int m_routingPinState;
@@ -1141,7 +1486,9 @@ namespace Opc.Ua.Server
         private readonly Action? m_beforeRoutingBootstrap;
 
         private SystemContextCache? m_systemContextCache;
-        private NamespaceDefaultPermissions[]? m_defaultPermissions;
+        private StrongBox<NamespaceDefaultPermissions>?[]? m_defaultPermissionSlots;
+        private ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? m_defaultPermissionOverflow;
+        private const int kDefaultPermissionSlots = 64;
         private bool m_defaultPermissionCacheDisabled;
         private static uint s_lastRequestId;
         private const int kRoutingPinUnclaimed = 0;

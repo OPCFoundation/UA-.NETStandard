@@ -1,37 +1,13 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Server.FileSystem;
 
 namespace Opc.Ua.Server
 {
@@ -63,6 +39,13 @@ namespace Opc.Ua.Server
     /// installed.
     /// </para>
     /// </remarks>
+    // The gate remains available after shutdown so late handler calls can observe m_stopped and return their
+    // established service status instead of throwing ObjectDisposedException.
+    // TODO: Move admission checks ahead of the gate so it can be safely disposed.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Reliability",
+        "CA2213:Disposable fields should be disposed",
+        Justification = "Disposing the gate changes post-shutdown handler errors and can race nonblocking disposal.")]
     public sealed class ApplicationConfigurationFile : IDisposable
     {
         private const int kDefaultCapacity = 64 * 1024;
@@ -131,6 +114,20 @@ namespace Opc.Ua.Server
             m_timeProvider = timeProvider ?? TimeProvider.System;
             m_activityTimeout = activityTimeout;
             m_operations = operations;
+            m_handles = new FileTypeHandleTable<ConfigurationFileHandleState>(
+                m_lock,
+                new FileTypeHandleTableOptions
+                {
+                    ActivityScope = FileTypeActivityScope.PerFile,
+                    ActivityTimeout = () => m_activityTimeout
+                })
+            {
+                // The ActivityTimeout never discards a handle whose content an
+                // update is applying.
+                CanExpireNoLock = () => !m_updateInProgress,
+                ExpiringNoLock = OnHandlesExpiringNoLock,
+                Expired = OnHandlesExpired
+            };
 
             node.Open!.OnCallAsync = OpenAsync;
             node.Read!.OnCallAsync = ReadAsync;
@@ -140,6 +137,12 @@ namespace Opc.Ua.Server
             node.GetPosition!.OnCallAsync = GetPositionAsync;
             node.CloseAndUpdate!.OnCallAsync = CloseAndUpdateAsync;
             node.ConfirmUpdate!.OnCallAsync = ConfirmUpdateAsync;
+            node.Size!.OnReadValueAsync += static (_, _, _, _, _) =>
+                new ValueTask<AttributeReadResult>(new AttributeReadResult(
+                    StatusCodes.BadNotSupported,
+                    Variant.Null,
+                    StatusCodes.BadNotSupported,
+                    DateTimeUtc.Now));
         }
 
         /// <summary>
@@ -153,28 +156,53 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                if (m_sessionId.IsNull || !Utils.IsEqual(m_sessionId, sessionId))
+                // Reservations of the Session are dropped as well: the open
+                // still awaiting its provider read then fails with
+                // Bad_SessionIdInvalid instead of publishing a handle.
+                bool wasWriting = DisposeRemovedNoLock(m_handles.RemoveSessionNoLock(sessionId));
+                m_handles.TouchFileNoLock(m_timeProvider);
+                if (wasWriting && !m_updateInProgress)
                 {
-                    return;
+                    m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
                 }
-
-                DiscardOpenHandleNoLock();
             }
-
-            m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
         }
 
         /// <summary>
-        /// Cancels pending timers and drains deferred provider effects before the owning runtime is released.
+        /// Reports whether this attachment still owns file work that cannot be transferred.
+        /// </summary>
+        internal bool HasOutstandingAttachmentWork
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return m_handles.CountNoLock != 0 || m_pendingOpens != 0 || m_updateInProgress ||
+                        m_deferredApplyPending || m_pendingUpdateId.Guid != Guid.Empty || m_pendingRevertCts != null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Stops deferred work and waits for active configuration updates before runtime release.
         /// </summary>
         public async ValueTask StopAsync()
         {
+            Task pendingOpens;
+            lock (m_lock)
+            {
+                m_stopped = true;
+                pendingOpens = m_openDrain?.Task ?? Task.CompletedTask;
+            }
+            await pendingOpens.ConfigureAwait(false);
             CancelPendingRevert();
             await m_backgroundWork.DisposeAsync().ConfigureAwait(false);
+            await m_updateGate.WaitAsync().ConfigureAwait(false);
+            m_updateGate.Release();
         }
 
         /// <summary>
-        /// Discards the open handle when the <c>ActivityTimeout</c> elapses with
+        /// Discards the open handles when the <c>ActivityTimeout</c> elapses with
         /// no intervening Method call (§7.8.5.1). Any buffered changes are lost.
         /// </summary>
         /// <remarks>
@@ -185,51 +213,39 @@ namespace Opc.Ua.Server
         /// </remarks>
         internal void ExpireForInactivity()
         {
-            long generation;
-            lock (m_lock)
-            {
-                generation = m_activityGeneration;
-            }
-
-            OnActivityTimerExpired(generation);
+            m_handles.ExpireForInactivity(null);
         }
 
         /// <summary>
-        /// Handles an <c>ActivityTimeout</c> firing. The open handle is only
-        /// discarded when <paramref name="generation"/> still matches the
-        /// current activity generation and a handle is open, so a callback
-        /// queued by a superseded or disposed timer - including one armed for a
-        /// previous Session or before the handle was refreshed - is ignored
-        /// instead of closing a live handle.
+        /// Disposes the handles an <c>ActivityTimeout</c> discarded and
+        /// releases the write reservation (§7.8.5.1). The handle table vetoes
+        /// the expiry while an update applies the written content, removes the
+        /// open handles and calls this under <see cref="m_lock"/>.
         /// </summary>
-        /// <param name="generation">
-        /// The activity generation captured when the firing timer was armed.
-        /// </param>
-        private void OnActivityTimerExpired(long generation)
+        private void OnHandlesExpiringNoLock(IReadOnlyList<FileTypeHandle<ConfigurationFileHandleState>> expired)
         {
-            bool wasWriting;
-            lock (m_lock)
-            {
-                if (m_sessionId.IsNull || generation != m_activityGeneration)
-                {
-                    return;
-                }
-
-                wasWriting = m_writing;
-                DiscardOpenHandleNoLock();
-            }
-
-            if (wasWriting)
+            bool wasWriting = DisposeRemovedNoLock(expired);
+            if (wasWriting && !m_updateInProgress && !m_deferredApplyPending)
             {
                 m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
             }
+        }
 
+        /// <summary>
+        /// Logs an <c>ActivityTimeout</c> expiry outside <see cref="m_lock"/>.
+        /// </summary>
+        private void OnHandlesExpired(IReadOnlyList<FileTypeHandle<ConfigurationFileHandleState>> expired)
+        {
             m_logger.ConfigurationFileAutoClosedAfterInactivity(m_activityTimeout);
         }
 
         /// <inheritdoc/>
         public void Dispose()
         {
+            lock (m_lock)
+            {
+                m_stopped = true;
+            }
             // Signal only: Dispose is synchronous. The revert window stops at
             // its delay as soon as the token trips.
             m_backgroundWork.Dispose();
@@ -237,17 +253,16 @@ namespace Opc.Ua.Server
             CancelPendingRevert();
             lock (m_lock)
             {
-                // Supersede the current activity generation so a callback still
-                // queued by the timer disposed here cannot run against the
-                // disposed handler.
-                m_activityGeneration++;
-                m_activityTimer?.Dispose();
-                m_activityTimer = null;
-                m_strm?.Dispose();
-                m_strm = null;
-                m_sessionId = default;
+                // Supersede the activity timer so a callback still queued by
+                // it cannot run against the disposed handler.
+                m_handles.SuspendNoLock(null);
+                bool wasWriting = DisposeRemovedNoLock(m_handles.RemoveAllNoLock(includeReserved: false));
+                if (wasWriting && !m_updateInProgress && !m_deferredApplyPending)
+                {
+                    m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
+                }
             }
-            m_updateGate.Dispose();
+
         }
 
         private async ValueTask<OpenMethodStateResult> OpenAsync(
@@ -266,11 +281,6 @@ namespace Opc.Ua.Server
             else if (mode == ((byte)OpenFileMode.Read | (byte)OpenFileMode.Write))
             {
                 m_writeAccess(context);
-
-                // §7.10.20: opening for writing is rejected with
-                // Bad_TransactionPending when another Session owns the active
-                // PushManagement transaction.
-                m_coordinator?.ValidateSessionCanParticipate(GetSessionId(context));
                 isWriteMode = true;
             }
             else
@@ -287,58 +297,157 @@ namespace Opc.Ua.Server
             }
 
             MemoryStream? strm = null;
+            bool writerFlagSet = false;
+            bool handleAdded = false;
+            FileTypeHandle<ConfigurationFileHandleState>? reservation = null;
+            NodeId sessionId = FileTypeTransferLimits.SessionId(context);
             try
             {
+                ServiceResult? openConflict = null;
+                lock (m_lock)
+                {
+                    if (m_stopped)
+                    {
+                        openConflict = StatusCodes.BadServerHalted;
+                    }
+                    else if (m_updateInProgress)
+                    {
+                        // The update still owns the write reservation of the
+                        // handle it closed.
+                        openConflict = isWriteMode ? StatusCodes.BadNotWritable : StatusCodes.BadNotReadable;
+                    }
+                    else
+                    {
+                        // The reservation applies the open-mode rules and
+                        // blocks conflicting opens while the provider reads.
+                        ServiceResult reserved = m_handles.TryReserveNoLock(sessionId, isWriteMode, out reservation);
+                        if (ServiceResult.IsBad(reserved))
+                        {
+                            openConflict = reserved.StatusCode;
+                        }
+                        else if (m_pendingOpens++ == 0)
+                        {
+                            m_openDrain = new TaskCompletionSource<bool>(
+                                TaskCreationOptions.RunContinuationsAsynchronously);
+                        }
+                    }
+                }
+
+                if (openConflict != null)
+                {
+                    return FailedOpen(openConflict.StatusCode);
+                }
+
+                if (isWriteMode && m_coordinator != null)
+                {
+                    writerFlagSet = true;
+                    if (m_coordinator is IPushConfigurationFileWriteCoordinator fileWriteCoordinator)
+                    {
+                        fileWriteCoordinator.OpenConfigurationFileWrite(m_node.NodeId, sessionId);
+                    }
+                    else
+                    {
+                        m_coordinator.ValidateSessionCanParticipate(sessionId);
+                        m_coordinator.SetTrustListWriteOpen(m_node.NodeId, true);
+                    }
+                }
+
+                int maxByteStringLength = Math.Min(
+                    FileTypeTransferLimits.ServerReadLimit(context),
+                    checked((int)kMaxConfigurationFileSize));
+                if (maxByteStringLength <= 0)
+                {
+                    return FailedOpen(StatusCodes.BadEncodingLimitsExceeded);
+                }
+
+                ByteString current = await m_provider.ReadConfigurationAsync(cancellationToken)
+                    .ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                byte[] buffer = current.IsNull ? [] : current.ToArray();
+                if (buffer.LongLength > kMaxConfigurationFileSize)
+                {
+                    return FailedOpen(StatusCodes.BadEncodingLimitsExceeded);
+                }
+
                 if (isWriteMode)
                 {
-                    strm = new MemoryStream(kDefaultCapacity);
+                    strm = new MemoryStream(Math.Max(kDefaultCapacity, buffer.Length));
+                    strm.Write(buffer, 0, buffer.Length);
+                    strm.Position = 0;
                 }
                 else
                 {
-                    ByteString current = await m_provider.ReadConfigurationAsync(cancellationToken)
-                        .ConfigureAwait(false);
-                    byte[] buffer = current.IsNull ? [] : current.ToArray();
                     strm = new MemoryStream(buffer, writable: false);
                 }
 
-                uint fileHandle;
+                ServiceResult? finalConflict = null;
                 lock (m_lock)
                 {
-                    // Last open always wins, matching the sibling TrustList
-                    // FileType handler, so an abandoned handle cannot block a
-                    // fresh open.
-                    if (!m_sessionId.IsNull)
+                    if (m_stopped)
                     {
-                        DiscardOpenHandleNoLock();
+                        finalConflict = StatusCodes.BadServerHalted;
                     }
-
-                    m_sessionId = GetSessionId(context);
-                    fileHandle = ++m_fileHandle;
-                    m_strm = strm;
-                    m_writing = isWriteMode;
-                    m_totalBytesProcessed = 0;
-                    m_node.OpenCount!.Value = 1;
-                    RestartActivityTimerNoLock();
+                    else if (!m_handles.PublishNoLock(reservation!, new ConfigurationFileHandleState(strm), m_timeProvider))
+                    {
+                        // The Session closed while the provider read.
+                        finalConflict = StatusCodes.BadSessionIdInvalid;
+                    }
+                    else
+                    {
+                        handleAdded = true;
+                        m_node.OpenCount!.Value = m_handles.OpenCountValueNoLock;
+                    }
                 }
 
-                // Cleared unconditionally before being set so an evicted
-                // previous write-open never leaves a stale entry behind.
-                m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
-                if (isWriteMode)
+                if (finalConflict != null)
                 {
-                    m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, true);
+                    return FailedOpen(finalConflict.StatusCode);
                 }
 
                 return new OpenMethodStateResult
                 {
                     ServiceResult = ServiceResult.Good,
-                    FileHandle = fileHandle
+                    FileHandle = reservation!.Id
                 };
             }
-            catch
+            finally
             {
-                strm?.Dispose();
-                throw;
+                if (!handleAdded)
+                {
+                    strm?.Dispose();
+                }
+                if (reservation != null)
+                {
+                    lock (m_lock)
+                    {
+                        try
+                        {
+                            if (!handleAdded)
+                            {
+                                m_handles.RemoveNoLock(reservation);
+                                // The flag is file-wide. If this Session closed
+                                // while the provider read, another Session may
+                                // have reserved the writer and set the flag again
+                                // since; only release it when no writer or update
+                                // remains.
+                                if (writerFlagSet &&
+                                    !m_handles.HasWriterNoLock &&
+                                    !m_updateInProgress &&
+                                    !m_deferredApplyPending)
+                                {
+                                    m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            if (--m_pendingOpens == 0)
+                            {
+                                m_openDrain!.TrySetResult(true);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -355,8 +464,13 @@ namespace Opc.Ua.Server
             ByteString data;
             lock (m_lock)
             {
-                ServiceResult? access = ValidateHandleNoLock(context, fileHandle);
-                if (access != null)
+                // A Read + Write handle may read as well, so the mode is not
+                // checked here.
+                ServiceResult access = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    out FileTypeHandle<ConfigurationFileHandleState>? handle);
+                if (ServiceResult.IsBad(access))
                 {
                     return new ValueTask<ReadMethodStateResult>(new ReadMethodStateResult
                     {
@@ -365,41 +479,27 @@ namespace Opc.Ua.Server
                     });
                 }
 
-                if (length < 0)
+                ServiceResult lengthResult = FileTypeTransferLimits.ResolveReadCount(
+                    context,
+                    length,
+                    m_node.MaxByteStringLength?.Value ?? 0,
+                    checked((int)kMaxConfigurationFileSize),
+                    out int count);
+                if (ServiceResult.IsBad(lengthResult))
                 {
                     return new ValueTask<ReadMethodStateResult>(new ReadMethodStateResult
                     {
-                        ServiceResult = StatusCodes.BadInvalidArgument,
+                        ServiceResult = lengthResult,
                         Data = default
                     });
                 }
 
-                // Overflow-safe cumulative bound check: m_totalBytesProcessed is
-                // always <= kMaxConfigurationFileSize (never negative), so the
-                // subtraction cannot underflow/overflow. length is a
-                // non-negative int (checked above) widened to long for the
-                // comparison, so int.MaxValue cannot overflow it either. This
-                // rejects an oversized request *before* allocating the buffer,
-                // rather than allocating and truncating afterwards.
-                long remaining = kMaxConfigurationFileSize - m_totalBytesProcessed;
-                if (length > remaining)
-                {
-                    return new ValueTask<ReadMethodStateResult>(new ReadMethodStateResult
-                    {
-                        ServiceResult = ServiceResult.Create(
-                            StatusCodes.BadEncodingLimitsExceeded,
-                            "Configuration read of {0} bytes would exceed the maximum allowed size of {1} bytes.",
-                            length,
-                            kMaxConfigurationFileSize),
-                        Data = default
-                    });
-                }
-
-                byte[] buffer = new byte[length];
-                int bytesRead = m_strm!.Read(buffer, 0, length);
-                data = ByteString.From(buffer)[..bytesRead];
-                m_totalBytesProcessed += bytesRead;
-                RestartActivityTimerNoLock();
+                MemoryStream stream = handle!.State!.Stream;
+                count = (int)Math.Min(count, stream.Length - stream.Position);
+                byte[] buffer = new byte[count];
+                int bytesRead = stream.Read(buffer, 0, count);
+                data = ByteString.From(buffer.AsSpan(0, bytesRead));
+                m_handles.TouchNoLock(handle, m_timeProvider);
             }
 
             return new ValueTask<ReadMethodStateResult>(new ReadMethodStateResult
@@ -421,8 +521,12 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                ServiceResult? access = ValidateHandleNoLock(context, fileHandle);
-                if (access != null)
+                ServiceResult access = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    forWrite: true,
+                    out FileTypeHandle<ConfigurationFileHandleState>? handle);
+                if (ServiceResult.IsBad(access))
                 {
                     return new ValueTask<WriteMethodStateResult>(new WriteMethodStateResult
                     {
@@ -430,15 +534,13 @@ namespace Opc.Ua.Server
                     });
                 }
 
-                if (!m_writing)
-                {
-                    return new ValueTask<WriteMethodStateResult>(new WriteMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadInvalidState
-                    });
-                }
-
-                if (m_totalBytesProcessed + data.Length > kMaxConfigurationFileSize)
+                MemoryStream stream = handle!.State!.Stream;
+                int limit = FileTypeTransferLimits.ReadLimit(
+                    context,
+                    m_node.MaxByteStringLength?.Value ?? 0,
+                    checked((int)kMaxConfigurationFileSize));
+                if (limit <= 0 || data.Length > limit ||
+                    Math.Max(stream.Length, stream.Position + data.Length) > kMaxConfigurationFileSize)
                 {
                     return new ValueTask<WriteMethodStateResult>(new WriteMethodStateResult
                     {
@@ -452,10 +554,9 @@ namespace Opc.Ua.Server
                 if (!data.IsNull && data.Length > 0)
                 {
                     byte[] bytes = data.ToArray();
-                    m_strm!.Write(bytes, 0, bytes.Length);
-                    m_totalBytesProcessed += data.Length;
+                    stream.Write(bytes, 0, bytes.Length);
                 }
-                RestartActivityTimerNoLock();
+                m_handles.TouchNoLock(handle, m_timeProvider);
             }
 
             return new ValueTask<WriteMethodStateResult>(new WriteMethodStateResult
@@ -473,11 +574,13 @@ namespace Opc.Ua.Server
         {
             m_readAccess(context);
 
-            bool wasWriting;
             lock (m_lock)
             {
-                ServiceResult? access = ValidateHandleNoLock(context, fileHandle);
-                if (access != null)
+                ServiceResult access = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    out FileTypeHandle<ConfigurationFileHandleState>? handle);
+                if (ServiceResult.IsBad(access))
                 {
                     return new ValueTask<CloseMethodStateResult>(new CloseMethodStateResult
                     {
@@ -485,13 +588,11 @@ namespace Opc.Ua.Server
                     });
                 }
 
-                wasWriting = m_writing;
-                DiscardOpenHandleNoLock();
-            }
-
-            if (wasWriting)
-            {
-                m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
+                bool wasWriting = CloseOpenHandleNoLock(handle!);
+                if (wasWriting && !m_updateInProgress)
+                {
+                    m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
+                }
             }
 
             return new ValueTask<CloseMethodStateResult>(new CloseMethodStateResult
@@ -510,8 +611,11 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                ServiceResult? access = ValidateHandleNoLock(context, fileHandle);
-                if (access != null)
+                ServiceResult access = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    out FileTypeHandle<ConfigurationFileHandleState>? handle);
+                if (ServiceResult.IsBad(access))
                 {
                     return new ValueTask<SetPositionMethodStateResult>(new SetPositionMethodStateResult
                     {
@@ -519,16 +623,11 @@ namespace Opc.Ua.Server
                     });
                 }
 
-                if (position > (ulong)m_strm!.Length)
-                {
-                    return new ValueTask<SetPositionMethodStateResult>(new SetPositionMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadInvalidArgument
-                    });
-                }
-
-                m_strm.Position = (long)position;
-                RestartActivityTimerNoLock();
+                // OPC 10000-20 §4.2.7: a position beyond the end of the file
+                // sets the position to the end of the file.
+                MemoryStream stream = handle!.State!.Stream;
+                stream.Position = (long)Math.Min(position, (ulong)stream.Length);
+                m_handles.TouchNoLock(handle, m_timeProvider);
             }
 
             return new ValueTask<SetPositionMethodStateResult>(new SetPositionMethodStateResult
@@ -547,8 +646,11 @@ namespace Opc.Ua.Server
             ulong position;
             lock (m_lock)
             {
-                ServiceResult? access = ValidateHandleNoLock(context, fileHandle);
-                if (access != null)
+                ServiceResult access = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    out FileTypeHandle<ConfigurationFileHandleState>? handle);
+                if (ServiceResult.IsBad(access))
                 {
                     return new ValueTask<GetPositionMethodStateResult>(new GetPositionMethodStateResult
                     {
@@ -557,8 +659,8 @@ namespace Opc.Ua.Server
                     });
                 }
 
-                position = (ulong)m_strm!.Position;
-                RestartActivityTimerNoLock();
+                position = (ulong)handle!.State!.Stream.Position;
+                m_handles.TouchNoLock(handle, m_timeProvider);
             }
 
             return new ValueTask<GetPositionMethodStateResult>(new GetPositionMethodStateResult
@@ -579,9 +681,32 @@ namespace Opc.Ua.Server
             double restartDelayTime,
             CancellationToken cancellationToken)
         {
+            m_writeAccess(context);
+
             await m_updateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            bool ownsWriteReservation = false;
             try
             {
+                lock (m_lock)
+                {
+                    if (m_stopped)
+                    {
+                        return new ConfigurationFileCloseAndUpdateMethodStateResult
+                        {
+                            ServiceResult = StatusCodes.BadServerHalted
+                        };
+                    }
+                    if (ServiceResult.IsGood(m_handles.LookupNoLock(
+                        FileTypeTransferLimits.CallerSession(context),
+                        fileHandle,
+                        forWrite: true,
+                        out _)))
+                    {
+                        m_updateInProgress = true;
+                        ownsWriteReservation = true;
+                    }
+                }
+
                 return await CloseAndUpdateCoreAsync(
                     context,
                     method,
@@ -595,7 +720,28 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_updateGate.Release();
+                try
+                {
+                    if (ownsWriteReservation)
+                    {
+                        lock (m_lock)
+                        {
+                            if (!m_deferredApplyPending)
+                            {
+                                m_updateInProgress = false;
+                                if (m_handles.FindNoLock(fileHandle) == null)
+                                {
+                                    m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
+                                }
+                            }
+                            m_handles.TouchFileNoLock(m_timeProvider);
+                        }
+                    }
+                }
+                finally
+                {
+                    m_updateGate.Release();
+                }
             }
         }
 
@@ -613,9 +759,7 @@ namespace Opc.Ua.Server
             double restartDelayTime,
             CancellationToken cancellationToken)
         {
-            m_writeAccess(context);
-
-            NodeId sessionId = GetSessionId(context);
+            NodeId sessionId = FileTypeTransferLimits.SessionId(context);
 
             // §7.10.20: changes queued on another Session block the update.
             // Bad_ChangesPending is not defined by this stack; the semantically
@@ -636,15 +780,14 @@ namespace Opc.Ua.Server
             ByteString proposed;
             lock (m_lock)
             {
-                ServiceResult? access = ValidateHandleNoLock(context, fileHandle);
-                if (access != null)
+                ServiceResult access = m_handles.LookupNoLock(
+                    FileTypeTransferLimits.CallerSession(context),
+                    fileHandle,
+                    forWrite: true,
+                    out FileTypeHandle<ConfigurationFileHandleState>? handle);
+                if (ServiceResult.IsBad(access))
                 {
                     return FailedUpdate(access.StatusCode, targets);
-                }
-
-                if (!m_writing)
-                {
-                    return FailedUpdate(StatusCodes.BadInvalidState, targets);
                 }
 
                 // §7.8.5.2 Targets: "There must be at least one target."
@@ -653,7 +796,7 @@ namespace Opc.Ua.Server
                     return FailedUpdate(StatusCodes.BadInvalidArgument, targets);
                 }
 
-                proposed = ByteString.From(m_strm!.ToArray());
+                proposed = ByteString.From(handle!.State!.Stream.ToArray());
             }
 
             IRecoverableApplicationConfigurationFileProvider? recoverableProvider =
@@ -907,6 +1050,8 @@ namespace Opc.Ua.Server
                     lock (m_lock)
                     {
                         m_deferredApplyPending = false;
+                        m_updateInProgress = false;
+                        m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
                     }
                     await RevertPendingUpdateIfCreatedAsync(recoverableProvider!, updateId).ConfigureAwait(false);
                     CloseWriteHandle(fileHandle);
@@ -984,6 +1129,8 @@ namespace Opc.Ua.Server
                     lock (m_lock)
                     {
                         m_deferredApplyPending = false;
+                        m_updateInProgress = false;
+                        m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
                     }
                 }
             });
@@ -1096,6 +1243,13 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
+                    if (m_stopped)
+                    {
+                        return new ConfigurationFileConfirmUpdateMethodStateResult
+                        {
+                            ServiceResult = StatusCodes.BadServerHalted
+                        };
+                    }
                     if (m_pendingUpdateId.Guid == Guid.Empty ||
                         m_pendingUpdateId.Guid != updateId.Guid)
                     {
@@ -1139,97 +1293,61 @@ namespace Opc.Ua.Server
             }
         }
 
-        private ServiceResult? ValidateHandleNoLock(ISystemContext context, uint fileHandle)
+        /// <summary>
+        /// Closes one handle, updates the address-space OpenCount and re-arms
+        /// the activity timer while other handles stay open.
+        /// </summary>
+        /// <returns>Whether the handle was open for writing.</returns>
+        private bool CloseOpenHandleNoLock(FileTypeHandle<ConfigurationFileHandleState> handle)
         {
-            if (m_sessionId.IsNull)
+            if (!m_handles.RemoveNoLock(handle))
             {
-                return StatusCodes.BadInvalidState;
+                return false;
             }
 
-            if (context is ISessionSystemContext session &&
-                !m_sessionId.IsNull &&
-                !m_sessionId.Equals(session.SessionId))
-            {
-                return ServiceResult.Create(
-                    StatusCodes.BadUserAccessDenied,
-                    "Session not authorized for this ConfigurationFile handle.");
-            }
-
-            if (m_fileHandle != fileHandle)
-            {
-                return ServiceResult.Create(
-                    StatusCodes.BadInvalidArgument,
-                    "Invalid file handle.");
-            }
-
-            return null;
-        }
-
-        private void DiscardOpenHandleNoLock()
-        {
-            m_sessionId = default;
-            m_writing = false;
-            m_strm?.Dispose();
-            m_strm = null;
-            m_totalBytesProcessed = 0;
-            m_node.OpenCount!.Value = 0;
-            // Supersede the current activity generation so a callback already
-            // queued by the timer disposed here cannot close a handle that is
-            // later reopened for the same or a different Session.
-            m_activityGeneration++;
-            m_activityTimer?.Dispose();
-            m_activityTimer = null;
+            bool wasWriting = DisposeRemovedNoLock([handle]);
+            m_handles.TouchFileNoLock(m_timeProvider);
+            return wasWriting;
         }
 
         /// <summary>
-        /// Discards the open write handle and clears the coordinator's
-        /// write-open flag so a blocked <c>ApplyChanges</c> can proceed. Used
-        /// by <c>CloseAndUpdate</c> for both the successful commit and the
-        /// terminal version/validation/apply failures.
+        /// Disposes the content of handles the table already removed, updates
+        /// the OpenCount and returns whether one of them was an open write
+        /// handle. A removed reservation has no content yet.
+        /// </summary>
+        private bool DisposeRemovedNoLock(IReadOnlyList<FileTypeHandle<ConfigurationFileHandleState>> removed)
+        {
+            bool wasWriting = false;
+            foreach (FileTypeHandle<ConfigurationFileHandleState> handle in removed)
+            {
+                if (handle.IsOpen)
+                {
+                    handle.State?.Stream.Dispose();
+                    wasWriting |= handle.ForWrite;
+                }
+            }
+            m_node.OpenCount!.Value = m_handles.OpenCountValueNoLock;
+            return wasWriting;
+        }
+
+        /// <summary>
+        /// Discards the open write handle while retaining its transaction
+        /// reservation until the update completes.
         /// </summary>
         private void CloseWriteHandle(uint fileHandle)
         {
-            bool wasWriting;
             lock (m_lock)
             {
                 // The update awaited the provider: a newer Open may have
-                // replaced the handle in the meantime and must survive.
-                if (m_sessionId.IsNull || m_fileHandle != fileHandle)
+                // opened a different handle in the meantime and must survive.
+                FileTypeHandle<ConfigurationFileHandleState>? handle = m_handles.FindNoLock(fileHandle);
+                if (handle == null || !handle.IsOpen || !handle.ForWrite)
                 {
                     return;
                 }
 
-                wasWriting = m_writing;
-                DiscardOpenHandleNoLock();
+                CloseOpenHandleNoLock(handle);
             }
-
-            if (wasWriting)
-            {
-                m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
-            }
-        }
-
-        private void RestartActivityTimerNoLock()
-        {
-            if (m_activityTimeout <= 0 || m_sessionId.IsNull)
-            {
-                return;
-            }
-
-            // Advance the generation and capture it in the immutable timer state
-            // so a callback queued by the timer superseded here is recognised as
-            // stale and ignored once this newer timer is armed.
-            long generation = ++m_activityGeneration;
-            m_activityTimer?.Dispose();
-            m_activityTimer = m_timeProvider.CreateTimer(
-                static state =>
-                {
-                    var activityState = (ActivityTimerState)state!;
-                    activityState.Owner.OnActivityTimerExpired(activityState.Generation);
-                },
-                new ActivityTimerState(this, generation),
-                TimeSpan.FromMilliseconds(m_activityTimeout),
-                Timeout.InfiniteTimeSpan);
         }
 
         /// <summary>
@@ -1587,6 +1705,18 @@ namespace Opc.Ua.Server
             };
         }
 
+        /// <summary>
+        /// Creates an unsuccessful Open result without publishing a file handle.
+        /// </summary>
+        private static OpenMethodStateResult FailedOpen(StatusCode statusCode)
+        {
+            return new OpenMethodStateResult
+            {
+                ServiceResult = statusCode,
+                FileHandle = 0
+            };
+        }
+
         private static ArrayOf<StatusCode> SuccessResults(ArrayOf<ConfigurationUpdateTargetType> targets)
         {
             if (targets.Count == 0)
@@ -1619,28 +1749,22 @@ namespace Opc.Ua.Server
             return ArrayOf.Wrapped(results);
         }
 
-        private static NodeId GetSessionId(ISystemContext context)
-        {
-            return (context as ISessionSystemContext)?.SessionId ?? NodeId.Null;
-        }
-
         /// <summary>
-        /// Immutable state passed to the inactivity timer callback so the
-        /// callback can recognise (and ignore) a firing from a superseded or
-        /// disposed timer by comparing the captured generation against the
-        /// current one.
+        /// The content of an open ConfigurationFile handle. The handle table
+        /// (<see cref="FileTypeHandleTable{TState}"/>) owns the handle value,
+        /// its Session, its mode and the ActivityTimeout.
         /// </summary>
-        private sealed class ActivityTimerState
+        private sealed class ConfigurationFileHandleState
         {
-            public ActivityTimerState(ApplicationConfigurationFile owner, long generation)
+            public ConfigurationFileHandleState(MemoryStream stream)
             {
-                Owner = owner;
-                Generation = generation;
+                Stream = stream;
             }
 
-            public ApplicationConfigurationFile Owner { get; }
-
-            public long Generation { get; }
+            /// <summary>
+            /// Gets the stream used for file operations.
+            /// </summary>
+            public MemoryStream Stream { get; }
         }
 
         private readonly Lock m_lock = new();
@@ -1661,13 +1785,30 @@ namespace Opc.Ua.Server
         private readonly IPushConfigurationTransactionCoordinator? m_coordinator;
         private readonly TimeProvider m_timeProvider;
         private readonly double m_activityTimeout;
-        private NodeId m_sessionId;
-        private uint m_fileHandle;
-        private MemoryStream? m_strm;
-        private bool m_writing;
-        private long m_totalBytesProcessed;
-        private ITimer? m_activityTimer;
-        private long m_activityGeneration;
+
+        /// <summary>
+        /// The open handles and the reservations of opens that await their
+        /// provider read; one file-wide ActivityTimeout (§7.8.5.1).
+        /// </summary>
+        private readonly FileTypeHandleTable<ConfigurationFileHandleState> m_handles;
+
+        /// <summary>
+        /// Admitted provider reads that shutdown must drain before runtime release.
+        /// </summary>
+        private int m_pendingOpens;
+
+        /// <summary>
+        /// Completion of the current admitted-open group.
+        /// </summary>
+        private TaskCompletionSource<bool>? m_openDrain;
+
+        /// <summary>
+        /// Whether shutdown or disposal has closed new handle admission.
+        /// </summary>
+        private bool m_stopped;
+
+        /// <summary>Whether a ConfigurationFile update owns the writer reservation.</summary>
+        private bool m_updateInProgress;
         private Uuid m_pendingUpdateId;
         private CancellationTokenSource? m_pendingRevertCts;
         private bool m_deferredApplyPending;

@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -300,7 +274,7 @@ namespace Opc.Ua.Server.Tests
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -344,7 +318,7 @@ namespace Opc.Ua.Server.Tests
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -373,7 +347,7 @@ namespace Opc.Ua.Server.Tests
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = sameGeneration
                 ? original
-                : NodeManagerGenerationRegistry.CreateReplacement(original, new Mock<IAsyncNodeManager>().Object);
+                : original.Registry!.CreateReplacement(original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
             var binding = (IMonitoredItemGenerationBinding)item;
@@ -426,7 +400,7 @@ namespace Opc.Ua.Server.Tests
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = sameGeneration
                 ? original
-                : NodeManagerGenerationRegistry.CreateReplacement(original, Mock.Of<IAsyncNodeManager>());
+                : original.Registry!.CreateReplacement(original, Mock.Of<IAsyncNodeManager>());
             var owner = Mock.Of<ISubscription>();
             item.SubscriptionCallback = owner;
             var binding = (IMonitoredItemGenerationBinding)item;
@@ -478,7 +452,7 @@ namespace Opc.Ua.Server.Tests
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -517,7 +491,7 @@ namespace Opc.Ua.Server.Tests
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -599,6 +573,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// Asking whether a manager the server never saw owns items answers no without giving it a generation.
+        /// </summary>
+        [Test]
+        public void UnknownManagerHasNoActiveItemsAndGetsNoGeneration()
+        {
+            using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
+            Mock<IServerInternal> server = CreateServer(telemetry, queueFactory);
+            IAsyncNodeManager unknown = new Mock<IAsyncNodeManager>().Object;
+
+            Assert.That(NodeManagerLifecycle.HasActiveMonitoredItems(server.Object, unknown), Is.False);
+            Assert.That(NodeManagerGenerationRegistry.Of(server.Object).TryGet(unknown, out _), Is.False);
+        }
+
+        /// <summary>
         /// A lost item belongs to its stable slot until a compatible generation adopts it.
         /// </summary>
         [Test]
@@ -609,7 +597,7 @@ namespace Opc.Ua.Server.Tests
             server.Setup(value => value.CoreNodeManager).Returns(new Mock<ICoreNodeManager>().Object);
             using MonitoredItem item = CreateItem(server);
             NodeManagerGeneration original = GetBoundGeneration(item);
-            NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+            NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -928,14 +916,15 @@ namespace Opc.Ua.Server.Tests
 
             var manager = new Mock<IAsyncNodeManager>().Object;
             var handle = new object();
+            IServerInternal server = CreateServer(telemetry, queueFactory).Object;
             using var item = new MonitoredItem(
-                CreateServer(telemetry, queueFactory).Object,
+                server,
                 manager,
                 handle,
                 stored,
                 null);
 
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(manager);
             NodeManagerSlot slot = generation.Slot;
             Assert.That(slot.UnresolvedItems, Is.Empty);
             Assert.Multiple(() =>

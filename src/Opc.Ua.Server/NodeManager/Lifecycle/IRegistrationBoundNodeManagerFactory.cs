@@ -1,41 +1,29 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Binds a stock factory to the exact operation's prior registration before candidate construction.
+    /// A NodeManager factory that was built for one exact registration and must not be used for another.
     /// </summary>
-    internal interface IRegistrationBoundNodeManagerFactory
+    /// <remarks>
+    /// <para>
+    /// A factory often captures state derived from the generation it succeeds, such as a predecessor's
+    /// address-space image. Implement this interface to let the lifecycle verify, before the factory
+    /// runs, that the prepared change targets that exact predecessor.
+    /// </para>
+    /// <para>
+    /// Preparation rejects the change with an <see cref="System.ArgumentException"/> when
+    /// <see cref="ExpectedRegistration"/> is not the registration the change targets: a non-null
+    /// value requires a <see cref="LifecycleChange.Replace"/> or <see cref="LifecycleChange.Reload"/>
+    /// of that registration's current generation, and null requires a <see cref="LifecycleChange.Add"/>.
+    /// The factory is not invoked when the check fails.
+    /// </para>
+    /// </remarks>
+    public interface IRegistrationBoundNodeManagerFactory : IAsyncNodeManagerFactory
     {
         /// <summary>
-        /// Gets the prior owner, or null for an initial addition.
+        /// Gets the exact registration this factory replaces, or null when it only creates an addition.
         /// </summary>
         NodeManagerRegistration? ExpectedRegistration { get; }
     }

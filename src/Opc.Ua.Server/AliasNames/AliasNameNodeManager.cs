@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -83,7 +57,8 @@ namespace Opc.Ua.Server.AliasNames
     /// </para>
     /// </remarks>
     public class AliasNameNodeManager :
-        AsyncCustomNodeManager, IAliasNameMaterializerHost, INodeManagerReadinessNotification
+        AsyncCustomNodeManager, IAliasNameMaterializerHost, INodeManagerReadinessNotification,
+        INodeManagerReadinessInitializer
     {
         /// <summary>
         /// Initializes a new instance.
@@ -141,7 +116,7 @@ namespace Opc.Ua.Server.AliasNames
         {
             if (Options.RegisterWithServerRegistry)
             {
-                NodeManagerGenerationRegistry.TryGet(this, out NodeManagerGeneration? generation);
+                NodeManagerGenerationRegistry.Of(Server).TryGet(this, out NodeManagerGeneration? generation);
                 bool replacesRegistration = generation?.Slot.Current?.NodeManager is { } current &&
                     NodeManagerGenerationRegistry.GetIdentity(current) is AliasNameNodeManager previous &&
                     Volatile.Read(ref previous.m_registeredWithServer);
@@ -175,6 +150,14 @@ namespace Opc.Ua.Server.AliasNames
         }
 
         /// <inheritdoc/>
+        ValueTask INodeManagerReadinessInitializer.OnServerReadyAsync(
+            NodeManagerReadinessContext readiness,
+            CancellationToken cancellationToken)
+        {
+            return OnServerReadyAsync(cancellationToken);
+        }
+
+        /// <inheritdoc/>
         public ValueTask OnServerReadyAsync(CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -189,7 +172,7 @@ namespace Opc.Ua.Server.AliasNames
                     IAliasNameStoreRegistry? registry = ResolveServerRegistry(Server);
                     if (registry is not null)
                     {
-                        NodeManagerGenerationRegistry.TryGet(this, out NodeManagerGeneration? generation);
+                        NodeManagerGenerationRegistry.Of(Server).TryGet(this, out NodeManagerGeneration? generation);
                         ValidateRegistryRegistration(registry, Store, replacesRegisteredStore: false);
                         if (m_registrationDisposed)
                         {
@@ -335,6 +318,13 @@ namespace Opc.Ua.Server.AliasNames
 
         StringTable IAliasNameMaterializerHost.ServerUris => Server.ServerUris;
 
+        ushort IAliasNameMaterializerHost.GetServerIndexOrAppend(string serverUri)
+        {
+            ushort index = Server.ServerUris.GetIndexOrAppend(serverUri);
+            ServerUrisVersion.Update(Server);
+            return index;
+        }
+
         ushort IAliasNameMaterializerHost.MaterializationNamespaceIndex => NamespaceIndex;
 
         AliasNameCategoryState? IAliasNameMaterializerHost.FindCategoryNode(NodeId nodeId)
@@ -350,7 +340,7 @@ namespace Opc.Ua.Server.AliasNames
         ValueTask IAliasNameMaterializerHost.RegisterNodeAsync(
             NodeState node, CancellationToken cancellationToken)
         {
-            return AddPredefinedNodeAsync(SystemContext, node, cancellationToken);
+            return AddPredefinedNodeAsync(node, cancellationToken);
         }
 
         async ValueTask IAliasNameMaterializerHost.RemoveNodeAsync(

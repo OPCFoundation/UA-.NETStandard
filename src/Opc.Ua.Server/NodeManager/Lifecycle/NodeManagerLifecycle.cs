@@ -1,35 +1,11 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Schema;
@@ -43,20 +19,8 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Default live NodeManager lifecycle provider owned by a <see cref="StandardServer"/>.
     /// </summary>
-    public sealed partial class NodeManagerLifecycle : INodeManagerPublicationLifecycle, IDisposable
+    public sealed partial class NodeManagerLifecycle : INodeManagerCallbackLifecycle, IDisposable
     {
-        /// <summary>
-        /// Creates a lifecycle provider for a directly constructed server.
-        /// </summary>
-        /// <remarks>
-        /// Additional handles forward publication to the server's single generation owner. Disposing a handle
-        /// prevents new operations through it but does not dispose the server's generations or writer.
-        /// </remarks>
-        public NodeManagerLifecycle(StandardServer server)
-            : this(server, TimeProvider.System)
-        {
-        }
-
         /// <summary>
         /// Creates the server-owned lifecycle provider with its time source.
         /// </summary>
@@ -77,12 +41,29 @@ namespace Opc.Ua.Server
             StandardServer server,
             TimeProvider timeProvider,
             Func<Func<bool>, LifecycleWriter>? writerFactory)
+            : this((INodeManagerLifecycleHost)server, timeProvider, writerFactory)
+        {
+        }
+
+        /// <summary>
+        /// Creates a lifecycle owner bound to its server services before any preparation or publication.
+        /// </summary>
+        /// <param name="server">The server state and schema services.</param>
+        /// <param name="timeProvider">The server's clock.</param>
+        /// <param name="writerFactory">The factory receiving the owner's cleanup-completion policy.</param>
+        internal NodeManagerLifecycle(
+            INodeManagerLifecycleHost server,
+            TimeProvider timeProvider,
+            Func<Func<bool>, LifecycleWriter>? writerFactory)
         {
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
             m_reclaimer = new GenerationReclaimer(m_timeProvider);
-            m_canonicalOwner = server.NodeManagerLifecycle as NodeManagerLifecycle;
-            bool CanDispose() => m_reclaimer.Count == 0 && m_registrations.Count == 0;
+            var weakOwner = new WeakReference<NodeManagerLifecycle>(this);
+            bool CanDispose() => !weakOwner.TryGetTarget(out NodeManagerLifecycle? owner) ||
+                (owner.m_reclaimer.Count == 0 &&
+                    owner.m_registrations.Count == 0 &&
+                    owner.PendingPrivateCleanupCount == 0);
 
             if (writerFactory is null)
             {
@@ -100,10 +81,6 @@ namespace Opc.Ua.Server
         {
             get
             {
-                if (m_canonicalOwner is { } owner)
-                {
-                    return owner.Registrations;
-                }
                 lock (m_registrationLock)
                 {
                     return new ArrayOf<NodeManagerRegistration>(
@@ -120,8 +97,8 @@ namespace Opc.Ua.Server
         {
             get
             {
-                return m_server.CurrentInstance.NodeManager is IDynamicNodeManagerBatchHost batchHost
-                    ? batchHost.RoutingRevision.Revision
+                return GetBoundHost(m_server.CurrentInstance) is { } host
+                    ? host.RoutingRevision.Revision
                     : 0;
             }
         }
@@ -131,10 +108,6 @@ namespace Opc.Ua.Server
         {
             get
             {
-                if (m_canonicalOwner is { } owner)
-                {
-                    return owner.Slots;
-                }
                 lock (m_registrationLock)
                 {
                     return new ArrayOf<NodeManagerSlot>(
@@ -148,44 +121,171 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public bool IsShuttingDown => m_writer.IsShuttingDown || m_canonicalOwner?.IsShuttingDown == true;
-
-        /// <inheritdoc/>
-        public bool SupportsPreparedPublication =>
-            m_server.CurrentInstance.NodeManager is IDynamicNodeManagerBatchHost;
+        public bool IsShuttingDown => m_writer.IsShuttingDown;
 
         internal long ShutdownCleanupProgress =>
-            m_canonicalOwner?.ShutdownCleanupProgress ?? m_reclaimer.CleanupProgress;
+            m_reclaimer.CleanupProgress;
 
-        internal int RetiredNodeManagerCount => m_canonicalOwner?.RetiredNodeManagerCount ?? m_reclaimer.Count;
+        internal int RetiredNodeManagerCount => m_reclaimer.Count;
 
         /// <summary>
-        /// Gets whether any serving or retired generation still owns resources required from the server internals.
+        /// Gets the number of private batch cleanup owners still retaining candidates.
+        /// </summary>
+        private int PendingPrivateCleanupCount
+        {
+            get
+            {
+                lock (m_privateCleanupLock)
+                {
+                    return m_privateCleanups.Count;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Binds the host's exact recovery adapters once before the lifecycle is exposed.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="authority"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The supplied authority does not match an existing or sealed cleanup-authority binding.
+        /// </exception>
+        internal void BindCleanupAuthority(NodeManagerCleanupAuthority authority)
+        {
+            if (authority is null)
+            {
+                throw new ArgumentNullException(nameof(authority));
+            }
+            lock (m_cleanupAuthorityLock)
+            {
+                if (m_cleanupAuthority is null && !m_cleanupAuthoritySealed)
+                {
+                    m_cleanupAuthority = authority;
+                }
+                else if (m_cleanupAuthority is null || !m_cleanupAuthority.Matches(authority))
+                {
+                    throw new InvalidOperationException("The server's cleanup recovery authority is already bound.");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Prevents installing recovery adapters after server startup begins.
+        /// </summary>
+        internal void SealCleanupAuthority()
+        {
+            lock (m_cleanupAuthorityLock)
+            {
+                m_cleanupAuthority ??= new NodeManagerCleanupAuthority(null, null, null);
+                m_cleanupAuthoritySealed = true;
+            }
+        }
+
+        /// <summary>
+        /// Requires the adapters configured by the owning host.
+        /// </summary>
+        /// <exception cref="UnauthorizedAccessException">
+        /// Cleanup authority is unbound or the supplied authority does not match the owning host's adapters.
+        /// </exception>
+        internal void DemandCleanupAuthority(NodeManagerCleanupAuthority authority)
+        {
+            lock (m_cleanupAuthorityLock)
+            {
+                if (m_cleanupAuthority is null || !m_cleanupAuthority.Matches(authority))
+                {
+                    throw new UnauthorizedAccessException(
+                        "The cleanup recovery authority is not bound to this server.");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets whether a serving or retired generation still requires the server internals.
         /// </summary>
         internal bool HasPendingShutdownCleanup
         {
             get
             {
-                if (m_canonicalOwner is { } owner)
-                {
-                    return owner.HasPendingShutdownCleanup;
-                }
                 lock (m_registrationLock)
                 {
-                    return m_registrations.Count != 0 || m_reclaimer.Count != 0;
+                    return m_registrations.Count != 0 ||
+                        m_reclaimer.Count != 0 ||
+                        PendingPrivateCleanupCount != 0;
                 }
             }
         }
 
+        /// <summary>
+        /// Captures the published and retired generations still owned by this lifecycle.
+        /// </summary>
+        /// <returns>The owned generations, without transferring their cleanup ownership.</returns>
+        internal NodeManagerGeneration[] SnapshotCleanupGenerations()
+        {
+            NodeManagerGeneration[] registrations;
+            lock (m_registrationLock)
+            {
+                registrations = [.. m_registrations.Values.Select(state => state.Registration.Identity)];
+            }
+
+            NodeManagerGeneration[] privateCandidates;
+            lock (m_privateCleanupLock)
+            {
+                privateCandidates =
+                [
+                    .. m_privateCleanups.SelectMany(cleanup => cleanup.Candidates)
+                        .Select(candidate => candidate.Generation)
+                ];
+            }
+
+            return
+            [
+                .. registrations.Concat(m_reclaimer.Snapshot().Select(retired => retired.Generation))
+                    .Concat(privateCandidates)
+                    .Distinct()
+            ];
+        }
+
+        /// <summary>
+        /// Gets the first retirement failure retained for an exact generation.
+        /// </summary>
+        /// <param name="generation">The retired generation to inspect.</param>
+        /// <returns>The reported failure, or null if none has been reported.</returns>
+        internal Exception? GetRetirementFailure(NodeManagerGeneration generation)
+        {
+            return m_reclaimer.GetRetirementFailure(generation);
+        }
+
+        /// <summary>
+        /// Requests another eligible retirement attempt after a verified resource cleanup.
+        /// </summary>
+        /// <remarks>
+        /// During shutdown the server must resume its ordered shutdown instead of starting normal scheduling.
+        /// </remarks>
+        internal bool TryRetryCleanupAfterConfirmation()
+        {
+            if (IsShuttingDown)
+            {
+                return false;
+            }
+            m_reclaimer.RetryReady();
+            m_reclaimer.RetryConfirmed();
+            return !IsShuttingDown;
+        }
+
         internal void PrepareForStartup()
         {
-            m_writer.BeginStartup(m_reclaimer.BeginStartup);
+            m_writer.BeginStartup(() =>
+            {
+                if (PendingPrivateCleanupCount != 0)
+                {
+                    throw new InvalidOperationException("Private candidate cleanup is still retained.");
+                }
+                m_reclaimer.BeginStartup();
+            });
         }
 
         /// <inheritdoc/>
         public void Dispose()
         {
-            ThrowIfDecisionCallbackActive();
 
             // Signal only: Dispose is synchronous. A drain already running
             // finishes retiring the generations it captured.
@@ -199,7 +299,6 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void BeginStartup()
         {
-            ThrowIfDecisionCallbackActive();
 
             m_writer.BeginStartup(() =>
             {
@@ -223,12 +322,6 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(server));
             }
-            if (m_canonicalOwner is { } owner)
-            {
-                await owner.BeginShutdownAsync(server, ct).ConfigureAwait(false);
-                return;
-            }
-
             Exception[] failures = await PrepareShutdownRegistrationsAsync(server, ct).ConfigureAwait(false);
             if (failures.Length != 0)
             {
@@ -324,7 +417,10 @@ namespace Opc.Ua.Server
             }
             try
             {
-                await generation.PrepareForShutdownAsync().ConfigureAwait(false);
+                if (!generation.ResourceOwnership.IsShared)
+                {
+                    await generation.PrepareForShutdownAsync().ConfigureAwait(false);
+                }
             }
             finally
             {
@@ -342,6 +438,12 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Withdraws owned generations, including system roles only after the server has stopped their consumers.
         /// </summary>
+        /// <exception cref="NodeManagerCleanupDeferredException">
+        /// Private candidate cleanup is still pending.
+        /// </exception>
+        /// <exception cref="AggregateException">
+        /// One or more generation shutdown preparations fail, optionally together with private cleanup.
+        /// </exception>
         internal async ValueTask CompleteShutdownAsync(
             IServerInternal server,
             bool retireSystems,
@@ -351,12 +453,6 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(server));
             }
-            if (m_canonicalOwner is { } owner)
-            {
-                await owner.CompleteShutdownAsync(server, retireSystems, ct).ConfigureAwait(false);
-                return;
-            }
-
             Exception[] preparationFailures = await PrepareShutdownRegistrationsAsync(server, ct)
                 .ConfigureAwait(false);
             Task activeOperations = await m_writer.BeginShutdownAsync(ct).ConfigureAwait(false);
@@ -378,16 +474,56 @@ namespace Opc.Ua.Server
                     await m_writer.BeginShutdownCleanupAsync(ct).ConfigureAwait(false);
                 cleanupOwnership = shutdownCleanup;
                 m_reclaimer.StopScheduling();
-                ArrayOf<NodeManagerBatchChange> applications;
+                ArrayOf<LifecycleChange> applications;
                 lock (m_registrationLock)
                 {
                     applications = m_registrations.Values.Where(state => !state.IsSystem)
                         .Where(IsShutdownPrepared)
-                        .Select(state => NodeManagerBatchChange.Remove(state.Registration)).ToArrayOf();
+                        .Select(state => LifecycleChange.Remove(state.Registration.Slot)).ToArrayOf();
+                }
+                PrivateBatchCleanup[] decidedCandidates;
+                lock (m_privateCleanupLock)
+                {
+                    decidedCandidates =
+                    [
+                        .. m_privateCleanups.Where(cleanup => cleanup.Stage == PrivateCleanupStage.WaitingForShutdown)
+                    ];
+                    foreach (PrivateBatchCleanup cleanup in decidedCandidates)
+                    {
+                        cleanup.Stage = PrivateCleanupStage.Reserving;
+                    }
+                }
+                foreach (PrivateBatchCleanup cleanup in decidedCandidates)
+                {
+                    _ = await StartPrivateBatchCleanupAsync(server, cleanup).ConfigureAwait(false);
                 }
                 await CompleteShutdownBatchAsync(server, applications, shutdownCleanup, ct).ConfigureAwait(false);
+                Task? privateCleanup = CapturePrivateCleanupCompletion();
+                if (privateCleanup is not null)
+                {
+                    if (!privateCleanup.IsCompleted)
+                    {
+                        Exception? preparationFailure = preparationFailures.Length == 0
+                            ? null
+                            : new AggregateException(
+                                "One or more NodeManager shutdown preparations failed.",
+                                preparationFailures);
+                        throw new NodeManagerCleanupDeferredException(privateCleanup, preparationFailure);
+                    }
+                    try
+                    {
+                        await privateCleanup.ConfigureAwait(false);
+                    }
+                    catch (Exception failure) when (
+                        preparationFailures.Length != 0 && failure is not OutOfMemoryException)
+                    {
+                        throw new AggregateException(
+                            "Private cleanup and NodeManager shutdown preparation failed.",
+                            new[] { failure }.Concat(preparationFailures));
+                    }
+                }
 
-                ArrayOf<NodeManagerBatchChange> systems = [];
+                ArrayOf<LifecycleChange> systems = [];
                 if (retireSystems && m_reclaimer.Count == 0)
                 {
                     lock (m_registrationLock)
@@ -396,7 +532,7 @@ namespace Opc.Ua.Server
                         {
                             systems = m_registrations.Values.Where(state => state.IsSystem)
                                 .Where(IsShutdownPrepared)
-                                .Select(state => NodeManagerBatchChange.Remove(state.Registration)).ToArrayOf();
+                                .Select(state => LifecycleChange.Remove(state.Registration.Slot)).ToArrayOf();
                         }
                     }
                 }
@@ -418,7 +554,7 @@ namespace Opc.Ua.Server
 
         private async ValueTask CompleteShutdownBatchAsync(
             IServerInternal server,
-            ArrayOf<NodeManagerBatchChange> changes,
+            ArrayOf<LifecycleChange> changes,
             LifecycleWriter.ShutdownCleanup cleanupOwnership,
             CancellationToken ct)
         {
@@ -426,14 +562,14 @@ namespace Opc.Ua.Server
             if (changes.Count != 0)
             {
                 var shutdown = new ShutdownPublication(this, server, cleanupOwnership);
-                IPreparedNodeManagerBatch batch = await PrepareBatchAsync(
+                IPreparedChanges batch = await PrepareChangesAsync(
                     changes,
                     null,
-                    CaptureLifecycleCallbackPermit(),
+                    null,
                     ct,
                     shutdown: shutdown).ConfigureAwait(false);
                 await using var lifetime = batch.ConfigureAwait(false);
-                NodeManagerBatchResult result = await batch.CommitAsync(static _ => default, ct).ConfigureAwait(false);
+                LifecycleResult result = await batch.CommitAsync(cancellationToken: ct).ConfigureAwait(false);
                 if (result.CleanupFailure is { } failure)
                 {
                     reconciliationFailure = new InvalidOperationException(
@@ -474,16 +610,21 @@ namespace Opc.Ua.Server
         /// <param name="server">The running server.</param>
         /// <param name="host">The dynamic node manager host.</param>
         /// <param name="state">The registration being completed.</param>
-        /// <param name="ct">The token used to cancel the operation.</param>
         /// <param name="initial">The explicit startup capability, or null for runtime readiness.</param>
+        /// <param name="parentReadiness">The initializer that published this dependent generation, if any.</param>
+        /// <param name="ct">The token used to cancel the operation.</param>
         /// <returns>A task that completes when the readiness callback finished and the registration is still
         /// current.</returns>
+        /// <exception cref="InvalidOperationException">
+        /// The registration changed or no longer exposes its readiness callback.
+        /// </exception>
         private async ValueTask CompleteReadinessAsync(
             IServerInternal server,
             IDynamicNodeManagerHost host,
             RegistrationState state,
-            CancellationToken ct,
-            InitialPublication? initial = null)
+            InitialPublication? initial,
+            NodeManagerReadinessScope? parentReadiness,
+            CancellationToken ct)
         {
             bool releaseReadiness = false;
             if (state.ReadinessPending)
@@ -513,36 +654,39 @@ namespace Opc.Ua.Server
             {
                 if (state.ReadinessPending)
                 {
-                    if (!NodeManagerReadiness.IsParticipant(state.Prepared.NodeManager) ||
-                        state.Prepared.NodeManager is not INodeManagerReadinessNotification participant)
-                    {
-                        throw new InvalidOperationException(
-                            "A registration pending readiness does not expose a readiness callback.");
-                    }
-
                     ct.ThrowIfCancellationRequested();
-                    using var readiness = new NodeManagerReadinessScope(server, state.Registration.Identity);
-                    string readinessContext = $"{state.Registration.Identity.GetQuiescenceWaitContext()}; " +
+                    IAsyncNodeManager manager = state.Prepared.NodeManager;
+                    INodeManagerReadinessInitializer? initializer = NodeManagerReadiness.FindInitializer(manager);
+                    using var readiness = new NodeManagerReadinessScope(
+                        server, state.Registration.Identity, parentReadiness);
+                    var readinessContext = new NodeManagerReadinessContext(readiness);
+                    string waitContext = $"{state.Registration.Identity.GetQuiescenceWaitContext()}; " +
                         GetLifecycleWaitContext();
+                    ValueTask work = initializer is not null
+                        ? initializer.OnServerReadyAsync(readinessContext, ct)
+                        : (manager as INodeManagerReadinessNotification ??
+                            throw new InvalidOperationException(
+                                "A registration pending readiness does not expose a readiness callback."))
+                            .OnServerReadyAsync(ct);
                     await LifecycleWaitDiagnostics.WaitAsync(
-                        participant.OnServerReadyAsync(ct).AsTask(),
+                        work.AsTask(),
                         m_timeProvider,
                         LifecycleWaitDiagnostics.WarningThreshold,
                         elapsed => server.Telemetry.CreateLogger<NodeManagerLifecycle>()
                             .LifecycleWaitExceeded(
                                 "NodeManager readiness callback",
                                 elapsed,
-                                readinessContext),
+                                waitContext),
                         ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                     if (state.Prepared.NodeManager is FluentNodeManagerBase fluentNodeManager)
                     {
-                        await fluentNodeManager.CompleteDeferredConfigurationForLifecycleAsync(ct)
-                        .ConfigureAwait(false);
+                        await fluentNodeManager.CompleteDeferredConfigurationForLifecycleAsync(readinessContext, ct)
+                            .ConfigureAwait(false);
                     }
                     ct.ThrowIfCancellationRequested();
 
-                    EnsurePublicationServer(server, host, initial);
+                    EnsurePublicationServer(server, host, initial, shutdown: null, readiness);
                     if (!IsCurrentRegistration(state.Registration))
                     {
                         throw new InvalidOperationException(
@@ -571,7 +715,8 @@ namespace Opc.Ua.Server
                         .LifecycleWaitExceeded(
                             "NodeManager readiness event flush",
                             elapsed,
-                            state.Registration.Identity.GetQuiescenceWaitContext()))
+                            state.Registration.Identity.GetQuiescenceWaitContext()),
+                    CancellationToken.None)
                     .ConfigureAwait(false);
             }
             finally
@@ -653,18 +798,19 @@ namespace Opc.Ua.Server
             }
         }
 
-        private (IServerInternal Server, IDynamicNodeManagerHost Host) GetRunningServer()
+        private (IServerInternal Server, IDynamicNodeManagerHost Host) GetRunningServer(
+            NodeManagerReadinessScope? readiness)
         {
             m_writer.EnsureRunning();
 
             IServerInternal server = m_server.CurrentInstance;
-            if (!server.IsRunning && !NodeManagerReadinessScope.Allows(server))
+            if (!server.IsRunning && readiness?.Includes(server) != true)
             {
                 throw new InvalidOperationException(
                     "NodeManagers can only be changed while the server is running.");
             }
 
-            if (server.NodeManager is not IDynamicNodeManagerHost host)
+            if (GetBoundHost(server) is not { } host)
             {
                 throw new NotSupportedException(
                     "The configured master NodeManager does not support live lifecycle operations.");
@@ -681,19 +827,13 @@ namespace Opc.Ua.Server
             return m_writer.EnterOperation();
         }
 
-        private NodeManagerCallbackPermit? CaptureLifecycleCallbackPermit()
-        {
-            return m_server.CurrentInstance.NodeManager is IDynamicNodeManagerBatchHost batchHost
-                ? batchHost.CaptureLifecycleCallbackPermit()
-                : null;
-        }
-
         private void EnsureSameRunningServer(
             IServerInternal server,
-            IDynamicNodeManagerHost host)
+            IDynamicNodeManagerHost host,
+            NodeManagerReadinessScope? readiness)
         {
             (IServerInternal currentServer, IDynamicNodeManagerHost currentHost) =
-                GetRunningServer();
+                GetRunningServer(readiness);
             if (!ReferenceEquals(currentServer, server) ||
                 !ReferenceEquals(currentHost, host))
             {
@@ -709,10 +849,7 @@ namespace Opc.Ua.Server
                 return m_registrations.TryGetValue(
                     registration.Id,
                     out RegistrationState? state) &&
-                    state.Registration.Generation == registration.Generation &&
-                    ReferenceEquals(
-                        state.Registration.NodeManager,
-                        registration.NodeManager);
+                    ReferenceEquals(state.Registration.Identity, registration.Identity);
             }
         }
 
@@ -720,14 +857,8 @@ namespace Opc.Ua.Server
         {
             lock (m_registrationLock)
             {
-                return m_registrations.Values.Any(state =>
-                        AreSameNodeManager(
-                            state.Registration.NodeManager,
-                            nodeManager)) ||
-                    m_reclaimer.Snapshot().Any(retired =>
-                        AreSameNodeManager(
-                            retired.NodeManager,
-                            nodeManager));
+                return m_registrations.Values.Any(state => state.Registration.Identity.Represents(nodeManager)) ||
+                    m_reclaimer.Snapshot().Any(retired => retired.Generation.Represents(nodeManager));
             }
         }
 
@@ -757,10 +888,7 @@ namespace Opc.Ua.Server
                 if (!m_registrations.TryGetValue(
                     registration.Id,
                     out RegistrationState? state) ||
-                    state.Registration.Generation != registration.Generation ||
-                    !ReferenceEquals(
-                        state.Registration.NodeManager,
-                        registration.NodeManager))
+                    !ReferenceEquals(state.Registration.Identity, registration.Identity))
                 {
                     throw new InvalidOperationException(
                         "The registration is stale or is not owned by this lifecycle provider.");
@@ -776,22 +904,6 @@ namespace Opc.Ua.Server
             }
         }
 
-        private static async ValueTask<MonitoredItemTransition>
-            PrepareMonitoredItemRemovalAsync(
-                IAsyncNodeManager nodeManager,
-                CancellationToken ct)
-        {
-            (INodeManagerMonitoredItemSource lifecycle, IReadOnlyList<IMonitoredItem> items) =
-                await GetOwnedMonitoredItemsAsync(nodeManager, ct)
-                    .ConfigureAwait(false);
-            return new MonitoredItemTransition(
-                lifecycle,
-                replacement: null,
-                compatibleItems: [],
-                deletedItems: items,
-                terminal: true);
-        }
-
         /// <summary>
         /// Detaches and invalidates monitored items left on a quiescent retired manager.
         /// </summary>
@@ -803,8 +915,10 @@ namespace Opc.Ua.Server
             IAsyncNodeManager nodeManager)
         {
             MonitoredItemTransition monitoredItemTransition =
-                await PrepareMonitoredItemRemovalAsync(
+                await PrepareMonitoredItemTransitionAsync(
+                    server,
                     nodeManager,
+                    replacement: null,
                     CancellationToken.None).ConfigureAwait(false);
             List<Exception> failures = await monitoredItemTransition
                 .AdoptAsync(CancellationToken.None)
@@ -878,13 +992,15 @@ namespace Opc.Ua.Server
             IAsyncNodeManager replacement)
         {
             if (!HasActiveMonitoredItems(server, retired) &&
-                !NodeManagerGenerationRegistry.GetOrCreate(retired).HasPendingSourceReleases)
+                !(NodeManagerGenerationRegistry.Of(server).TryGet(retired, out NodeManagerGeneration? generation) &&
+                    generation!.HasPendingSourceReleases))
             {
                 return;
             }
 
             MonitoredItemTransition monitoredItemTransition =
                 await PrepareMonitoredItemTransitionAsync(
+                    server,
                     retired,
                     replacement,
                     CancellationToken.None).ConfigureAwait(false);
@@ -907,23 +1023,51 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <summary>
+        /// Selects one generation-owned item inventory for migration or terminal removal without placeholder sources.
+        /// </summary>
+        /// <exception cref="NotSupportedException">
+        /// Monitored items require a transition, but the current or replacement manager does not implement
+        /// <see cref="INodeManagerMonitoredItemSource"/>.
+        /// </exception>
         private static async ValueTask<MonitoredItemTransition>
             PrepareMonitoredItemTransitionAsync(
+                IServerInternal server,
                 IAsyncNodeManager current,
-                IAsyncNodeManager replacement,
+                IAsyncNodeManager? replacement,
                 CancellationToken ct)
         {
-            (INodeManagerMonitoredItemSource currentLifecycle,
-                IReadOnlyList<IMonitoredItem> items) =
-                await GetOwnedMonitoredItemsAsync(current, ct)
-                    .ConfigureAwait(false);
-            if (items.Count == 0)
+            ct.ThrowIfCancellationRequested();
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetRegistered(current);
+            var ownedItems = new HashSet<IMonitoredItem>(generation.MonitoredItems.Keys.Where(item =>
+                (item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
+                item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true }),
+                MonitoredItemReferenceComparer.Instance);
+            foreach (IMonitoredItem item in generation.CapturePendingSourceItems())
+            {
+                if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
+                    item is IMonitoredItemGenerationBinding { IsRemoved: false, IsTerminal: false } binding &&
+                    binding.CaptureSource().Generation is null &&
+                    item.SubscriptionCallback is ISubscriptionMonitoredItemLifecycle subscription &&
+                    subscription.ContainsMonitoredItem(item))
+                {
+                    ownedItems.Add(item);
+                }
+            }
+            IMonitoredItem[] items = [.. ownedItems];
+            var currentLifecycle = current as INodeManagerMonitoredItemSource;
+            if (currentLifecycle is null && items.Length != 0)
+            {
+                throw new NotSupportedException("The NodeManager does not support monitored-item transitions.");
+            }
+            if (replacement is null || items.Length == 0)
             {
                 return new MonitoredItemTransition(
                     currentLifecycle,
                     replacement: null,
                     compatibleItems: [],
-                    deletedItems: []);
+                    deletedItems: items,
+                    terminal: replacement is null);
             }
             if (replacement is not INodeManagerMonitoredItemSource replacementLifecycle)
             {
@@ -931,7 +1075,7 @@ namespace Opc.Ua.Server
                     "The replacement NodeManager does not support monitored-item transitions.");
             }
 
-            var compatibleItems = new List<IMonitoredItem>(items.Count);
+            var compatibleItems = new List<IMonitoredItem>(items.Length);
             var deletedItems = new List<IMonitoredItem>();
             foreach (IMonitoredItem monitoredItem in items)
             {
@@ -975,73 +1119,6 @@ namespace Opc.Ua.Server
                 statusCode == StatusCodes.BadFilterLiteralInvalid;
         }
 
-        private static ValueTask<(
-            INodeManagerMonitoredItemSource Lifecycle,
-            IReadOnlyList<IMonitoredItem> Items)> GetOwnedMonitoredItemsAsync(
-                IAsyncNodeManager nodeManager,
-                CancellationToken ct)
-        {
-            ct.ThrowIfCancellationRequested();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
-            var ownedItems = new HashSet<IMonitoredItem>(generation.MonitoredItems.Keys.Where(item =>
-                (item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true }),
-                MonitoredItemReferenceComparer.Instance);
-            foreach (IMonitoredItem item in generation.CapturePendingSourceItems())
-            {
-                if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                    item is IMonitoredItemGenerationBinding { IsRemoved: false, IsTerminal: false } binding &&
-                    binding.CaptureSource().Generation is null &&
-                    item.SubscriptionCallback is ISubscriptionMonitoredItemLifecycle subscription &&
-                    subscription.ContainsMonitoredItem(item))
-                {
-                    ownedItems.Add(item);
-                }
-            }
-            IMonitoredItem[] items = [.. ownedItems];
-
-            if (nodeManager is not INodeManagerMonitoredItemSource nodeManagerLifecycle)
-            {
-                if (items.Length > 0)
-                {
-                    throw new NotSupportedException(
-                        "The NodeManager does not support monitored-item transitions.");
-                }
-                nodeManagerLifecycle = UnsupportedMonitoredItemLifecycle.Instance;
-            }
-            return new ValueTask<(INodeManagerMonitoredItemSource, IReadOnlyList<IMonitoredItem>)>(
-                (nodeManagerLifecycle, items));
-        }
-
-        private static bool AreSameNodeManager(
-            IAsyncNodeManager first,
-            IAsyncNodeManager second)
-        {
-            if (ReferenceEquals(first, second))
-            {
-                return true;
-            }
-            INodeManager? firstSyncNodeManager = first.SyncNodeManager;
-            INodeManager? secondSyncNodeManager = second.SyncNodeManager;
-            return firstSyncNodeManager is not null &&
-                secondSyncNodeManager is not null &&
-                ReferenceEquals(
-                    firstSyncNodeManager,
-                    secondSyncNodeManager);
-        }
-
-        private static ValueTask ResolveUnresolvedSourcesAsync(
-            IServerInternal server,
-            IAsyncNodeManager nodeManager,
-            CancellationToken ct)
-        {
-            return server.NodeManager is IDynamicNodeManagerHost recovery
-                ? recovery.ResolveUnresolvedSourcesAsync(
-                    nodeManager,
-                    cancellationToken: ct)
-                : default;
-        }
-
         /// <summary>
         /// Verifies that the server's subscriptions no longer retain items on the manager.
         /// </summary>
@@ -1072,7 +1149,12 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(server));
             }
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
+            // A manager without a generation in this server cannot own monitored items.
+            if (!NodeManagerGenerationRegistry.Of(server).TryGet(nodeManager, out NodeManagerGeneration? generation) ||
+                generation is null)
+            {
+                return false;
+            }
             foreach (IMonitoredItem item in generation.MonitoredItems.Keys)
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
@@ -1100,31 +1182,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets the reconciler owned by the server's node-manager host.
+        /// Gets the dynamic host the server bound to <paramref name="server"/> when it created its
+        /// master NodeManager. The binding is explicit; it is only checked against the instance so a
+        /// stale binding from an earlier server start is never used.
         /// </summary>
-        /// <param name="server">The server that owns the generation bindings.</param>
-        /// <returns>The server-owned binding reconciler.</returns>
-        private static GenerationReconciler GetGenerationReconciler(IServerInternal server)
+        /// <param name="server">The server instance whose host is requested.</param>
+        /// <returns>The bound host, or null when the instance's master does not support live operations.</returns>
+        private IDynamicNodeManagerHost? GetBoundHost(IServerInternal server)
         {
-            return server.NodeManager is IDynamicNodeManagerHost host
-                ? host.GenerationReconciler
-                : throw new InvalidOperationException(
-                    "The NodeManager host does not provide generation binding reconciliation.");
-        }
-
-        private static NodeManagerGeneration GetCurrentGeneration(
-            IServerInternal server,
-            IAsyncNodeManager nodeManager)
-        {
-            if (server.NodeManager is MasterNodeManager master &&
-                master.TryGetCurrentGeneration(
-                    nodeManager,
-                    out NodeManagerGeneration? generation))
-            {
-                return generation!;
-            }
-            throw new InvalidOperationException(
-                "The NodeManager is not present in the current routing view.");
+            IDynamicNodeManagerHost? host = m_server.CurrentNodeManagerHost;
+            return host is not null && ReferenceEquals(server.NodeManager, host) ? host : null;
         }
 
         private static async ValueTask ValidateDataTypeCompatibilityAsync(
@@ -1391,86 +1458,77 @@ namespace Opc.Ua.Server
                             includeChildren: false,
                             CancellationToken.None)).ConfigureAwait(false);
                 }
+            }
 
-                if (serverObject.UrisVersion is not null)
-                {
-                    DateTimeUtc now = DateTimeUtc.Now;
-                    uint version = serverObject.UrisVersion.Value;
-                    serverObject.UrisVersion.Value =
-                        Utils.IncrementIdentifier(ref version);
-                    serverObject.UrisVersion.Timestamp = now;
-                    serverObject.UrisVersion.UpdateChangeMasks(NodeStateChangeMasks.Value);
-                    await reconciliation.RunAsync(
-                        NodeManagerReconciliationStage.Namespaces,
-                        generations,
-                        () => serverObject.UrisVersion.ClearChangeMasksAsync(
-                            server.DefaultSystemContext,
-                            includeChildren: false,
-                            CancellationToken.None)).ConfigureAwait(false);
-                }
+            // raised from the table versions, so a publication that appends only server
+            // uris raises it as well and a reload of the same namespaces does not.
+            PropertyState<uint>? urisVersion = ServerUrisVersion.Advance(server);
+            if (urisVersion is not null)
+            {
+                await reconciliation.RunAsync(
+                    NodeManagerReconciliationStage.Namespaces,
+                    generations,
+                    () => urisVersion.ClearChangeMasksAsync(
+                        server.DefaultSystemContext,
+                        includeChildren: false,
+                        CancellationToken.None)).ConfigureAwait(false);
             }
         }
 
-        private static async ValueTask DisposeNodeManagerAsync(
-            IAsyncNodeManager nodeManager)
+        private async ValueTask DisposeNodeManagerAsync(
+            PrivateBatchCleanup cleanup,
+            PrivateCandidateCleanup candidate)
         {
-            ChangePreparer.Detach(nodeManager);
-            Exception? managerFailure = null;
-            if (nodeManager is IAsyncDisposable asyncDisposable)
+            if (!candidate.Detached)
             {
-                try
+                lock (m_privateCleanupLock)
                 {
-                    await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                    cleanup.Stage = PrivateCleanupStage.Disposal;
                 }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
-                {
-                    managerFailure = failure;
-                }
+                ChangePreparer.Detach(candidate.Manager);
+                candidate.Detached = true;
             }
-            else if (nodeManager is IDisposable disposable)
+            CheckPrivateCleanupFailures(cleanup, candidate);
+            if (!candidate.ManagerDisposed)
             {
-                try
+                lock (m_privateCleanupLock)
                 {
-                    disposable.Dispose();
+                    cleanup.Stage = PrivateCleanupStage.Disposal;
                 }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
+                await NodeManagerCleanupRecovery.DisposeManagerAsync(
+                    candidate.Manager,
+                    candidate.Generation,
+                    () =>
+                    {
+                        lock (m_privateCleanupLock)
+                        {
+                            candidate.ManagerDisposed = true;
+                            cleanup.Stage = PrivateCleanupStage.CompletedStage;
+                        }
+                    }).ConfigureAwait(false);
+            }
+            CheckPrivateCleanupFailures(cleanup, candidate);
+            if (!candidate.StagingDisposed)
+            {
+                lock (m_privateCleanupLock)
                 {
-                    managerFailure = failure;
+                    cleanup.Stage = PrivateCleanupStage.StagingDisposal;
                 }
+                await ChangePreparer.DisposeAsync(candidate.Manager).ConfigureAwait(false);
+                candidate.StagingDisposed = true;
             }
-            try
-            {
-                await ChangePreparer.DisposeAsync(nodeManager).ConfigureAwait(false);
-            }
-            catch (Exception cleanupFailure) when (cleanupFailure is not OutOfMemoryException)
-            {
-                if (managerFailure is not null)
-                {
-                    throw new AggregateException(
-                        "NodeManager and candidate historian cleanup both failed.",
-                        managerFailure,
-                        cleanupFailure);
-                }
-                throw;
-            }
-            if (managerFailure is not null)
-            {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(managerFailure).Throw();
-            }
+            CheckPrivateCleanupFailures(cleanup, candidate);
         }
 
-        private static async ValueTask<Exception?> TryDisposeNodeManagerAsync(
-            IAsyncNodeManager nodeManager)
+        private void CheckPrivateCleanupFailures(
+            PrivateBatchCleanup cleanup,
+            PrivateCandidateCleanup candidate)
         {
-            try
+            lock (m_privateCleanupLock)
             {
-                await DisposeNodeManagerAsync(nodeManager).ConfigureAwait(false);
-                return null;
+                cleanup.Stage = PrivateCleanupStage.CompletedStage;
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                return ex;
-            }
+            NodeManagerCleanupRecovery.EnsureNoRetainedFailures(candidate.Generation);
         }
 
         /// <summary>
@@ -1485,20 +1543,24 @@ namespace Opc.Ua.Server
             /// Creates a monitored item transition with the item sets selected during reload
             /// preparation.
             /// </summary>
-            /// <param name="current">The lifecycle endpoint for the retiring NodeManager.</param>
+            /// <param name="current">The retiring source, or null only for an empty transition.</param>
             /// <param name="replacement">The lifecycle endpoint for the replacement NodeManager, if any.</param>
             /// <param name="compatibleItems">Items that can be handed to the replacement NodeManager.</param>
             /// <param name="deletedItems">Items whose nodes disappeared during reload.</param>
             /// <param name="isOwnedBySubscription">Optional test hook that verifies subscription ownership.</param>
             /// <param name="terminal">Whether lost items require client-side recreation.</param>
             public MonitoredItemTransition(
-                INodeManagerMonitoredItemSource current,
+                INodeManagerMonitoredItemSource? current,
                 INodeManagerMonitoredItemSource? replacement,
                 IReadOnlyList<IMonitoredItem> compatibleItems,
                 IReadOnlyList<IMonitoredItem> deletedItems,
                 Func<IMonitoredItem, bool>? isOwnedBySubscription = null,
                 bool terminal = false)
             {
+                if (current is null && (compatibleItems.Count != 0 || deletedItems.Count != 0))
+                {
+                    throw new ArgumentNullException(nameof(current));
+                }
                 m_current = current;
                 m_replacement = replacement;
                 m_compatibleItems = compatibleItems;
@@ -1513,7 +1575,7 @@ namespace Opc.Ua.Server
                     {
                         continue;
                     }
-                    if (m_current.GetNotificationDrain(monitoredItem.NodeId) is { } drain)
+                    if (current!.GetNotificationDrain(monitoredItem.NodeId) is { } drain)
                     {
                         sourceMonitoredNodeDrains.Add(drain);
                     }
@@ -1571,7 +1633,7 @@ namespace Opc.Ua.Server
                     long sourceRevision = source.Revision;
                     try
                     {
-                        ServiceResult result = await m_current.ReleaseSourceAsync(
+                        ServiceResult result = await m_current!.ReleaseSourceAsync(
                             monitoredItem,
                             sourceRevision,
                             ct)
@@ -1584,8 +1646,10 @@ namespace Opc.Ua.Server
                             }
                             throw new ServiceResultException(result);
                         }
-                        if (!compatible || m_replacement is null ||
-                            binding?.IsRemoved == true || !IsOwnedBySubscription(monitoredItem))
+                        if (!compatible ||
+                            m_replacement is null ||
+                            binding?.IsRemoved == true ||
+                            !IsOwnedBySubscription(monitoredItem))
                         {
                             m_reconciledItems[monitoredItem] = sourceRevision;
                             continue;
@@ -1673,7 +1737,8 @@ namespace Opc.Ua.Server
                 foreach (IMonitoredItem monitoredItem in m_deletedItems.Concat(m_failedItems))
                 {
                     if (!m_reconciledItems.TryGetValue(monitoredItem, out long sourceRevision) ||
-                        m_markedDeletedItems.Contains(monitoredItem) || !IsOwnedBySubscription(monitoredItem) ||
+                        m_markedDeletedItems.Contains(monitoredItem) ||
+                        !IsOwnedBySubscription(monitoredItem) ||
                         monitoredItem is IMonitoredItemGenerationBinding { IsRemoved: true })
                     {
                         continue;
@@ -1714,7 +1779,8 @@ namespace Opc.Ua.Server
                     lifecycle.ContainsMonitoredItem(monitoredItem);
             }
 
-            private readonly INodeManagerMonitoredItemSource m_current;
+            /// <summary>The source owner, absent only for an empty transition.</summary>
+            private readonly INodeManagerMonitoredItemSource? m_current;
             private readonly INodeManagerMonitoredItemSource? m_replacement;
             private readonly IReadOnlyList<IMonitoredItem> m_compatibleItems;
             private readonly IReadOnlyList<IMonitoredItem> m_deletedItems;
@@ -1726,48 +1792,13 @@ namespace Opc.Ua.Server
             /// <summary>The source incarnation released by each completed committed handoff.</summary>
             private readonly Dictionary<IMonitoredItem, long> m_reconciledItems =
                 new(MonitoredItemReferenceComparer.Instance);
+
             private readonly List<IMonitoredItem> m_failedItems = [];
-            private readonly HashSet<IMonitoredItem> m_markedDeletedItems = [];
+            private readonly HashSet<IMonitoredItem> m_markedDeletedItems =
+                new(MonitoredItemReferenceComparer.Instance);
 
             /// <summary>Whether the source consumers have already completed this transition's fences.</summary>
             private bool m_sourceNotificationsDrained;
-        }
-
-        private sealed class UnsupportedMonitoredItemLifecycle :
-            INodeManagerMonitoredItemSource
-        {
-            public static UnsupportedMonitoredItemLifecycle Instance { get; } = new();
-
-            public Func<CancellationToken, ValueTask>? GetNotificationDrain(NodeId nodeId)
-            {
-                return null;
-            }
-
-            public ValueTask<ServiceResult> ValidateSourceAsync(
-                IMonitoredItem monitoredItem,
-                CancellationToken cancellationToken = default)
-            {
-                return new ValueTask<ServiceResult>(
-                    new ServiceResult(StatusCodes.BadNotSupported));
-            }
-
-            public ValueTask<ServiceResult> ReleaseSourceAsync(
-                IMonitoredItem monitoredItem,
-                long sourceRevision,
-                CancellationToken cancellationToken = default)
-            {
-                return new ValueTask<ServiceResult>(
-                    new ServiceResult(StatusCodes.BadNotSupported));
-            }
-
-            public ValueTask<ServiceResult> AdoptSourceAsync(
-                IMonitoredItem monitoredItem,
-                MonitoredItemAdoption adoption,
-                CancellationToken cancellationToken = default)
-            {
-                return new ValueTask<ServiceResult>(
-                    new ServiceResult(StatusCodes.BadNotSupported));
-            }
         }
 
         private sealed class RegistrationState
@@ -1815,16 +1846,67 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask<IPreparedNodeManagerBatch> PrepareAsync(
-            ArrayOf<NodeManagerBatchChange> changes,
+        public ValueTask<IPreparedChanges> PrepareAsync(
+            ArrayOf<LifecycleChange> changes,
             CancellationToken cancellationToken = default)
         {
-            if (m_canonicalOwner is { } owner)
+            if (changes.Count == 0)
             {
-                m_writer.EnsureRunning();
-                return owner.PrepareAsync(changes, cancellationToken);
+                throw new ArgumentException("A publication unit must contain at least one change.", nameof(changes));
             }
-            return PrepareBatchAsync(changes, null, CaptureLifecycleCallbackPermit(), cancellationToken);
+            return PrepareChangesAsync(changes, null, null, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public ValueTask<IPreparedChanges> PrepareFromDecisionAsync(
+            ArrayOf<LifecycleChange> changes,
+            NodeManagerDecisionContext decisionContext,
+            CancellationToken cancellationToken)
+        {
+            ThrowIfDecisionCallbackActive(
+                decisionContext ?? throw new ArgumentNullException(nameof(decisionContext)));
+            return PrepareAsync(changes, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public ValueTask<IPreparedChanges> PrepareFromCallbackAsync(
+            ArrayOf<LifecycleChange> changes,
+            OperationContext context,
+            CancellationToken cancellationToken = default)
+        {
+            if (context is null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+            if (context.PublicationDecision is { } decision)
+            {
+                ThrowIfDecisionCallbackActive(decision);
+            }
+            NodeManagerCallbackPermit? permit = GetBoundHost(m_server.CurrentInstance)
+                ?.GetExplicitCallbackPermit(context);
+            return PrepareChangesAsync(changes, null, permit, cancellationToken);
+        }
+
+        /// <summary>
+        /// Uses initializer admission for both preparation and commit without storing it in the prepared result.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The initializer is not active for this server.</exception>
+        internal async ValueTask<LifecycleResult> PublishWithReadinessAsync(
+            ArrayOf<LifecycleChange> changes,
+            NodeManagerReadinessScope readiness,
+            CancellationToken cancellationToken)
+        {
+            if (!readiness.Includes(m_server.CurrentInstance))
+            {
+                throw new InvalidOperationException("The initializer is not active for this server.");
+            }
+            var prepared = (PreparedChanges)await PrepareChangesAsync(
+                changes, null, null, cancellationToken, readiness: readiness)
+                .ConfigureAwait(false);
+            await using (prepared.ConfigureAwait(false))
+            {
+                return await prepared.CommitWithReadinessAsync(readiness, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         /// <summary>
@@ -1840,16 +1922,26 @@ namespace Opc.Ua.Server
         /// committed.</param>
         /// <param name="initial">The explicit startup capability, or null for runtime preparation.</param>
         /// <param name="shutdown">The explicit removal-only shutdown capability, or null.</param>
+        /// <param name="readiness">The initializer that requested dependent publication, if any.</param>
+        /// <param name="bindReadiness">Whether this writer explicitly carries readiness into commit.</param>
         /// <returns>The prepared batch, which must be disposed if it is not committed.</returns>
-        private async ValueTask<IPreparedNodeManagerBatch> PrepareBatchAsync(
-            ArrayOf<NodeManagerBatchChange> changes,
-            PublicationInvocation? publication,
+        /// <exception cref="NotSupportedException">
+        /// The server factory does not support prepared publication,
+        /// or a manager being replaced does not support safe reload.
+        /// </exception>
+        /// <param name="handoff">The worker that owns this replacement, if any.</param>
+        private async ValueTask<IPreparedChanges> PrepareChangesAsync(
+            ArrayOf<LifecycleChange> changes,
+            LifecycleWriter.PublicationSession? publication,
             NodeManagerCallbackPermit? callbackPermit,
             CancellationToken cancellationToken,
             ArrayOf<INodeManagerReadImage> readImages = default,
             bool validationOnly = false,
             InitialPublication? initial = null,
-            ShutdownPublication? shutdown = null)
+            ShutdownPublication? shutdown = null,
+            NodeManagerReadinessScope? readiness = null,
+            bool bindReadiness = false,
+            HandoffRequest? handoff = null)
         {
             if (changes.IsNull || (changes.Count == 0 && readImages.Count == 0 && initial is null))
             {
@@ -1858,35 +1950,18 @@ namespace Opc.Ua.Server
             changes = [.. changes];
             readImages = [.. readImages];
             var identities = new HashSet<Guid>();
-            foreach (NodeManagerBatchChange change in changes)
+            foreach (LifecycleChange change in changes)
             {
                 if (change is null)
                 {
                     throw new ArgumentException("A publication change cannot be null.", nameof(changes));
                 }
-                Guid? targetId = change.TargetSlot?.Id ?? change.Current?.Id;
+                Guid? targetId = change.Slot?.Id;
                 if (targetId is { } id && !identities.Add(id))
                 {
                     throw new ArgumentException(
-                        change.TargetSlot is null
-                            ? "A registration occurs twice in the same unit."
-                            : "A slot occurs twice in the same unit.",
+                        "A slot occurs twice in the same unit.",
                         nameof(changes));
-                }
-                if (change.Current is { } current)
-                {
-                    RegistrationState state = GetCurrentState(
-                        current,
-                        shutdown is not null,
-                        allowRemovalAfterFailedReadiness: change.Factory is null);
-                    if (state.IsSystem && shutdown is null)
-                    {
-                        throw new InvalidOperationException("System slots can only be withdrawn by server shutdown.");
-                    }
-                }
-                if (change.TargetSlot is null && change.Factory is { } factory)
-                {
-                    ValidateFactoryRegistration(factory, change.Current);
                 }
             }
             if (shutdown is not null)
@@ -1896,7 +1971,7 @@ namespace Opc.Ua.Server
                     throw new InvalidOperationException(
                         "Shutdown publication cannot include initialization or read images.");
                 }
-                shutdown.ValidateChanges(changes);
+                ShutdownPublication.ValidateChanges(changes);
             }
 
             var entries = new List<BatchEntry>();
@@ -1906,7 +1981,7 @@ namespace Opc.Ua.Server
                 operation = shutdown?.EnterOperation() ?? EnterLifecycleOperation();
                 (IServerInternal server, IDynamicNodeManagerHost host) =
                     shutdown is not null ? shutdown.GetServer() :
-                    initial is null ? GetRunningServer() : initial.GetServer();
+                    initial is null ? GetRunningServer(readiness) : initial.GetServer();
                 if (server.Factory is not EncodeableFactory)
                 {
                     throw new NotSupportedException("The server factory does not support prepared publication.");
@@ -1917,17 +1992,17 @@ namespace Opc.Ua.Server
                 var admissions = new List<(NodeManagerGeneration Generation, int Stripe)>(changes.Count);
                 try
                 {
-                    EnsurePublicationServer(server, host, initial, shutdown);
-                    publication?.Session.ValidateRevision();
+                    EnsurePublicationServer(server, host, initial, shutdown, readiness);
+                    publication?.ValidateRevision(server);
                     var preparation = new ChangePreparer(server);
                     NodeManagerRoutingTable.RoutingSnapshot routingRevision = host.RoutingRevision;
                     IDataTypeDefinitionResolver? resolver = null;
                     int namespaceCount = server.NamespaceUris.Count;
                     for (int index = 0; index < changes.Count; index++)
                     {
-                        NodeManagerBatchChange change = changes[index];
-                        NodeManagerRegistration? target = change.Current;
-                        if (change.TargetSlot is { } slot)
+                        LifecycleChange change = changes[index];
+                        NodeManagerRegistration? target = null;
+                        if (change.Slot is { } slot)
                         {
                             lock (m_registrationLock)
                             {
@@ -1951,8 +2026,14 @@ namespace Opc.Ua.Server
                             throw new InvalidOperationException(
                                 "System slots can only be withdrawn by server shutdown.");
                         }
-                        if (change.TargetSlot is not null && change.Factory is { } slotFactory)
+                        if (change.Factory is { } slotFactory)
                         {
+                            if (current is not null && slotFactory is INodeManagerHandoffFactory &&
+                                (handoff is null || !ReferenceEquals(current.Registration, handoff.Predecessor)))
+                            {
+                                throw new NotSupportedException(
+                                    "This replacement requires the exact predecessor and the server handoff worker.");
+                            }
                             ValidateFactoryRegistration(slotFactory, target);
                         }
                         if (current is not null)
@@ -1970,37 +2051,46 @@ namespace Opc.Ua.Server
                     mutation.Dispose();
                     foreach (BatchEntry entry in entries)
                     {
-                        NodeManagerBatchChange change = entry.Change;
+                        LifecycleChange change = entry.Change;
                         RegistrationState? current = entry.Current;
                         cancellationToken.ThrowIfCancellationRequested();
                         if (change.Factory is null)
                         {
                             continue;
                         }
-                        entry.Manager = await preparation.CreateNodeManagerAsync(
+                        (entry.Manager, entry.Handoff) = await preparation.CreateNodeManagerAsync(
                             change.Factory,
                             m_server.CurrentConfiguration,
                             current is not null,
                             IsOwnedNodeManager,
+                            handoff is null ? null : current?.Prepared.NodeManager,
                             cancellationToken).ConfigureAwait(false);
                         ChangePreparer.StagingServer stagingServer = ChangePreparer.GetServer(entry.Manager)!;
                         try
                         {
+                            ChangePreparer.ValidateHistorianReadiness(entry.Manager);
                             stagingServer.Attach(entry.Manager);
                             NodeManagerGeneration generation = current is null
-                                ? NodeManagerGenerationRegistry.CreateAddition(entry.Manager)
-                                : NodeManagerGenerationRegistry.CreateReplacement(
+                                ? NodeManagerGenerationRegistry.Of(stagingServer).CreateAddition(entry.Manager)
+                                : NodeManagerGenerationRegistry.Of(stagingServer).CreateReplacement(
                                     current.Registration.Identity, entry.Manager);
+                            stagingServer.BindForwardedSource(generation);
                             entry.Prepared = await host.PrepareAsync(
                                 entry.Manager, generation, current?.Prepared.NodeManager, cancellationToken)
                                 .ConfigureAwait(false);
+                            if (entry.Prepared.PreparationFailure is { } preparationFailure)
+                            {
+                                entry.Prepared.PreparationFailure = null;
+                                ExceptionDispatchInfo.Capture(preparationFailure).Throw();
+                            }
                             await ValidateDataTypeCompatibilityAsync(stagingServer, entry.Manager, cancellationToken)
                                 .ConfigureAwait(false);
-                            if (current is not null)
+                            if (current is not null && entry.Handoff is null)
                             {
                                 if (current.Prepared.NodeManager is not INodeManagerReloadParticipant participant)
                                 {
-                                    throw new NotSupportedException("A batch replacement does not support safe reload.");
+                                    throw new NotSupportedException(
+                                        "A replacement does not support safe reload.");
                                 }
                                 entry.DroppedReferences =
                                 [
@@ -2008,14 +2098,14 @@ namespace Opc.Ua.Server
                                         .ConfigureAwait(false)
                                 ];
                             }
-                            resolver = await m_server.RefreshComplexTypesAsync(
-                                stagingServer, entry.Manager, publishResolver: false, cancellationToken: cancellationToken)
+                            resolver = await m_server.PrepareComplexTypesAsync(
+                                stagingServer, entry.Manager, cancellationToken)
                                 .ConfigureAwait(false) ??
                                 resolver;
                             var registration = new NodeManagerRegistration(
                                 current?.Registration.Id ?? Guid.NewGuid(),
                                 (current?.Registration.Generation ?? 0) + 1,
-                                entry.Manager);
+                                generation);
                             entry.Next = new RegistrationState(registration, entry.Prepared)
                             {
                                 ReadinessPending = NodeManagerReadiness.IsParticipant(entry.Manager)
@@ -2041,15 +2131,22 @@ namespace Opc.Ua.Server
                             }
                         }
                     }
-                    var prepared = new PreparedBatch(
+                    var payload = new PreparationPayload(
                         this, server, host, entries, operation, namespaceCount, routingRevision,
                         preparation.TypeTree, preparation.OriginalTypes,
                         preparation.TypeRevision, preparation.Factory, preparation.OriginalFactory,
-                        preparation.FactoryRevision, resolver, validationOnly, preparation, publication?.Session,
-                        initial, shutdown, callbackPermit);
+                        preparation.FactoryRevision, resolver, preparation, publication,
+                        initial, shutdown, callbackPermit)
+                    {
+                        Handoff = handoff
+                    };
+                    var prepared = new PreparedChanges(payload, validationOnly, bindReadiness ? readiness : null);
                     if (readImages.Count != 0)
                     {
-                        prepared.BindReadImages(readImages);
+                        foreach (INodeManagerReadImage image in readImages)
+                        {
+                            prepared.SetMetadata(image);
+                        }
                     }
                     operation = null;
                     return prepared;
@@ -2058,7 +2155,7 @@ namespace Opc.Ua.Server
                 {
                     mutation.Dispose();
                     ReleaseAdmissions();
-                    Exception? cleanup = await AbortBatchEntriesAsync(host, entries)
+                    Exception? cleanup = await AbortBatchEntriesAsync(server, host, entries)
                         .ConfigureAwait(false);
                     if (cleanup is not null)
                     {
@@ -2088,23 +2185,263 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The number of times a batch is rebased onto a newer serving view before the conflict is reported.
+        /// </summary>
+        private const int kMaxRebaseAttempts = 8;
+
+        /// <summary>
+        /// The attempt from which a rebased batch holds the rebase priority, so that other commits cannot keep
+        /// moving the view under its discovery.
+        /// </summary>
+        private const int kRebasePriorityAttempt = 2;
+
+        /// <summary>
+        /// Gets whether a rebased batch currently holds the rebase priority.
+        /// </summary>
+        internal bool IsRebasePriorityHeld => Volatile.Read(ref m_rebasePriority) is not null;
+
+        /// <summary>
+        /// Gets whether the current flow runs inside the reference discovery of a batch that holds the rebase
+        /// priority of any lifecycle. A commit there may be awaited by that holder, directly or through a holder
+        /// on another server, so it never waits for a priority: such a wait could close a cycle of holders that
+        /// await each other. It takes a priority only when that is free.
+        /// </summary>
+        private static bool RunsInsideRebasePriorityDiscovery()
+        {
+            return NodeManagerAmbientScope<bool>.GetValue(s_insideRebasePriorityDiscovery);
+        }
+
+        /// <summary>
+        /// Gets whether a batch is prepared from inside a manager callback. Such a batch can run inside the
+        /// discovery of the batch that holds the rebase priority, so it never waits for the priority; it takes the
+        /// priority only when that is free.
+        /// </summary>
+        private static bool IsNestedInCallback(NodeManagerCallbackPermit? permit)
+        {
+            for (; permit is not null; permit = permit.Previous)
+            {
+                if (permit.IsActive)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Takes the rebase priority when no batch holds it, without waiting.
+        /// </summary>
+        /// <returns>The priority, released with <see cref="ReleaseRebasePriority"/>, or null when it is held.</returns>
+        private TaskCompletionSource<bool>? TryAcquireRebasePriority()
+        {
+            var priority = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            return Interlocked.CompareExchange(ref m_rebasePriority, priority, null) is null ? priority : null;
+        }
+
+        /// <summary>
+        /// Takes the rebase priority. The caller holds neither the writer nor a host admission.
+        /// </summary>
+        /// <param name="cancellationToken">The token used to cancel the wait.</param>
+        /// <returns>The priority, released with <see cref="ReleaseRebasePriority"/>.</returns>
+        private async ValueTask<TaskCompletionSource<bool>> AcquireRebasePriorityAsync(
+            CancellationToken cancellationToken)
+        {
+            var priority = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            while (true)
+            {
+                TaskCompletionSource<bool>? holder =
+                    Interlocked.CompareExchange(ref m_rebasePriority, priority, null);
+                if (holder is null)
+                {
+                    return priority;
+                }
+                await holder.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Waits until no rebased batch holds the rebase priority. The caller holds neither the writer nor a host
+        /// admission.
+        /// </summary>
+        /// <param name="cancellationToken">The token used to cancel the wait.</param>
+        private async ValueTask WaitForRebasePriorityAsync(CancellationToken cancellationToken)
+        {
+            while (Volatile.Read(ref m_rebasePriority) is { } holder)
+            {
+                await holder.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Releases the rebase priority and resumes the commits that waited for it.
+        /// </summary>
+        /// <param name="priority">The priority returned by <see cref="AcquireRebasePriorityAsync"/>.</param>
+        private void ReleaseRebasePriority(TaskCompletionSource<bool> priority)
+        {
+            Interlocked.CompareExchange(ref m_rebasePriority, null, priority);
+            priority.TrySetResult(true);
+        }
+
+        /// <summary>
+        /// Gets whether a batch may move onto a newer serving view. Explicit captures
+        /// (<see cref="ILifecycleCapture"/>) and startup or shutdown publications require their exact view.
+        /// </summary>
+        private static bool CanRebase(PreparationPayload batch)
+        {
+            return batch.Publication is null && batch.Initial is null && batch.Shutdown is null;
+        }
+
+        /// <summary>
+        /// Keeps a prepared batch on the current serving view. The caller holds the lifecycle writer.
+        /// </summary>
+        /// <remarks>
+        /// The routing view moves on every commit. A batch depends on it only through the registrations it
+        /// replaces or removes; node ids are reserved during preparation, and namespaces, server URIs, types
+        /// and encodeable registrations are checked by their own revisions at publication. Reference discovery
+        /// and the conformance image are computed against the view the batch is rebased onto.
+        /// </remarks>
+        /// <param name="batch">The prepared batch.</param>
+        /// <param name="message">The diagnostic for a batch that cannot be rebased.</param>
+        /// <exception cref="NodeManagerRoutingConflictException">
+        /// A registration of the batch changed, or the batch requires its exact view.
+        /// </exception>
+        private void RebaseOrReject(PreparationPayload batch, string message)
+        {
+            foreach (BatchEntry entry in batch.Entries)
+            {
+                if (entry.Current is null)
+                {
+                    continue;
+                }
+                bool current;
+                lock (m_registrationLock)
+                {
+                    current = m_registrations.TryGetValue(entry.Current.Registration.Id, out RegistrationState? state) &&
+                        ReferenceEquals(state, entry.Current);
+                }
+                if (!current)
+                {
+                    throw new NodeManagerRoutingConflictException(
+                        "A registration changed while the batch was prepared.", batch.RoutingRevision);
+                }
+                _ = GetCurrentState(
+                    entry.Current.Registration,
+                    batch.Shutdown is not null,
+                    allowRemovalAfterFailedReadiness: entry.Change.Factory is null);
+            }
+            NodeManagerRoutingTable.RoutingSnapshot serving = batch.Host.RoutingRevision;
+            if (ReferenceEquals(serving, batch.RoutingRevision))
+            {
+                return;
+            }
+            if (!CanRebase(batch))
+            {
+                throw new NodeManagerRoutingConflictException(message, batch.RoutingRevision);
+            }
+            // Fails fast, before discovery runs again; publication checks the final tables authoritatively.
+            if (!IsPrefixConsistent(batch.Preparation.NamespaceUris, batch.Server.NamespaceUris) ||
+                !IsPrefixConsistent(batch.Preparation.ServerUris, batch.Server.ServerUris))
+            {
+                throw new NodeManagerRoutingConflictException(
+                    "A namespace or server URI index the batch assigned now identifies another URI.",
+                    batch.RoutingRevision);
+            }
+            // A read image bound for a live generation outside the batch replaces that owner's serving image: the
+            // owner must still be the same generation with the same serving image, or a newer image would be lost.
+            foreach (INodeManagerReadImage image in batch.ReadImages)
+            {
+                if (image?.Owner is not { } owner ||
+                    batch.Entries.Exists(entry => ReferenceEquals(entry.Manager, owner)))
+                {
+                    continue;
+                }
+                bool unchanged =
+                    batch.RoutingRevision.TryGetGeneration(owner, out NodeManagerGeneration? prepared) &&
+                    serving.TryGetGeneration(owner, out NodeManagerGeneration? current) &&
+                    ReferenceEquals(prepared, current) &&
+                    ReferenceEquals(
+                        batch.RoutingRevision.ReadImages.TryGetValue(owner, out INodeManagerReadImage? before)
+                            ? before : null,
+                        serving.ReadImages.TryGetValue(owner, out INodeManagerReadImage? after) ? after : null);
+                if (!unchanged)
+                {
+                    throw new NodeManagerRoutingConflictException(
+                        "A NodeManager whose read image the batch replaces changed after preparation.",
+                        batch.RoutingRevision);
+                }
+            }
+            batch.Rebase(serving);
+
+            static bool IsPrefixConsistent(StringTable prepared, StringTable serving)
+            {
+                string[] staged = prepared.ToArray();
+                string[] current = serving.ToArray();
+                int common = Math.Min(staged.Length, current.Length);
+                for (int index = 0; index < common; index++)
+                {
+                    if (!string.Equals(staged[index], current[index], StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Adds the diagnostics conformance image for the batch's current view to its read images.
+        /// </summary>
+        private static ArrayOf<INodeManagerReadImage> PrepareConformanceReadImages(
+            PreparationPayload batch,
+            Dictionary<NodeManagerGeneration, ConformanceUnitsManager.NodeManagerContribution>? stagedConformance)
+        {
+            ArrayOf<INodeManagerReadImage> readImages = batch.ReadImages;
+            if (batch.Entries.Count != 0 && stagedConformance is not null &&
+                batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
+                batch.Server.TryGetDiagnosticsNodeManager() is DiagnosticsNodeManager diagnostics &&
+                batch.RoutingRevision.TryGetGeneration(diagnostics, out NodeManagerGeneration? diagnosticsOwner))
+            {
+                var retiringGenerations = new HashSet<NodeManagerGeneration>(RefEqualityComparer.Default);
+                foreach (BatchEntry entry in batch.Entries)
+                {
+                    if (entry.Current is { } current)
+                    {
+                        retiringGenerations.Add(current.Registration.Identity);
+                    }
+                }
+                if (diagnosticsOwner is not null && !retiringGenerations.Contains(diagnosticsOwner))
+                {
+                    readImages =
+                    [
+                        .. readImages,
+                        catalog.PrepareReadImage(diagnostics, batch.RoutingRevision,
+                            retiringGenerations, stagedConformance)
+                    ];
+                }
+            }
+            return readImages;
+        }
+
+        /// <summary>
         /// Validates or commits a prepared batch: switches routing to the prepared image, retires replaced generations,
         /// and reports cleanup failures after the commit.
         /// </summary>
         /// <param name="batch">The prepared batch to complete.</param>
-        /// <param name="decideAsync">The durable decision callback, or null for a validation candidate.</param>
-        /// <param name="cancellationToken">The token used to cancel the operation.</param>
+        /// <param name="decideAsync">An optional external durable decision.</param>
+        /// <param name="validationOnly">Whether to validate without publishing.</param>
+        /// <param name="readiness">The initializer that requested completion, if any.</param>
         /// <param name="publishCommittedState">The callback invoked after the committed image is installed, or
         /// null.</param>
+        /// <param name="cancellationToken">The token used to cancel the operation.</param>
         /// <returns>The committed result, or null for a validation candidate.</returns>
-        private async ValueTask<NodeManagerBatchResult?> CompleteBatchAsync(
-            PreparedBatch batch,
-            Func<CancellationToken, ValueTask>? decideAsync,
-            CancellationToken cancellationToken,
-            Action? publishCommittedState = null)
+        private async ValueTask<LifecycleResult?> CompleteChangesAsync(
+            PreparationPayload batch,
+            Func<NodeManagerDecisionContext, CancellationToken, ValueTask>? decideAsync,
+            bool validationOnly,
+            NodeManagerReadinessScope? readiness,
+            Action? publishCommittedState,
+            CancellationToken cancellationToken)
         {
-            ThrowIfDecisionCallbackActive();
-
             LifecycleWriter.Mutation mutation =
                 await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
             var retired = new List<RetiredGeneration>();
@@ -2117,12 +2454,13 @@ namespace Opc.Ua.Server
             LifecycleCommit? committedLifecycle = null;
             NodeManagerSlot[] publishedSlots = [];
             ArrayOf<NodeManagerSlotSnapshot> publishedSlotSnapshots = [];
-            GenerationReconciler reconciler = GetGenerationReconciler(batch.Server);
+            GenerationReconciler reconciler = batch.Host.GenerationReconciler;
             GenerationReconciler.ReconciliationWork reconciliation =
-                reconciler.CreateReconciliation(() => EnterLifecycleOperation(), () => m_writer.IsShuttingDown);
+                reconciler.CreateReconciliation(
+                    () => EnterLifecycleOperation(), () => m_writer.IsShuttingDown, batch.Host);
             try
             {
-                EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown);
+                EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
                 foreach (BatchEntry entry in batch.Entries)
                 {
                     if (entry.Next is { ReadinessPending: true } next)
@@ -2141,24 +2479,9 @@ namespace Opc.Ua.Server
                         }
                     }
                 }
-                if (!ReferenceEquals(
-                    batch.Host.RoutingRevision, batch.RoutingRevision))
-                {
-                    throw new NodeManagerRoutingConflictException(
-                        "The address space changed while the batch was prepared.", batch.RoutingRevision);
-                }
+                RebaseOrReject(batch, "The address space changed while the batch was prepared.");
                 foreach (BatchEntry entry in batch.Entries)
                 {
-                    if (entry.Current is not null &&
-                        !ReferenceEquals(
-                            GetCurrentState(
-                                entry.Current.Registration,
-                                batch.Shutdown is not null,
-                                allowRemovalAfterFailedReadiness: entry.Change.Factory is null),
-                            entry.Current))
-                    {
-                        throw new InvalidOperationException("A registration changed while the batch was prepared.");
-                    }
                     if (entry.Current is not null)
                     {
                         NodeManagerGeneration generation = entry.Current.Registration.Identity;
@@ -2175,7 +2498,7 @@ namespace Opc.Ua.Server
                 {
                     if (entry.Current is not null)
                     {
-                        if (decideAsync is not null && entry.Manager is not null)
+                        if (!validationOnly && entry.Manager is not null)
                         {
                             semanticChanges.AddRange(GetSemanticChanges(
                                 entry.Current.Prepared.NodeManager,
@@ -2195,18 +2518,15 @@ namespace Opc.Ua.Server
                             retirement.MigrateLateMonitoredItemsAsync =
                                 () => MigrateLateMonitoredItemsAsync(retirement);
                         }
-                        if (decideAsync is not null)
+                        if (!validationOnly)
                         {
-                            MonitoredItemTransition transition =
-                                entry.Change.TransitionMode == NodeManagerMonitoredItemTransitionMode.Migrate &&
-                                entry.Manager is { } replacement
-                                    ? await PrepareMonitoredItemTransitionAsync(
-                                        entry.Current.Prepared.NodeManager,
-                                        replacement,
-                                        cancellationToken).ConfigureAwait(false)
-                                    : await PrepareMonitoredItemRemovalAsync(
-                                        entry.Current.Prepared.NodeManager,
-                                        cancellationToken).ConfigureAwait(false);
+                            MonitoredItemTransition transition = await PrepareMonitoredItemTransitionAsync(
+                                batch.Server,
+                                entry.Current.Prepared.NodeManager,
+                                entry.Change.TransitionMode == NodeManagerMonitoredItemTransitionMode.Migrate
+                                    ? entry.Manager
+                                    : null,
+                                cancellationToken).ConfigureAwait(false);
                             monitoredItemTransitions.Add(transition);
                             retired[^1].Transition = transition;
                         }
@@ -2221,13 +2541,122 @@ namespace Opc.Ua.Server
                     .Where(entry => entry.Current is not null && entry.Prepared is null)
                     .Select(entry => entry.Current!.Prepared.NodeManager)
                     .ToArrayOf();
-                using PreparedAddressSpaceReferences references =
-                    await batch.Host.PrepareReferencesAsync(
-                        candidates,
-                        removed,
-                        batch.RoutingRevision,
-                        cancellationToken,
-                        batch.CallbackPermit).ConfigureAwait(false);
+                Dictionary<NodeManagerGeneration, ConformanceUnitsManager.NodeManagerContribution>?
+                    stagedConformance = !validationOnly &&
+                        batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: not null }
+                            ? ConformanceUnitsManager.StageContributions(candidates)
+                            : null;
+                // Reference discovery runs outside the writer, so a commit on other managers can move the serving
+                // view meanwhile. The batch is then rebased and discovery repeated against the newer view, which is the
+                // serial outcome. Only a change of the batch's own inputs is a conflict: its registrations, its namespace
+                // indexes, or an exact-revision capture.
+                // Every rebase is caused by another publication, so the server as a whole progresses, but a batch
+                // whose discovery keeps losing to other commits would exhaust its attempts. A batch that was rebased
+                // takes the rebase priority: later commits wait before discovery until it published.
+                ArrayOf<INodeManagerReadImage> readImages;
+                PreparedAddressSpaceReferences? preparedReferences = null;
+                INodeManagerBatchAdmission? acquiredAdmission = null;
+                TaskCompletionSource<bool>? rebasePriority = null;
+                try
+                {
+                    for (int attempt = 1; ; attempt++)
+                    {
+                        if (rebasePriority is null)
+                        {
+                            // Evaluated per attempt: a commit detached from a holder's discovery, or from a callback,
+                            // waits like any other once that discovery or callback has ended.
+                            bool joinsRebasePriority =
+                                !IsNestedInCallback(batch.CallbackPermit) && !RunsInsideRebasePriorityDiscovery();
+                            if (attempt < kRebasePriorityAttempt)
+                            {
+                                if (joinsRebasePriority)
+                                {
+                                    await WaitForRebasePriorityAsync(cancellationToken).ConfigureAwait(false);
+                                }
+                            }
+                            else if (joinsRebasePriority)
+                            {
+                                rebasePriority = await AcquireRebasePriorityAsync(cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                // Never waits: the holder may be the caller, or await it.
+                                rebasePriority = TryAcquireRebasePriority();
+                            }
+                        }
+                        try
+                        {
+                            readImages = PrepareConformanceReadImages(batch, stagedConformance);
+                            // Owner lookups during discovery may await a commit of their own: it must not wait
+                            // for the priority this batch holds, nor for one whose holder may await this batch.
+                            NodeManagerAmbientScope<bool>? discoveryScope = rebasePriority is not null
+                                ? new NodeManagerAmbientScope<bool>(s_insideRebasePriorityDiscovery, true)
+                                : null;
+                            try
+                            {
+                                preparedReferences = await batch.Host.PrepareReferencesAsync(
+                                    candidates,
+                                    removed,
+                                    batch.RoutingRevision,
+                                    cancellationToken,
+                                    batch.CallbackPermit).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                discoveryScope?.Dispose();
+                            }
+                            acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
+                                batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
+                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
+                            if (ReferenceEquals(batch.Host.RoutingRevision, batch.RoutingRevision))
+                            {
+                                break;
+                            }
+                            if (attempt >= kMaxRebaseAttempts)
+                            {
+                                throw new NodeManagerRoutingConflictException(
+                                    "The address space changed while transitions were prepared.", batch.RoutingRevision);
+                            }
+                            RebaseOrReject(batch, "The address space changed while transitions were prepared.");
+                        }
+                        catch (NodeManagerRoutingConflictException stale) when (
+                            stale.StaleDiscovery && acquiredAdmission is null)
+                        {
+                            // The host's own discovery observed a newer view (never a nested batch's conflict raised
+                            // inside an owner callback). Rebase under the writer and discover again.
+                            if (attempt >= kMaxRebaseAttempts || !CanRebase(batch))
+                            {
+                                throw new NodeManagerRoutingConflictException(stale.Message, batch.RoutingRevision);
+                            }
+                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            RebaseOrReject(batch, stale.Message);
+                        }
+                        catch
+                        {
+                            preparedReferences?.Dispose();
+                            acquiredAdmission?.Dispose();
+                            throw;
+                        }
+                        mutation.Dispose();
+                        preparedReferences?.Dispose();
+                        preparedReferences = null;
+                        acquiredAdmission?.Dispose();
+                        acquiredAdmission = null;
+                    }
+                }
+                finally
+                {
+                    // On success the writer is held from here through publication, so no other commit can move the
+                    // view before this batch publishes.
+                    if (rebasePriority is not null)
+                    {
+                        ReleaseRebasePriority(rebasePriority);
+                    }
+                }
+                using PreparedAddressSpaceReferences references = preparedReferences!;
+                using INodeManagerBatchAdmission admission = acquiredAdmission!;
                 foreach (KeyValuePair<IAsyncNodeManager, List<LocalReference>> deferred in references.DeferredRemovals)
                 {
                     RetiredGeneration? retirement = retired.FirstOrDefault(item =>
@@ -2238,18 +2667,6 @@ namespace Opc.Ua.Server
                             "A deferred reference removal has no retiring NodeManager.");
                     }
                     retirement.PendingReferences.AddRange(deferred.Value);
-                }
-
-                using INodeManagerBatchAdmission admission =
-                    await batch.Host.AcquireCommitAdmissionAsync(
-                        batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
-                mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
-                EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown);
-                if (!ReferenceEquals(
-                    batch.Host.RoutingRevision, batch.RoutingRevision))
-                {
-                    throw new NodeManagerRoutingConflictException(
-                        "The address space changed while transitions were prepared.", batch.RoutingRevision);
                 }
                 foreach ((NodeManagerGeneration generation, int stripe) in preparationAdmissions)
                 {
@@ -2266,10 +2683,10 @@ namespace Opc.Ua.Server
                             (!m_registrations.TryGetValue(
                                 entry.Current.Registration.Id,
                                 out RegistrationState? current) ||
-                            !ReferenceEquals(current, entry.Current)))
+                                !ReferenceEquals(current, entry.Current)))
                         {
-                            throw new InvalidOperationException(
-                                "A registration changed while the batch was prepared.");
+                            throw new NodeManagerRoutingConflictException(
+                                "A registration changed while the batch was prepared.", batch.RoutingRevision);
                         }
                     }
 
@@ -2304,7 +2721,8 @@ namespace Opc.Ua.Server
                         .Concat((candidates.ToArray() ?? []).Select(candidate => candidate.Generation))
                 ];
                 var lifecycleCommit = new LifecycleCommit(
-                    this, batch, mutation, decideAsync, committedRegistrations, retired, readinessClaims, reconciler);
+                    this, batch, mutation, decideAsync, validationOnly, committedRegistrations, retired,
+                    readinessClaims, reconciler);
                 committedLifecycle = lifecycleCommit;
                 bool reconciliationStarted = false;
                 async ValueTask PublishCommittedStateAsync()
@@ -2343,23 +2761,34 @@ namespace Opc.Ua.Server
                         Factory: batch.Factory,
                         OriginalFactory: batch.OriginalFactory,
                         FactoryRevision: batch.FactoryRevision,
-                        ReadImages: batch.ReadImages,
+                        ReadImages: readImages,
                         Commit: lifecycleCommit,
                         CaptureCommittedReferences: committed => committedReferences = committed,
                         CancellationToken: cancellationToken,
                         Preparation: batch.Preparation,
                         References: references,
                         CallbackPermit: batch.CallbackPermit,
-                        Admission: admission);
+                        Admission: admission,
+                        Progress: batch.PublicationProgress,
+                        Rebase: CanRebase(batch));
                     committedReferences = await batch.Host.CommitBatchAsync(context).ConfigureAwait(false);
                 }
                 catch (Exception failure) when (
-                    batch.DecisionCommitted && !batch.IsCommitted &&
+                    batch.DecisionCommitted &&
+                    !batch.IsCommitted &&
                     failure is not OutOfMemoryException)
                 {
+                    m_writer.MarkPublicationFailed();
+                    _ = await AbortBatchEntriesAsync(
+                        batch.Server, batch.Host, batch.Entries,
+                        deferUntilShutdown: true).ConfigureAwait(false);
+                    string phase = batch.PublicationProgress.CorePublicationStarted
+                        ? "Core publication started; the prior routing view alone does not prove integrity. "
+                        : "Core publication did not start. ";
                     throw new InvalidOperationException(
-                        "The durable NodeManager decision succeeded, but routing publication failed before the " +
-                        "serving view changed. Candidate cleanup was skipped; restart the server to recover.",
+                        "The durable NodeManager decision succeeded, but publication did not complete. " +
+                        phase + "Candidate cleanup is deferred until server shutdown; " +
+                        "restart the server to recover.",
                         failure);
                 }
                 catch (Exception failure) when (batch.IsCommitted && failure is not OutOfMemoryException)
@@ -2370,7 +2799,7 @@ namespace Opc.Ua.Server
                 {
                     committedReferences ??= lifecycleCommit.CommittedReferences;
                 }
-                if (decideAsync is null)
+                if (validationOnly)
                 {
                     return null;
                 }
@@ -2381,11 +2810,48 @@ namespace Opc.Ua.Server
                 {
                     await initialPublication.WaitForRuntimeAsync().ConfigureAwait(false);
                 }
+                if (batch.Entries.Count != 0 &&
+                    batch.Server is IConformanceUnitsManagerProvider
+                    {
+                        ConformanceUnitsManager: { } conformanceUnitsManager
+                    })
+                {
+                    foreach (RetiredGeneration retirement in retired)
+                    {
+                        try
+                        {
+                            retirement.ConformanceDrain ??= conformanceUnitsManager.BeginNodeManagerCleanup(
+                                retirement.NodeManager, withdraw: true);
+                        }
+                        catch (Exception failure) when (failure is not OutOfMemoryException)
+                        {
+                            reconciliation.ReportOwnedFailure(NodeManagerReconciliationStage.Publication, failure);
+                        }
+                    }
+                    await reconciliation.RunAsync(
+                        NodeManagerReconciliationStage.Publication,
+                        [],
+                        () => conformanceUnitsManager.PublishStagedAsync(stagedConformance, CancellationToken.None))
+                        .ConfigureAwait(false);
+                }
                 try
                 {
                     if (committedReferences is not null)
                     {
                         await committedReferences.ReconcileAdditionsAsync(reconciliation).ConfigureAwait(false);
+                    }
+                    for (int index = 0; index < candidates.Count; index++)
+                    {
+                        PreparedNodeManager candidate = candidates[index];
+                        if (NodeManagerGenerationRegistry.GetIdentity(candidate.NodeManager)
+                            is AsyncCustomNodeManager manager)
+                        {
+                            await reconciliation.RunAsync(
+                                NodeManagerReconciliationStage.References,
+                                [candidate.Generation],
+                                () => manager.PublishRootNotifierReferencesAsync(CancellationToken.None))
+                                .ConfigureAwait(false);
+                        }
                     }
                     foreach (MonitoredItemTransition transition in monitoredItemTransitions)
                     {
@@ -2444,14 +2910,10 @@ namespace Opc.Ua.Server
                     NodeManagerGeneration generation = state.Registration.Identity;
                     if (recoverSources)
                     {
-                        using var readinessScope = new NodeManagerReadinessScope(
-                            batch.Server,
-                            state.Registration.Identity);
                         await reconciliation.RunAsync(
                             NodeManagerReconciliationStage.MonitoredItems,
                             [generation],
-                            () => ResolveUnresolvedSourcesAsync(
-                                batch.Server, generation.NodeManager, CancellationToken.None))
+                            () => batch.Host.ResolvePublishedSourcesAsync(generation, CancellationToken.None))
                             .ConfigureAwait(false);
                     }
                     await reconciliation.RunAsync(
@@ -2459,8 +2921,8 @@ namespace Opc.Ua.Server
                         [generation],
                         () => CompleteReadinessAsync(
                             batch.Server, batch.Host, state,
-                            batch.Initial is not null ? cancellationToken : CancellationToken.None,
-                            batch.Initial))
+                            batch.Initial, readiness,
+                            batch.Initial is not null ? cancellationToken : CancellationToken.None))
                         .ConfigureAwait(false);
                     historianRegistrationsChanged |= state.HistorianRegistrationsPublished;
                 }
@@ -2515,15 +2977,18 @@ namespace Opc.Ua.Server
                 {
                     completed = (uint)retired.Count(item => !m_reclaimer.Contains(item));
                 }
-                return new NodeManagerBatchResult(
+                return new LifecycleResult(
                     batch.Registrations, completed,
                     failures.Count == 0 ? null : new AggregateException(
                         "The batch committed; generation reconciliation remains pending.", failures),
                     lifecycleCommit.Revision,
-                    publishedSlots,
+                    new ArrayOf<NodeManagerSlot>(publishedSlots),
                     Task.WhenAll(retired.Select(item => item.Retirement)),
                     reconciliation.Ticket,
-                    publishedSlotSnapshots);
+                    (publishedSlotSnapshots.ToArray() ?? [])
+                        .Select(static snapshot =>
+                            new NodeManagerGenerationSnapshot(snapshot.Slot, snapshot.Generation))
+                        .ToArrayOf());
             }
             finally
             {
@@ -2564,16 +3029,18 @@ namespace Opc.Ua.Server
             /// <param name="owner">The registration lifecycle owner.</param>
             /// <param name="batch">The prepared unit.</param>
             /// <param name="mutation">The mutation admission for this decision.</param>
-            /// <param name="decideAsync">The application decision, or null for validation.</param>
+            /// <param name="decideAsync">The optional application decision.</param>
+            /// <param name="validationOnly">Whether this plan can only validate publication.</param>
             /// <param name="registrations">The next registration map.</param>
             /// <param name="retired">The prepared retirement records.</param>
             /// <param name="readinessClaims">The states requiring readiness after publication.</param>
             /// <param name="reconciler">The generation checkpoint owner.</param>
             public LifecycleCommit(
                 NodeManagerLifecycle owner,
-                PreparedBatch batch,
+                PreparationPayload batch,
                 LifecycleWriter.Mutation mutation,
-                Func<CancellationToken, ValueTask>? decideAsync,
+                Func<NodeManagerDecisionContext, CancellationToken, ValueTask>? decideAsync,
+                bool validationOnly,
                 Dictionary<Guid, RegistrationState> registrations,
                 List<RetiredGeneration> retired,
                 List<RegistrationState>? readinessClaims,
@@ -2587,10 +3054,17 @@ namespace Opc.Ua.Server
                 m_retired = retired;
                 m_readinessClaims = readinessClaims;
                 m_reconciler = reconciler;
+                Publishes = !validationOnly;
             }
 
             /// <inheritdoc/>
-            public bool HasDecision => m_decideAsync is not null;
+            public bool Publishes { get; }
+
+            /// <inheritdoc/>
+            public LifecycleWriter.Mutation.DecisionWindow EnterPublicationScope()
+            {
+                return m_mutation.EnterDecisionWindow();
+            }
 
             /// <summary>
             /// Gets the revision installed at the routing swap.
@@ -2613,12 +3087,21 @@ namespace Opc.Ua.Server
             public PublishedReferenceChanges? CommittedReferences { get; private set; }
 
             /// <inheritdoc/>
-            public async ValueTask DecideAsync(CancellationToken cancellationToken)
+            public async ValueTask DecideAsync(
+                LifecycleWriter.Mutation.DecisionWindow? reservation,
+                CancellationToken cancellationToken)
             {
-                m_batch.Publication?.ValidateRevision();
-                await m_mutation.DecideAsync(m_decideAsync ??
-                    throw new InvalidOperationException("A validation unit has no durable decision."),
-                    cancellationToken).ConfigureAwait(false);
+                if (!Publishes)
+                {
+                    throw new InvalidOperationException("A validation unit cannot publish.");
+                }
+                m_batch.Publication?.ValidateRevision(m_batch.Server);
+                m_batch.DecisionStarted = true;
+                if (m_decideAsync is not null)
+                {
+                    await m_mutation.DecideAsync(m_decideAsync, reservation, cancellationToken)
+                        .ConfigureAwait(false);
+                }
                 m_batch.DecisionCommitted = true;
             }
 
@@ -2649,7 +3132,8 @@ namespace Opc.Ua.Server
                         if (entry.Current is not null)
                         {
                             if (entry.Change.TransitionMode !=
-                                NodeManagerMonitoredItemTransitionMode.Migrate || entry.Manager is null)
+                                NodeManagerMonitoredItemTransitionMode.Migrate ||
+                                entry.Manager is null)
                             {
                                 NodeManagerGeneration generation = entry.Current.Registration.Identity;
                                 generation.Slot.LateMigrationRevision =
@@ -2669,7 +3153,7 @@ namespace Opc.Ua.Server
                 }
                 if (m_batch.Resolver is not null)
                 {
-                    m_owner.m_server.ComplexTypeResolverHolder?.SetResolver(m_batch.Resolver);
+                    m_owner.m_server.PublishComplexTypeResolver(m_batch.Resolver);
                 }
                 m_reconciler.SupersedeReconciliations();
             }
@@ -2694,13 +3178,13 @@ namespace Opc.Ua.Server
             private readonly NodeManagerLifecycle m_owner;
 
             /// <summary>The prepared unit.</summary>
-            private readonly PreparedBatch m_batch;
+            private readonly PreparationPayload m_batch;
 
             /// <summary>The decision's mutation admission.</summary>
             private readonly LifecycleWriter.Mutation m_mutation;
 
             /// <summary>The external durable decision.</summary>
-            private readonly Func<CancellationToken, ValueTask>? m_decideAsync;
+            private readonly Func<NodeManagerDecisionContext, CancellationToken, ValueTask>? m_decideAsync;
 
             /// <summary>The prepared registration map.</summary>
             private readonly Dictionary<Guid, RegistrationState> m_registrations;
@@ -2718,51 +3202,477 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Rejects lifecycle re-entry from the durable decision callback.
         /// </summary>
-        private void ThrowIfDecisionCallbackActive()
+        private void ThrowIfDecisionCallbackActive(NodeManagerDecisionContext context)
         {
-            m_writer.ThrowIfDecisionCallbackActive();
+            m_writer.ThrowIfDecisionCallbackActive(context);
         }
 
         /// <summary>
-        /// Aborts private candidates and disposes created managers in reverse preparation order.
+        /// Retains and aborts private candidates in reverse preparation order.
         /// </summary>
+        /// <param name="server">The server owning explicit conformance registrations.</param>
         /// <param name="host">The dynamic node manager host.</param>
         /// <param name="entries">The batch entries to abort.</param>
+        /// <param name="deferUntilShutdown">Retains decided candidates without aborting them before shutdown.</param>
         /// <returns>The aggregated cleanup failure, or null if the cleanup succeeded.</returns>
         private async ValueTask<Exception?> AbortBatchEntriesAsync(
+            IServerInternal server,
             IDynamicNodeManagerHost host,
-            List<BatchEntry> entries)
+            List<BatchEntry> entries,
+            bool deferUntilShutdown = false)
         {
-            var failures = new List<Exception>();
+            var candidates = new List<PrivateCandidateCleanup>();
             for (int index = entries.Count - 1; index >= 0; index--)
             {
                 BatchEntry entry = entries[index];
-                if (entry.Prepared is not null)
-                {
-                    try
-                    {
-                        await host.AbortAsync(entry.Prepared, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    catch (Exception failure) when (failure is not OutOfMemoryException)
-                    {
-                        failures.Add(failure);
-                    }
-                }
                 if (entry.TakePrivateManager() is { } manager)
                 {
-                    NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager);
+                    NodeManagerGeneration generation = entry.Prepared?.Generation ??
+                        (NodeManagerGenerationRegistry.Of(server).TryGet(manager, out NodeManagerGeneration? reserved)
+                            ? reserved!
+                            : NodeManagerGenerationRegistry.Of(server).CreateAddition(manager));
+                    candidates.Add(new PrivateCandidateCleanup(manager, entry.Prepared, generation));
+                }
+            }
+            if (candidates.Count == 0)
+            {
+                return null;
+            }
+
+            var cleanup = new PrivateBatchCleanup(host, candidates);
+            lock (m_privateCleanupLock)
+            {
+                if (deferUntilShutdown)
+                {
+                    cleanup.Stage = PrivateCleanupStage.WaitingForShutdown;
+                }
+                m_privateCleanups.Add(cleanup);
+            }
+            return deferUntilShutdown
+                ? null
+                : await StartPrivateBatchCleanupAsync(server, cleanup).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Starts owned private cleanup after its publication or shutdown policy permits destruction.
+        /// </summary>
+        private async ValueTask<Exception?> StartPrivateBatchCleanupAsync(
+            IServerInternal server,
+            PrivateBatchCleanup cleanup)
+        {
+            Task completion = cleanup.Completion.Task;
+            Task drain;
+            try
+            {
+                foreach (PrivateCandidateCleanup candidate in cleanup.Candidates)
+                {
+                    if (candidate.Generation.Gate.State == NodeManagerGenerationState.Prepared)
+                    {
+                        candidate.Generation.Gate.Abort();
+                    }
+                }
+                if (server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } conformance })
+                {
+                    var drains = new List<Task>(cleanup.Candidates.Count);
+                    foreach (PrivateCandidateCleanup candidate in cleanup.Candidates)
+                    {
+                        drains.Add(conformance.BeginNodeManagerCleanup(candidate.Manager, withdraw: false));
+                    }
+                    drain = Task.WhenAll(drains);
+                }
+                else
+                {
+                    drain = Task.CompletedTask;
+                }
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                lock (m_privateCleanupLock)
+                {
+                    cleanup.Completion.TrySetException(failure);
+                }
+                return new AggregateException("Unpublished batch cleanup failed.", failure);
+            }
+
+            lock (m_privateCleanupLock)
+            {
+                cleanup.Stage = PrivateCleanupStage.WaitingForConformance;
+            }
+            bool deferred = !drain.IsCompleted ||
+                cleanup.Candidates.Any(
+                    static candidate => !candidate.Generation.ResourceOwnership.IsCleanupReady ||
+                        !candidate.Generation.IsQuiescent);
+            if (deferred && !ExecutionContext.IsFlowSuppressed())
+            {
+                ExecutionContext.SuppressFlow();
+                try
+                {
+                    _ = CompletePrivateBatchCleanupAsync(cleanup, drain);
+                }
+                finally
+                {
+                    ExecutionContext.RestoreFlow();
+                }
+            }
+            else
+            {
+                _ = CompletePrivateBatchCleanupAsync(cleanup, drain);
+            }
+            if (deferred)
+            {
+                return new NodeManagerCleanupDeferredException(completion);
+            }
+            try
+            {
+                await completion.ConfigureAwait(false);
+                return null;
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                return new AggregateException("Unpublished batch cleanup failed.", failure);
+            }
+        }
+
+        /// <summary>
+        /// Captures the physical completion of private batches still owned by this lifecycle.
+        /// </summary>
+        private Task<bool[]>? CapturePrivateCleanupCompletion()
+        {
+            lock (m_privateCleanupLock)
+            {
+                return m_privateCleanups.Count == 0
+                    ? null
+                    : Task.WhenAll(m_privateCleanups.Select(cleanup => cleanup.Completion.Task));
+            }
+        }
+
+        /// <summary>
+        /// Drains explicit reads before destroying any candidate or its staging dependencies.
+        /// </summary>
+        private async Task CompletePrivateBatchCleanupAsync(PrivateBatchCleanup cleanup, Task drain)
+        {
+            try
+            {
+                await drain.ConfigureAwait(false);
+                while (true)
+                {
+                    PrivateCandidateCleanup candidate;
+                    lock (m_privateCleanupLock)
+                    {
+                        if (cleanup.Candidates.Count == 0)
+                        {
+                            m_privateCleanups.Remove(cleanup);
+                            break;
+                        }
+                        candidate = cleanup.Candidates[0];
+                    }
+
+                    lock (m_privateCleanupLock)
+                    {
+                        cleanup.Stage = PrivateCleanupStage.ProducerShutdown;
+                    }
+                    await CompletePrivateCandidateCleanupAsync(cleanup, candidate).ConfigureAwait(false);
+                    lock (m_privateCleanupLock)
+                    {
+                        cleanup.Candidates.RemoveAt(0);
+                    }
+                }
+                lock (m_privateCleanupLock)
+                {
+                    cleanup.Completion.TrySetResult(true);
+                }
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                lock (m_privateCleanupLock)
+                {
+                    cleanup.Completion.TrySetException(failure);
+                }
+            }
+            catch (OutOfMemoryException failure)
+            {
+                cleanup.Completion.TrySetException(failure);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Cleans one private candidate while retaining its exact recovery admission and confirmation outcome.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// A verified cleanup confirmation must be reconciled before private cleanup can continue.
+        /// </exception>
+        /// <exception cref="AggregateException">
+        /// Private abort and retaining its cleanup failure both fail,
+        /// or private cleanup and restoring recovery admission both fail.
+        /// </exception>
+        private async ValueTask CompletePrivateCandidateCleanupAsync(
+            PrivateBatchCleanup cleanup,
+            PrivateCandidateCleanup candidate)
+        {
+            NodeManagerGeneration generation = candidate.Generation;
+            GenerationGate recoveryGate = generation.CleanupRecoveryGate;
+            try
+            {
+                if (generation.Gate.State == NodeManagerGenerationState.Prepared)
+                {
+                    generation.Gate.Abort();
+                }
+                using NodeManagerGenerationRegistry.ResourceLifetime.CleanupLease physicalCleanup =
+                    await generation.ResourceOwnership.EnterCleanupAsync(generation).ConfigureAwait(false);
+                recoveryGate.Retire();
+                await recoveryGate.WaitForDrainAsync().ConfigureAwait(false);
+                if (!generation.TryClaimCleanupConfirmation(out NodeManagerCleanupFailureHandle? confirmationClaim))
+                {
+                    throw new InvalidOperationException(
+                        "A verified cleanup confirmation must be reconciled before private cleanup can continue.");
+                }
+                bool completed = false;
+                try
+                {
+                    NodeManagerCleanupRecovery.EnsureNoRetainedFailures(generation);
+                    await physicalCleanup.PrepareForShutdownAsync(generation).ConfigureAwait(false);
+                    NodeManagerCleanupRecovery.EnsureNoRetainedFailures(generation);
+                    await physicalCleanup.WaitForQuiescenceAsync().ConfigureAwait(false);
+                    if (!candidate.AbortCompleted)
+                    {
+                        if (candidate.AbortFailure is { } abortFailure)
+                        {
+                            ExceptionDispatchInfo.Capture(abortFailure).Throw();
+                        }
+                        lock (m_privateCleanupLock)
+                        {
+                            cleanup.Stage = PrivateCleanupStage.Abort;
+                        }
+                        if (candidate.Prepared is { } prepared)
+                        {
+                            try
+                            {
+                                await cleanup.Host.AbortAsync(prepared, CancellationToken.None).ConfigureAwait(false);
+                            }
+                            catch (Exception failure) when (failure is not OutOfMemoryException)
+                            {
+                                candidate.AbortFailure = failure;
+                                try
+                                {
+                                    NodeManagerCleanupRecovery.RetainPrivateAbortFailure(
+                                        candidate.Manager,
+                                        generation,
+                                        failure,
+                                        () =>
+                                        {
+                                            lock (m_privateCleanupLock)
+                                            {
+                                                candidate.AbortCompleted = true;
+                                                candidate.ManagerDisposed = true;
+                                                cleanup.Stage = PrivateCleanupStage.CompletedStage;
+                                            }
+                                        });
+                                }
+                                catch (Exception retentionFailure) when (retentionFailure is not OutOfMemoryException)
+                                {
+                                    throw new AggregateException(
+                                        "Private abort and cleanup failure retention failed.",
+                                        failure,
+                                        retentionFailure);
+                                }
+                                throw;
+                            }
+                        }
+                        candidate.AbortCompleted = true;
+                    }
                     if (generation.Gate.State == NodeManagerGenerationState.Prepared)
                     {
                         generation.Gate.Abort();
                     }
-                    Exception? failure = await TryDisposeNodeManagerAsync(manager).ConfigureAwait(false);
-                    if (failure is not null)
+                    CheckPrivateCleanupFailures(cleanup, candidate);
+                    await DisposeNodeManagerAsync(cleanup, candidate).ConfigureAwait(false);
+                    recoveryGate.DisposeGeneration();
+                    NodeManagerGenerationRegistry.CompleteCleanup(generation);
+                    completed = true;
+                }
+                finally
+                {
+                    if (confirmationClaim is { } confirmation)
                     {
-                        failures.Add(failure);
+                        generation.FinishCleanupConfirmationClaim(confirmation, completed);
                     }
                 }
             }
-            return failures.Count == 0 ? null : new AggregateException("Unpublished batch cleanup failed.", failures);
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                lock (m_privateCleanupLock)
+                {
+                    if (recoveryGate.State == NodeManagerGenerationState.Retiring)
+                    {
+                        try
+                        {
+                            recoveryGate.Restore();
+                        }
+                        catch (Exception restoreFailure) when (restoreFailure is not OutOfMemoryException)
+                        {
+                            throw new AggregateException(
+                                "Private cleanup and recovery admission failed.", failure, restoreFailure);
+                        }
+                    }
+                }
+                throw;
+            }
+            catch (OutOfMemoryException failure)
+            {
+                try
+                {
+                    if (recoveryGate.State == NodeManagerGenerationState.Retiring)
+                    {
+                        recoveryGate.Restore();
+                    }
+                }
+                finally
+                {
+                    cleanup.Completion.TrySetException(failure);
+                }
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Resumes an exact confirmed private candidate only after a retryable or completed stage.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// An earlier candidate must finish first, or the failed cleanup stage cannot safely be retried automatically.
+        /// </exception>
+        internal async ValueTask ResumePrivateCleanupAfterConfirmationAsync(NodeManagerGeneration generation)
+        {
+            PrivateBatchCleanup? cleanup;
+            Task completion;
+            bool start = false;
+            lock (m_privateCleanupLock)
+            {
+                cleanup = m_privateCleanups.FirstOrDefault(current =>
+                    current.Candidates.Any(candidate => ReferenceEquals(candidate.Generation, generation)));
+                if (cleanup is null ||
+                    cleanup.Stage is
+                        PrivateCleanupStage.WaitingForConformance or PrivateCleanupStage.WaitingForShutdown)
+                {
+                    return;
+                }
+                if (!ReferenceEquals(cleanup.Candidates[0].Generation, generation))
+                {
+                    throw new InvalidOperationException(
+                        "A preceding private candidate must finish cleanup before this candidate can resume.");
+                }
+                if (!cleanup.Completion.Task.IsCompleted)
+                {
+                    completion = cleanup.Completion.Task;
+                }
+                else
+                {
+                    if (cleanup.Stage is not (
+                        PrivateCleanupStage.ProducerShutdown or PrivateCleanupStage.CompletedStage))
+                    {
+                        throw new InvalidOperationException(
+                            "The failed private cleanup stage cannot safely be retried automatically.");
+                    }
+                    cleanup.Completion = new TaskCompletionSource<bool>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    completion = cleanup.Completion.Task;
+                    start = true;
+                }
+            }
+            if (start)
+            {
+                if (!ExecutionContext.IsFlowSuppressed())
+                {
+                    using (ExecutionContext.SuppressFlow())
+                    {
+                        _ = CompletePrivateBatchCleanupAsync(cleanup, Task.CompletedTask);
+                    }
+                }
+                else
+                {
+                    _ = CompletePrivateBatchCleanupAsync(cleanup, Task.CompletedTask);
+                }
+            }
+            await completion.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Identifies the current stage of private candidate cleanup.
+        /// </summary>
+        private enum PrivateCleanupStage
+        {
+            Reserving,
+            WaitingForShutdown,
+            WaitingForConformance,
+            ProducerShutdown,
+            Abort,
+            Disposal,
+            StagingDisposal,
+            CompletedStage
+        }
+
+        /// <summary>
+        /// Owns the unfinished candidates and physical cleanup result of one private batch.
+        /// </summary>
+        private sealed class PrivateBatchCleanup(
+            IDynamicNodeManagerHost host,
+            List<PrivateCandidateCleanup> candidates)
+        {
+            /// <summary>
+            /// Gets the host used for candidate abort.
+            /// </summary>
+            internal IDynamicNodeManagerHost Host { get; } = host;
+
+            /// <summary>
+            /// Gets the candidates still owned by this cleanup.
+            /// </summary>
+            internal List<PrivateCandidateCleanup> Candidates { get; } = candidates;
+
+            /// <summary>
+            /// Gets the completion of the complete physical cleanup.
+            /// </summary>
+            internal TaskCompletionSource<bool> Completion { get; set; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            /// <summary>
+            /// Gets or sets the current cleanup stage.
+            /// </summary>
+            internal PrivateCleanupStage Stage { get; set; }
+        }
+
+        /// <summary>
+        /// Retains one exact candidate, its prepared state, and its recovery identity.
+        /// </summary>
+        private sealed class PrivateCandidateCleanup(
+            IAsyncNodeManager manager,
+            PreparedNodeManager? prepared,
+            NodeManagerGeneration generation)
+        {
+            /// <summary>Gets the candidate retained by the cleanup owner.</summary>
+            internal IAsyncNodeManager Manager { get; } = manager;
+
+            /// <summary>Gets its prepared state, if preparation started.</summary>
+            internal PreparedNodeManager? Prepared { get; } = prepared;
+
+            /// <summary>Gets the candidate's recovery identity.</summary>
+            internal NodeManagerGeneration Generation { get; } = generation;
+
+            /// <summary>Gets or sets whether the private abort callback completed.</summary>
+            internal bool AbortCompleted { get; set; }
+
+            /// <summary>
+            /// Gets or sets the original abort failure, preventing unverified callback replay.
+            /// </summary>
+            internal Exception? AbortFailure { get; set; }
+
+            /// <summary>Gets or sets whether candidate metadata was detached.</summary>
+            internal bool Detached { get; set; }
+
+            /// <summary>Gets or sets whether manager disposal completed.</summary>
+            internal bool ManagerDisposed { get; set; }
+
+            /// <summary>Gets or sets whether staged resource disposal completed.</summary>
+            internal bool StagingDisposed { get; set; }
         }
 
         /// <summary>
@@ -2775,7 +3685,7 @@ namespace Opc.Ua.Server
             /// </summary>
             /// <param name="change">The requested change.</param>
             /// <param name="current">The registration state being replaced or retired, or null.</param>
-            public BatchEntry(NodeManagerBatchChange change, RegistrationState? current)
+            public BatchEntry(LifecycleChange change, RegistrationState? current)
             {
                 Change = change;
                 Current = current;
@@ -2784,7 +3694,7 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets the requested change.
             /// </summary>
-            public NodeManagerBatchChange Change { get; }
+            public LifecycleChange Change { get; }
 
             /// <summary>
             /// Gets the registration state being replaced or retired, or null for an addition.
@@ -2799,6 +3709,11 @@ namespace Opc.Ua.Server
                 get => m_manager;
                 set => m_manager = value;
             }
+
+            /// <summary>
+            /// Gets or sets the drain plan for the exact borrowed successor.
+            /// </summary>
+            public NodeManagerHandoffCandidate? Handoff { get; set; }
 
             /// <summary>
             /// Gets or sets the prepared node manager of the change.
@@ -2818,7 +3733,9 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Transfers the private manager to the sole disposal caller, including after a failed abort.
             /// </summary>
-            /// <returns>The manager to dispose, or null after disposal ownership was transferred or published.</returns>
+            /// <returns>
+            /// The manager to dispose, or null after disposal ownership was transferred or published.
+            /// </returns>
             public IAsyncNodeManager? TakePrivateManager()
             {
                 return Prepared?.Published == true ? null : Interlocked.Exchange(ref m_manager, null);
@@ -2829,9 +3746,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Prepared publication unit that holds the lifecycle operation until it is committed or disposed.
+        /// Data owned by one preparation until publication or transfer to independent private cleanup.
         /// </summary>
-        private sealed class PreparedBatch : IPreparedNodeManagerBatch
+        private sealed class PreparationPayload
         {
             /// <summary>
             /// Creates a prepared batch.
@@ -2850,13 +3767,12 @@ namespace Opc.Ua.Server
             /// <param name="originalFactory">The published encodeable factory.</param>
             /// <param name="factoryRevision">The revision of the published factory.</param>
             /// <param name="resolver">The data type definition resolver, or null.</param>
-            /// <param name="validationOnly">Whether the batch is a validation candidate.</param>
             /// <param name="preparation">The explicit private staging metadata.</param>
             /// <param name="publication">The optimistic publication session, or null for a standalone batch.</param>
             /// <param name="initial">The explicit initial-publication capability, or null for runtime changes.</param>
             /// <param name="shutdown">The explicit shutdown publication capability, or null.</param>
             /// <param name="callbackPermit">The callback permit captured when preparation began, if any.</param>
-            public PreparedBatch(
+            public PreparationPayload(
                 NodeManagerLifecycle owner,
                 IServerInternal server,
                 IDynamicNodeManagerHost host,
@@ -2871,19 +3787,18 @@ namespace Opc.Ua.Server
                 EncodeableFactory originalFactory,
                 long factoryRevision,
                 IDataTypeDefinitionResolver? resolver,
-                bool validationOnly,
                 ChangePreparer preparation,
                 LifecycleWriter.PublicationSession? publication,
                 InitialPublication? initial,
                 ShutdownPublication? shutdown,
                 NodeManagerCallbackPermit? callbackPermit)
             {
-                m_owner = owner;
+                Owner = owner;
                 Preparation = preparation;
                 Server = server;
                 Host = host;
                 Entries = entries;
-                m_operation = operation;
+                Operation = operation;
                 NamespaceCount = namespaceCount;
                 RoutingRevision = routingRevision;
                 TypeTree = typeTree;
@@ -2893,14 +3808,23 @@ namespace Opc.Ua.Server
                 OriginalFactory = originalFactory;
                 FactoryRevision = factoryRevision;
                 Resolver = resolver;
-                IsValidationOnly = validationOnly;
                 Publication = publication;
                 Initial = initial;
                 Shutdown = shutdown;
                 CallbackPermit = callbackPermit;
                 Registrations = entries.Where(entry => entry.Next is not null)
-                    .Select(entry => entry.Next!.Registration).ToArrayOf();
+                    .Select(entry => new NodeManagerRegistrationSnapshot(entry.Next!.Registration)).ToArrayOf();
             }
+
+            /// <summary>
+            /// Gets the registration and cleanup owner while preparation is active.
+            /// </summary>
+            public NodeManagerLifecycle Owner { get; }
+
+            /// <summary>
+            /// Gets the operation transferred to this preparation.
+            /// </summary>
+            public OperationLifetime Operation { get; }
 
             /// <summary>
             /// Gets the explicit staging metadata owned by this preparation.
@@ -2930,7 +3854,7 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets the registrations the batch publishes.
             /// </summary>
-            public ArrayOf<NodeManagerRegistration> Registrations { get; }
+            public ArrayOf<NodeManagerRegistrationSnapshot> Registrations { get; }
 
             /// <summary>
             /// Gets or sets whether the batch was committed.
@@ -2943,9 +3867,20 @@ namespace Opc.Ua.Server
             public bool DecisionCommitted { get; set; }
 
             /// <summary>
-            /// Gets whether the batch is a validation candidate that cannot be committed.
+            /// Gets or sets whether the durable decision callback was invoked. Only conflicts the host detects
+            /// before this point are reported as a retryable <see cref="NodeManagerLifecycleConflictException"/>.
             /// </summary>
-            public bool IsValidationOnly { get; }
+            public bool DecisionStarted { get; set; }
+
+            /// <summary>
+            /// Gets the sole worker allowed to commit this replacement.
+            /// </summary>
+            public HandoffRequest? Handoff { get; init; }
+
+            /// <summary>
+            /// Tracks the first irreversible core mutation independently of the decision and route swap.
+            /// </summary>
+            public AddressSpacePublisher.PublicationProgress PublicationProgress { get; } = new();
 
             /// <summary>
             /// Gets the server the batch was prepared for.
@@ -2968,9 +3903,20 @@ namespace Opc.Ua.Server
             public int NamespaceCount { get; }
 
             /// <summary>
-            /// Gets the serving view that must remain current until publication admission.
+            /// Gets the serving view the batch is prepared against. It must be current at publication admission.
+            /// A batch whose own inputs did not change is rebased onto a newer view instead of being rejected.
             /// </summary>
-            public NodeManagerRoutingTable.RoutingSnapshot RoutingRevision { get; }
+            public NodeManagerRoutingTable.RoutingSnapshot RoutingRevision { get; private set; }
+
+            /// <summary>
+            /// Moves the batch onto a newer serving view. The caller holds the lifecycle writer and has verified
+            /// that every registration the batch replaces or removes is still current.
+            /// </summary>
+            /// <param name="current">The current serving view.</param>
+            public void Rebase(NodeManagerRoutingTable.RoutingSnapshot current)
+            {
+                RoutingRevision = current;
+            }
 
             /// <summary>
             /// Gets the private type tree image of the batch.
@@ -3010,291 +3956,685 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets the read images published together with the batch.
             /// </summary>
-            public ArrayOf<INodeManagerReadImage> ReadImages { get; private set; }
+            public ArrayOf<INodeManagerReadImage> ReadImages { get; set; }
 
             /// <summary>
-            /// Binds the read images that are published with the batch. This can be done once before the batch is
-            /// consumed.
+            /// Gets the slot-checked metadata awaiting consumption.
             /// </summary>
-            /// <param name="images">The read images to bind.</param>
-            public void BindReadImages(ArrayOf<INodeManagerReadImage> images)
+            public Dictionary<NodeManagerSlot, INodeManagerReadImage> Metadata { get; } = [];
+        }
+
+        /// <summary>
+        /// Native transaction state with a single preparation payload and cached terminal cleanup outcome.
+        /// </summary>
+        private sealed class PreparedChanges : IPreparedChanges
+        {
+            /// <summary>
+            /// Takes ownership of private preparation data and captures non-owning inspection descriptors.
+            /// </summary>
+            public PreparedChanges(
+                PreparationPayload payload, bool validationOnly, NodeManagerReadinessScope? readiness)
             {
-                if (images.IsNull)
+                m_payload = payload;
+                m_requiresHandoff = payload.Handoff is not null;
+                m_validationOnly = validationOnly;
+                m_readiness = readiness;
+                Registrations = payload.Registrations;
+                Slots = payload.Entries.Select(entry =>
+                    entry.Next?.Registration.Slot ?? entry.Current!.Registration.Slot).ToArrayOf();
+            }
+
+            /// <inheritdoc/>
+            public ArrayOf<NodeManagerSlot> Slots { get; private set; }
+
+            /// <inheritdoc/>
+            public ArrayOf<NodeManagerRegistrationSnapshot> Registrations { get; }
+
+            /// <inheritdoc/>
+            public bool IsCommitted
+            {
+                get
                 {
-                    throw new ArgumentNullException(nameof(images));
-                }
-                ArrayOf<INodeManagerReadImage> captured = [.. images];
-                lock (m_stateGate)
-                {
-                    if (m_state != 0 || m_readImagesBound)
+                    lock (m_state)
                     {
-                        throw new InvalidOperationException(
-                            "Read images must be bound once before consuming the batch.");
+                        return m_payload?.IsCommitted ?? m_committed;
                     }
-                    ReadImages = captured;
-                    m_readImagesBound = true;
                 }
             }
 
-            /// <summary>
-            /// Commits the batch.
-            /// </summary>
-            /// <param name="decideAsync">The durable decision callback.</param>
-            /// <param name="cancellationToken">The token used to cancel the operation.</param>
-            /// <returns>The committed result.</returns>
-            public ValueTask<NodeManagerBatchResult> CommitAsync(
-                Func<CancellationToken, ValueTask> decideAsync,
+            /// <inheritdoc/>
+            public void SetMetadata(INodeManagerReadImage metadata)
+            {
+                SetMetadataCore(null, metadata);
+            }
+
+            /// <inheritdoc/>
+            public void SetMetadata(NodeManagerSlot slot, INodeManagerReadImage metadata)
+            {
+                if (slot is null)
+                {
+                    throw new ArgumentNullException(nameof(slot));
+                }
+                SetMetadataCore(slot, metadata);
+            }
+
+            /// <inheritdoc/>
+            public ValueTask<LifecycleResult> CommitAsync(
+                Func<CancellationToken, ValueTask>? decideAsync = null,
                 CancellationToken cancellationToken = default)
             {
-                return CommitCoreAsync(decideAsync, null, cancellationToken);
+                return CommitCoreAsync(
+                    decideAsync is null ? null : (_, token) => decideAsync(token), null, null,
+                    null, cancellationToken);
             }
 
-            /// <summary>
-            /// Commits the batch and invokes a callback once the committed image is installed.
-            /// </summary>
-            /// <param name="decideAsync">The durable decision callback.</param>
-            /// <param name="publishCommittedState">The callback invoked after the commit.</param>
-            /// <param name="cancellationToken">The token used to cancel the operation.</param>
-            /// <returns>The committed result.</returns>
-            public ValueTask<NodeManagerBatchResult> CommitAsync(
-                Func<CancellationToken, ValueTask> decideAsync,
+            /// <inheritdoc/>
+            public ValueTask<LifecycleResult> CommitAsync(
+                Func<CancellationToken, ValueTask>? decideAsync,
                 Action publishCommittedState,
                 CancellationToken cancellationToken = default)
             {
                 return CommitCoreAsync(
-                    decideAsync,
+                    decideAsync is null ? null : (_, token) => decideAsync(token),
                     publishCommittedState ?? throw new ArgumentNullException(nameof(publishCommittedState)),
+                    null,
+                    null,
                     cancellationToken);
             }
 
-            /// <summary>
-            /// Validates the batch without committing it.
-            /// </summary>
-            /// <param name="cancellationToken">The token used to cancel the operation.</param>
-            /// <returns>A task that completes when the validation finished.</returns>
-            public async ValueTask ValidateAsync(CancellationToken cancellationToken)
+            /// <inheritdoc/>
+            public ValueTask<LifecycleResult> CommitWithDecisionAsync(
+                Func<NodeManagerDecisionContext, CancellationToken, ValueTask> decideAsync,
+                Action? publishCommittedState = null,
+                CancellationToken cancellationToken = default)
             {
-                _ = await CompleteAsync(null, null, cancellationToken).ConfigureAwait(false);
+                return CommitCoreAsync(
+                    decideAsync ?? throw new ArgumentNullException(nameof(decideAsync)),
+                    publishCommittedState,
+                    null,
+                    null,
+                    cancellationToken);
+            }
+
+            /// <inheritdoc/>
+            public ValueTask<LifecycleResult> CommitInMemoryAsync(
+                NodeManagerDecisionContext decisionContext,
+                CancellationToken cancellationToken)
+            {
+                return CommitCoreAsync(null, null,
+                    decisionContext ?? throw new ArgumentNullException(nameof(decisionContext)),
+                    null, cancellationToken);
             }
 
             /// <summary>
-            /// Rolls back the batch if it was not committed and releases its lifecycle operation.
+            /// Commits dependent publication under an explicit readiness scope.
             /// </summary>
-            /// <returns>A task that completes when the cleanup finished.</returns>
-            public async ValueTask DisposeAsync()
+            internal ValueTask<LifecycleResult> CommitWithReadinessAsync(
+                NodeManagerReadinessScope readiness,
+                CancellationToken cancellationToken)
             {
-                m_owner.ThrowIfDecisionCallbackActive();
+                return CommitCoreAsync(null, null, null, readiness, cancellationToken);
+            }
 
-                int state;
-                lock (m_stateGate)
+            /// <inheritdoc/>
+            public ValueTask DisposeAsync()
+            {
+                return DisposeCoreAsync(null);
+            }
+
+            /// <inheritdoc/>
+            public ValueTask DisposeAsync(NodeManagerDecisionContext decisionContext)
+            {
+                return DisposeCoreAsync(decisionContext ?? throw new ArgumentNullException(nameof(decisionContext)));
+            }
+
+            private ValueTask DisposeCoreAsync(
+                NodeManagerDecisionContext? decisionContext, HandoffRequest? handoff = null)
+            {
+                PreparationPayload payload;
+                lock (m_state)
                 {
-                    state = Interlocked.CompareExchange(ref m_state, 2, 0);
-                }
-                if (state == 1)
-                {
-                    await m_finished.Task.ConfigureAwait(false);
-                }
-                OperationLifetime? operation = Interlocked.Exchange(ref m_operation, null);
-                try
-                {
-                    if (operation is null)
+                    if (m_requiresHandoff && handoff is null)
                     {
-                        return;
+                        throw new NotSupportedException("Only the owning server worker may dispose this handoff.");
                     }
-                    if (!IsCommitted && !DecisionCommitted)
+                    if (decisionContext is not null)
                     {
-                        Exception? failure = await m_owner.AbortBatchEntriesAsync(
-                            Host, Entries).ConfigureAwait(false);
-                        if (failure is not null)
+                        m_payload?.Owner.ThrowIfDecisionCallbackActive(decisionContext);
+                    }
+                    if (m_consumed)
+                    {
+                        return new ValueTask(m_finished.Task);
+                    }
+                    payload = m_payload ??
+                        throw new InvalidOperationException("The prepared changes have already been disposed.");
+                    m_consumed = true;
+                    m_inspectionEnded = true;
+                    payload.Metadata.Clear();
+                }
+                _ = AbortAsync(payload);
+                return new ValueTask(m_finished.Task);
+            }
+
+            /// <summary>
+            /// Releases the worker's private preparation without exposing its completion to other callers.
+            /// </summary>
+            public ValueTask DisposeHandoffAsync(HandoffRequest handoff)
+            {
+                return DisposeCoreAsync(null, handoff);
+            }
+
+            /// <summary>
+            /// Ends borrowed inspection access before validation or failure cleanup begins.
+            /// </summary>
+            internal void EndInspection()
+            {
+                lock (m_state)
+                {
+                    m_inspectionEnded = true;
+                }
+            }
+
+            /// <summary>
+            /// Validates without deciding, then joins the same single cleanup attempt as disposal.
+            /// </summary>
+            /// <exception cref="InvalidOperationException">This preparation is not a validation candidate.</exception>
+            internal ValueTask ValidateAsync(CancellationToken cancellationToken)
+            {
+                PreparationPayload? payload;
+                lock (m_state)
+                {
+                    if (!m_validationOnly)
+                    {
+                        throw new InvalidOperationException("Only validation candidates can be validated.");
+                    }
+                    payload = m_consumed ? null : m_payload;
+                    if (payload is not null)
+                    {
+                        ConsumeMetadata(payload);
+                    }
+                }
+                return new ValueTask(payload is null
+                    ? RejectAfterDisposalAsync()
+                    : CompleteAsync(payload, null, null, m_readiness,
+                        cancellationToken));
+            }
+
+            /// <summary>
+            /// Resolves and validates one exact metadata owner before transaction consumption.
+            /// </summary>
+            /// <exception cref="ArgumentNullException"><paramref name="metadata"/> is null.</exception>
+            /// <exception cref="ArgumentException">
+            /// Metadata does not identify the exact requested generation,
+            /// or its owner is neither a candidate nor an unchanged live generation in this unit.
+            /// </exception>
+            /// <exception cref="InvalidOperationException">
+            /// Preparation has been consumed or inspection has ended, or metadata is already bound for the slot.
+            /// </exception>
+            private void SetMetadataCore(NodeManagerSlot? slot, INodeManagerReadImage metadata)
+            {
+                if (metadata is null)
+                {
+                    throw new ArgumentNullException(nameof(metadata));
+                }
+                lock (m_state)
+                {
+                    PreparationPayload payload = GetOpenPayload();
+                    if (metadata.Owner is not { } owner ||
+                        !NodeManagerGenerationRegistry.Of(payload.Server).TryGet(
+                            owner, out NodeManagerGeneration? generation) ||
+                        generation is null ||
+                        (slot is not null && !ReferenceEquals(generation.Slot, slot)))
+                    {
+                        throw new ArgumentException(
+                            "Metadata must identify the exact generation owner.", nameof(metadata));
+                    }
+                    slot ??= generation.Slot;
+                    RegistrationState? candidate = payload.Entries
+                        .FirstOrDefault(entry => ReferenceEquals(entry.Next?.Registration.Slot, slot))?.Next;
+                    bool validOwner;
+                    if (candidate is not null)
+                    {
+                        validOwner = ReferenceEquals(candidate.Registration.Identity, generation);
+                    }
+                    else
+                    {
+                        lock (payload.Owner.m_registrationLock)
                         {
-                            throw failure;
+                            validOwner = !payload.Entries.Any(entry =>
+                                    ReferenceEquals(entry.Current?.Registration.Slot, slot)) &&
+                                payload.RoutingRevision.Generations.Any(
+                                    current => ReferenceEquals(current, generation)) &&
+                                payload.Owner.m_registrations.TryGetValue(slot.Id, out RegistrationState? live) &&
+                                ReferenceEquals(live.Registration.Slot, slot) &&
+                                ReferenceEquals(live.Registration.Identity, generation);
                         }
                     }
-                }
-                finally
-                {
-                    operation?.Dispose();
-                }
-            }
-
-            private async ValueTask<NodeManagerBatchResult> CommitCoreAsync(
-                Func<CancellationToken, ValueTask> decideAsync,
-                Action? publishCommittedState,
-                CancellationToken cancellationToken)
-            {
-                if (decideAsync is null)
-                {
-                    throw new ArgumentNullException(nameof(decideAsync));
-                }
-                return await CompleteAsync(decideAsync, publishCommittedState, cancellationToken)
-                    .ConfigureAwait(false) ??
-                    throw new InvalidOperationException("A publication returned no committed result.");
-            }
-
-            private async ValueTask<NodeManagerBatchResult?> CompleteAsync(
-                Func<CancellationToken, ValueTask>? decideAsync,
-                Action? publishCommittedState,
-                CancellationToken cancellationToken)
-            {
-                m_owner.ThrowIfDecisionCallbackActive();
-
-                if (IsValidationOnly != (decideAsync is null))
-                {
-                    throw new InvalidOperationException("A validation candidate cannot be committed.");
-                }
-                lock (m_stateGate)
-                {
-                    if (Interlocked.CompareExchange(ref m_state, 1, 0) != 0)
+                    if (!validOwner)
                     {
-                        throw new InvalidOperationException("The prepared batch has already been consumed.");
+                        throw new ArgumentException(
+                            "Metadata must belong to a candidate or unchanged live generation in this unit.",
+                            nameof(metadata));
+                    }
+                    if (!payload.Metadata.TryAdd(slot, metadata))
+                    {
+                        throw new InvalidOperationException("Metadata is already bound for this slot.");
+                    }
+                    if (payload.Entries.Count == 0)
+                    {
+                        Slots = [.. Slots, slot];
                     }
                 }
-                bool commitFailed = false;
+            }
+
+            /// <summary>
+            /// Admits one commit, with overlapping callers joining its result instead of replaying decisions.
+            /// </summary>
+            /// <exception cref="InvalidOperationException">
+            /// This is a validation-only candidate, or its preparation is no longer open.
+            /// </exception>
+            private ValueTask<LifecycleResult> CommitCoreAsync(
+                Func<NodeManagerDecisionContext, CancellationToken, ValueTask>? decideAsync,
+                Action? publishCommittedState,
+                NodeManagerDecisionContext? decisionContext,
+                NodeManagerReadinessScope? readiness,
+                CancellationToken cancellationToken,
+                HandoffRequest? handoff = null)
+            {
+                PreparationPayload payload;
+                TaskCompletionSource<LifecycleResult> commitCompletion;
+                lock (m_state)
+                {
+                    if (m_requiresHandoff &&
+                        (handoff is null || m_payload is null || !ReferenceEquals(handoff, m_payload.Handoff) ||
+                            m_commitCompletion is not null || decideAsync is not null ||
+                            publishCommittedState is not null || readiness is not null))
+                    {
+                        throw new NotSupportedException("Only the owning server worker may commit this handoff.");
+                    }
+                    if (decisionContext is not null)
+                    {
+                        m_payload?.Owner.ThrowIfDecisionCallbackActive(decisionContext);
+                    }
+                    if (m_validationOnly)
+                    {
+                        throw new InvalidOperationException("A validation candidate cannot be committed.");
+                    }
+                    if (m_commitCompletion is { } completion)
+                    {
+                        return new ValueTask<LifecycleResult>(completion.Task);
+                    }
+                    if (m_consumed)
+                    {
+                        return new ValueTask<LifecycleResult>(RejectAfterDisposalAsync());
+                    }
+                    payload = GetOpenPayload();
+                    ConsumeMetadata(payload);
+                    commitCompletion = m_commitCompletion = new TaskCompletionSource<LifecycleResult>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+                _ = CompleteAsync(
+                    payload, decideAsync, publishCommittedState, m_readiness ?? readiness, cancellationToken);
+                return new ValueTask<LifecycleResult>(commitCompletion.Task);
+            }
+
+            /// <summary>
+            /// Consumes the worker's authority to commit its exact prepared successor.
+            /// </summary>
+            public ValueTask<LifecycleResult> CommitHandoffAsync(
+                HandoffRequest handoff, CancellationToken cancellationToken)
+            {
+                return CommitCoreAsync(null, null, null, null, cancellationToken, handoff);
+            }
+
+            /// <summary>
+            /// Executes one commit or validation and releases preparation after publication or cleanup transfer.
+            /// </summary>
+            // TODO: Remove this suppression when RCS1140 distinguishes failure on a separate completion task.
+            [SuppressMessage(
+                "Documentation",
+                "RCS1140:Add exception to documentation comment",
+                Justification = "The caught publication failure faults the commit completion, not this helper task.")]
+            private async Task CompleteAsync(
+                PreparationPayload payload,
+                Func<NodeManagerDecisionContext, CancellationToken, ValueTask>? decideAsync,
+                Action? publishCommittedState,
+                NodeManagerReadinessScope? readiness,
+                CancellationToken cancellationToken)
+            {
+                LifecycleResult? result = null;
+                Exception? executionFailure = null;
+                Exception? cleanupFailure = null;
                 try
                 {
                     try
                     {
-                        if (m_operation is null)
+                        result = payload.Handoff is null
+                            ? await payload.Owner.CompleteChangesAsync(
+                                payload, decideAsync, m_validationOnly, readiness,
+                                publishCommittedState, cancellationToken).ConfigureAwait(false)
+                            : await payload.Owner.CompleteHandoffAsync(payload, cancellationToken)
+                                .ConfigureAwait(false);
+                        if (!m_validationOnly && result is null)
                         {
-                            throw new InvalidOperationException(
-                                "The prepared batch no longer owns its lifecycle operation.");
+                            throw new InvalidOperationException("A publication returned no committed result.");
                         }
-                        return await m_owner.CompleteBatchAsync(
-                            this, decideAsync, cancellationToken, publishCommittedState).ConfigureAwait(false);
                     }
-                    catch (NodeManagerRoutingConflictException failure) when (
-                        failure.Batch is null && ReferenceEquals(failure.RoutingRevision, RoutingRevision))
+                    catch (Exception failure) when (failure is not OutOfMemoryException)
                     {
-                        throw new InvalidOperationException(
-                            failure.Message, new NodeManagerRoutingConflictException(failure, this));
+                        // A stale type, factory, namespace or reference image the host found before invoking the
+                        // decision is the same retryable conflict as a stale routing view. Exceptions from the
+                        // decision callback itself pass through unchanged.
+                        executionFailure = failure is OptimisticPublicationConflictException &&
+                            !payload.DecisionStarted && !payload.IsCommitted
+                                ? new NodeManagerLifecycleConflictException(failure.Message, failure)
+                                : failure;
                     }
-                    catch (OptimisticPublicationConflictException failure)
+                    if (!payload.IsCommitted &&
+                        !payload.DecisionCommitted &&
+                        (m_validationOnly || executionFailure is not null))
                     {
-                        throw new InvalidOperationException(
-                            failure.Message, new NodeManagerPreparedConflictException(failure, this));
+                        cleanupFailure = await CleanupAsync(payload, waitForCleanup: m_validationOnly)
+                            .ConfigureAwait(false);
                     }
                 }
-                catch (Exception failure) when (
-                    decideAsync is not null && !IsCommitted && !DecisionCommitted &&
-                    failure is not OutOfMemoryException)
+                catch (OutOfMemoryException failure)
                 {
-                    commitFailed = true;
-                    Exception? cleanupFailure;
-                    try
+                    m_commitCompletion?.TrySetException(failure);
+                    m_finished.TrySetException(failure);
+                    if (m_validationOnly)
                     {
-                        cleanupFailure = await m_owner.AbortBatchEntriesAsync(Host, Entries).ConfigureAwait(false);
+                        throw;
                     }
-                    catch (Exception cleanup) when (cleanup is not OutOfMemoryException)
-                    {
-                        cleanupFailure = cleanup;
-                    }
-                    if (cleanupFailure is not null)
-                    {
-                        throw new AggregateException(
-                            "The prepared commit failed and candidate cleanup also failed.",
-                            failure,
-                            cleanupFailure);
-                    }
-                    throw;
+                    return;
                 }
-                finally
+                ReleasePayload(ref payload, cleanupFailure);
+                if (executionFailure is not null && cleanupFailure is not null)
                 {
-                    if (IsCommitted || DecisionCommitted || commitFailed)
+                    executionFailure = new AggregateException(
+                        m_validationOnly
+                            ? "Private validation and candidate cleanup both failed."
+                            : "The prepared commit failed and candidate cleanup also failed.",
+                        executionFailure, cleanupFailure);
+                }
+                if (m_validationOnly)
+                {
+                    if ((executionFailure ?? cleanupFailure) is { } failure)
                     {
-                        Interlocked.Exchange(ref m_operation, null)?.Dispose();
+                        ExceptionDispatchInfo.Capture(failure).Throw();
                     }
-                    Volatile.Write(ref m_state, 2);
+                }
+                else if (executionFailure is null)
+                {
+                    m_commitCompletion!.TrySetResult(result!);
+                }
+                else
+                {
+                    m_commitCompletion!.TrySetException(executionFailure);
+                }
+            }
+
+            /// <summary>
+            /// Joins terminal cleanup before rejecting consumed commit or validation without replaying preparation.
+            /// </summary>
+            /// <exception cref="InvalidOperationException">
+            /// The commit or validation preparation has already been consumed or disposed.
+            /// </exception>
+            private async Task<LifecycleResult> RejectAfterDisposalAsync()
+            {
+                await m_finished.Task.ConfigureAwait(false);
+                throw new InvalidOperationException(m_validationOnly
+                    ? "The validation preparation has been consumed."
+                    : "The prepared changes have already been disposed.");
+            }
+
+            /// <summary>
+            /// Transfers candidates to lifecycle cleanup exactly once and caches its first outcome.
+            /// </summary>
+            private async Task AbortAsync(PreparationPayload payload)
+            {
+                Exception? failure;
+                try
+                {
+                    failure = await CleanupAsync(payload, waitForCleanup: m_validationOnly).ConfigureAwait(false);
+                }
+                catch (OutOfMemoryException fatal)
+                {
+                    m_finished.TrySetException(fatal);
+                    return;
+                }
+                ReleasePayload(ref payload, failure);
+            }
+
+            /// <summary>
+            /// Releases private resources through the existing lifecycle cleanup owner, retaining failed stages there.
+            /// </summary>
+            private static async ValueTask<Exception?> CleanupAsync(
+                PreparationPayload payload, bool waitForCleanup = false)
+            {
+                try
+                {
+                    Exception? failure = await payload.Owner.AbortBatchEntriesAsync(
+                        payload.Server, payload.Host, payload.Entries).ConfigureAwait(false);
+                    if (waitForCleanup && failure is NodeManagerCleanupDeferredException deferred)
+                    {
+                        await deferred.Completion.ConfigureAwait(false);
+                        return deferred.InnerException;
+                    }
+                    return failure;
+                }
+                catch (Exception failure) when (failure is not OutOfMemoryException)
+                {
+                    return failure;
+                }
+            }
+
+            /// <summary>
+            /// Freezes metadata once under the transaction state gate.
+            /// </summary>
+            private void ConsumeMetadata(PreparationPayload payload)
+            {
+                m_consumed = true;
+                m_inspectionEnded = true;
+                payload.ReadImages = payload.Metadata.Values.ToArrayOf();
+                payload.Metadata.Clear();
+            }
+
+            /// <summary>
+            /// Drops all preparation, provider and server references before exposing terminal completion.
+            /// </summary>
+            private void ReleasePayload(ref PreparationPayload payload, Exception? cleanupFailure)
+            {
+                lock (m_state)
+                {
+                    m_committed = payload.IsCommitted;
+                    m_payload = null;
+                    payload.ReadImages = default;
+                }
+                OperationLifetime operation = payload.Operation;
+                LifecycleWriter.PublicationSession? publication = payload.Publication;
+                payload = null!;
+                operation.Dispose();
+                publication?.ReleaseCompletedBatch(this, cleanupFailure);
+                if (cleanupFailure is null)
+                {
                     m_finished.TrySetResult(true);
                 }
+                else
+                {
+                    m_finished.TrySetException(cleanupFailure);
+                }
             }
 
-            private readonly NodeManagerLifecycle m_owner;
-            private readonly Lock m_stateGate = new();
+            /// <summary>
+            /// Requires an unconsumed preparation whose inspection access has not ended.
+            /// </summary>
+            /// <exception cref="InvalidOperationException">
+            /// Preparation has been consumed, inspection has ended or the payload has been released.
+            /// </exception>
+            private PreparationPayload GetOpenPayload()
+            {
+                return !m_consumed && !m_inspectionEnded && m_payload is { } payload
+                    ? payload
+                    : throw new InvalidOperationException("The prepared changes have already been consumed.");
+            }
+
+            /// <summary>The private data retained only while this transaction owns preparation.</summary>
+            private PreparationPayload? m_payload;
+
+            /// <summary>The only transaction state gate.</summary>
+            private readonly Lock m_state = new();
+
+            /// <summary>The first disposal outcome shared with concurrent and later callers.</summary>
             private readonly TaskCompletionSource<bool> m_finished =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
-            private OperationLifetime? m_operation;
-            private int m_state;
-            private bool m_readImagesBound;
+
+            /// <summary>The result of the one admitted commit, with no preparation or callback ownership.</summary>
+            private TaskCompletionSource<LifecycleResult>? m_commitCompletion;
+
+            /// <summary>Whether publication crossed the routing commit point.</summary>
+            private bool m_committed;
+
+            /// <summary>Whether commit, validation or disposal has consumed preparation.</summary>
+            private bool m_consumed;
+
+            /// <summary>Whether inspection has relinquished metadata access.</summary>
+            private bool m_inspectionEnded;
+
+            /// <summary>Whether this unit admits validation only.</summary>
+            private readonly bool m_validationOnly;
+
+            /// <summary>Whether ordinary callers must be denied even after preparation has been consumed.</summary>
+            private readonly bool m_requiresHandoff;
+
+            private readonly NodeManagerReadinessScope? m_readiness;
         }
 
         /// <inheritdoc/>
-        public bool SupportsPublicationIsolation =>
-            SupportsPreparedPublication && m_server.CurrentInstance.Factory is EncodeableFactory;
+        public ILifecycleCapture CaptureChanges()
+        {
+            return CaptureChangesCore(null);
+        }
 
         /// <inheritdoc/>
-        public INodeManagerPublicationCapture CapturePublication()
+        public ILifecycleCapture CaptureFromReadiness(NodeManagerReadinessContext readiness)
         {
-            if (m_canonicalOwner is { } owner)
+            return CaptureChangesCore((readiness ?? throw new ArgumentNullException(nameof(readiness))).Scope);
+        }
+
+        /// <summary>
+        /// Captures a publication whose writer and prepared changes use the same revocable initializer.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The initializer is not active for this server.</exception>
+        private LifecycleCapture CaptureChangesCore(NodeManagerReadinessScope? readiness)
+        {
+            (IServerInternal server, IDynamicNodeManagerHost host) = GetRunningServer(readiness);
+            if (readiness is not null && !readiness.Includes(server))
             {
-                m_writer.EnsureRunning();
-                return owner.CapturePublication();
+                throw new InvalidOperationException("The initializer is not active for this server.");
             }
-            (IServerInternal server, IDynamicNodeManagerHost host) = GetRunningServer();
-            return new PublicationCapture(this, m_writer.CaptureRevision(server, host));
+            return new LifecycleCapture(this, m_writer.CaptureRevision(server, host), readiness);
         }
 
         /// <summary>
         /// Begins independent publication ownership for captured serving revisions without excluding other callers.
         /// </summary>
-        /// <param name="capture">The capture the invocation belongs to.</param>
+        /// <param name="revision">The captured evidence, never recaptured by admission.</param>
+        /// <param name="readiness">The initializer bound to the capture, if any.</param>
         /// <param name="cancellationToken">The token used to cancel the operation.</param>
         /// <returns>The publication invocation.</returns>
-        private PublicationInvocation BeginPublication(
-            PublicationCapture capture,
+        private ValueTask<ILifecycleWriter> BeginWriter(
+            LifecycleWriter.PublicationRevision revision,
+            NodeManagerReadinessScope? readiness,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            EnsureSameRunningServer(capture.Revision.Server, capture.Revision.OwnerHost);
-            LifecycleWriter.PublicationSession session = m_writer.BeginPublication(capture.Revision);
-            return new PublicationInvocation(this, session);
+            LifecycleWriter.PublicationSession session = m_writer.BeginPublication(revision);
+            // The caller of ILifecycleCapture.BeginAsync owns and disposes the returned writer.
+            // TODO: Remove when CA2000 recognizes ownership transfer through ValueTask.
+#pragma warning disable CA2000
+            return new ValueTask<ILifecycleWriter>(new PublicationWriter(this, session, readiness));
+#pragma warning restore CA2000
         }
 
         /// <summary>
         /// Immutable record of the routing, type and factory revisions captured for a publication.
         /// </summary>
-        /// <param name="Owner">The lifecycle that created the capture.</param>
-        /// <param name="Revision">The writer-owned serving revision capture.</param>
-        private sealed record PublicationCapture(
-            NodeManagerLifecycle Owner,
-            LifecycleWriter.PublicationRevision Revision) : INodeManagerPublicationCapture
+        private sealed class LifecycleCapture : ILifecycleCapture
         {
+            /// <summary>
+            /// Captures non-owning provider and revision evidence without retaining a serving image.
+            /// </summary>
+            public LifecycleCapture(
+                NodeManagerLifecycle owner,
+                LifecycleWriter.PublicationRevision revision,
+                NodeManagerReadinessScope? readiness)
+            {
+                m_owner = new WeakReference<NodeManagerLifecycle>(owner);
+                m_revision = revision;
+                m_readiness = readiness;
+            }
+
             /// <inheritdoc/>
-            public ValueTask<INodeManagerPublication> BeginAsync(
+            public ValueTask<ILifecycleWriter> BeginAsync(
                 CancellationToken cancellationToken = default)
             {
-                return new ValueTask<INodeManagerPublication>(
-                    Owner.BeginPublication(this, cancellationToken));
+                if (!m_owner.TryGetTarget(out NodeManagerLifecycle? owner))
+                {
+                    throw new ObjectDisposedException(nameof(INodeManagerLifecycle));
+                }
+                return owner.BeginWriter(m_revision, m_readiness, cancellationToken);
             }
+
+            /// <summary>The non-owning lifecycle identity.</summary>
+            private readonly WeakReference<NodeManagerLifecycle> m_owner;
+
+            /// <summary>The non-owning captured serving evidence.</summary>
+            private readonly LifecycleWriter.PublicationRevision m_revision;
+
+            private readonly NodeManagerReadinessScope? m_readiness;
         }
 
         /// <summary>
         /// Optimistic publication that prepares and owns batches until it is disposed.
         /// </summary>
-        /// <param name="owner">The lifecycle that admitted the publication.</param>
-        /// <param name="session">The independently owned invocation and its expected serving revisions.</param>
-        private sealed class PublicationInvocation(
-            NodeManagerLifecycle owner,
-            LifecycleWriter.PublicationSession session) : INodeManagerValidationPublication
+        private sealed class PublicationWriter : ILifecycleWriter
         {
+            /// <summary>
+            /// Exposes the existing writer's publication session without a second admission owner.
+            /// </summary>
+            public PublicationWriter(
+                NodeManagerLifecycle owner,
+                LifecycleWriter.PublicationSession session,
+                NodeManagerReadinessScope? readiness)
+            {
+                m_owner = new WeakReference<NodeManagerLifecycle>(owner);
+                Session = session;
+                m_readiness = readiness;
+            }
+
             /// <summary>
             /// Gets whether the invocation's expected serving revisions remain current.
             /// </summary>
-            public bool IsCurrent => Session.IsCurrent;
+            public bool IsCurrent => m_owner.TryGetTarget(out NodeManagerLifecycle? owner) &&
+                Session.IsCurrentFor(owner.m_server);
 
             /// <summary>
             /// Gets the independently owned invocation and its expected serving revisions.
             /// </summary>
-            public LifecycleWriter.PublicationSession Session { get; } = session;
+            private LifecycleWriter.PublicationSession Session { get; }
+
+            private readonly NodeManagerReadinessScope? m_readiness;
 
             /// <inheritdoc/>
-            public ValueTask<IPreparedNodeManagerBatch> PrepareAsync(
-                ArrayOf<NodeManagerBatchChange> changes, CancellationToken cancellationToken = default)
+            public ValueTask<IPreparedChanges> PrepareAsync(
+                ArrayOf<LifecycleChange> changes, CancellationToken cancellationToken = default)
             {
                 return PrepareCoreAsync(changes, default, cancellationToken);
             }
 
             /// <inheritdoc/>
-            public ValueTask<IPreparedNodeManagerBatch> PrepareReadImagesAsync(
+            public ValueTask<IPreparedChanges> PrepareReadImagesAsync(
                 ArrayOf<INodeManagerReadImage> images, CancellationToken cancellationToken = default)
             {
                 if (images.Count == 0)
@@ -3306,8 +4646,8 @@ namespace Opc.Ua.Server
 
             /// <inheritdoc/>
             public async ValueTask ValidateAsync(
-                ArrayOf<NodeManagerBatchChange> changes,
-                Func<IPreparedNodeManagerBatch, CancellationToken, ValueTask> inspectAsync,
+                ArrayOf<LifecycleChange> changes,
+                Func<IPreparedChanges, CancellationToken, ValueTask> inspectAsync,
                 CancellationToken cancellationToken = default)
             {
                 if (inspectAsync is null)
@@ -3315,15 +4655,39 @@ namespace Opc.Ua.Server
                     throw new ArgumentNullException(nameof(inspectAsync));
                 }
 
-                IPreparedNodeManagerBatch batch = await PrepareCoreAsync(
+                var candidate = (PreparedChanges)await PrepareCoreAsync(
                     changes, default, cancellationToken, validationOnly: true)
                     .ConfigureAwait(false);
-                await using var lifetime = batch.ConfigureAwait(false);
-                if (batch is not PreparedBatch candidate)
+                ValueTask inspection;
+                try
                 {
-                    throw new InvalidOperationException("Validation requires the captured lifecycle batch owner.");
+                    try
+                    {
+                        inspection = inspectAsync(candidate, cancellationToken);
+                        await inspection.ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        inspectAsync = null!;
+                        inspection = default;
+                        candidate.EndInspection();
+                    }
                 }
-                await inspectAsync(batch, cancellationToken).ConfigureAwait(false);
+                catch (Exception failure) when (failure is not OutOfMemoryException)
+                {
+                    try
+                    {
+                        await candidate.DisposeAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception cleanupFailure) when (cleanupFailure is not OutOfMemoryException)
+                    {
+                        throw new AggregateException(
+                            "Private validation and candidate cleanup both failed.",
+                            failure,
+                            cleanupFailure);
+                    }
+                    throw;
+                }
                 await candidate.ValidateAsync(cancellationToken).ConfigureAwait(false);
             }
 
@@ -3335,15 +4699,22 @@ namespace Opc.Ua.Server
             /// <param name="cancellationToken">The token used to cancel the operation.</param>
             /// <param name="validationOnly">Whether the batch is a validation candidate.</param>
             /// <returns>The prepared batch.</returns>
-            private ValueTask<IPreparedNodeManagerBatch> PrepareCoreAsync(
-                ArrayOf<NodeManagerBatchChange> changes,
+            private ValueTask<IPreparedChanges> PrepareCoreAsync(
+                ArrayOf<LifecycleChange> changes,
                 ArrayOf<INodeManagerReadImage> images,
                 CancellationToken cancellationToken,
                 bool validationOnly = false)
             {
-                NodeManagerCallbackPermit? callbackPermit = owner.CaptureLifecycleCallbackPermit();
-                return Session.PrepareAsync(() => owner.PrepareBatchAsync(
-                    changes, this, callbackPermit, cancellationToken, images, validationOnly));
+                ArrayOf<LifecycleChange> capturedChanges = [.. changes];
+                ArrayOf<INodeManagerReadImage> capturedImages = [.. images];
+                NodeManagerReadinessScope? readiness = m_readiness;
+                return Session.PrepareAsync(() =>
+                {
+                    NodeManagerLifecycle owner = GetOwner();
+                    return owner.PrepareChangesAsync(
+                        capturedChanges, Session, null, cancellationToken, capturedImages,
+                        validationOnly, readiness: readiness, bindReadiness: m_readiness is not null);
+                });
             }
 
             /// <inheritdoc/>
@@ -3355,27 +4726,69 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
-                    owner.ScheduleRetiredGenerationDrainCleanup();
+                    if (m_owner.TryGetTarget(out NodeManagerLifecycle? owner))
+                    {
+                        owner.ScheduleRetiredGenerationDrainCleanup();
+                    }
                 }
             }
 
+            /// <summary>
+            /// Resolves the lifecycle only while active preparation needs its services.
+            /// </summary>
+            /// <exception cref="ObjectDisposedException">The captured lifecycle is no longer available.</exception>
+            private NodeManagerLifecycle GetOwner()
+            {
+                return m_owner.TryGetTarget(out NodeManagerLifecycle? owner)
+                    ? owner
+                    : throw new ObjectDisposedException(nameof(INodeManagerLifecycle));
+            }
+
+            /// <summary>The non-owning lifecycle identity.</summary>
+            private readonly WeakReference<NodeManagerLifecycle> m_owner;
         }
 
-
-        private readonly StandardServer m_server;
+        /// <summary>The construction-bound server state and schema publication services.</summary>
+        private readonly INodeManagerLifecycleHost m_server;
 
         /// <summary>The clock used for lifecycle wait diagnostics and retry delays.</summary>
         private readonly TimeProvider m_timeProvider;
 
-        /// <summary>The server-owned coordinator, or null when this instance is that coordinator.</summary>
-        private readonly NodeManagerLifecycle? m_canonicalOwner;
-
         private readonly LifecycleWriter m_writer;
+        private TaskCompletionSource<bool>? m_rebasePriority;
+
+        /// <summary>
+        /// Whether this asynchronous flow runs inside the reference discovery of a batch that holds the rebase
+        /// priority of any lifecycle. Owner lookups run without a callback permit, so a commit they await is
+        /// recognized through this flow instead. The scope is revoked when that discovery ends, also in tasks and
+        /// execution contexts captured during it, so resumed work waits for later holders again; an enclosing
+        /// discovery that is still active stays visible.
+        /// </summary>
+        private static readonly AsyncLocal<NodeManagerAmbientScope<bool>?> s_insideRebasePriorityDiscovery = new();
+
+        /// <summary>
+        /// Gets whether the current flow runs inside the reference discovery of a rebase priority holder.
+        /// </summary>
+        internal static bool IsInsideRebasePriorityDiscovery => RunsInsideRebasePriorityDiscovery();
         private readonly Lock m_registrationLock = new();
         private Dictionary<Guid, RegistrationState> m_registrations = [];
 
+        /// <summary>Protects retained private cleanup owners and their candidate lists.</summary>
+        private readonly Lock m_privateCleanupLock = new();
+
+        /// <summary>Owns private batches until every candidate and staging dependency is disposed.</summary>
+        private readonly List<PrivateBatchCleanup> m_privateCleanups = [];
+
+        /// <summary>Protects the lifecycle's immutable host recovery binding.</summary>
+        private readonly Lock m_cleanupAuthorityLock = new();
+
+        /// <summary>The host's bound recovery adapters, or a denied binding after unconfigured startup.</summary>
+        private NodeManagerCleanupAuthority? m_cleanupAuthority;
+
+        /// <summary>Whether server startup has closed recovery configuration.</summary>
+        private bool m_cleanupAuthoritySealed;
+
         /// <summary>Owns retired generations independently of lifecycle publication.</summary>
         private readonly GenerationReclaimer m_reclaimer;
-
     }
 }

@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 // CA2000: per-test fixture lifecycle is managed by NUnit; managers and other
 // disposables are explicitly disposed in TearDown or by the using-block.
@@ -531,6 +505,50 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             Exception observed = await WaitForAsync(captured.Task).ConfigureAwait(false);
             Assert.That(observed, Is.SameAs(thrown));
+        }
+
+        [Test]
+        public async Task PublishAwaitsAlternateDispatchWithoutReportingLocallyAsync()
+        {
+            using TestablePublishManager manager = CreateManager();
+            BaseObjectState notifier = MakeNotifier(manager, "DeferredDispatch");
+            var failure = new ServiceResultException(StatusCodes.BadNotWritable);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var next = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var error = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int localReports = 0;
+            notifier.OnReportEvent = (_, _, _) => Interlocked.Increment(ref localReports);
+            var channel = Channel.CreateUnbounded<BaseEventState>();
+            var first = new BaseEventState(null);
+            var second = new BaseEventState(null);
+            manager.EventSources.Register(
+                notifier,
+                (_, _, ct) => channel.Reader.ReadAllAsync(ct),
+                new EventPublishOptions
+                {
+                    AlwaysOn = true,
+                    DispatchAsync = async (target, state, ct) =>
+                    {
+                        if (ReferenceEquals(state, first))
+                        {
+                            entered.TrySetResult(ReferenceEquals(target, notifier));
+                            await release.Task.WaitAsync(ct).ConfigureAwait(false);
+                            throw failure;
+                        }
+                        next.TrySetResult(ReferenceEquals(state, second));
+                    },
+                    OnError = ex => error.TrySetResult(ex)
+                });
+
+            await channel.Writer.WriteAsync(first).ConfigureAwait(false);
+            await channel.Writer.WriteAsync(second).ConfigureAwait(false);
+            Assert.That(await WaitForAsync(entered.Task).ConfigureAwait(false), Is.True);
+            Assert.That(next.Task.IsCompleted, Is.False);
+            release.TrySetResult(true);
+            Assert.That(await WaitForAsync(error.Task).ConfigureAwait(false), Is.SameAs(failure));
+            Assert.That(await WaitForAsync(next.Task).ConfigureAwait(false), Is.True);
+            Assert.That(Volatile.Read(ref localReports), Is.Zero);
         }
 
         [Test]
@@ -1782,7 +1800,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             {
             }
 
-            public new NodeIdDictionary<NodeState> RootNotifiers => base.RootNotifiers;
+            public new PredefinedNodeDictionary RootNotifiers => base.RootNotifiers;
 
             /// <summary>
             /// Honours the cancellation token before the base implementation
@@ -1807,7 +1825,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             /// </summary>
             public bool FailRootNotifierRegistration { get; set; }
 
-            public new NodeIdDictionary<NodeState> PredefinedNodes => base.PredefinedNodes;
+            public new PredefinedNodeDictionary PredefinedNodes => base.PredefinedNodes;
 
             public int EventItemCount => MonitoredItems.Count;
 

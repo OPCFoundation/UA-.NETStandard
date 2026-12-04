@@ -1,38 +1,13 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using System.Xml;
 using NUnit.Framework;
 using Opc.Ua.Export;
 using Opc.Ua.Wot;
@@ -44,6 +19,90 @@ namespace Opc.Ua.Types.Tests.Wot
     [Parallelizable]
     public class WotNativeProjectionTests
     {
+        /// <summary>
+        /// Checks that native preservation distinguishes absent facts from explicit empty facts.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NativeProjectionPreservesAbsentAndExplicitEmptyFacts(bool explicitEmpty)
+        {
+            var source = new UANodeSet
+            {
+                NamespaceUris = ["urn:test:empty"],
+                Aliases = explicitEmpty ? [] : null,
+                Extensions = explicitEmpty ? [] : null,
+                Items =
+                [
+                    new UAObject
+                    {
+                        NodeId = "ns=1;i=1",
+                        BrowseName = "1:Empty",
+                        ParentNodeId = explicitEmpty ? string.Empty : null,
+                        Documentation = explicitEmpty ? string.Empty : null,
+                        References = explicitEmpty ? [] : null,
+                        Extensions = explicitEmpty ? [] : null
+                    }
+                ]
+            };
+            var options = new WotNodeSetConverterOptions();
+            var diagnostics = new List<WotDiagnostic>();
+
+            using var json = JsonDocument.Parse(WotNativeProjection.Write(source, options, diagnostics));
+            UANodeSet? restored = WotNativeProjection.Read(json.RootElement, options, diagnostics);
+
+            Assert.That(restored, Is.Not.Null);
+            Assert.That(diagnostics, Is.Empty);
+            NodeSetComparisonResult comparison = NodeSetComparer.Compare(source, restored!);
+            Assert.That(comparison.AreEquivalent, Is.True, string.Join("; ", comparison.Differences));
+        }
+
+        /// <summary>
+        /// Checks that source preservation ignores converter residue while retaining authored extensions.
+        /// </summary>
+        [Test]
+        public void SourcePreservationIgnoresGeneratedResidue()
+        {
+            UANodeSet source = WotTestData.CreateRichNodeSet();
+            var document = new XmlDocument { XmlResolver = null };
+            System.Xml.XmlElement modelInfo = document.CreateElement(
+                "ua",
+                "ModelInfo",
+                "http://unifiedautomation.com/Configuration/NodeSet.xsd");
+            modelInfo.SetAttribute("Tool", "UaModeler");
+            modelInfo.SetAttribute("Version", "1.6.5");
+            source.Extensions = [modelInfo];
+            var residueDocument = new XmlDocument { XmlResolver = null };
+            System.Xml.XmlElement residue = residueDocument.CreateElement(
+                "uav",
+                "WoTJsonResidue",
+                "http://opcfoundation.org/UA/WoT-Binding/");
+            residue.SetAttribute("Version", "1.0");
+            UANodeSet reconstructed = WotTestData.CreateRichNodeSet();
+            reconstructed.Extensions = [modelInfo, residue];
+
+            NodeSetComparisonResult ordinary =
+                WotNodeSetConverter.CompareDocumentSet(source, reconstructed);
+            NodeSetComparisonResult preserved =
+                WotNodeSetConverter.ComparePreservedDocumentSet(source, reconstructed);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ordinary.AreEquivalent, Is.False);
+                Assert.That(preserved.AreEquivalent, Is.True, string.Join("; ", preserved.Differences));
+            });
+
+            reconstructed.Extensions = [residue];
+            Assert.That(WotNodeSetConverter.ComparePreservedDocumentSet(source, reconstructed).AreEquivalent,
+                Is.False, "Authored extensions must not be discarded with converter residue.");
+
+            var changedInfo = (System.Xml.XmlElement)modelInfo.CloneNode(deep: true);
+            changedInfo.SetAttribute("Version", "1.7.0");
+            reconstructed.Extensions = [changedInfo, residue];
+            Assert.That(WotNodeSetConverter.ComparePreservedDocumentSet(source, reconstructed).AreEquivalent,
+                Is.False, "Authored extension changes must remain visible.");
+            Assert.That(source.Extensions![0].GetAttribute("Version"), Is.EqualTo("1.6.5"));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task UnsupportedNativeGrammarLeavesReadableContentUsableAsync(bool asynchronous)

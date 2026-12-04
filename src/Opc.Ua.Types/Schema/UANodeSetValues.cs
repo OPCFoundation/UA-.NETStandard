@@ -1,32 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System.Xml;
 using Opc.Ua.Types;
@@ -51,23 +24,27 @@ namespace Opc.Ua.Export
             IServiceMessageContext context,
             bool rebase)
         {
-            using XmlDecoder decoder = CreateDecoder(context, source, preserveRemoteServerIdentity: true);
-            decoder.RequireCompleteValue = true;
-            decoder.AllowOpaqueValues = !rebase;
+            using XmlDecoder decoder = CreateDecoder(
+                context,
+                source,
+                new XmlDecoderOptions { RequireCompleteValue = true, AllowOpaqueValues = !rebase },
+                preserveRemoteServerIdentity: true);
             Variant value = decoder.ReadVariant(null);
             if (!rebase || value.IsNull)
             {
                 return source;
             }
-            using XmlEncoder encoder = target.CreateEncoder(context);
-            encoder.PreserveStringValues = true;
+            using XmlEncoder encoder = target.CreateEncoder(context, s_preserveStringValues);
             encoder.WriteVariantValue(null, value);
             var document = new XmlDocument { XmlResolver = null };
             document.LoadInnerXml(encoder.CloseAndReturnText()!);
             System.Xml.XmlElement result = document.DocumentElement ?? throw new ServiceResultException(
                 StatusCodes.BadEncodingError, "The value codec produced no XML element.");
-            using XmlDecoder verification = target.CreateDecoder(context, result, preserveRemoteServerIdentity: true);
-            verification.RequireCompleteValue = true;
+            using XmlDecoder verification = target.CreateDecoder(
+                context,
+                result,
+                s_requireCompleteValue,
+                preserveRemoteServerIdentity: true);
             if (value != verification.ReadVariant(null))
             {
                 throw new ServiceResultException(
@@ -84,9 +61,9 @@ namespace Opc.Ua.Export
             return new StringTable([string.Empty, .. ServerUris ?? []]);
         }
 
-        private XmlEncoder CreateEncoder(IServiceMessageContext context)
+        private XmlEncoder CreateEncoder(IServiceMessageContext context, XmlEncoderOptions? options = null)
         {
-            var encoder = new XmlEncoder(context);
+            var encoder = new XmlEncoder(context, options ?? XmlEncoderOptions.Default);
             encoder.SetNodeSetMappingTables(
                 new NamespaceTable([Namespaces.OpcUa, .. NamespaceUris ?? []]),
                 CreateServerMappingTable());
@@ -96,14 +73,23 @@ namespace Opc.Ua.Export
         private XmlDecoder CreateDecoder(
             IServiceMessageContext context,
             System.Xml.XmlElement source,
+            XmlDecoderOptions? options = null,
             bool preserveRemoteServerIdentity = false)
         {
-            var decoder = new XmlDecoder(WrapAsVariant(source), context);
+            var decoder = new XmlDecoder(
+                WrapAsVariant(source),
+                context,
+                options ?? XmlDecoderOptions.Default);
             decoder.SetNodeSetMappingTables(
                 new NamespaceTable([Namespaces.OpcUa, .. NamespaceUris ?? []]),
                 CreateServerMappingTable(),
                 preserveRemoteServerIdentity);
             return decoder;
         }
+
+        private static readonly XmlDecoderOptions s_requireCompleteValue =
+            new() { RequireCompleteValue = true };
+        private static readonly XmlEncoderOptions s_preserveStringValues =
+            new() { PreserveStringValues = true };
     }
 }

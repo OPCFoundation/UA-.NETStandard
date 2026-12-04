@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -47,9 +21,17 @@ namespace Opc.Ua
         /// Initializes the object with default values.
         /// </summary>
         public XmlDecoder(Stream stream, IServiceMessageContext context)
+            : this(stream, context, XmlDecoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with a stream to parse and decoder options.
+        /// </summary>
+        public XmlDecoder(Stream stream, IServiceMessageContext context, XmlDecoderOptions options)
             : this(XmlReader.Create(
                 stream,
-                CoreUtils.DefaultXmlReaderSettings()), context)
+                CoreUtils.DefaultXmlReaderSettings()), context, options)
         {
         }
 
@@ -57,9 +39,17 @@ namespace Opc.Ua
         /// Initializes the object with an XML element to parse.
         /// </summary>
         public XmlDecoder(XmlElement element, IServiceMessageContext context)
+            : this(element, context, XmlDecoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with an XML element to parse and decoder options.
+        /// </summary>
+        public XmlDecoder(XmlElement element, IServiceMessageContext context, XmlDecoderOptions options)
             : this(XmlReader.Create(
                 new StringReader(element.OuterXml ?? string.Empty),
-                CoreUtils.DefaultXmlReaderSettings()), context)
+                CoreUtils.DefaultXmlReaderSettings()), context, options)
         {
         }
 
@@ -67,9 +57,20 @@ namespace Opc.Ua
         /// Initializes the object with an XML element to parse.
         /// </summary>
         public XmlDecoder(System.Xml.XmlElement element, IServiceMessageContext context)
+            : this(element, context, XmlDecoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with an XML element to parse and decoder options.
+        /// </summary>
+        public XmlDecoder(
+            System.Xml.XmlElement element,
+            IServiceMessageContext context,
+            XmlDecoderOptions options)
             : this(XmlReader.Create(
                 new StringReader(element.OuterXml ?? string.Empty),
-                CoreUtils.DefaultXmlReaderSettings()), context)
+                CoreUtils.DefaultXmlReaderSettings()), context, options)
         {
         }
 
@@ -77,19 +78,42 @@ namespace Opc.Ua
         /// Initializes the object with default values.
         /// </summary>
         public XmlDecoder(XmlReader reader, IServiceMessageContext context)
+            : this(reader, context, XmlDecoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with a XML reader and decoder options.
+        /// </summary>
+        public XmlDecoder(XmlReader reader, IServiceMessageContext context, XmlDecoderOptions options)
         {
             Context = context ?? throw new ArgumentNullException(nameof(context));
+            Options = options ?? throw new ArgumentNullException(nameof(options));
             m_logger = context.Telemetry.CreateLogger<XmlDecoder>();
             m_nestingLevel = 0;
             m_reader = reader;
+            m_startPosition = CaptureReaderPosition();
         }
 
         /// <summary>
         /// Initializes the object with a XML reader.
         /// </summary>
         public XmlDecoder(Type? systemType, XmlReader reader, IServiceMessageContext context)
+            : this(systemType, reader, context, XmlDecoderOptions.Default)
+        {
+        }
+
+        /// <summary>
+        /// Initializes the object with a XML reader and decoder options.
+        /// </summary>
+        public XmlDecoder(
+            Type? systemType,
+            XmlReader reader,
+            IServiceMessageContext context,
+            XmlDecoderOptions options)
         {
             Context = context ?? throw new ArgumentNullException(nameof(context));
+            Options = options ?? throw new ArgumentNullException(nameof(options));
             m_logger = context.Telemetry.CreateLogger<XmlDecoder>();
             m_reader = reader;
             m_nestingLevel = 0;
@@ -120,6 +144,33 @@ namespace Opc.Ua
 
             PushNamespace(ns);
             BeginField(name, false);
+            m_startPosition = CaptureReaderPosition();
+            // the start element read above is part of construction, not decoding.
+            m_startedReading = false;
+        }
+
+        /// <summary>
+        /// The position of the reader: where a decoder stands when it was constructed,
+        /// to tell whether it read anything since.
+        /// </summary>
+        private (ReadState State, XmlNodeType NodeType, int Depth, string Name, string Namespace, int Line, int Column)
+            CaptureReaderPosition()
+        {
+            if (m_reader == null)
+            {
+                // a decoder over no reader (allowed by the constructors) reads nothing.
+                return default;
+            }
+            var lineInfo = m_reader as IXmlLineInfo;
+            bool hasLineInfo = lineInfo?.HasLineInfo() == true;
+            return (
+                m_reader.ReadState,
+                m_reader.NodeType,
+                m_reader.Depth,
+                m_reader.LocalName,
+                m_reader.NamespaceURI,
+                hasLineInfo ? lineInfo!.LineNumber : 0,
+                hasLineInfo ? lineInfo!.LinePosition : 0);
         }
 
         /// <summary>
@@ -292,27 +343,41 @@ namespace Opc.Ua
         public IServiceMessageContext Context { get; }
 
         /// <summary>
-        /// Requires semantic decoding without opaque bodies, undeclared indexes
-        /// or discarded fields when a caller will re-encode the value.
+        /// The immutable options the decoder was constructed with.
         /// </summary>
-        internal bool RequireCompleteValue { get; set; }
-
-        /// <summary>
-        /// Allows opaque bodies during validation when their source tables are unchanged.
-        /// </summary>
-        internal bool AllowOpaqueValues { get; set; }
+        public XmlDecoderOptions Options { get; private set; }
 
         /// <summary>
         /// Reads a String element that holds only whitespace as an empty string.
         /// </summary>
         /// <remarks>
-        /// xs:string preserves whitespace (Part 6 5.3.1.5), so by default such an
-        /// element decodes to its whitespace. Hand-edited, pretty-printed documents
-        /// such as NodeSets write empty values as an element with only layout
-        /// whitespace (e.g. an empty Locale); importers of such documents enable
-        /// this option to read them as empty strings.
+        /// Kept for compatibility. The value can only be changed while the
+        /// reader is still where it was when the decoder was constructed: a
+        /// reader the caller positioned before constructing the decoder is fine,
+        /// a decoder that has read past that point is not.
         /// </remarks>
-        public bool TreatWhitespaceOnlyStringsAsEmpty { get; set; }
+        /// <exception cref="InvalidOperationException">The decoder has already
+        /// started reading.</exception>
+        [Obsolete("Pass XmlDecoderOptions with TreatWhitespaceOnlyStringsAsEmpty to the constructor instead.")]
+        public bool TreatWhitespaceOnlyStringsAsEmpty
+        {
+            get => Options.TreatWhitespaceOnlyStringsAsEmpty;
+            set
+            {
+                if (value == Options.TreatWhitespaceOnlyStringsAsEmpty)
+                {
+                    return;
+                }
+                if (m_reader == null ||
+                    m_startedReading ||
+                    CaptureReaderPosition() != m_startPosition)
+                {
+                    throw new InvalidOperationException(
+                        "The decoder options cannot change once the decoder started reading.");
+                }
+                Options = Options with { TreatWhitespaceOnlyStringsAsEmpty = value };
+            }
+        }
 
         /// <inheritdoc/>
         public void PushNamespace(string namespaceUri)
@@ -635,7 +700,7 @@ namespace Opc.Ua
             }
 
             // an element holding only whitespace keeps it (Part 6 5.3.1.5).
-            if (whitespace != null && !TreatWhitespaceOnlyStringsAsEmpty)
+            if (whitespace != null && !Options.TreatWhitespaceOnlyStringsAsEmpty)
             {
                 EncodingLimits.CheckStringLength(Context.MaxStringLength, whitespace);
                 return whitespace;
@@ -878,7 +943,7 @@ namespace Opc.Ua
         {
             if (BeginField(fieldName, true) && MoveToElement(null!))
             {
-                if (RequireCompleteValue && !AllowOpaqueValues)
+                if (Options.RequireCompleteValue && !Options.AllowOpaqueValues)
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNotSupported, "An opaque XmlElement cannot be namespace-rebased.");
@@ -960,7 +1025,7 @@ namespace Opc.Ua
                 {
                     ValidateNamespaceMapping(value.NamespaceIndex);
                 }
-                if (RequireCompleteValue && value.ServerIndex != 0 &&
+                if (Options.RequireCompleteValue && value.ServerIndex != 0 &&
                     (m_serverMappings is null || value.ServerIndex >= m_serverMappings.Length ||
                         m_serverMappings[value.ServerIndex] == ushort.MaxValue))
                 {
@@ -1100,7 +1165,7 @@ namespace Opc.Ua
                             value = ReadVariantValue();
                         }
                         catch (Exception ex) when (
-                            ex is not ServiceResultException and not OutOfMemoryException && !RequireCompleteValue)
+                            ex is not ServiceResultException and not OutOfMemoryException && !Options.RequireCompleteValue)
                         {
                             // a malformed value fails the decode: returning a
                             // BadDecodingError value left the reader at an
@@ -1264,7 +1329,7 @@ namespace Opc.Ua
 
                 if (!string.IsNullOrEmpty(xml))
                 {
-                    int index = xml!.LastIndexOf('_');
+                    int index = xml!.LastIndexOf('_', StringComparison.Ordinal);
 
                     try
                     {
@@ -1310,7 +1375,7 @@ namespace Opc.Ua
 
                 if (!string.IsNullOrEmpty(xml))
                 {
-                    int index = xml!.LastIndexOf('_');
+                    int index = xml!.LastIndexOf('_', StringComparison.Ordinal);
 
                     try
                     {
@@ -2549,7 +2614,7 @@ namespace Opc.Ua
                             return ReadDouble(typeName);
                         case "String":
                             string? text = ReadString(typeName);
-                            return text is null && RequireCompleteValue
+                            return text is null && Options.RequireCompleteValue
                                 ? Variant.CreateDefault(TypeInfo.Scalars.String)
                                 : new Variant(text!);
                         case "DateTime":
@@ -2675,7 +2740,7 @@ namespace Opc.Ua
             // check for binary encoded body.
             if (m_reader.LocalName == "ByteString" && m_reader.NamespaceURI == Namespaces.OpcUaXsd)
             {
-                if (RequireCompleteValue && !AllowOpaqueValues)
+                if (Options.RequireCompleteValue && !Options.AllowOpaqueValues)
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNotSupported, "An opaque binary ExtensionObject cannot be namespace-rebased.");
@@ -2723,7 +2788,7 @@ namespace Opc.Ua
                 }
             }
 
-            if (RequireCompleteValue && !AllowOpaqueValues)
+            if (Options.RequireCompleteValue && !Options.AllowOpaqueValues)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadNotSupported,
@@ -3038,7 +3103,7 @@ namespace Opc.Ua
                                 typeof(T).FullName ?? string.Empty);
                         }
 
-                        if (RequireCompleteValue)
+                        if (Options.RequireCompleteValue)
                         {
                             throw new ServiceResultException(
                                 StatusCodes.BadDecodingError,
@@ -3091,7 +3156,7 @@ namespace Opc.Ua
                 HasPrefixAt(trimmed, start, "nsu=") ||
                 HasPrefixAt(trimmed, start, "ns="))
             {
-                int separator = trimmed.IndexOf(';', start);
+                int separator = trimmed.IndexOf(';', start, StringComparison.Ordinal);
                 if (separator < 0)
                 {
                     break;
@@ -3247,6 +3312,7 @@ namespace Opc.Ua
             out string? whitespace)
         {
             whitespace = null;
+            m_startedReading = true;
             try
             {
                 isNil = false;
@@ -3283,7 +3349,7 @@ namespace Opc.Ua
                 // check for empty or nil element.
                 if (m_reader.HasAttributes)
                 {
-                    if (RequireCompleteValue)
+                    if (Options.RequireCompleteValue)
                     {
                         ValidateValueAttributes();
                     }
@@ -3370,6 +3436,7 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         private void EndField(string? fieldName)
         {
+            m_startedReading = true;
             if (!string.IsNullOrEmpty(fieldName))
             {
                 try
@@ -3431,7 +3498,7 @@ namespace Opc.Ua
         /// <param name="index">The namespace index read from the source.</param>
         private void ValidateNamespaceMapping(ushort index)
         {
-            if (RequireCompleteValue &&
+            if (Options.RequireCompleteValue &&
                 (m_namespaceMappings is null || index >= m_namespaceMappings.Length ||
                     m_namespaceMappings[index] == ushort.MaxValue))
             {
@@ -3582,5 +3649,13 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private uint m_nestingLevel;
+        private readonly (ReadState State, XmlNodeType NodeType, int Depth, string Name, string Namespace, int Line, int Column) m_startPosition;
+
+        /// <summary>
+        /// Set once the decoder reads or ends a field. Unlike the position
+        /// snapshot it cannot go back, so a reader without line information
+        /// that ends up on a sibling with the same name still counts as moved.
+        /// </summary>
+        private bool m_startedReading;
     }
 }

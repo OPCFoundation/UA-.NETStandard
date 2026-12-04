@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
 # Every modern NuGet package nuget-publish.yml is expected to produce from
 # `preview-pack.slnx` and explicit tool inner builds, one package id per line.
 #
@@ -46,6 +49,7 @@ OPCFoundation.NetStandard.Opc.Ua.Extrusion.Client
 OPCFoundation.NetStandard.Opc.Ua.Extrusion.Server
 OPCFoundation.NetStandard.Opc.Ua.Gds
 OPCFoundation.NetStandard.Opc.Ua.Gds.Client
+OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo
 OPCFoundation.NetStandard.Opc.Ua.Gds.Server
 OPCFoundation.NetStandard.Opc.Ua.GMS
 OPCFoundation.NetStandard.Opc.Ua.GMS.Client
@@ -108,6 +112,8 @@ OPCFoundation.NetStandard.Opc.Ua.OpenUsd.Connector
 OPCFoundation.NetStandard.Opc.Ua.OpenUsd.Connector.Viewer
 OPCFoundation.NetStandard.Opc.Ua.OpenUsd.Server
 OPCFoundation.NetStandard.Opc.Ua.PackML
+OPCFoundation.NetStandard.Opc.Ua.PackML.Client
+OPCFoundation.NetStandard.Opc.Ua.PackML.Server
 OPCFoundation.NetStandard.Opc.Ua.PADIM
 OPCFoundation.NetStandard.Opc.Ua.PADIM.Client
 OPCFoundation.NetStandard.Opc.Ua.PADIM.Server
@@ -152,6 +158,7 @@ OPCFoundation.NetStandard.Opc.Ua.Vision
 OPCFoundation.NetStandard.Opc.Ua.Vision.Client
 OPCFoundation.NetStandard.Opc.Ua.Vision.OpenUsd
 OPCFoundation.NetStandard.Opc.Ua.Vision.Server
+OPCFoundation.NetStandard.Opc.Ua.Wot.Exporter
 OPCFoundation.NetStandard.Opc.Ua.WotCon
 OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings
 OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings.Mqtt

@@ -1,30 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -33,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.Server;
 using Opc.Ua.Tests;
 using Opc.Ua.WotCon.Client;
 using Opc.Ua.WotCon.Server;
@@ -188,7 +164,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             var dry = await client.Proxy.RefreshAsync([], new WoTRefreshOptionsDataType
             {
-                Atomicity = WoTAtomicityEnum.PerRegistry, Force = true, DryRun = true
+                Atomicity = WoTAtomicityEnum.PerRegistry,
+                Force = true,
+                DryRun = true
             }, 1, "uncommitted-preview").ConfigureAwait(false);
 
             Assert.That(dry.newGeneration, Is.EqualTo(1u));
@@ -322,7 +300,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         MonitoringMode = MonitoringMode.Reporting,
                         RequestedParameters = new MonitoringParameters
                         {
-                            ClientHandle = (uint)index + 1, SamplingInterval = 0, QueueSize = 10, DiscardOldest = true
+                            ClientHandle = (uint)index + 1,
+                            SamplingInterval = 0,
+                            QueueSize = 10,
+                            DiscardOldest = true
                         }
                     }).ToArrayOf(), CancellationToken.None).ConfigureAwait(false);
                 Assert.That(monitored.Results.ToList().All(item => item.StatusCode == StatusCodes.Good), Is.True);
@@ -380,9 +361,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 HandoffRequest("completed-before-native-attachment")).ConfigureAwait(false);
             Assert.That(completed.NewGeneration, Is.Zero);
             Assert.That(m_coordinator.LastRefreshSummary, Is.Not.Null);
-            await m_server.NodeManagerLifecycle.AddAsync(new WotRegistryNodeManagerFactory(
-                new WotRegistryServerOptions { AutoRefresh = false }, m_registry, m_coordinator),
-                callerContext: null).ConfigureAwait(false);
+            await m_server.NodeManagerLifecycle.ApplyAsync([LifecycleChange.Add(new WotRegistryNodeManagerFactory(
+                new WotRegistryServerOptions { AutoRefresh = false }, m_registry, m_coordinator))])
+                .ConfigureAwait(false);
             await CreateRefreshStateClientAsync().ConfigureAwait(false);
 
             await AssertRefreshStateAsync(completed.Summary).ConfigureAwait(false);

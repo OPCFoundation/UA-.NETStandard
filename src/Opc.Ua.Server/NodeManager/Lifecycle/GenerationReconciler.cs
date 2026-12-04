@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -166,8 +140,8 @@ namespace Opc.Ua.Server
                 await ChangeAllEventsSubscriptionAsync(
                     generation,
                     binding.Key,
-                    (unsubscribe, ct) => InvokeAllEventsAsync(
-                        nodeManager, binding.Key, unsubscribe, ct),
+                    (unsubscribe, eventBinding, ct) => InvokeAllEventsAsync(
+                        nodeManager, binding.Key, unsubscribe, eventBinding, ct),
                     unsubscribe: true,
                     cancellationToken).ConfigureAwait(false);
                 bindings.EventMonitoredItems.Remove(binding.Key.Id);
@@ -212,10 +186,34 @@ namespace Opc.Ua.Server
                 await ReleaseRetiredEventsAsync(generation, cancellationToken).ConfigureAwait(false);
             }
 
+            await CloseRetiredSessionsAsync(generation, cancellationToken).ConfigureAwait(false);
+            if (GetUnroutedBindingOwner(generation) is { } source)
+            {
+                await CloseRetiredSessionsAsync(source, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private static async ValueTask CloseRetiredSessionsAsync(
+            NodeManagerGeneration generation,
+            CancellationToken cancellationToken)
+        {
             foreach (NodeId sessionId in generation.SessionBindings.Keys)
             {
                 await CloseSessionAsync(generation, sessionId, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        private static NodeManagerGeneration? GetUnroutedBindingOwner(NodeManagerGeneration generation)
+        {
+            IAsyncNodeManager source = NodeManagerGenerationRegistry.GetIdentity(generation.NodeManager);
+            // An independently routed source owns its own retirement, even if it is already retiring.
+            return generation.Registry is { } registry &&
+                registry.TryGet(source, out NodeManagerGeneration? owner) &&
+                owner is not null &&
+                !ReferenceEquals(owner, generation) &&
+                generation.ResourceOwnership.OwnsUnroutedBindings(generation, owner)
+                    ? owner
+                    : null;
         }
 
         /// <summary>
@@ -233,7 +231,17 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             generation.TrySealEventBindings();
+            await ReleaseOwnedEventsAsync(generation, cancellationToken).ConfigureAwait(false);
+            if (GetUnroutedBindingOwner(generation) is { } source)
+            {
+                await ReleaseOwnedEventsAsync(source, cancellationToken).ConfigureAwait(false);
+            }
+        }
 
+        private async ValueTask ReleaseOwnedEventsAsync(
+            NodeManagerGeneration generation,
+            CancellationToken cancellationToken)
+        {
             IAsyncNodeManager nodeManager = generation.NodeManager;
             List<Exception>? failures = null;
             foreach (KeyValuePair<IEventMonitoredItem, GenerationEventBindingRecord> binding in
@@ -245,7 +253,7 @@ namespace Opc.Ua.Server
                     ServiceResult result = await ChangeAllEventsSubscriptionAsync(
                         generation,
                         target,
-                        (unsubscribe, ct) => InvokeAllEventsAsync(nodeManager, target, unsubscribe, ct),
+                        (unsubscribe, eventBinding, ct) => InvokeAllEventsAsync(nodeManager, target, unsubscribe, eventBinding, ct),
                         unsubscribe: true,
                         cancellationToken).ConfigureAwait(false);
                     if (ServiceResult.IsBad(result) && result.StatusCode != StatusCodes.BadNotSupported)
@@ -287,7 +295,7 @@ namespace Opc.Ua.Server
                 ServiceResult result = await ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (unsubscribe, ct) => InvokeAllEventsAsync(nodeManager, monitoredItem, unsubscribe, ct),
+                    (unsubscribe, eventBinding, ct) => InvokeAllEventsAsync(nodeManager, monitoredItem, unsubscribe, eventBinding, ct),
                     unsubscribe: true,
                     cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(result) && result.StatusCode != StatusCodes.BadNotSupported)
@@ -452,13 +460,13 @@ namespace Opc.Ua.Server
                 if (ReferenceEquals(identity, session.EffectiveIdentity) &&
                     session.Activated &&
                     !SessionTermination.IsClosingOrClaimed(session) &&
-                    m_server.SessionManager.GetSessions().Any(current => ReferenceEquals(current, session)))
+                    SessionManager.ContainsRegisteredSession(m_server.SessionManager, session))
                 {
                     return new SessionBinding(session, identity, generation.Reference);
                 }
                 if (!session.Activated ||
                     SessionTermination.IsClosingOrClaimed(session) ||
-                    !m_server.SessionManager.GetSessions().Any(current => ReferenceEquals(current, session)))
+                    !SessionManager.ContainsRegisteredSession(m_server.SessionManager, session))
                 {
                     await nodeManager.SessionClosingAsync(
                         context, session.Id, deleteSubscriptions: false, cancellationToken).ConfigureAwait(false);
@@ -482,13 +490,8 @@ namespace Opc.Ua.Server
             ServiceResult result = await ChangeAllEventsSubscriptionAsync(
                 generation,
                 monitoredItem,
-                async (unsubscribe, ct) =>
-                {
-                    using var context = new OperationContext(monitoredItem);
-                    return await nodeManager.SubscribeToAllEventsAsync(
-                        context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, ct)
-                        .ConfigureAwait(false);
-                },
+                (unsubscribe, eventBinding, ct) => InvokeAllEventsAsync(
+                    nodeManager, monitoredItem, unsubscribe, eventBinding, ct),
                 unsubscribe: false,
                 cancellationToken,
                 refreshExisting: false).ConfigureAwait(false);
@@ -504,13 +507,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="generation">The generation owning the binding.</param>
         /// <param name="monitoredItem">The exact item instance being changed.</param>
-        /// <param name="dispatchAsync">The callback that changes the binding.</param>
+        /// <param name="dispatchAsync">The callback that changes the binding; it receives the record's binding.</param>
         /// <param name="unsubscribe">Whether to remove the binding.</param>
         /// <param name="cancellationToken">The operation cancellation token.</param>
-        /// <param name="retainFailedRelease">
-        /// Whether a rejected release keeps the record for a later retry. A release for an item being deleted
-        /// reports the failure to the client instead, because the item no longer exists to retry for.
-        /// </param>
         /// <param name="refreshExisting">
         /// Whether an existing binding receives another callback for modification. Reconciliation only ensures
         /// that a binding exists and never replays its initial callback.
@@ -519,10 +518,9 @@ namespace Opc.Ua.Server
         internal ValueTask<ServiceResult> ChangeAllEventsSubscriptionAsync(
             NodeManagerGeneration generation,
             IEventMonitoredItem monitoredItem,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
             bool unsubscribe,
             CancellationToken cancellationToken,
-            bool retainFailedRelease = true,
             bool refreshExisting = true)
         {
             GenerationEventBindingRecord? record = generation.GetEventBinding(monitoredItem, unsubscribe);
@@ -533,7 +531,7 @@ namespace Opc.Ua.Server
             if (unsubscribe)
             {
                 return UnsubscribeAllEventsAsync(
-                    generation, monitoredItem, record, dispatchAsync, retainFailedRelease, cancellationToken);
+                    generation, monitoredItem, record, dispatchAsync, cancellationToken);
             }
 
             return SubscribeAllEventsAsync(
@@ -544,7 +542,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration generation,
             IEventMonitoredItem monitoredItem,
             GenerationEventBindingRecord record,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
             bool refreshExisting,
             CancellationToken cancellationToken)
         {
@@ -588,7 +586,8 @@ namespace Opc.Ua.Server
             ServiceResult result;
             try
             {
-                result = await dispatchAsync(false, cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
+                result = await DispatchAllEventsAsync(record, dispatchAsync, false, cancellationToken)
+                    .ConfigureAwait(false);
                 if (ServiceResult.IsBad(result) && result.StatusCode != StatusCodes.BadNotSupported)
                 {
                     failure = new ServiceResultException(result);
@@ -623,8 +622,8 @@ namespace Opc.Ua.Server
             {
                 try
                 {
-                    ServiceResult cleanup = await dispatchAsync(true, CancellationToken.None).ConfigureAwait(false)
-                        ?? ServiceResult.Good;
+                    ServiceResult cleanup = await DispatchAllEventsAsync(record, dispatchAsync, true,
+                        CancellationToken.None).ConfigureAwait(false);
                     if (ServiceResult.IsBad(cleanup) && cleanup.StatusCode != StatusCodes.BadNotSupported)
                     {
                         throw new ServiceResultException(cleanup);
@@ -640,6 +639,7 @@ namespace Opc.Ua.Server
                         record.RemovalRequested = true;
                         record.Completion = null;
                     }
+                    RetainItemForRetry(record, monitoredItem);
                     owner!.TrySetResult(true);
                     if (failure is not null)
                     {
@@ -670,8 +670,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration generation,
             IEventMonitoredItem monitoredItem,
             GenerationEventBindingRecord record,
-            Func<bool, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
-            bool retainFailedRelease,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
             CancellationToken cancellationToken)
         {
             Task<bool>? pending = null;
@@ -709,17 +708,16 @@ namespace Opc.Ua.Server
                 bool stillBound = await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
                 return stillBound
                     ? await UnsubscribeAllEventsAsync(
-                        generation, monitoredItem, record, dispatchAsync, retainFailedRelease, cancellationToken)
+                        generation, monitoredItem, record, dispatchAsync, cancellationToken)
                         .ConfigureAwait(false)
                     : ServiceResult.Good;
             }
 
             try
             {
-                ServiceResult result = await dispatchAsync(true, cancellationToken).ConfigureAwait(false)
-                    ?? ServiceResult.Good;
-                if (ServiceResult.IsBad(result) && result.StatusCode != StatusCodes.BadNotSupported &&
-                    retainFailedRelease)
+                ServiceResult result = await DispatchAllEventsAsync(record, dispatchAsync, true, cancellationToken)
+                    .ConfigureAwait(false);
+                if (ServiceResult.IsBad(result) && result.StatusCode != StatusCodes.BadNotSupported)
                 {
                     lock (record.Sync)
                     {
@@ -727,6 +725,7 @@ namespace Opc.Ua.Server
                         record.RemovalRequested = true;
                         record.Completion = null;
                     }
+                    RetainItemForRetry(record, monitoredItem);
                     owner!.TrySetResult(true);
                     return result;
                 }
@@ -737,21 +736,49 @@ namespace Opc.Ua.Server
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
-                if (!retainFailedRelease)
-                {
-                    MarkRemoved(generation, monitoredItem, record);
-                    owner!.TrySetResult(false);
-                    throw;
-                }
                 lock (record.Sync)
                 {
                     record.State = GenerationEventBindingState.Bound;
                     record.RemovalRequested = true;
                     record.Completion = null;
                 }
+                RetainItemForRetry(record, monitoredItem);
                 owner!.TrySetResult(true);
                 throw;
             }
+        }
+
+        private static void RetainItemForRetry(
+            GenerationEventBindingRecord record,
+            IEventMonitoredItem monitoredItem)
+        {
+            if (monitoredItem is not IMonitoredItemGenerationBinding binding)
+            {
+                return;
+            }
+            lock (record.Sync)
+            {
+                if (record.State == GenerationEventBindingState.Removed || record.RetainsDisposal)
+                {
+                    return;
+                }
+                record.RetainsDisposal = true;
+                binding.DeferDisposal();
+            }
+        }
+
+        /// <summary>
+        /// Dispatches one change with the record's binding, which identifies the exact logical owner to the
+        /// manager and to every facade that forwards it.
+        /// </summary>
+        private static async ValueTask<ServiceResult> DispatchAllEventsAsync(
+            GenerationEventBindingRecord record,
+            Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> dispatchAsync,
+            bool unsubscribe,
+            CancellationToken cancellationToken)
+        {
+            return await dispatchAsync(unsubscribe, record.Binding, cancellationToken).ConfigureAwait(false) ??
+                ServiceResult.Good;
         }
 
         private static void MarkRemoved(
@@ -766,10 +793,18 @@ namespace Opc.Ua.Server
                     generation.EventBindings).Remove(
                     new KeyValuePair<IEventMonitoredItem, GenerationEventBindingRecord>(monitoredItem, record));
             }
+            bool completeDeferredDisposal;
             lock (record.Sync)
             {
+                completeDeferredDisposal = record.RetainsDisposal;
+                record.RetainsDisposal = false;
                 record.State = GenerationEventBindingState.Removed;
                 record.Completion = null;
+            }
+            if (completeDeferredDisposal &&
+                monitoredItem is IMonitoredItemGenerationBinding binding)
+            {
+                binding.CompleteDeferredDisposal();
             }
         }
 
@@ -777,12 +812,13 @@ namespace Opc.Ua.Server
             IAsyncNodeManager nodeManager,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,
+            AllEventsBinding? binding,
             CancellationToken cancellationToken)
         {
             using var context = new OperationContext(monitoredItem);
-            return await nodeManager.SubscribeToAllEventsAsync(
-                context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, cancellationToken)
-                .ConfigureAwait(false);
+            return await AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                nodeManager, context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, binding,
+                cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Xml.Linq;
@@ -543,6 +517,85 @@ namespace Opc.Ua.Types.Tests.BuiltIn
 
             Assert.That(equal, Is.True);
             Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
+        }
+
+        [Test]
+        public void EqualsComparesStructurallyUpToTheDepthLimit()
+        {
+            // 257 nested elements reach depth 256, the deepest compared
+            // structurally; one more level falls back to the raw text.
+            string atLimit = CreateNestedXml(257);
+            string overLimit = CreateNestedXml(258);
+
+            bool equalAtLimit = new XmlElement(atLimit).Equals(
+                new XmlElement(atLimit.Replace("<a><a>", "<a>\n  <a>", StringComparison.Ordinal)));
+            bool equalOverLimit = new XmlElement(overLimit).Equals(
+                new XmlElement(overLimit.Replace("<a><a>", "<a>\n  <a>", StringComparison.Ordinal)));
+
+            Assert.That(equalAtLimit, Is.True);
+            Assert.That(equalOverLimit, Is.False);
+        }
+
+        [Test]
+        public void EqualsChecksTheDepthOfTextWithAnXmlDeclaration()
+        {
+            // UTF-7 (still decoded on .NET Framework) writes '<' as "+ADw-", so
+            // the depth cannot be read from the '<' characters of the text.
+            var builder = new System.Text.StringBuilder("<?xml version=\"1.0\" encoding=\"utf-7\"?><a>");
+            for (int ii = 0; ii < 300; ii++)
+            {
+                builder.Append("+ADw-a+AD4-");
+            }
+            for (int ii = 0; ii < 300; ii++)
+            {
+                builder.Append("+ADw-/a+AD4-");
+            }
+            builder.Append("</a>");
+            string xml = builder.ToString();
+            var first = new XmlElement(xml);
+            var second = new XmlElement(xml + " ");
+
+            bool equal = first.Equals(second);
+            int hash = first.GetHashCode();
+
+            // never compared structurally (too deep, or no UTF-7 decoder)
+            Assert.That(equal, Is.False);
+            Assert.That(hash, Is.EqualTo(xml.GetHashCode(StringComparison.Ordinal)));
+        }
+
+        [Test]
+        public void EqualsComparesWideShallowElementsStructurally()
+        {
+            // more '<' characters than the depth limit, but only two levels
+            var builder = new System.Text.StringBuilder("<a>");
+            for (int ii = 0; ii < 1000; ii++)
+            {
+                builder.Append("<b x=\"1\"/>");
+            }
+            builder.Append("</a>");
+            string xml = builder.ToString();
+            var first = new XmlElement(xml);
+            var second = new XmlElement(xml.Replace("/><b", "/>\n  <b", StringComparison.Ordinal));
+
+            bool equal = first.Equals(second);
+
+            Assert.That(equal, Is.True);
+            Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
+        }
+
+        [Test]
+        public void EqualsReturnsTrueForTheSameMalformedText()
+        {
+            var first = new XmlElement("<a><b></a>");
+            var second = new XmlElement(new string("<a><b></a>".ToCharArray()));
+            var other = new XmlElement("<a><c></a>");
+
+            bool equal = first.Equals(second);
+            bool equalToOther = first.Equals(other);
+
+            Assert.That(equal, Is.True);
+            Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
+            Assert.That(equalToOther, Is.False);
         }
 
         private static string CreateNestedXml(int depth)

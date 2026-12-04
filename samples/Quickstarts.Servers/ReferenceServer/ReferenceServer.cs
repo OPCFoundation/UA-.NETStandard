@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -81,30 +55,46 @@ namespace Quickstarts.ReferenceServer
                 (static (server, configuration, factories) =>
                     new MasterNodeManager(server, configuration, null, factories));
             m_telemetry = telemetry;
-            m_userDatabase = new LinqUserDatabase();
-            m_userDatabase.CreateUser("sysadmin", "demo"u8, [Role.SecurityAdmin, Role.AuthenticatedUser]);
-            m_userDatabase.CreateUser("user1", "password"u8, [Role.AuthenticatedUser]);
-            m_userDatabase.CreateUser("user2", "password1"u8, [Role.AuthenticatedUser]);
-            m_userDatabase.CreateUser(
+            // Each server owns its database; only the demo users' password verifiers are
+            // shared, so later user changes stay private to this instance.
+            m_userDatabase = new LinqUserDatabase { Users = s_demoUsers.Value };
+            m_userManagement = new UserManagement(m_userDatabase, new Opc.Ua.Range(256, 1));
+        }
+
+        /// <summary>
+        /// Creates the demo users once per process.
+        /// </summary>
+        /// <remarks>
+        /// Every user costs a PBKDF2-SHA512 derivation with 100,000 iterations: about 50 ms
+        /// on .NET and 270 ms on .NET Framework per user, more on CI runners. Hashing the
+        /// seven demo users for every server instance made it the largest part of a test
+        /// server start on net48.
+        /// </remarks>
+        private static LinqUserDatabase.User[] CreateDemoUsers()
+        {
+            var database = new LinqUserDatabase();
+            database.CreateUser("sysadmin", "demo"u8, [Role.SecurityAdmin, Role.AuthenticatedUser]);
+            database.CreateUser("user1", "password"u8, [Role.AuthenticatedUser]);
+            database.CreateUser("user2", "password1"u8, [Role.AuthenticatedUser]);
+            database.CreateUser(
                    "SystemAdmin",
                    Encoding.UTF8.GetBytes("demo"),
                    [GdsRole.CertificateAuthorityAdmin, GdsRole.DiscoveryAdmin, Role.SecurityAdmin,
                        Role.ConfigureAdmin, Role.AuthenticatedUser]);
-            m_userDatabase.CreateUser(
+            database.CreateUser(
                 "AppAdmin",
                 Encoding.UTF8.GetBytes("demo"),
                 [Role.AuthenticatedUser, GdsRole.CertificateAuthorityAdmin,
                     GdsRole.DiscoveryAdmin, Role.AuthenticatedUser]);
-            m_userDatabase.CreateUser(
+            database.CreateUser(
                 "DiscoveryAdmin",
                 Encoding.UTF8.GetBytes("demo"),
                 [Role.AuthenticatedUser, GdsRole.DiscoveryAdmin, Role.AuthenticatedUser]);
-            m_userDatabase.CreateUser(
+            database.CreateUser(
                 "CertificateAuthorityAdmin",
                 Encoding.UTF8.GetBytes("demo"),
                 [Role.AuthenticatedUser, GdsRole.CertificateAuthorityAdmin, Role.AuthenticatedUser]);
-
-            m_userManagement = new UserManagement(m_userDatabase, new Opc.Ua.Range(256, 1));
+            return database.Users;
         }
 
         /// <summary>
@@ -157,10 +147,12 @@ namespace Quickstarts.ReferenceServer
         /// always creates a CoreNodeManager which handles the built-in nodes defined by the specification.
         /// Any additional NodeManagers are expected to handle application specific nodes.
         /// </remarks>
-        protected override IMasterNodeManager CreateMasterNodeManager(
+        protected override ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
             IServerInternal server,
-            ApplicationConfiguration configuration)
+            ApplicationConfiguration configuration,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             m_logger.CreatingReferenceServerNodeManager();
 
             if (!ProvisioningMode)
@@ -185,13 +177,13 @@ namespace Quickstarts.ReferenceServer
             try
             {
                 ConfigureAliasNameStore(server);
-                return master;
             }
             catch
             {
                 master.Dispose();
                 throw;
             }
+            return new ValueTask<IMasterNodeManager>(master);
         }
 
         /// <summary>
@@ -976,6 +968,9 @@ namespace Quickstarts.ReferenceServer
 
         private readonly LinqUserDatabase m_userDatabase;
         private readonly UserManagement m_userManagement;
+
+        /// <summary>The demo users with their password verifiers, hashed once per process.</summary>
+        private static readonly Lazy<LinqUserDatabase.User[]> s_demoUsers = new(CreateDemoUsers);
     }
 
     internal static partial class ReferenceServerLog

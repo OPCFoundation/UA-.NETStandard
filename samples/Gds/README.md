@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC 10000-21 Onboarding Demo
 
 This sample provides OPC 10000-21 registrar administration and separate opt-in
@@ -594,10 +599,73 @@ Registrar push uses the same approval provider and retained external evidence
 without requesting tickets from an externally authenticated device. The
 `OnboardingDevice` sample remains the ticket-based factory-identity example;
 it does not run an external authentication service or install its DCA credential.
-FDO discovery, ownership vouchers, TO0/TO1/TO2 and `fdo.csr` exchange remain
-outside these samples. No FDO SDK dependency or FDO interoperability result is
-provided. See [the handoff contract](../../docs/GDS.md#external-authentication-certificate-handoff)
-for provider registration and recovery behavior.
+The existing onboarding commands do not run the FDO exchange. The separate
+[FDO onboarding demo](FdoOnboarding/README.md) runs initialization, voucher
+transfer, TO0/TO1/TO2, and certificate enrollment before connecting to the
+registrar. It uses FDO 2.0 `fdo.csr` by default, or a paired `opcua.dca`
+module when explicitly run with FDO 1.1. It does not establish FDO
+interoperability. See [the handoff contract](../../docs/Onboarding.md#external-authentication-certificate-handoff)
+for provider registration and recovery.
+
+The FDO demo wires two sample components into its enrollment callbacks.
+[`FdoRegistrarEnrollmentPolicy`](../../src/Opc.Ua.Gds.Fdo/FdoRegistrarEnrollmentPolicy.cs)
+checks the authenticated Device GUID and attestation certificate against
+operator-configured pins before asking the dedicated GDS group to sign the
+CSR. It records issuance before returning the certificate, then admits only
+the exact certificate from a committed enrollment. The host commits on
+authenticated `Done20`, before sending `DoneAck20`. The receipt directory
+permits one writer; the host must reconcile interrupted enrollment before
+processing a different run.
+
+On the Device, `ValidateExternalCredentialAsync` in
+[`OnboardingDeviceCredentials`](OnboardingClient/OnboardingDeviceCredentials.cs)
+checks the received application leaf against the retained RSA CSR key and
+locally configured enrollment trust before the host sends `Done20`. Only
+after authenticating `DoneAck20` does the host call
+`InstallCompletedExternalCredentialAsync` with that exact leaf. It verifies
+the stored key pair before activating it. Neither operation replaces OPC UA
+peer trust.
+
+### Enroll a provisioned FDO device
+
+The device-only mode runs FDO 2.0 TO1 and TO2 against a running FDO Rendezvous and
+Owner. It installs the new DCA certificate after authenticated `DoneAck20`,
+then connects to the OPC UA registrar using the external-authentication pull
+flow. It does not manufacture a device, start FDO roles, or replace its FDO
+credential. Build with `EnableFdoOnboarding=true`; the normal client build
+does not reference `Fdo`.
+Use the [loopback demo](FdoOnboarding/README.md) for FDO 1.1 or for the
+local package restore instructions when NuGet.org is unavailable.
+
+Provision the device and register its voucher with the Owner and Rendezvous.
+Use the paired ECDH P-256/AES-128-GCM profile with credential reuse enabled.
+Provide the wire-order Device GUID and the encoded manufacturer key hash as
+hex, the P-256 attestation certificate and key in a private OPC UA directory
+store, and an existing RSA DCA key pair in the client's application store.
+The client uses `urn:localhost:OPCFoundation:OnboardingClient` as its
+application URI; configure the Owner to approve that URI.
+Populate the enrollment CA stores with trusted anchors, issuers and current
+CRLs. Configure registrar channel trust separately in the client PKI.
+
+Supply the 32-byte voucher HMAC secret as base64 in the sample process's
+`ONBOARDING_FDO_VOUCHER_SECRET` environment variable. Keep it out of command
+lines, shell history and logs. Use the normal OPC UA user credentials or
+`--anonymous true` if the registrar permits it.
+
+```powershell
+dotnet run --project samples\Gds\OnboardingClient -f net10.0 `
+  -p:CustomTestTarget=net10.0 -p:EnableFdoOnboarding=true -- `
+  --pull true --pkiRoot $clientPki --endpoint $registrarUrl `
+  --fdoRendezvous $rendezvousUrl --fdoOwner $ownerUrl `
+  --fdoDeviceGuid $deviceGuidHex --fdoManufacturerKeyHash $manufacturerKeyHashHex `
+  --fdoAttestationStore $attestationStore --fdoAttestationThumbprint $attestationThumbprint `
+  --fdoEnrollmentTrustedPath $enrollmentTrust --fdoEnrollmentIssuerPath $enrollmentIssuers
+```
+
+Use HTTPS with platform trust, or HTTP for loopback only. The FDO library
+verifies the signed Rendezvous redirect against the configured Owner during
+TO2. If installation does not finish, reconcile the Device and Owner state
+before trying another enrollment.
 
 ### Recover a lost FinishRequest response
 
@@ -633,6 +701,11 @@ the journal in the `Prepared` state before it calls `StartSigningRequest`.
 It adds the registrar and the returned request ID in the `Started` state
 before the first `FinishRequest`. A certificate issued for an earlier
 request cannot match a key used only for the current request.
+
+On Windows, the client retries local journal publication when the
+filesystem reports that the old file could not be removed and both files
+retain their original names. It retries the same staged record, not the
+registrar request. Other replacement failures stop the workflow.
 
 When the `FinishRequest` retries end in `Bad_InvalidArgument`, the
 workflow reads `GetCertificates` and the complete TrustList for the

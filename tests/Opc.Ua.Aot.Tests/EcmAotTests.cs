@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -134,7 +108,7 @@ namespace Opc.Ua.Aot.Tests
             nodes.AddOpcUaDi(context);
             new EcmModelProvider().AddPredefinedNodes(nodes, context);
             EnergyStandbyManagementState standby = context.CreateInstanceOfEnergyStandbyManagementType(
-                null, new QualifiedName("Power", instances));
+                browseName: new QualifiedName("Power", instances));
             EnergyDevicePowerOffState wol = context.CreateInstanceOfEnergyDevicePowerOffType(
                 standby, new QualifiedName("Sleep", instances));
             var clock = new DeviceClock();
@@ -145,11 +119,16 @@ namespace Opc.Ua.Aot.Tests
             await using var binding = new EcmPowerBinding(context, standby, provider, wol, provider,
                 authorize: static (_, _) => new ValueTask<bool>(true));
             await binding.RefreshAsync().ConfigureAwait(false);
+            ArgumentNullException.ThrowIfNull(standby.StandbyManagementStatus);
+            ArgumentNullException.ThrowIfNull(standby.StartPause);
+            ArgumentNullException.ThrowIfNull(standby.PauseTime);
+            ArgumentNullException.ThrowIfNull(wol.WOLMagicPacket);
+            ArgumentNullException.ThrowIfNull(wol.SwitchOffWOL);
             await Assert.That(standby.StandbyManagementStatus.Value)
                 .IsEqualTo((byte)EcmStandbyStatus.ReadyToOperate);
-            await Assert.That(wol.WOLMagicPacket.Value.Length).IsEqualTo(6);
+            await Assert.That(wol.WOLMagicPacket!.Value.Length).IsEqualTo(6);
 
-            var pause = await standby.StartPause.OnCallAsync!(
+            var pause = await standby.StartPause!.OnCallAsync!(
                 context, standby.StartPause, standby.NodeId, 10000, CancellationToken.None).ConfigureAwait(false);
             await Assert.That(pause.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Good);
             await Assert.That(pause.ReturnCode).IsEqualTo((byte)0);
@@ -161,7 +140,7 @@ namespace Opc.Ua.Aot.Tests
                 .IsEqualTo((byte)EcmStandbyStatus.MovingToEnergySavingMode);
             clock.Advance(2000);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var sleep = await wol.SwitchOffWOL.OnCallAsync!(
+            var sleep = await wol.SwitchOffWOL!.OnCallAsync!(
                 context, wol.SwitchOffWOL, wol.NodeId, CancellationToken.None).ConfigureAwait(false);
             await Assert.That(sleep.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Good);
             await Assert.That(sleep.ReturnCode).IsEqualTo((byte)0);
@@ -195,13 +174,14 @@ namespace Opc.Ua.Aot.Tests
                 .IsEqualTo((byte)EcmStandbyStatus.ReadyToOperate);
             await binding.DisposeAsync().ConfigureAwait(false);
             await Assert.That(standby.StartPause.OnCallAsync == null).IsTrue();
-            await Assert.That(standby.PauseTime.OnSimpleWriteValueAsync == null).IsTrue();
+            await Assert.That(standby.PauseTime!.OnSimpleWriteValueAsync == null).IsTrue();
             await Assert.That(wol.SwitchOffWOL.OnCallAsync == null).IsTrue();
 
             EnergyDevicePowerOffState standalone = context.CreateInstanceOfEnergyDevicePowerOffType(
-                null, new QualifiedName("StandaloneSleep", instances));
+                browseName: new QualifiedName("StandaloneSleep", instances));
             await using var standaloneBinding = new EcmWolBinding(context, standalone, provider,
                 authorize: static (_, _) => new ValueTask<bool>(true));
+            ArgumentNullException.ThrowIfNull(standalone.SwitchOffWOL);
             var standaloneCall = await standalone.SwitchOffWOL.OnCallAsync!(
                 context, standalone.SwitchOffWOL, standalone.NodeId, CancellationToken.None).ConfigureAwait(false);
             await Assert.That(standaloneCall.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Good);
@@ -244,7 +224,7 @@ namespace Opc.Ua.Aot.Tests
             nodes.AddOpcUaDi(context);
             new EcmModelProvider().AddPredefinedNodes(nodes, context);
             EnergyMeasurementState measurement = context.CreateInstanceOfEnergyMeasurementType(
-                null, new QualifiedName("Meter", instances));
+                browseName: new QualifiedName("Meter", instances));
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var restarted = new DateTime(2026, 8, 14, 10, 0, 0, DateTimeKind.Utc);
             var provider = new StatisticsProvider(acquired, restarted);
@@ -312,7 +292,7 @@ namespace Opc.Ua.Aot.Tests
             nodes.AddOpcUaDi(context);
             new EcmModelProvider().AddPredefinedNodes(nodes, context);
             EnergyMeasurementState measurement = context.CreateInstanceOfEnergyMeasurementType(
-                null, new QualifiedName("Meter", instances));
+                browseName: new QualifiedName("Meter", instances));
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var restarted = new DateTime(2026, 8, 14, 10, 0, 0, DateTimeKind.Utc);
             var phases = new AcPeDataType { L1 = 1f, L2 = 2f, L3 = 3f };
@@ -328,7 +308,7 @@ namespace Opc.Ua.Aot.Tests
 
             var current = (BaseVariableState)measurement.FindChild(
                 context, new QualifiedName(ECM.BrowseNames.AcCurrentPe, ecm))!;
-            await Assert.That(current.WrappedValue.TryGetStructure(out AcPeDataType? published)).IsTrue();
+            await Assert.That(current.WrappedValue.TryGetStructure<AcPeDataType>(out AcPeDataType? published)).IsTrue();
             await Assert.That(published!.L1).IsEqualTo(1f);
             var children = new List<BaseInstanceState>();
             measurement.GetChildren(context, children);
@@ -338,7 +318,7 @@ namespace Opc.Ua.Aot.Tests
                 .ConfigureAwait(false);
 
             await Assert.That(ServiceResult.IsGood(result)).IsTrue();
-            await Assert.That(current.WrappedValue.TryGetStructure(out AcPeDataType? retained)).IsTrue();
+            await Assert.That(current.WrappedValue.TryGetStructure<AcPeDataType>(out AcPeDataType? retained)).IsTrue();
             await Assert.That(retained!.L1).IsEqualTo(1f);
             await Assert.That(current.StatusCode).IsEqualTo(StatusCodes.Good);
 
@@ -358,7 +338,7 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(failure).IsNotNull();
             await Assert.That(hostile.Touched).IsEqualTo(0);
             await Assert.That(hostile.TypeIdReads).IsEqualTo(0);
-            await Assert.That(current.WrappedValue.TryGetStructure(out AcPeDataType? kept)).IsTrue();
+            await Assert.That(current.WrappedValue.TryGetStructure<AcPeDataType>(out AcPeDataType? kept)).IsTrue();
             await Assert.That(kept!.L1).IsEqualTo(1f);
             await Assert.That(current.StatusCode).IsEqualTo(StatusCodes.BadNoCommunication);
         }

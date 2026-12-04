@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Migration Guide
 
 Use this guide to migrate an application between versions of the OPC UA
@@ -8,6 +13,7 @@ covers cross-cutting changes.
 ## Contents
 
 - [General principles](#general-principles)
+- [Migrating legacy GDS certificate requests](#migrating-legacy-gds-certificate-requests)
 - [Migrating custom node write overrides](#migrating-custom-node-write-overrides)
 - [Correcting preview onboarding ticket APIs](#correcting-preview-onboarding-ticket-apis)
 - [Migrating confirmation-enabled ConfigurationFile providers](#migrating-confirmation-enabled-configurationfile-providers)
@@ -22,14 +28,19 @@ covers cross-cutting changes.
 - [Migrating code that used ApplicationConfiguration.PropertiesLock](#migrating-code-that-used-applicationconfigurationpropertieslock)
 - [Migrating node types that override FindChild or CreateChild](#migrating-node-types-that-override-findchild-or-createchild)
 - [Adopting replica-consistent NodeIds](#adopting-replica-consistent-nodeids)
+- [Session user identifiers and custom operation contexts](#session-user-identifiers-and-custom-operation-contexts)
 - [Removed members on ISession](#removed-members-on-isession)
 - [Awaiting custom node-manager cleanup](#awaiting-custom-node-manager-cleanup)
+- [Migrating custom NodeManager interfaces](#migrating-custom-nodemanager-interfaces)
+- [Migrating NodeManager registration and runtime creation](#migrating-nodemanager-registration-and-runtime-creation)
+- [Migrating synchronous StandardServer startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks)
 - [Migrating code that called IServerInternal.Set\* mutators](#migrating-code-that-called-iserverinternalset-mutators)
 - [Migrating IServerStartupTask implementations to IServerContext](#migrating-iserverstartuptask-implementations-to-iservercontext)
 - [Removed members on IServerInternal](#removed-members-on-iserverinternal)
 - [Migrating servers that relied on unserved history advertisement](#migrating-servers-that-relied-on-unserved-history-advertisement)
 - [Migrating custom ISessionManager implementations to ShutdownAsync](#migrating-custom-isessionmanager-implementations-to-shutdownasync)
 - [Configuring distributed address-space storage](#configuring-distributed-address-space-storage)
+- [Configuring redundancy peer status](#configuring-redundancy-peer-status)
 - [Migrating SamplingGroupManager create/modify overrides](#migrating-samplinggroupmanager-createmodify-overrides)
 - [Migrating callers of the synchronous MonitoredNode2 notification wrappers](#migrating-callers-of-the-synchronous-monitorednode2-notification-wrappers)
 - [Migrating condition subclasses to asynchronous state setters](#migrating-condition-subclasses-to-asynchronous-state-setters)
@@ -37,14 +48,17 @@ covers cross-cutting changes.
 - [Migrating code that drove the server subscription publish pipeline](#migrating-code-that-drove-the-server-subscription-publish-pipeline)
 - [Migrating channel subclasses that guarded state with DataLock](#migrating-channel-subclasses-that-guarded-state-with-datalock)
 - [Transport resource limits](#transport-resource-limits)
+- [Identity token secret size limits](#identity-token-secret-size-limits)
 - [Migrating channel subclasses that override HandleIncomingMessage](#migrating-channel-subclasses-that-override-handleincomingmessage)
 - [Migrating custom IUserDatabase implementations](#migrating-custom-iuserdatabase-implementations)
 - [Reading certificates from SecureChannelContext](#reading-certificates-from-securechannelcontext)
 - [ContentFilter NULL semantics follow OPC 10000-4 1.05.07](#contentfilter-null-semantics-follow-opc-10000-4-10507)
 - [Write service Value semantics follow OPC 10000-3 and OPC 10000-4](#write-service-value-semantics-follow-opc-10000-3-and-opc-10000-4)
 - [Address space permissions, Call, NodeManagement and locales follow OPC 10000-3](#address-space-permissions-call-nodemanagement-and-locales-follow-opc-10000-3)
+- [Hosted servers restrict anonymous sessions to read-only access](#hosted-servers-restrict-anonymous-sessions-to-read-only-access)
 - [Migrating from the classic subscription fast callbacks and DefaultSubscription](#migrating-from-the-classic-subscription-fast-callbacks-and-defaultsubscription)
 - [Migrating from the PublishSequenceNumbersToAcknowledge event](#migrating-from-the-publishsequencenumberstoacknowledge-event)
+- [XML codec options](#xml-codec-options)
 - [Migrating from 1.05.377 to 1.05.378](#migrating-from-105377-to-105378)
   - [Asynchronous as default](#asynchronous-as-default)
   - [Observability](#observability)
@@ -74,6 +88,43 @@ for use in any repository:
 copilot plugin marketplace add OPCFoundation/UA-.NETStandard
 copilot plugin install opcua-v20-migration@opcua-dotnet
 ```
+
+## Migrating legacy GDS certificate requests
+
+**Upgrade impact:** Legacy Global Discovery Server (GDS) pull certificate requests have no persisted
+binding to the initiating client certificate and require a fresh certificate-bound
+request. This affects both `StartSigningRequest` and `StartNewKeyPairRequest`
+records carried over from a 1.5.x deployment. The pull `FinishRequest` method
+rejects an unbound record with `Bad_UserAccessDenied` in the `New`, `Approved`,
+or `Accepted` state. Prior approval or acceptance does not establish the missing
+certificate binding.
+
+Start a fresh request through the GDS OPC UA method and retain its new `RequestId`.
+Obtain approval for that request according to the configured approval process.
+Then call `FinishRequest` with the same client certificate used to start it.
+A different Session or SecureChannel is permitted; a different client certificate
+is not. Updating the client to retry `FinishRequest` with the old identifier does
+not repair the missing binding.
+
+Server-side callers that complete requests through `ICertificateRequest` must
+use `IClientCertificateBoundCertificateRequestStore.FinishBoundRequest` and
+provide the initiating client certificate fingerprint for bound requests.
+Calling `ICertificateRequest.FinishRequest` for a bound request returns
+`Bad_UserAccessDenied`.
+
+The built-in persisted request fields and Start audit event do not establish
+which SecureChannel client certificate initiated an unbound legacy request.
+The application certificate being issued, its certificate signing request, and
+the recorded user display name are not substitutes for that evidence. Do not
+populate a missing fingerprint from the certificate of a later caller.
+Custom stores or external audit systems may retain authenticated evidence that
+the built-in store does not. This procedure does not retroactively bind an
+existing request.
+
+Custom request stores must implement
+`IClientCertificateBoundCertificateRequestStore` and persist the binding with the
+request. See [GDS extension points](GDS.md#extension-points) for the provider
+contract and registration behavior.
 
 ## Migrating custom node write overrides
 
@@ -174,7 +225,7 @@ Server hosts must pass an `IOnboardingTicketValidator` when calling
 registration with `BadConfigurationError` instead of storing unverified
 tickets. Register authority stores through `AddOnboardingTickets` and resolve
 the validator from dependency injection, or construct it with an explicit
-trust provider. See [onboarding configuration](GDS.md#opc-10000-21-onboardingclient).
+trust provider. See [onboarding configuration](Onboarding.md#opc-10000-21-onboardingclient).
 
 ## Migrating confirmation-enabled ConfigurationFile providers
 
@@ -237,6 +288,7 @@ are null.
 
 | From | To | Where to read |
 | --- | --- | --- |
+| `2.0.2` | `2.0.3` | [`migrate/2.0.3/`](migrate/2.0.3/README.md) — deprecations: `[Obsolete]` warnings (`UA0031`) point at the replacement APIs. The PubSub, WoT connectivity and Boiler sample factories are now asynchronous only, so direct `Create(...)` calls must move to `CreateAsync(...)`. |
 | `1.5.378` | `2.0.x` | [`migrate/2.0.x/`](migrate/2.0.x/README.md) — landing page and symptom-based thematic sub-doc index. |
 | `1.05.377` | `1.05.378` | [§ inline below](#migrating-from-105377-to-105378) — small enough to keep on this page. |
 | `1.04` | `1.05` | [§ inline below](#migrating-from-104-to-105) — small enough to keep on this page. |
@@ -481,6 +533,18 @@ Unbound legacy shared state is not automatically adopted or renumbered. The
 identity module refuses unknown or conflicting stored contracts; see its
 new-store provisioning and migration limits before attaching an existing store.
 
+## Session user identifiers and custom operation contexts
+
+Custom `ISessionOperationContext` implementations must expose `string? ClientUserId`.
+Forward it from the standard request context when wrapping one; otherwise use the
+authenticated token's user identifier, not its display label. Anonymous users
+have a `null` identifier.
+
+`SessionSystemContext.UserId` reports `ClientUserId`. Code that used it as a
+display label should use `UserIdentity.DisplayName` explicitly instead. See
+[session user identifiers](migrate/2.0.x/sessions-subscriptions.md#session-user-identifiers)
+for the token mapping and authorization limits.
+
 ## Removed members on ISession
 
 `ISession.SessionDiagnostics` is removed. It handed out the whole mutable
@@ -532,9 +596,9 @@ The synchronous overload could not verify a user token that required
 decryption, so on a secure endpoint it failed closed and directed callers to
 the asynchronous path anyway.
 
-The history continuation points moved off `ISession` onto
-`ISession.ContinuationPoints`, and no longer pass `object`. `SaveHistory` and
-`RestoreHistory` use `IHistoryContinuationPoint`, which carries the point's own
+The history continuation points moved off `ISession`, no longer pass `object`,
+and are saved and restored through the `OperationContext` that the server
+passes to the node manager. `IHistoryContinuationPoint` carries the point's own
 `Guid Id` and extends `IDisposable`:
 
 ```csharp
@@ -542,10 +606,23 @@ The history continuation points moved off `ISession` onto
 session.SaveHistoryContinuationPoint(state.Id, state);
 object? restored = session.RestoreHistoryContinuationPoint(bytes);
 
-// now
-session.ContinuationPoints.SaveHistory(state);   // the point carries its Id
-IHistoryContinuationPoint? restored = session.ContinuationPoints.RestoreHistory(bytes);
+// now: context is the OperationContext passed to HistoryReadAsync
+context.SaveHistoryContinuationPoint(state);   // the point carries its Id
+IHistoryContinuationPoint? restored = context.RestoreHistoryContinuationPoint(bytes);
 ```
+
+The asynchronous `SaveHistoryContinuationPointAsync` and
+`RestoreHistoryContinuationPointAsync` also persist and claim portable points.
+One session can carry several concurrent HistoryRead requests. The context
+identifies the request a point belongs to, so the server can pin the point
+until the response returns it and keep the slot of a continued operation
+(Part 4 §7.9). The context-free `ISessionContinuationPoints.SaveHistory`,
+`SaveHistoryAsync`, `RestoreHistory` and `RestoreHistoryAsync` are obsolete and
+will be removed with the next breaking release. They know no request: a point
+they save is not pinned and can be evicted before the response returns it, its
+token binds to the returning callback only once, and a restore reserves no slot
+and returns null for the point of a resumed read. `ReleaseHistory` needs no
+request and is not obsolete.
 
 Implement `IHistoryContinuationPoint` on whatever type you store. The session
 previously disposed only those points that happened to implement `IDisposable`
@@ -567,6 +644,100 @@ callback. Server and master-node-manager asynchronous teardown already await
 adapted synchronous managers, so server-owned managers need no additional
 disposal call.
 
+## Migrating custom NodeManager interfaces
+
+Custom managers implementing `INodeManager`, `INodeManager2` or
+`IAsyncNodeManager` directly must update changed signatures. Direct
+`IAsyncNodeManager` implementations also have new required members.
+Subclasses overriding the old monitored-item transfer methods must move their
+overrides to the options-taking methods used by server dispatch. See
+[custom NodeManager interface changes](migrate/2.0.x/node-states.md#custom-nodemanager-interface-changes)
+for the affected methods and deferred initial-value behavior.
+
+The protected `PredefinedNodes` property on `CustomNodeManager2` and
+`AsyncCustomNodeManager`, and the protected `RootNotifiers` property on
+`AsyncCustomNodeManager`, now return `PredefinedNodeDictionary` instead of
+`NodeIdDictionary<NodeState>`. These are binary-breaking changes: recompile
+subclasses and update explicit dictionary types. The indexer and common lookup
+and mutation methods remain available, but the new type is not a
+`ConcurrentDictionary`. Conditional removal and update compare the stored
+node by reference, rather than calling its `Equals` method.
+
+## Migrating NodeManager registration and runtime creation
+
+`MasterNodeManager` constructors that accept preconstructed application
+managers are obsolete. `StandardServer` rejects those managers during startup
+because it cannot isolate their prior construction from serving metadata.
+Register application managers as factories instead. In `CreateMasterNodeManagerAsync`
+(or obsolete `CreateMasterNodeManager`) overrides, combine
+`GetInitialNodeManagerFactories()` with factories for any additional models and
+pass the factories to the master constructor without invoking them. The obsolete
+constructors remain available for standalone dispatch. See
+[startup registration](NodeManagers.md#startup-registration).
+
+For `CustomNodeManager2.CreateNode` calls made while the server is running,
+await `CreateNodeAsync` from an asynchronous caller. The synchronous method is
+obsolete and does not run unresolved monitored-item recovery. The asynchronous
+method creates and indexes the nodes before recovery, so cancellation or a
+recovery failure can throw after the nodes exist. Check the address space before
+retrying.
+
+## Migrating synchronous StandardServer startup and reload hooks
+
+The startup of `StandardServer` no longer blocks a thread on asynchronous work:
+
+- **`CreateMasterNodeManagerAsync` is the hook the startup awaits**, with the
+  startup cancellation token. The synchronous `CreateMasterNodeManager` is
+  obsolete. A subclass that still overrides it keeps working: the startup calls
+  that override instead of the asynchronous hook. Move the body to a
+  `CreateMasterNodeManagerAsync` override and pass the token on.
+- **`SetServerStateAsync` and `SetServerErrorAsync`** take the server lock with
+  `WaitAsync`. The startup calls `SetServerStateAsync`; it still calls an
+  override of the synchronous `SetServerState`, so existing overrides keep
+  observing the state changes. `OnServerStarting` still holds the server lock
+  only around its own work, never while subclass code runs, so an override may
+  call `SetServerError` before or after calling the base.
+- **`OnConfigurationChangedAsync(object, ConfigurationWatcherEventArgs)` is
+  obsolete.** It was an `async void` event handler that raced the server stop
+  and lost its exceptions. Override
+  `OnConfigurationChangedAsync(ConfigurationWatcherEventArgs, CancellationToken)`
+  instead: reloads run one at a time, the server stop cancels the running reload
+  and waits for it, and an exception is logged. A change raised after the stop is
+  dropped.
+- **`ShutDownDelay()` is obsolete.** It blocks with `Thread.Sleep`, and the
+  server no longer calls it: `StopAsync` runs the shutdown countdown without
+  blocking. Remove calls to it from subclasses.
+
+## AddPredefinedNodeAsync registration overload
+
+`AsyncCustomNodeManager` has a new protected virtual
+`AddPredefinedNodeAsync(ISystemContext, NodeState, PredefinedNodeRegistration, CancellationToken)`.
+The `PredefinedNodeRegistration` argument carries the state of the subtree
+registration the call belongs to: whether the node is a nested child
+(`IsNested`) and the NodeId an AddNodes request reserved (`ReservedNodeId`).
+The framework calls only this overload, including for every child of a
+subtree, which it registers with `registration.ForChild()`.
+
+The overload without the registration,
+`AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)`, is
+obsolete:
+
+- Override the new overload and pass `registration` to the base call
+  unchanged.
+- To start a registration, call the public
+  `AddPredefinedNodeAsync(NodeState, CancellationToken)`, which uses
+  `SystemContext`, or pass `PredefinedNodeRegistration.TopLevel` with another
+  context.
+
+An override of the obsolete overload still runs once for every node, but its
+base call registers the node without the state of the enclosing registration:
+every node of the subtree is announced to the local address space (also when
+the local address space drove the add and announces the root itself), and a
+subtree created by AddNodes can replace a node that took one of its
+identifiers after they were reserved. A registration started from inside
+another one for a node that is not its child is now a separate top-level
+registration and announces its node.
+
 ## Migrating code that called IServerInternal.Set* mutators
 
 `IServerInternal` no longer exposes the twelve `Set*` binding methods or
@@ -586,7 +757,7 @@ subsystem here:
 | `SetMonitoredItemQueueFactory` | `StandardServer.CreateMonitoredItemQueueFactory` | `IMonitoredItemQueueFactory` |
 | `SetSubscriptionStore` | `StandardServer.CreateSubscriptionStore` | `ISubscriptionStore` |
 | `SetMainNodeManagerFactory` | `StandardServer.CreateMainNodeManagerFactory` | — |
-| `SetNodeManager` | `StandardServer.CreateMasterNodeManager` | — |
+| `SetNodeManager` | `StandardServer.CreateMasterNodeManagerAsync` | — |
 | `SetSessionManager` | `StandardServer.CreateSessionManager` / `CreateSubscriptionManager` | `ISessionManager`, `ISubscriptionManager` |
 | `SetAggregateManager` | `StandardServer.CreateAggregateManagerAsync` | — |
 | `SetModellingRulesManager` | `StandardServer.CreateModellingRulesManagerAsync` | — |
@@ -741,6 +912,23 @@ absence-based cleanup or snapshot compaction. These are configuration
 requirements of the distributed-state extension, not a 1.5 persisted-format
 migration guarantee. See
 [address-space consistency](HighAvailability.md#activepassive-address-space-consistency).
+
+## Configuring redundancy peer status
+
+A replica publishes observed ServiceLevel and ServerState for each peer.
+Configure a protected peer-status
+store and the physical `TransparentPeerServerIds` for a Transparent set.
+An unavailable observation reports NoData and Unknown.
+
+For managed client redundancy, set `ServerRedundancyOptions.ExpectedServerApplicationUri`
+from trusted deployment configuration. Do not initialize it from discovery.
+Use the shared application URI for Transparent sets. The client must be
+able to authenticate that application URI on the UA SecureChannel;
+HTTPS endpoints are not supported for managed redundancy.
+
+For applications adding distributed storage in 2.0, see
+[Configure the freshness authority](HighAvailability.md#configure-the-freshness-authority)
+for the required backend and coordinated upgrade procedure.
 
 ## Migrating SamplingGroupManager create/modify overrides
 
@@ -1023,6 +1211,27 @@ extend it indefinitely. A zero or negative value uses the 30-second default
 for message assembly. It does not disable assembly cleanup. See
 [incomplete-message limits](Transports.md#incomplete-message-resource-limits).
 
+## Identity token secret size limits
+
+Servers now reject an encrypted `UserName` password longer than **1 024 bytes**
+and `IssuedIdentityToken` token data longer than **16 384 bytes** with
+`Bad_IdentityTokenInvalid`, before any authenticator runs. In 1.5.x the server
+decrypted a legacy RSA token secret of any length one RSA block at a time, so a
+1 MB secret cost about 2 s of CPU per `ActivateSession`. The limits apply to
+the legacy RSA format, `RSAEncryptedSecret` and the ECC `EncryptedSecret`.
+
+The limits are fixed and cannot be configured. A deployment affected by them:
+
+- moves bearer tokens longer than 1 024 bytes from the password field to an
+  `IssuedIdentityToken`;
+- keeps issued tokens under 16 KiB by trimming the claims the identity provider
+  adds, or by switching it to reference tokens;
+- that calls `SecurityPolicies.Decrypt` or `DecryptAsync` for its own data
+  larger than 16 KiB plus a 128-byte nonce, decrypts with `RsaUtils` or its own
+  RSA code instead.
+
+See [encrypted token secret size limits](IdentityProviders.md#encrypted-token-secret-size-limits).
+
 ## Migrating channel subclasses that override HandleIncomingMessage
 
 `UaSCBinaryChannel.HandleIncomingMessage` and `OnChunkReceived` have been
@@ -1243,6 +1452,32 @@ fails with `Bad_WriteNotSupported` without the received timestamps and remembers
   structures. `StructureDefinition.FirstExplicitFieldIndex` marks the first field of the
   subtype; NodeSet export writes only those fields.
 
+## Hosted servers restrict anonymous sessions to read-only access
+
+A server hosted with `AddOpcUa().AddServer(...)` now applies a server-wide default to the nodes
+that have no `RolePermissions` in a namespace (other than namespace 0) without
+`DefaultRolePermissions`: the `Anonymous` role may browse, read and receive events, the
+`AuthenticatedUser` role and the other well-known user roles keep every permission. Before,
+such nodes were open to every session, so an anonymous client could write values and call
+methods of any node manager that did not set permissions itself. Writes, method calls, history
+updates and node management by anonymous sessions now return `Bad_UserAccessDenied`.
+
+- To keep anonymous write and call access on selected nodes, set `RolePermissions` on them or
+  `DefaultRolePermissions` on the namespace metadata; both override the server default.
+- To restore the previous behavior, for example in a demo, set
+  `OpcUaServerOptions.AnonymousAccess = AnonymousAccess.Unrestricted`
+  (`OpcUa:Server:AnonymousAccess`).
+- A `StandardServer` that is started without the hosting extensions is unchanged. Opt in with
+  `StandardServer.NamespaceDefaultRolePermissions = ServerDefaultRolePermissions.AnonymousReadOnly`.
+- Server components that act without a user identity through the node managers' permission
+  checks are treated like a session without roles; run them with an identity that holds a role.
+
+The options bound from configuration (`AddServer(IConfiguration)`) are also stricter: a value
+that cannot be parsed, such as `"0"` for a boolean or an unknown `TokenType` in
+`UserTokenPolicies`, now fails the startup with an `ArgumentException`. Earlier versions ignored
+the value and kept the default, which turned an unknown token type into an `Anonymous` policy.
+A `UserTokenPolicies` entry may be written as the token type itself (`["UserName"]`).
+
 ## Migrating from the classic subscription fast callbacks and DefaultSubscription
 
 The following classic client members are `[Obsolete]` and produce `CS0618`:
@@ -1252,7 +1487,7 @@ The following classic client members are `[Obsolete]` and produce `CS0618`:
 | `Subscription.FastDataChangeCallback` and `FastDataChangeNotificationEventHandler` | `ISubscriptionNotificationHandler.OnDataChangeNotificationAsync` |
 | `Subscription.FastEventCallback` and `FastEventNotificationEventHandler` | `ISubscriptionNotificationHandler.OnEventDataNotificationAsync` |
 | `Subscription.FastKeepAliveCallback` and `FastKeepAliveNotificationEventHandler` | `ISubscriptionNotificationHandler.OnKeepAliveNotificationAsync` |
-| `ISession.DefaultSubscription` (and `Session`, `ManagedSession`, `RedundantClientSession`) | `ISubscriptionManager.Add` with `SubscriptionOptions` |
+| `ISession.DefaultSubscription` (and `Session`, `ManagedSession`) | `ISubscriptionManager.Add` with `SubscriptionOptions` |
 
 The members keep working; existing classic code builds with a warning. New
 code should use the managed (V2) subscription model: implement
@@ -1286,8 +1521,8 @@ for the complete mapping.
 
 ## Migrating from the PublishSequenceNumbersToAcknowledge event
 
-`ISession.PublishSequenceNumbersToAcknowledge` (and its implementations on `Session`,
-`ManagedSession` and `RedundantClientSession`) is `[Obsolete]`. Acknowledgements are now
+`ISession.PublishSequenceNumbersToAcknowledge` (and its implementations on `Session`
+and `ManagedSession`) is `[Obsolete]`. Acknowledgements are now
 controlled by injectable, asynchronous providers instead of an event that edits mutable
 lists. The event still works with its previous behaviour as long as no provider is
 configured.
@@ -1338,6 +1573,135 @@ and all deprecations above remain unchanged. For the classic engine, set
 individual data/event callback unless the application knows the entire message completed.
 
 See [Subscriptions: Acknowledgement providers](Subscriptions.md#acknowledgement-providers).
+
+## Event subscription overloads
+
+The server now passes the owner of an all-events subscription change as a
+parameter instead of through execution-context flow. Two members without that
+parameter are obsolete and will be removed with the next breaking release:
+
+| Obsolete | Replacement |
+| --- | --- |
+| `IAsyncNodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, ct)` | `IAllEventsSubscriptionAsyncNodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, binding, ct)` |
+| `AsyncCustomNodeManager.SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, ct)` | the overload with `AllEventsBinding? binding` |
+| protected `AsyncCustomNodeManager.SubscribeToEventsAsync(context, source, monitoredItem, unsubscribe, ct)` | the overload with `AllEventsRootChange? rootChange` |
+
+`IAllEventsSubscriptionAsyncNodeManager` is an optional interface. The server
+checks every node manager for it and calls it instead of
+`IAsyncNodeManager.SubscribeToAllEventsAsync`. `AsyncCustomNodeManager` and
+the sync/async adapters implement it. A facade that forwards all-events calls to
+another node manager implements it too and passes the `AllEventsBinding`
+unchanged:
+
+```csharp
+public ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+    OperationContext context, uint subscriptionId, IEventMonitoredItem monitoredItem,
+    bool unsubscribe, AllEventsBinding? binding, CancellationToken ct = default)
+{
+    return m_inner.SubscribeToAllEventsAsync(
+        context, subscriptionId, monitoredItem, unsubscribe, binding, ct);
+}
+```
+
+An `AsyncCustomNodeManager` subclass overrides the new overloads and passes
+`binding` or `rootChange` to the base implementation. An override of only an
+obsolete overload is still called from both entry points, but without the
+binding or root change. Every change of one monitored item then counts as one
+owner. When two node manager generations share a physical event subscription,
+for example a facade and the manager it forwards to, releasing one can remove
+the links the other still needs. A facade that forwards only the obsolete
+member has the same limitation.
+
+
+## Master node manager callback and lookup overloads
+
+Three callbacks that a derived master node manager or a node manager can
+override now receive their state explicitly instead of through execution-context
+flow.
+
+**Session-closing callbacks.** `MasterNodeManager.SessionClosingAsync` passes
+each node manager an `OperationContext` that carries the closing admission for
+the duration of the callback. A callback that changes the address space or the
+lifecycle under that admission passes this context to the context-taking APIs,
+or copies it with `OperationContext.InheritNodeManagerAdmission`:
+
+```csharp
+public override async ValueTask SessionClosingAsync(
+    OperationContext context, NodeId sessionId, bool deleteSubscriptions, CancellationToken ct)
+{
+    // previously: lifecycle.PrepareAsync(changes, ct) found the admission through flow
+    await using IPreparedChanges prepared =
+        await lifecycle.PrepareFromCallbackAsync(changes, context, ct);
+    await prepared.CommitAsync(cancellationToken: ct);
+
+    addNodesContext.InheritNodeManagerAdmission(context);
+    await Server.NodeManager.AddNodesAsync(addNodesContext, items, ct);
+}
+```
+
+A context-free call made from the callback no longer borrows the closing
+admission. It waits for that admission like any other caller, so awaiting it
+inside the callback blocks until its cancellation token fires; started without
+awaiting, it runs after the close. Context-free reference changes made from
+released `IAsyncNodeManager` reference callbacks (`AddReferencesAsync`,
+`DeleteReferenceAsync`) likewise no longer borrow the caller's admission: a
+removal is deferred to the background reference drain, and an addition waits.
+
+**Handle lookup override.** Override
+`MasterNodeManager.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`.
+Service dispatch passes the operation's context, so a call to the base
+implementation resolves through the routing image the operation pinned and the
+readiness it carries; a null context resolves on live routing. Overriding the
+context-free `GetManagerHandleAsync(NodeId, CancellationToken)` is obsolete. Such
+an override is still called by service dispatch, but its base call resolves on
+live routing without the request's readiness, so a node manager whose
+initialization is still pending is not found. Dispatch still confines a managed
+owner to the pinned image. Callers keep using
+`IMasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)`, which
+reaches either override; code holding a `MasterNodeManager` reference calls the
+interface or the context overload.
+
+**Namespace getters.** `IAsyncNodeManager.NamespaceUris` is read synchronously
+while a lifecycle publication prepares its routes. A getter that registers or
+unregisters a serving namespace alias on the preparing thread is still rejected
+with `InvalidOperationException`; a getter that blocks on such a change made on
+another thread deadlocks the publication. Register aliases while the node
+manager is created, or after the publication has released its reservation. Do
+not await a conflicting alias registration from a durable-decision callback
+either: `ChangeNamespaceRegistrationAsync` waits until that publication is
+released, so the callback deadlocks.
+
+## XML codec options
+
+`XmlDecoder` and `XmlEncoder` take their settings as immutable
+`XmlDecoderOptions` / `XmlEncoderOptions` records passed to the constructor,
+the same way `JsonDecoder` takes `JsonDecoderOptions`. The options a codec was
+built with are exposed through its `Options` property and cannot change while
+it encodes or decodes. Every constructor has an overload with a trailing
+options argument; the existing overloads use `XmlDecoderOptions.Default` /
+`XmlEncoderOptions.Default`.
+
+`XmlDecoder.TreatWhitespaceOnlyStringsAsEmpty` is obsolete. Pass the option to
+the constructor instead:
+
+```csharp
+// previously:
+// using var decoder = new XmlDecoder(element, context)
+// {
+//     TreatWhitespaceOnlyStringsAsEmpty = true
+// };
+using var decoder = new XmlDecoder(
+    element,
+    context,
+    new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true });
+```
+
+The obsolete setter still works while the reader is where it was when the
+decoder was constructed, including a reader the caller positioned beforehand and
+the root that the `XmlDecoder(Type, XmlReader, ...)` constructor reads. Once the
+decoder has read past that point it throws `InvalidOperationException`, because
+changing the option mid-document would decode one part of the document with
+different rules than the other.
 
 ## Migrating from 1.05.377 to 1.05.378
 

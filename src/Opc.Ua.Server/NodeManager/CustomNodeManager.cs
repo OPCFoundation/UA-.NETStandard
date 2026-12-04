@@ -1,35 +1,10 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -49,14 +24,28 @@ namespace Opc.Ua.Server
     /// is not part of the SDK because most real implementations of a INodeManager will need to
     /// modify the behavior of the base class.
     /// </remarks>
+#if NET5_0_OR_GREATER
+    [Obsolete(SyncNodeManagerDeprecation.CustomNodeManager2,
+        DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
+        UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
+#else
+    [Obsolete(SyncNodeManagerDeprecation.CustomNodeManager2)]
+#endif
     public partial class CustomNodeManager2 :
         INodeManager3,
         INodeIdFactory,
         IDisposable,
         IAsyncDisposable,
         ILocalAddressSpaceSource,
-        INodeManagerMonitoredItemSource
+        INodeManagerMonitoredItemSource,
+        INodeManagerOverrideBrowseCapability
     {
+        /// <inheritdoc/>
+        bool INodeManagerOverrideBrowseCapability.SupportsOverrideBrowse(ArrayOf<NodeId> targets)
+        {
+            return OverrideNodeBrowser.Supports(targets);
+        }
+
         /// <summary>
         /// Initializes the node manager.
         /// </summary>
@@ -245,20 +234,132 @@ namespace Opc.Ua.Server
             _ = DisposeOwnedResourcesAsync();
         }
 
-        private static bool HasHistoryWritePermission(
+        /// <summary>
+        /// Checks that the user may run a history operation on a variable: the effective
+        /// user access level of the variable must include the operation. An operation on
+        /// an Annotations property is routed to the annotations of the parent variable,
+        /// so the user access level, role permissions and access restrictions of that
+        /// variable apply in addition to those of the property.
+        /// </summary>
+        private ServiceResult ValidateHistoryVariableAccess(
             ServerSystemContext context,
-            BaseVariableState variable)
+            BaseVariableState variable,
+            byte requiredAccessLevel,
+            PermissionType requiredPermission)
         {
-            BaseVariableState accessNode = variable;
-
-            if (HistorianDispatcher.IsAnnotationsProperty(variable))
+            ServiceResult access = HistorianDispatcher.ValidateUserAccessLevel(
+                context, variable, requiredAccessLevel);
+            if (ServiceResult.IsBad(access))
             {
-                accessNode = HistorianDispatcher.GetAnnotationsParent(variable) ?? variable;
+                return access;
             }
 
-            byte userAccessLevel = accessNode.UserAccessLevel;
-            accessNode.OnReadUserAccessLevel?.Invoke(context, accessNode, ref userAccessLevel);
-            return (userAccessLevel & AccessLevels.HistoryWrite) != 0;
+            if (!HistorianDispatcher.IsAnnotationsProperty(variable) ||
+                HistorianDispatcher.GetAnnotationsParent(variable) is not { } parent)
+            {
+                return ServiceResult.Good;
+            }
+
+            access = HistorianDispatcher.ValidateUserAccessLevel(context, parent, requiredAccessLevel);
+            if (ServiceResult.IsBad(access))
+            {
+                return access;
+            }
+
+            if (context.OperationContext is not { } operationContext)
+            {
+                return ServiceResult.Good;
+            }
+
+            var metadata = new NodeMetadata(parent, parent.NodeId)
+            {
+                IsPartOfTypeHierarchy = parent.IsPartOfTypeHierarchy
+            };
+            SetAccessAndRolePermissions(ReadValidationAttributes(context, parent), metadata);
+            try
+            {
+                SetDefaultPermissions(context, parent, metadata);
+            }
+            catch (ServiceResultException error)
+            {
+                return error.Result;
+            }
+            ServiceResult result = MasterNodeManager.ValidateRolePermissions(
+                Server, operationContext, metadata, requiredPermission);
+            return ServiceResult.IsBad(result)
+                ? result
+                : MasterNodeManager.ValidateAccessRestrictions(operationContext, metadata, requiredPermission);
+        }
+
+        /// <summary>
+        /// Applies the access checks of an Annotations property to the handles whose
+        /// node was not known when the request was scanned. A handle that resolves to
+        /// an Annotations property the user may not access is removed from the nodes
+        /// to process, so that it never reaches a history hook or provider.
+        /// </summary>
+        /// <param name="context">The system context of the operation.</param>
+        /// <param name="deferred">The handles without a node; may be null.</param>
+        /// <param name="nodesToUpdate">The update details, or default for a history read.</param>
+        /// <param name="errors">The operation results.</param>
+        /// <param name="nodesToProcess">The handles passed on to the history hooks.</param>
+        /// <param name="cache">The node cache of the operation.</param>
+        private void ValidateDeferredAnnotationsAccess(
+            ServerSystemContext context,
+            List<NodeHandle>? deferred,
+            ArrayOf<HistoryUpdateDetails> nodesToUpdate,
+            IList<ServiceResult> errors,
+            List<NodeHandle> nodesToProcess,
+            IDictionary<NodeId, NodeState> cache)
+        {
+            if (deferred == null)
+            {
+                return;
+            }
+
+            bool isUpdate = !nodesToUpdate.IsNull;
+            foreach (NodeHandle handle in deferred)
+            {
+                NodeState? source;
+                try
+                {
+                    source = ValidateNode(context, handle, cache);
+                }
+                catch (ServiceResultException exception)
+                {
+                    // a handle that could not be resolved was not checked: it must
+                    // not reach a history hook that may resolve it on a second try.
+                    errors[handle.Index] = new ServiceResult(exception);
+                    nodesToProcess.Remove(handle);
+                    continue;
+                }
+
+                if (source == null)
+                {
+                    // same for a handle that resolves to no node: the error set
+                    // when the request was scanned (BadNodeIdUnknown) stands.
+                    nodesToProcess.Remove(handle);
+                    continue;
+                }
+
+                if (source is not BaseVariableState variable ||
+                    !HistorianDispatcher.IsAnnotationsProperty(variable))
+                {
+                    continue;
+                }
+
+                ServiceResult access = ValidateHistoryVariableAccess(
+                    context,
+                    variable,
+                    isUpdate ? AccessLevels.HistoryWrite : AccessLevels.HistoryRead,
+                    isUpdate
+                        ? MasterNodeManager.DetermineHistoryAccessPermission(nodesToUpdate[handle.Index])
+                        : PermissionType.ReadHistory);
+                if (ServiceResult.IsBad(access))
+                {
+                    errors[handle.Index] = access;
+                    nodesToProcess.Remove(handle);
+                }
+            }
         }
 
         /// <summary>
@@ -308,7 +409,7 @@ namespace Opc.Ua.Server
             NodeState node,
             CancellationToken cancellationToken)
         {
-            if (Server.NodeManager is IDynamicNodeManagerHost recovery)
+            if (NodeManagerGenerationRegistry.Of(Server).GetHost(m_asyncNodeManager, out _) is { } recovery)
             {
                 var nodeIds = new HashSet<NodeId>(NodeIdComparer.Default);
                 var pending = new Stack<NodeState>();
@@ -396,7 +497,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The predefined nodes managed by the node manager.
         /// </summary>
-        protected NodeIdDictionary<NodeState> PredefinedNodes { get; }
+        protected PredefinedNodeDictionary PredefinedNodes { get; }
 
         /// <summary>
         /// The root notifiers for the node manager.
@@ -451,7 +552,10 @@ namespace Opc.Ua.Server
             ServiceResult result;
             using (BeginNodeManagerOperation())
             {
-                await NodeManagerGenerationRegistry.GetOrCreate(this.ToAsyncNodeManager())
+                NodeManagerGeneration generation = monitoredItem is IMonitoredItemGenerationBinding binding
+                    ? MasterNodeManager.GetItemSourceGeneration(Server, this.ToAsyncNodeManager(), binding)
+                    : MasterNodeManager.GetSourceGeneration(Server, this.ToAsyncNodeManager());
+                await generation
                     .CompleteSourceReleasesAsync(monitoredItem, cancellationToken).ConfigureAwait(false);
                 result = ReleaseMonitoredItemSource(monitoredItem, sourceRevision);
             }
@@ -468,7 +572,8 @@ namespace Opc.Ua.Server
             }
 
             ServerSystemContext context = SystemContext.Copy(new OperationContext(monitoredItem));
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(this.ToAsyncNodeManager());
+            NodeManagerGeneration generation =
+                MasterNodeManager.GetItemSourceGeneration(Server, this.ToAsyncNodeManager(), binding);
             MonitoredItemSourceSnapshot source;
             MonitoredNode2? monitoredNode;
             NodeState? eventSource;
@@ -608,7 +713,10 @@ namespace Opc.Ua.Server
             ServiceResult result;
             using (BeginNodeManagerOperation())
             {
-                await NodeManagerGenerationRegistry.GetOrCreate(this.ToAsyncNodeManager())
+                NodeManagerGeneration generation = monitoredItem is IMonitoredItemGenerationBinding binding
+                    ? MasterNodeManager.GetItemSourceGeneration(Server, this.ToAsyncNodeManager(), binding)
+                    : MasterNodeManager.GetSourceGeneration(Server, this.ToAsyncNodeManager());
+                await generation
                     .CompleteSourceReleasesAsync(monitoredItem, cancellationToken).ConfigureAwait(false);
                 result = AdoptMonitoredItemSource(monitoredItem, adoption);
             }
@@ -691,6 +799,7 @@ namespace Opc.Ua.Server
             NodeState? eventSource = null;
             NodeHandle? eventHandle = null;
             MonitoredNode2? monitoredNode = null;
+            NodeManagerGeneration? boundGeneration = null;
             long boundRevision = 0;
             ServiceResult result;
             lock (Lock)
@@ -755,6 +864,8 @@ namespace Opc.Ua.Server
                     RemoveNodeFromComponentCache,
                     sourceRevision,
                     adoption);
+                boundGeneration = adoption.Generation;
+                adoption.Generation = null;
                 if (ServiceResult.IsGood(result) && changed && !isEvent)
                 {
                     if (sampledMonitoredItem is MonitoredItem concreteItem &&
@@ -786,6 +897,10 @@ namespace Opc.Ua.Server
             bool providerInvoked = false;
             try
             {
+                if (boundGeneration is null)
+                {
+                    throw new InvalidOperationException("The adopted source has no generation.");
+                }
                 lock (Lock)
                 {
                     if (!OwnsNativeSource())
@@ -852,8 +967,7 @@ namespace Opc.Ua.Server
                         compensationException is not OutOfMemoryException)
                     {
                         compensationFailures.Add(compensationException);
-                        NodeManagerGeneration generation =
-                            NodeManagerGenerationRegistry.GetOrCreate(this.ToAsyncNodeManager());
+                        NodeManagerGeneration generation = boundGeneration!;
                         generation.RetainSourceRelease(monitoredItem, boundRevision, _ =>
                         {
                             lock (Lock)
@@ -945,9 +1059,15 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets the external references collected during address-space deletion.
         /// </summary>
+        /// <remarks>
+        /// Returns a snapshot so callers never iterate the collection while a deletion appends to it.
+        /// </remarks>
         internal List<LocalReference> GetRemovedExternalReferences()
         {
-            return m_removedExternalReferences;
+            lock (m_removedExternalReferencesLock)
+            {
+                return [.. m_removedExternalReferences];
+            }
         }
 
         /// <summary>
@@ -955,7 +1075,10 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void ClearRemovedExternalReferences()
         {
-            m_removedExternalReferences = [];
+            lock (m_removedExternalReferencesLock)
+            {
+                m_removedExternalReferences.Clear();
+            }
         }
 
         /// <summary>
@@ -1472,7 +1595,14 @@ namespace Opc.Ua.Server
             {
                 NodeStateLifecycle.CompleteForRegistration(context, activeNode, m_logger);
             }
-            PredefinedNodes.AddOrUpdate(activeNode.NodeId, activeNode, (key, _) => activeNode);
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
+            {
+                master.IndexManagedNode(m_asyncNodeManager, SystemContext.NamespaceUris, PredefinedNodes, activeNode);
+            }
+            else
+            {
+                PredefinedNodes.AddOrUpdate(activeNode.NodeId, activeNode, (key, _) => activeNode);
+            }
 
             if (activeNode is BaseTypeState type)
             {
@@ -1535,7 +1665,13 @@ namespace Opc.Ua.Server
             NodeState node,
             List<LocalReference> referencesToRemove)
         {
-            if (!PredefinedNodes.TryRemove(node.NodeId, out _))
+            TypeTable typeTree = Server.TypeTree;
+            long registrationVersion = node is BaseTypeState ? typeTree.GetRegistrationVersion(node.NodeId) : 0;
+            ChangePreparer.StagingServer? stagingServer =
+                node is BaseTypeState ? ChangePreparer.GetServer(m_asyncNodeManager) : null;
+            bool wasServing = stagingServer is null ||
+                (!stagingServer.IsStaging && !stagingServer.IsDetached);
+            if (!PredefinedNodes.TryRemove(node.NodeId, node))
             {
                 return;
             }
@@ -1565,10 +1701,11 @@ namespace Opc.Ua.Server
 
             // remove from type table.
 
-            if (node is BaseTypeState type &&
+            if (node is BaseTypeState type && registrationVersion != 0 &&
                 !IsTypeOwnedByAnotherNodeManager(type.NodeId))
             {
-                Server.TypeTree.Remove(type.NodeId);
+                MasterNodeManager.RemoveTypeRegistration(
+                    Server, typeTree, type.NodeId, registrationVersion, stagingServer, wasServing);
             }
 
             // remove inverse references.
@@ -1928,10 +2065,9 @@ namespace Opc.Ua.Server
         public virtual void DeleteAddressSpace()
         {
             using NodeManagerOperation operation = BeginNodeManagerOperation();
+            NodeState[] notifiers = RootNotifiers?.ToArray() ?? [];
             NodeState[] nodes = [.. PredefinedNodes.Values];
             ISystemContext context = SystemContext;
-            List<LocalReference> referencesToRemove =
-                m_removedExternalReferences;
             foreach (NodeState node in nodes)
             {
                 if (node is BaseInstanceState instance &&
@@ -1948,40 +2084,46 @@ namespace Opc.Ua.Server
 
             foreach (NodeState node in nodes)
             {
-                if (!PredefinedNodes.ContainsKey(node.NodeId))
+                TypeTable typeTree = Server.TypeTree;
+                long registrationVersion = node is BaseTypeState ? typeTree.GetRegistrationVersion(node.NodeId) : 0;
+                ChangePreparer.StagingServer? stagingServer =
+                    node is BaseTypeState ? ChangePreparer.GetServer(m_asyncNodeManager) : null;
+                bool wasServing = stagingServer is null ||
+                    (!stagingServer.IsStaging && !stagingServer.IsDetached);
+                if (!PredefinedNodes.TryRemove(node.NodeId, node))
                 {
                     continue;
                 }
-                PredefinedNodes.Remove(node.NodeId);
 
                 OnNodeRemoved(node);
-                if (node is BaseTypeState type &&
+                if (node is BaseTypeState type && registrationVersion != 0 &&
                     !IsTypeOwnedByAnotherNodeManager(type.NodeId))
                 {
-                    Server.TypeTree.Remove(type.NodeId);
+                    MasterNodeManager.RemoveTypeRegistration(
+                        Server, typeTree, type.NodeId, registrationVersion, stagingServer, wasServing);
                 }
 
                 var references = new List<IReference>();
                 node.GetReferences(context, references);
-                foreach (IReference reference in references)
+                lock (m_removedExternalReferencesLock)
                 {
-                    if (!reference.TargetId.IsAbsolute)
+                    foreach (IReference reference in references)
                     {
-                        referencesToRemove.Add(new LocalReference(
-                            (NodeId)reference.TargetId,
-                            reference.ReferenceTypeId,
-                            !reference.IsInverse,
-                            node.NodeId));
+                        if (!reference.TargetId.IsAbsolute)
+                        {
+                            m_removedExternalReferences.Add(new LocalReference(
+                                (NodeId)reference.TargetId,
+                                reference.ReferenceTypeId,
+                                !reference.IsInverse,
+                                node.NodeId));
+                        }
                     }
                 }
             }
 
-            if (RootNotifiers != null)
+            foreach (NodeState notifier in notifiers)
             {
-                foreach (NodeState notifier in RootNotifiers.ToArray())
-                {
-                    RemoveRootNotifier(notifier);
-                }
+                RemoveRootNotifier(notifier);
             }
         }
 
@@ -2147,9 +2289,16 @@ namespace Opc.Ua.Server
                     return null;
                 }
 
+                NamespaceDefaultPermissions? permissionDefaults =
+                    AsyncCustomNodeManager.RequiresDynamicPermissionReads(target)
+                        ? NamespaceDefaultPermissionReader.Read(Server, systemContext, target.NodeId.NamespaceIndex)
+                        : null;
+
                 // read the attributes.
-                ArrayOf<Variant> values = target.ReadAttributes(
+                ArrayOf<Variant> values = AsyncCustomNodeManager.ReadPermissionAwareAttributes(
+                    target,
                     systemContext,
+                    permissionDefaults,
                     Attributes.WriteMask,
                     Attributes.UserWriteMask,
                     Attributes.DataType,
@@ -2223,7 +2372,7 @@ namespace Opc.Ua.Server
                     metadata.UserRolePermissions = userRolePermissions;
                 }
 
-                SetDefaultPermissions(systemContext, target, metadata);
+                SetDefaultPermissions(systemContext, target, metadata, permissionDefaults);
 
                 // get instance references.
                 if (target is BaseInstanceState instance)
@@ -2267,15 +2416,26 @@ namespace Opc.Ua.Server
         /// <param name="systemContext">The context</param>
         /// <param name="target">The target for which the attributes are read and cached</param>
         /// <param name="key">The key representing the NodeId for which the cache is kept</param>
+        /// <param name="defaults">The namespace permissions captured for this operation.</param>
         /// <returns>The values of the attributes</returns>
         private static ArrayOf<Variant> ReadAndCacheValidationAttributes(
             Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributes,
             ServerSystemContext systemContext,
             NodeState target,
-            NodeId key)
+            NodeId key,
+            NamespaceDefaultPermissions? defaults = null)
         {
-            ArrayOf<Variant> values = ReadValidationAttributes(systemContext, target);
-            uniqueNodesServiceAttributes[key] = values.ToArray()!;
+            long grantVersion = AsyncCustomNodeManager.SecurityAdminGrantVersion;
+            bool dynamicBefore = AsyncCustomNodeManager.RequiresDynamicPermissionReads(target);
+            ArrayOf<Variant> values = ReadValidationAttributes(systemContext, target, defaults);
+            if (AsyncCustomNodeManager.CanCachePermissionReads(target, dynamicBefore, grantVersion))
+            {
+                uniqueNodesServiceAttributes[key] = values.ToArray()!;
+            }
+            else
+            {
+                uniqueNodesServiceAttributes.Remove(key);
+            }
 
             return values;
         }
@@ -2285,16 +2445,20 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="systemContext">The context</param>
         /// <param name="target">The target for which the attributes are read and cached</param>
+        /// <param name="defaults">The namespace permissions captured for this operation.</param>
         /// <returns>The values of the attributes</returns>
         private static ArrayOf<Variant> ReadValidationAttributes(
             ServerSystemContext systemContext,
-            NodeState target)
+            NodeState target,
+            NamespaceDefaultPermissions? defaults = null)
         {
             // This is the list of attributes to be populated by GetNodeMetadata from CustomNodeManagers.
             // The are originating from services in the context of AccessRestrictions and RolePermission validation.
             // For such calls the other attributes are ignored since reading them might trigger unnecessary callbacks
-            return target.ReadAttributes(
+            return AsyncCustomNodeManager.ReadPermissionAwareAttributes(
+                target,
                 systemContext,
+                defaults,
                 Attributes.AccessRestrictions,
                 Attributes.RolePermissions,
                 Attributes.UserRolePermissions);
@@ -2349,6 +2513,11 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadNodeNotInView);
                 }
 
+                if (context.RoutingSnapshot is { } referenceSnapshot)
+                {
+                    continuationPoint.ValidateOverrideReferences(referenceSnapshot, source, systemContext);
+                }
+
                 // check for previous continuation point.
                 browser = continuationPoint.Data as INodeBrowser;
 
@@ -2356,7 +2525,7 @@ namespace Opc.Ua.Server
                 if (browser == null)
                 {
                     // create a new browser.
-                    continuationPoint.Data = browser = source.CreateBrowser(
+                    continuationPoint.Data = browser = OverrideNodeBrowser.Wrap(source.CreateBrowser(
                         systemContext,
                         continuationPoint.View,
                         continuationPoint.ReferenceTypeId,
@@ -2364,7 +2533,7 @@ namespace Opc.Ua.Server
                         continuationPoint.BrowseDirection,
                         default,
                         null,
-                        false);
+                        false), context.RoutingSnapshot);
                 }
             }
             // A NodeBrowser is single-consumer, and this one is reachable from a continuation
@@ -2379,6 +2548,10 @@ namespace Opc.Ua.Server
                     reference != null;
                     reference = browser.Next())
                 {
+                    if (context.RoutingSnapshot is { } snapshot && continuationPoint.OverrideOwners is not null)
+                    {
+                        continuationPoint.ValidateOverrideTarget(snapshot, reference.TargetId);
+                    }
                     // validate Browse permission
                     ServiceResult serviceResult = ValidateRolePermissions(
                         context,
@@ -2433,10 +2606,11 @@ namespace Opc.Ua.Server
 
             ViewDescriptionValidator.ValidateParameters(view);
 
-            _ =
-                FindPredefinedNode<ViewState>(view.ViewId)
-                ?? throw new ServiceResultException(StatusCodes.BadViewIdUnknown);
-
+            // A View may organize nodes of other node managers. The service dispatcher
+            // has already checked that the View exists somewhere in the server, so a
+            // View this node manager does not own is not an error here (Part 4 §5.9.2).
+            // This node manager only returns current references, so a View version or
+            // timestamp is rejected whichever node manager owns the View.
             if (view.Timestamp != DateTime.MinValue)
             {
                 throw new ServiceResultException(StatusCodes.BadViewTimestampInvalid);
@@ -2472,9 +2646,10 @@ namespace Opc.Ua.Server
             NodeId viewId,
             NodeState node)
         {
-            ViewState? view = FindPredefinedNode<ViewState>(viewId);
-
-            return view != null;
+            // The base node manager does not filter by View membership; override to
+            // restrict a View. A View owned by another node manager (a View may organize
+            // nodes of several) must not fail here either.
+            return true;
         }
 
         /// <summary>
@@ -2521,6 +2696,13 @@ namespace Opc.Ua.Server
                     return null;
                 }
 
+                return description;
+            }
+
+            if (context.OperationContext?.RoutingSnapshot?.NodeOverrides
+                .ContainsKey((NodeId)reference.TargetId) == true)
+            {
+                description.Unfiltered = true;
                 return description;
             }
 
@@ -2623,15 +2805,15 @@ namespace Opc.Ua.Server
                 }
 
                 // get list of references that relative path.
-                INodeBrowser browser = source.CreateBrowser(
+                INodeBrowser browser = OverrideNodeBrowser.Wrap(source.CreateBrowser(
                     systemContext,
                     null,
                     relativePath.ReferenceTypeId,
                     relativePath.IncludeSubtypes,
                     relativePath.IsInverse ? BrowseDirection.Inverse : BrowseDirection.Forward,
-                    relativePath.TargetName,
+                    context.RoutingSnapshot?.NodeOverrides.Count > 0 ? default : relativePath.TargetName,
                     null,
-                    false);
+                    false), context.RoutingSnapshot);
 
                 // check the browse names.
                 try
@@ -2643,6 +2825,12 @@ namespace Opc.Ua.Server
                         // ignore unknown external references.
                         if (reference.TargetId.IsAbsolute)
                         {
+                            continue;
+                        }
+
+                        if (context.RoutingSnapshot?.NodeOverrides.ContainsKey((NodeId)reference.TargetId) == true)
+                        {
+                            unresolvedTargetIds.Add((NodeId)reference.TargetId);
                             continue;
                         }
 
@@ -2971,6 +3159,8 @@ namespace Opc.Ua.Server
             IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
             var nodesToValidate = new List<NodeHandle>();
             var nodesToNotify = new List<NodeState>();
+            List<PendingWriteAudit>? auditsToReport = null;
+            List<PendingSemanticChange>? semanticChanges = null;
 
             lock (Lock)
             {
@@ -3108,13 +3298,16 @@ namespace Opc.Ua.Server
                         nodeToWrite.ParsedIndexRange,
                         valueToWrite);
 
-                    // report the write value audit event
-                    Server.ReportAuditWriteUpdateEvent(
-                        systemContext,
-                        nodeToWrite,
-                        oldValue.WrappedValue,
-                        errors[ii]?.StatusCode ?? StatusCodes.Good,
-                        m_logger);
+                    // the write value audit event is reported after the lock is released;
+                    // its action time is the time of the write, not of the report.
+                    if (Server?.Auditing == true)
+                    {
+                        (auditsToReport ??= []).Add(new PendingWriteAudit(
+                            nodeToWrite,
+                            oldValue.WrappedValue,
+                            errors[ii]?.StatusCode ?? StatusCodes.Good,
+                            DateTime.UtcNow));
+                    }
 
                     if (!ServiceResult.IsGood(errors[ii]))
                     {
@@ -3125,11 +3318,19 @@ namespace Opc.Ua.Server
                     {
                         // compare the stored value after the write: the written DataValue
                         // (possibly an IndexRange slice) is not comparable with the old value.
-                        CheckIfSemanticsHaveChanged(
+                        // The monitored items of the owner are marked under the lock, so no
+                        // later value of the owner is published without the SemanticsChanged
+                        // bit; only the SemanticChangeEvent is reported after the lock is released.
+                        NodeState? changedNode = MarkSemanticChange(
                             systemContext,
                             propertyState,
                             propertyState.Value,
-                            previousPropertyValue);
+                            previousPropertyValue,
+                            force: false);
+                        if (changedNode != null)
+                        {
+                            (semanticChanges ??= []).Add(new PendingSemanticChange(changedNode, propertyState));
+                        }
                     }
 
                     //not needed for sampling groups
@@ -3137,6 +3338,32 @@ namespace Opc.Ua.Server
                     {
                         nodesToNotify.Add(handle.Node);
                     }
+                }
+            }
+
+            // Events and notifications are reported after releasing the node-manager lock:
+            // the event consumers of a monitored node may need the lock (permission checks
+            // through GetNodeMetadata) while the reporting thread waits for room in their
+            // bounded channel, which would deadlock with the lock held.
+            if (auditsToReport != null)
+            {
+                foreach (PendingWriteAudit audit in auditsToReport)
+                {
+                    Server.ReportAuditWriteUpdateEvent(
+                        systemContext,
+                        audit.NodeToWrite,
+                        audit.OldValue,
+                        audit.StatusCode,
+                        audit.ActionTimeStamp,
+                        m_logger);
+                }
+            }
+
+            if (semanticChanges != null)
+            {
+                foreach (PendingSemanticChange change in semanticChanges)
+                {
+                    RaiseSemanticChangeEvent(systemContext, change.Node, change.Property);
                 }
             }
 
@@ -3154,6 +3381,41 @@ namespace Opc.Ua.Server
 
             // validates the nodes and writes the value to the underlying system.
             Write(systemContext, nodesToWrite, errors, nodesToValidate, operationCache);
+        }
+
+        /// <summary>
+        /// A write audit event that is reported once the node-manager lock is released.
+        /// </summary>
+        private readonly struct PendingWriteAudit
+        {
+            public PendingWriteAudit(WriteValue nodeToWrite, Variant oldValue, StatusCode statusCode, DateTime actionTimeStamp)
+            {
+                NodeToWrite = nodeToWrite;
+                OldValue = oldValue;
+                StatusCode = statusCode;
+                ActionTimeStamp = actionTimeStamp;
+            }
+
+            public WriteValue NodeToWrite { get; }
+            public Variant OldValue { get; }
+            public StatusCode StatusCode { get; }
+            public DateTime ActionTimeStamp { get; }
+        }
+
+        /// <summary>
+        /// A semantic change whose monitored items were marked under the node-manager lock
+        /// and whose SemanticChangeEvent is raised once the lock is released.
+        /// </summary>
+        private readonly struct PendingSemanticChange
+        {
+            public PendingSemanticChange(NodeState node, PropertyState property)
+            {
+                Node = node;
+                Property = property;
+            }
+
+            public NodeState Node { get; }
+            public PropertyState Property { get; }
         }
 
         /// <summary>
@@ -3233,6 +3495,34 @@ namespace Opc.Ua.Server
             Variant previousPropertyValue,
             bool force = false)
         {
+            NodeState? changedNode = MarkSemanticChange(
+                systemContext,
+                property,
+                newPropertyValue,
+                previousPropertyValue,
+                force);
+
+            if (changedNode != null)
+            {
+                RaiseSemanticChangeEvent(systemContext, changedNode, property);
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Queues the semantic resample (SemanticsChanged bit) on the monitored items of the
+        /// owner of a changed Property and returns the node to raise the SemanticChangeEvent
+        /// for, or <c>null</c> if the change has no semantic meaning.
+        /// </summary>
+        private NodeState? MarkSemanticChange(
+            ISystemContext systemContext,
+            PropertyState property,
+            Variant newPropertyValue,
+            Variant previousPropertyValue,
+            bool force)
+        {
             // check if the changed property is one that can trigger semantic changes
             string? propertyName = property.BrowseName.Name;
             bool hasSemanticChangeFlag = force || AsyncCustomNodeManager.HasSemanticChangeFlag(property);
@@ -3250,13 +3540,13 @@ namespace Opc.Ua.Server
                     and not BrowseNames.YAxisDefinition
                     and not BrowseNames.ZAxisDefinition)
             {
-                return false;
+                return null;
             }
 
             // ceck if property value changed
             if (!force && Utils.IsEqual(newPropertyValue, previousPropertyValue))
             {
-                return false;
+                return null;
             }
 
             // the SemanticChangeEvent is raised once per change, whether or not the
@@ -3266,7 +3556,7 @@ namespace Opc.Ua.Server
                 !hasSemanticChangeFlag &&
                 !AsyncCustomNodeManager.IsSemanticChangeProperty(changedNode, propertyName))
             {
-                return false;
+                return null;
             }
 
             foreach (KeyValuePair<uint, IMonitoredItem> kvp in MonitoredItems)
@@ -3298,13 +3588,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            if (changedNode != null)
-            {
-                RaiseSemanticChangeEvent(systemContext, changedNode, property);
-                return true;
-            }
-
-            return false;
+            return changedNode;
         }
 
         /// <summary>
@@ -3561,30 +3845,73 @@ namespace Opc.Ua.Server
             {
                 NodeHandle handle = nodesToValidate[ii];
                 NodeState? sourceToNotify = null;
+                PendingWriteAudit? audit = null;
 
                 lock (Lock)
                 {
                     // validate node.
                     NodeState? source = ValidateNode(context, handle, cache);
+                    WriteValue nodeToWrite = nodesToWrite[handle.Index];
 
                     if (source == null)
                     {
-                        continue;
+                        // Part 4 §6.5.8: the item is already marked processed with
+                        // BadNodeIdUnknown, so the dispatcher cannot audit it; do it here.
+                        if (Server?.Auditing == true)
+                        {
+                            audit = new PendingWriteAudit(
+                                nodeToWrite,
+                                Variant.Null,
+                                errors[handle.Index]?.StatusCode ?? StatusCodes.BadNodeIdUnknown,
+                                DateTime.UtcNow);
+                        }
                     }
+                    else
+                    {
+                        DataValue oldValue = default;
+                        if (Server?.Auditing == true)
+                        {
+                            // read the old value for the purpose of auditing
+                            source.ReadAttribute(
+                                context,
+                                nodeToWrite.AttributeId,
+                                nodeToWrite.ParsedIndexRange,
+                                default,
+                                ref oldValue);
+                        }
 
-                    WriteValue nodeToWrite = nodesToWrite[handle.Index];
+                        // write the attribute value.
+                        errors[handle.Index] = source.WriteAttribute(
+                            context,
+                            nodeToWrite.AttributeId,
+                            nodeToWrite.ParsedIndexRange,
+                            nodeToWrite.Value);
 
-                    // write the attribute value.
-                    errors[handle.Index] = source.WriteAttribute(
-                        context,
-                        nodeToWrite.AttributeId,
-                        nodeToWrite.ParsedIndexRange,
-                        nodeToWrite.Value);
+                        // Part 4 §6.5.8: writes through this path are audited like the others.
+                        if (Server?.Auditing == true)
+                        {
+                            audit = new PendingWriteAudit(
+                                nodeToWrite,
+                                oldValue.WrappedValue,
+                                errors[handle.Index]?.StatusCode ?? StatusCodes.Good,
+                                DateTime.UtcNow);
+                        }
 
-                    sourceToNotify = source;
+                        sourceToNotify = source;
+                    }
                 }
 
-                // Publish notifications after releasing the node-manager lock.
+                // Publish notifications and the audit event after releasing the node-manager lock.
+                if (audit is PendingWriteAudit pending)
+                {
+                    Server.ReportAuditWriteUpdateEvent(
+                        context,
+                        pending.NodeToWrite,
+                        pending.OldValue,
+                        pending.StatusCode,
+                        pending.ActionTimeStamp,
+                        m_logger);
+                }
                 sourceToNotify?.ClearChangeMasks(context, false);
             }
         }
@@ -3605,6 +3932,7 @@ namespace Opc.Ua.Server
             ServerSystemContext systemContext = SystemContext.Copy(context);
             IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
             var nodesToProcess = new List<NodeHandle>();
+            List<NodeHandle>? deferred = null;
 
             lock (Lock)
             {
@@ -3647,6 +3975,7 @@ namespace Opc.Ua.Server
                         // must validate node in a separate operation
                         handle.Index = ii;
                         nodesToProcess.Add(handle);
+                        (deferred ??= []).Add(handle);
 
                         continue;
                     }
@@ -3661,12 +3990,14 @@ namespace Opc.Ua.Server
                         // enforce the effective user access level for the current
                         // session: a node may advertise HistoryRead in AccessLevel
                         // but deny it to the current user via UserAccessLevel.
-                        byte userAccessLevel = variable.UserAccessLevel;
-                        variable.OnReadUserAccessLevel?.Invoke(systemContext, variable, ref userAccessLevel);
-
-                        if ((userAccessLevel & AccessLevels.HistoryRead) == 0)
+                        ServiceResult access = ValidateHistoryVariableAccess(
+                            systemContext,
+                            variable,
+                            AccessLevels.HistoryRead,
+                            PermissionType.ReadHistory);
+                        if (ServiceResult.IsBad(access))
                         {
-                            errors[ii] = StatusCodes.BadUserAccessDenied;
+                            errors[ii] = access;
                             continue;
                         }
 
@@ -3690,6 +4021,20 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
+            }
+
+            // the access checks above need the node: apply them to the handles
+            // that are resolved only now.
+            ValidateDeferredAnnotationsAccess(
+                systemContext,
+                deferred,
+                default,
+                errors,
+                nodesToProcess,
+                operationCache);
+            if (nodesToProcess.Count == 0)
+            {
+                return;
             }
 
             // validates the nodes (reads values from the underlying data source if required).
@@ -3718,6 +4063,17 @@ namespace Opc.Ua.Server
         private IHistorianProvider? ResolveHistorianProvider(NodeState node)
         {
             return HistorianDispatcher.ResolveProvider(Server, node, GetHistorianProvider(node));
+        }
+
+        /// <summary>
+        /// Resolves a data historian only for a variable node.
+        /// </summary>
+        private bool TryResolveDataHistorianProvider(
+            NodeState node,
+            [NotNullWhen(true)] out IHistorianProvider? provider)
+        {
+            provider = node is BaseVariableState ? ResolveHistorianProvider(node) : null;
+            return provider != null;
         }
 
         /// <summary>
@@ -3789,14 +4145,7 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                if (source is not BaseVariableState)
-                {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
-                    continue;
-                }
-
-                IHistorianProvider? provider = ResolveHistorianProvider(source);
-                if (provider == null)
+                if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
                     errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
                     continue;
@@ -3832,14 +4181,7 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                if (source is not BaseVariableState)
-                {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
-                    continue;
-                }
-
-                IHistorianProvider? provider = ResolveHistorianProvider(source);
-                if (provider == null)
+                if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
                     errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
                     continue;
@@ -3881,14 +4223,7 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                if (source is not BaseVariableState)
-                {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
-                    continue;
-                }
-
-                IHistorianProvider? provider = ResolveHistorianProvider(source);
-                if (provider == null)
+                if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
                     errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
                     continue;
@@ -4124,6 +4459,7 @@ namespace Opc.Ua.Server
             ServerSystemContext systemContext = SystemContext.Copy(context);
             IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
             var nodesToProcess = new List<NodeHandle>();
+            List<NodeHandle>? deferred = null;
 
             lock (Lock)
             {
@@ -4167,6 +4503,7 @@ namespace Opc.Ua.Server
                         // must validate node in a separate operation
                         handle.Index = ii;
                         nodesToProcess.Add(handle);
+                        (deferred ??= []).Add(handle);
                         continue;
                     }
 
@@ -4177,9 +4514,14 @@ namespace Opc.Ua.Server
                     if (handle.Node is BaseVariableState variable &&
                         (variable.AccessLevel & AccessLevels.HistoryWrite) != 0)
                     {
-                        if (!HasHistoryWritePermission(systemContext, variable))
+                        ServiceResult access = ValidateHistoryVariableAccess(
+                            systemContext,
+                            variable,
+                            AccessLevels.HistoryWrite,
+                            MasterNodeManager.DetermineHistoryAccessPermission(nodeToUpdate));
+                        if (ServiceResult.IsBad(access))
                         {
-                            errors[ii] = StatusCodes.BadUserAccessDenied;
+                            errors[ii] = access;
                             continue;
                         }
 
@@ -4203,6 +4545,20 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
+            }
+
+            // the access checks above need the node: apply them to the handles
+            // that are resolved only now.
+            ValidateDeferredAnnotationsAccess(
+                systemContext,
+                deferred,
+                nodesToUpdate,
+                errors,
+                nodesToProcess,
+                operationCache);
+            if (nodesToProcess.Count == 0)
+            {
+                return;
             }
 
             // validates the nodes and updates.
@@ -4352,14 +4708,7 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                if (source is not BaseVariableState)
-                {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
-                    continue;
-                }
-
-                IHistorianProvider? provider = ResolveHistorianProvider(source);
-                if (provider == null)
+                if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
                     errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
                     continue;
@@ -4424,15 +4773,7 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    if (source is not BaseVariableState)
-                    {
-                        errors[handle.Index] =
-                            StatusCodes.BadHistoryOperationUnsupported;
-                        continue;
-                    }
-                    IHistorianProvider? provider =
-                        ResolveHistorianProvider(source);
-                    if (provider == null)
+                    if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                     {
                         errors[handle.Index] =
                             StatusCodes.BadHistoryOperationUnsupported;
@@ -4509,14 +4850,7 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                if (source is not BaseVariableState)
-                {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
-                    continue;
-                }
-
-                IHistorianProvider? provider = ResolveHistorianProvider(source);
-                if (provider == null)
+                if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
                     errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
                     continue;
@@ -4550,14 +4884,7 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                if (source is not BaseVariableState)
-                {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
-                    continue;
-                }
-
-                IHistorianProvider? provider = ResolveHistorianProvider(source);
-                if (provider == null)
+                if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
                     errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
                     continue;
@@ -4896,9 +5223,9 @@ namespace Opc.Ua.Server
 
                 // subscribe to existing events.
                 if (!SuppressExistingEventSubscriptions &&
-                    Server.EventManager != null)
+                    Server.TryGetEventManager() is { } eventManager)
                 {
-                    IList<IEventMonitoredItem> monitoredItems = Server.EventManager
+                    IList<IEventMonitoredItem> monitoredItems = eventManager
                         .GetMonitoredItems();
 
                     for (int ii = 0; ii < monitoredItems.Count; ii++)
@@ -4936,7 +5263,7 @@ namespace Opc.Ua.Server
                             if (m_monitoredItemManager.MonitoredNodes.TryGetValue(
                                 notifier.NodeId, out MonitoredNode2? monitored))
                             {
-                                foreach (IEventMonitoredItem item in monitored.EventMonitoredItems.Values.ToArray())
+                                foreach (IEventMonitoredItem item in monitored.GetEventItems())
                                 {
                                     if (!item.MonitoringAllEvents)
                                     {
@@ -4962,7 +5289,7 @@ namespace Opc.Ua.Server
                                 true,
                                 ObjectIds.Server);
 
-                            ServerObjectState? serverObject = Server.ServerObject;
+                            ServerObjectState? serverObject = Server.TryGetServerObject();
                             if (serverObject != null &&
                                 serverObject.ReferenceExists(
                                     ReferenceTypeIds.HasNotifier,
@@ -5011,7 +5338,7 @@ namespace Opc.Ua.Server
             bool wasSubscribed = m_monitoredItemManager.MonitoredNodes.TryGetValue(
                 source.NodeId,
                 out MonitoredNode2? existingMonitoredNode) &&
-                existingMonitoredNode.EventMonitoredItems.ContainsKey(
+                existingMonitoredNode.ContainsEventItem(
                     monitoredItem.Id);
             (MonitoredNode2? monitoredNode, ServiceResult serviceResult) = m_monitoredItemManager!
                 .SubscribeToEvents(
@@ -5669,6 +5996,7 @@ namespace Opc.Ua.Server
                 BrowseResultMask.All);
 
             return MasterNodeManager.ValidateRolePermissions(
+                Server,
                 operationContext,
                 nodeMetadata!,
                 requestedPermission);
@@ -5687,10 +6015,13 @@ namespace Opc.Ua.Server
             {
                 IsPartOfTypeHierarchy = source.IsPartOfTypeHierarchy
             };
-            SetAccessAndRolePermissions(ReadValidationAttributes(context, source), metadata);
             try
             {
-                SetDefaultPermissions(context, source, metadata);
+                NamespaceDefaultPermissions? defaults = AsyncCustomNodeManager.RequiresDynamicPermissionReads(source)
+                    ? NamespaceDefaultPermissionReader.Read(Server, context, source.NodeId.NamespaceIndex)
+                    : null;
+                SetAccessAndRolePermissions(ReadValidationAttributes(context, source, defaults), metadata);
+                SetDefaultPermissions(context, source, metadata, defaults);
             }
             catch (ServiceResultException error)
             {
@@ -5698,7 +6029,7 @@ namespace Opc.Ua.Server
             }
             PermissionType permission = MonitoredReadAuthorization.PermissionFor(attributeId);
             ServiceResult result = MasterNodeManager.ValidateRolePermissions(
-                context.OperationContext!, metadata, permission);
+                Server, context.OperationContext!, metadata, permission);
             return ServiceResult.IsBad(result)
                 ? result
                 : MasterNodeManager.ValidateAccessRestrictions(context.OperationContext!, metadata, permission);
@@ -6563,6 +6894,11 @@ namespace Opc.Ua.Server
 
                 ArrayOf<Variant> values = default;
 
+                NamespaceDefaultPermissions? permissionDefaults =
+                    AsyncCustomNodeManager.RequiresDynamicPermissionReads(target)
+                        ? NamespaceDefaultPermissionReader.Read(Server, systemContext, target.NodeId.NamespaceIndex)
+                        : null;
+
                 // construct the meta-data object.
                 var metadata = new NodeMetadata(target, target.NodeId)
                 {
@@ -6573,7 +6909,8 @@ namespace Opc.Ua.Server
                 if (uniqueNodesServiceAttributesCache != null)
                 {
                     NodeId key = handle.NodeId;
-                    if (uniqueNodesServiceAttributesCache.ContainsKey(key))
+                    if (uniqueNodesServiceAttributesCache.ContainsKey(key) &&
+                        !AsyncCustomNodeManager.RequiresDynamicPermissionReads(target))
                     {
                         if (uniqueNodesServiceAttributesCache[key].Length == 0)
                         {
@@ -6581,7 +6918,8 @@ namespace Opc.Ua.Server
                                 uniqueNodesServiceAttributesCache,
                                 systemContext,
                                 target,
-                                key);
+                                key,
+                                permissionDefaults);
                         }
                         else
                         {
@@ -6595,18 +6933,19 @@ namespace Opc.Ua.Server
                             uniqueNodesServiceAttributesCache,
                             systemContext,
                             target,
-                            key);
+                            key,
+                            permissionDefaults);
                     }
 
                     SetAccessAndRolePermissions(values, metadata);
                 } // All other calls that do not use the cache
-                else if (permissionsOnly)
+                else if (permissionsOnly || AsyncCustomNodeManager.RequiresDynamicPermissionReads(target))
                 {
-                    values = ReadValidationAttributes(systemContext, target);
+                    values = ReadValidationAttributes(systemContext, target, permissionDefaults);
                     SetAccessAndRolePermissions(values, metadata);
                 }
 
-                SetDefaultPermissions(systemContext, target, metadata);
+                SetDefaultPermissions(systemContext, target, metadata, permissionDefaults);
 
                 return metadata;
             }
@@ -6618,9 +6957,10 @@ namespace Opc.Ua.Server
         private void SetDefaultPermissions(
             ServerSystemContext systemContext,
             NodeState target,
-            NodeMetadata metadata)
+            NodeMetadata metadata,
+            NamespaceDefaultPermissions? permissionDefaults = null)
         {
-            NamespaceDefaultPermissions defaults = NamespaceDefaultPermissionReader.Read(
+            NamespaceDefaultPermissions defaults = permissionDefaults ?? NamespaceDefaultPermissionReader.Read(
                 Server, systemContext, target.NodeId.NamespaceIndex);
             if (!StatusCode.IsGood(defaults.Status))
             {
@@ -6867,13 +7207,16 @@ namespace Opc.Ua.Server
         /// the monitored item manager of the NodeManager
         /// </summary>
         protected IMonitoredItemManager m_monitoredItemManager;
-        private List<LocalReference> m_removedExternalReferences = [];
+        private readonly Lock m_removedExternalReferencesLock = new();
+        private readonly List<LocalReference> m_removedExternalReferences = [];
         private readonly Lock m_operationLifetimeLock = new();
         private readonly TaskCompletionSource<bool> m_operationsDrained =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<bool> m_disposalCompleted =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int m_operationCount;
+        // Ambient (keep): re-entrant calls from overrides and NodeState callbacks join the admitted operation; the
+        // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();
         private bool m_disposed;
     }

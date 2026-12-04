@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -1024,7 +998,41 @@ namespace Opc.Ua
         /// <summary>
         /// Cleans up managers created by base validation, preserving externally assigned replacements and load errors.
         /// </summary>
-        private async ValueTask DisposeCertificateManagersOnLoadFailureAsync(Exception failure)
+        private ValueTask DisposeCertificateManagersOnLoadFailureAsync(Exception failure)
+        {
+            return ReleaseValidationCertificateManagersAsync(null, failure);
+        }
+
+        /// <summary>
+        /// Releases the certificate managers that validation created for this configuration
+        /// and that no application holds or container lends.
+        /// </summary>
+        /// <remarks>
+        /// <c>LoadAsync</c> validates the loaded configuration, which creates a certificate manager and loads the
+        /// application certificates into it. Call this when such a configuration is discarded after
+        /// its settings were copied elsewhere, for example by a server configuration reload.
+        /// Managers assigned from outside, borrowed from a dependency-injection container, or
+        /// referenced by an attached application are left alone, following the lifetime rules of
+        /// <see cref="CertificateManager"/>. Released managers cannot be adopted again; assign a
+        /// fresh manager to reuse the configuration.
+        /// </remarks>
+        /// <param name="keep">
+        /// A manager that stays alive even if this configuration's validation created it,
+        /// for example the manager of a running server; <c>null</c> to keep none.
+        /// </param>
+        /// <exception cref="AggregateException">One or more managers failed to dispose.</exception>
+        internal ValueTask ReleaseValidationCertificateManagersAsync(ICertificateManager? keep = null)
+        {
+            return ReleaseValidationCertificateManagersAsync(keep, null);
+        }
+
+        /// <summary>
+        /// Releases the unheld managers created by validation, except <paramref name="keep"/>,
+        /// and reports disposal failures after an optional preceding failure.
+        /// </summary>
+        private async ValueTask ReleaseValidationCertificateManagersAsync(
+            ICertificateManager? keep,
+            Exception? failure)
         {
             List<Exception>? failures = null;
             var disposing = new List<CertificateManagerLifetime>();
@@ -1034,6 +1042,10 @@ namespace Opc.Ua
                 {
                     foreach (CertificateManager manager in m_validationCreatedCertificateManagers)
                     {
+                        if (ReferenceEquals(manager, keep))
+                        {
+                            continue;
+                        }
                         CertificateManagerLifetime lifetime = GetCertificateManagerLifetime(manager);
                         if (lifetime.References == 0 && !lifetime.Borrowed)
                         {
@@ -1051,7 +1063,7 @@ namespace Opc.Ua
                 }
                 catch (Exception e)
                 {
-                    failures ??= [failure];
+                    failures ??= failure != null ? [failure] : [];
                     failures.Add(e);
                 }
             }

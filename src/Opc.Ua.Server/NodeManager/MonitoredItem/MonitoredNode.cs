@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
@@ -120,13 +94,17 @@ namespace Opc.Ua.Server
             bool enableMultipleEventConsumers,
             TimeProvider? timeProvider)
         {
-            NodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
             m_server = server ?? throw new ArgumentNullException(nameof(server));
-            Node = node ?? throw new ArgumentNullException(nameof(node));
+            m_nodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
+            m_nodeBinding = new NodeBinding(node ?? throw new ArgumentNullException(nameof(node)));
             m_timeProvider = timeProvider
                 ?? (server as ITimeProviderProvider)?.TimeProvider
                 ?? TimeProvider.System;
-            m_logger = server.Telemetry?.CreateLogger<MonitoredNode2>();
+            m_logger = server.Telemetry is { } telemetry
+                ? s_loggers.GetValue(
+                    telemetry.GetLoggerFactory(),
+                    static factory => factory.CreateLogger<MonitoredNode2>())
+                : null;
             m_parallelEventDeliveryBudget = m_timeProvider.TimestampFrequency / k_parallelEventDeliveryBudgetDivisor;
             m_useMultipleConsumers = enableMultipleEventConsumers || node.NodeId == ObjectIds.Server;
             m_channel = Channel.CreateBounded<INodeNotification>(new BoundedChannelOptions(k_defaultChannelCapacity)
@@ -144,25 +122,103 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets the NodeManager which the MonitoredNode belongs to.
         /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// Disposal has been transferred to the retired generation and the new manager differs from its owner.
+        /// </exception>
+        /// <exception cref="ArgumentNullException">The assigned node manager is null.</exception>
         public IAsyncNodeManager NodeManager
         {
             get => m_nodeManager;
             set
             {
-                m_nodeManager = value ?? throw new ArgumentNullException(nameof(value));
-                Generation = NodeManagerGenerationRegistry.GetOrCreate(value).Reference;
+                if (value is null)
+                {
+                    throw new ArgumentNullException(nameof(value));
+                }
+                lock (m_rebindLock)
+                {
+                    if (m_retirementOwner is not null)
+                    {
+                        if (ReferenceEquals(m_nodeManager, value))
+                        {
+                            return;
+                        }
+                        throw new InvalidOperationException(
+                            "A monitored node whose disposal was transferred cannot be rebound.");
+                    }
+                    m_nodeManager = value;
+                    Volatile.Write(ref m_generation, null);
+                    RenewNodeBinding();
+                }
             }
         }
 
         /// <summary>
         /// Gets the non-owning identity of the generation currently bound to this monitored node.
         /// </summary>
-        internal NodeManagerGenerationReference Generation { get; private set; } = null!;
+        internal NodeManagerGenerationReference? Generation
+        {
+            get
+            {
+                NodeManagerGenerationReference? reference = Volatile.Read(ref m_generation);
+                if (reference is not null)
+                {
+                    return reference;
+                }
+                lock (m_rebindLock)
+                {
+                    if (m_generation is not null)
+                    {
+                        return m_generation;
+                    }
+                    NodeManagerGeneration? generation;
+                    if (m_server.TryGetNodeManager() is MasterNodeManager master)
+                    {
+                        var staging = m_server as ChangePreparer.StagingServer;
+                        generation = staging?.GetForwardedSource(m_nodeManager);
+                        if (generation is null &&
+                            ((staging is { IsStaging: true } or { IsDetached: true } &&
+                                m_nodeManager is AsyncCustomNodeManager raw && ReferenceEquals(raw.Server, staging)) ||
+                                (!master.TryGetSourceGeneration(m_nodeManager, out generation) &&
+                                    !master.TryGetLegacySourceGeneration(m_nodeManager, out generation))))
+                        {
+                            return null;
+                        }
+                    }
+                    else if (m_server.TryGetNodeManager() is null)
+                    {
+                        return null;
+                    }
+                    else
+                    {
+                        generation = NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(m_nodeManager);
+                    }
+                    reference = generation!.Reference;
+                    Volatile.Write(ref m_generation, reference);
+                    return reference;
+                }
+            }
+        }
 
         /// <summary>
         /// Gets or sets the Node being monitored.
         /// </summary>
-        public NodeState Node { get; set; }
+        /// <remarks>
+        /// Assigning the property does not move callbacks from the previous node.
+        /// </remarks>
+        public NodeState Node
+        {
+            get => CaptureNodeBinding().Node;
+            set => Interlocked.Exchange(ref m_nodeBinding, new NodeBinding(value));
+        }
+
+        /// <summary>
+        /// Captures the current node-binding identity.
+        /// </summary>
+        internal NodeBinding CaptureNodeBinding()
+        {
+            return Volatile.Read(ref m_nodeBinding);
+        }
 
         /// <summary>
         /// Gets the current list of data change MonitoredItems.
@@ -201,7 +257,59 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets the current list of event MonitoredItems.
         /// </summary>
-        public ConcurrentDictionary<uint, IEventMonitoredItem> EventMonitoredItems { get; } = new();
+        /// <remarks>
+        /// Whoever holds the dictionary can change it without <see cref="Add(IEventMonitoredItem)"/>
+        /// or <see cref="Remove(IEventMonitoredItem)"/>, so after the first access every event copies
+        /// the items instead of sharing the cached array.
+        /// </remarks>
+        public ConcurrentDictionary<uint, IEventMonitoredItem> EventMonitoredItems
+        {
+            get
+            {
+                if (!Volatile.Read(ref m_eventItemsExposed))
+                {
+                    // Under the rebuild lock, so a rebuild in progress cannot publish the cache again
+                    // and keep items alive that are removed through the dictionary.
+                    lock (m_rebindLock)
+                    {
+                        Volatile.Write(ref m_eventItemsExposed, true);
+                        m_eventItems = null;
+                    }
+                }
+                return m_eventMonitoredItems;
+            }
+        }
+
+        /// <summary>
+        /// Gets an event item without exposing the dictionary.
+        /// </summary>
+        internal bool TryGetEventItem(uint id, [NotNullWhen(true)] out IEventMonitoredItem? item)
+        {
+            return m_eventMonitoredItems.TryGetValue(id, out item);
+        }
+
+        /// <summary>
+        /// Whether an event item with the id is linked, without exposing the dictionary.
+        /// </summary>
+        internal bool ContainsEventItem(uint id)
+        {
+            return m_eventMonitoredItems.ContainsKey(id);
+        }
+
+        /// <summary>
+        /// Unlinks the event item with the id without exposing the dictionary. Unlike
+        /// <see cref="Remove(IEventMonitoredItem)"/> it keeps the node's event handler.
+        /// </summary>
+        internal void RemoveEventItem(uint id)
+        {
+            lock (m_rebindLock)
+            {
+                if (m_eventMonitoredItems.TryRemove(id, out _))
+                {
+                    m_eventItems = null;
+                }
+            }
+        }
 
         /// <summary>
         /// Gets a value indicating whether this instance has monitored items.
@@ -218,7 +326,7 @@ namespace Opc.Ua.Server
                     return true;
                 }
 
-                if (EventMonitoredItems != null && !EventMonitoredItems.IsEmpty)
+                if (m_eventMonitoredItems != null && !m_eventMonitoredItems.IsEmpty)
                 {
                     return true;
                 }
@@ -240,17 +348,10 @@ namespace Opc.Ua.Server
                 {
                     throw new ObjectDisposedException(nameof(MonitoredNode2));
                 }
-                bool wasEmpty = !HasMonitoredItems;
                 m_dataChangeMonitoredItems.TryAdd(datachangeItem.Id, datachangeItem);
                 m_dataChangeItems = null;
 
                 Node.OnStateChangedAsync = OnMonitoredNodeChangedAsync;
-
-                // Subscribe to namespace default permission changes when the first item is added.
-                if (wasEmpty && m_server.ConfigurationNodeManager != null)
-                {
-                    m_server.ConfigurationNodeManager.DefaultPermissionsChanged += OnDefaultPermissionsChanged;
-                }
             }
         }
 
@@ -272,12 +373,6 @@ namespace Opc.Ua.Server
                 if (m_dataChangeMonitoredItems.IsEmpty)
                 {
                     Node.OnStateChangedAsync = null;
-
-                    // Unsubscribe from namespace default permission changes when the last item is removed.
-                    if (EventMonitoredItems.IsEmpty)
-                    {
-                        m_server.ConfigurationNodeManager?.DefaultPermissionsChanged -= OnDefaultPermissionsChanged;
-                    }
                 }
             }
         }
@@ -307,7 +402,7 @@ namespace Opc.Ua.Server
                 }
 
                 item.SetSemanticsChanged();
-                m_pendingSemanticResamples.Enqueue(new SemanticResample(
+                LazyInitializer.EnsureInitialized(ref m_pendingSemanticResamples).Enqueue(new SemanticResample(
                     GetSubscriberContextTemplate(),
                     source,
                     item));
@@ -332,14 +427,10 @@ namespace Opc.Ua.Server
                 {
                     throw new ObjectDisposedException(nameof(MonitoredNode2));
                 }
-                bool wasEmpty = !HasMonitoredItems;
-                EventMonitoredItems.TryAdd(eventItem.Id, eventItem);
+                m_eventMonitoredItems.TryAdd(eventItem.Id, eventItem);
+                m_eventItems = null;
 
                 Node.OnReportEventAsync = OnReportEventAsync;
-                if (wasEmpty && m_server.ConfigurationNodeManager != null)
-                {
-                    m_server.ConfigurationNodeManager.DefaultPermissionsChanged += OnDefaultPermissionsChanged;
-                }
             }
         }
 
@@ -351,17 +442,16 @@ namespace Opc.Ua.Server
         {
             lock (m_rebindLock)
             {
-                EventMonitoredItems.TryRemove(eventItem.Id, out _);
+                if (m_eventMonitoredItems.TryRemove(eventItem.Id, out _))
+                {
+                    m_eventItems = null;
+                }
                 Interlocked.Increment(ref m_permissionGeneration);
                 DropEventPermissionCacheEntries(eventItem.Id);
 
-                if (EventMonitoredItems.IsEmpty)
+                if (m_eventMonitoredItems.IsEmpty)
                 {
                     Node.OnReportEventAsync = null;
-                    if (m_dataChangeMonitoredItems.IsEmpty)
-                    {
-                        m_server.ConfigurationNodeManager?.DefaultPermissionsChanged -= OnDefaultPermissionsChanged;
-                    }
                 }
             }
         }
@@ -376,13 +466,17 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadInvalidArgument;
             }
 
-            if (node == null || node.NodeId != Node.NodeId)
+            if (node == null)
             {
                 return StatusCodes.BadNodeIdInvalid;
             }
 
             lock (m_rebindLock)
             {
+                if (node.NodeId != Node.NodeId)
+                {
+                    return StatusCodes.BadNodeIdInvalid;
+                }
                 if (m_disposed)
                 {
                     return StatusCodes.BadInvalidState;
@@ -410,7 +504,7 @@ namespace Opc.Ua.Server
                     Node.OnStateChangedAsync = OnMonitoredNodeChangedAsync;
                 }
 
-                if (!EventMonitoredItems.IsEmpty)
+                if (!m_eventMonitoredItems.IsEmpty)
                 {
                     Node.OnReportEventAsync = OnReportEventAsync;
                 }
@@ -452,19 +546,19 @@ namespace Opc.Ua.Server
                     return;
                 }
                 IFilterTarget eventTarget = e;
-                m_server.EventManager?.AdmitEvent(context, e);
+                m_server.TryGetEventManager()?.AdmitEvent(context, e);
                 // Build snapshot so the original event state is preserved when the consumer processes it.
                 if (e is NodeState eventState)
                 {
                     eventTarget = (IFilterTarget)eventState.Clone();
-                    m_server.EventManager?.TransferEventIdentity(context, e, eventTarget);
+                    m_server.TryGetEventManager()?.TransferEventIdentity(context, e, eventTarget);
                 }
 
                 var notification = new EventSnapshot
                 {
                     Context = context,
                     EventTargetSnapshot = eventTarget,
-                    MonitoredItems = [.. EventMonitoredItems.Values],
+                    MonitoredItems = GetEventItems(),
                     SourceEmission = emission
                 };
                 await m_channel.Writer.WriteAsync(notification, cancellationToken).ConfigureAwait(false);
@@ -529,26 +623,35 @@ namespace Opc.Ua.Server
 
             if ((changes & NodeStateChangeMasks.Deleted) != 0)
             {
-                if (Generation?.TryGetGeneration(out NodeManagerGeneration? generation) == true &&
-                    generation?.Gate.State == NodeManagerGenerationState.Live)
+                NodeManagerGenerationReference? reference;
+                NodeBinding binding;
+                KeyValuePair<uint, IDataChangeMonitoredItem2>[] dataChangeItems;
+                KeyValuePair<uint, IEventMonitoredItem>[] eventItems;
+                lock (m_rebindLock)
                 {
-                    foreach (KeyValuePair<uint, IDataChangeMonitoredItem2> kvp in GetDataChangeItems())
+                    binding = CaptureNodeBinding();
+                    if (m_disposed || !ReferenceEquals(node, binding.Node))
                     {
-                        IDataChangeMonitoredItem2 monitoredItem = kvp.Value;
-                        if (IsInCurrentGeneration(monitoredItem) &&
-                            monitoredItem is IMonitoredItemGenerationBinding binding)
-                        {
-                            binding.Invalidate(terminal: false);
-                        }
+                        return;
                     }
-                    foreach (IEventMonitoredItem monitoredItem in EventMonitoredItems.Values)
+                    reference = Generation;
+                    if (reference is null ||
+                        !reference.TryGetGeneration(out NodeManagerGeneration? generation) ||
+                        generation is null ||
+                        generation.Gate.State != NodeManagerGenerationState.Live)
                     {
-                        if (IsInCurrentGeneration(monitoredItem) &&
-                            monitoredItem is IMonitoredItemGenerationBinding binding)
-                        {
-                            binding.Invalidate(terminal: false);
-                        }
+                        return;
                     }
+                    dataChangeItems = m_dataChangeMonitoredItems.ToArray();
+                    eventItems = m_eventMonitoredItems.ToArray();
+                }
+                foreach (KeyValuePair<uint, IDataChangeMonitoredItem2> entry in dataChangeItems)
+                {
+                    InvalidateDeletedSource(entry.Key, entry.Value, binding, reference, isEvent: false);
+                }
+                foreach (KeyValuePair<uint, IEventMonitoredItem> entry in eventItems)
+                {
+                    InvalidateDeletedSource(entry.Key, entry.Value, binding, reference, isEvent: true);
                 }
                 return;
             }
@@ -883,6 +986,7 @@ namespace Opc.Ua.Server
                     return null;
                 }
 
+                m_eventBatch ??= new EventDelivery[k_maxEventsPerBatch];
                 m_eventBatch[events++] = CreateEventDelivery(snapshot, 0, count);
                 if (!m_useMultipleConsumers)
                 {
@@ -986,7 +1090,10 @@ namespace Opc.Ua.Server
                 }
                 // no reference to an item or event outlives the batch in the buffers.
                 Array.Clear(m_eventDeliveries, 0, collected);
-                Array.Clear(m_eventBatch, 0, events);
+                if (events > 0)
+                {
+                    Array.Clear(m_eventBatch!, 0, events);
+                }
             }
         }
 
@@ -1035,7 +1142,7 @@ namespace Opc.Ua.Server
         {
             for (int eventIndex = 0; eventIndex < events; eventIndex++)
             {
-                EventDelivery delivery = m_eventBatch[eventIndex];
+                EventDelivery delivery = m_eventBatch![eventIndex];
                 NodeManagerGeneration? generation = delivery.SourceGeneration;
                 if (generation is null || delivery.ReadinessEventId == 0 ||
                     (!delivery.SourceReadinessPending && !generation.IsDeferringEvents))
@@ -1275,7 +1382,7 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < events; ii++)
             {
                 List<Task>? pending = null;
-                StartEventDeliveries(m_eventBatch[ii], start, end, ref pending, cancellationToken);
+                StartEventDeliveries(m_eventBatch![ii], start, end, ref pending, cancellationToken);
                 if (pending != null)
                 {
                     // an item gets the next event only after it got this one.
@@ -1358,9 +1465,22 @@ namespace Opc.Ua.Server
                 m_sourceNodeId = sourceNodeId;
             }
 
-            public Task<NodeState?> GetAsync(CancellationToken cancellationToken)
+            /// <summary>
+            /// The source instance and its <see cref="NodeState.PermissionVersion"/>, both taken
+            /// when the lookup resolved it.
+            /// </summary>
+            public readonly record struct Snapshot(NodeState? Node, long Version)
             {
-                Task<NodeState?>? lookup = Volatile.Read(ref m_lookup);
+                /// <summary>
+                /// Whether the instance was removed after the lookup resolved it, so that a newer
+                /// instance may now own the NodeId.
+                /// </summary>
+                public bool IsStale => Node != null && Node.PermissionVersion != Version;
+            }
+
+            public Task<Snapshot> GetAsync(CancellationToken cancellationToken)
+            {
+                Task<Snapshot>? lookup = Volatile.Read(ref m_lookup);
                 if (lookup != null)
                 {
                     return lookup;
@@ -1370,31 +1490,63 @@ namespace Opc.Ua.Server
                     lookup = m_lookup;
                     if (lookup == null)
                     {
-                        lookup = m_masterNodeManager
-                            .FindNodeInAddressSpaceAsync(m_sourceNodeId, cancellationToken)
-                            .AsTask();
+                        lookup = ResolveAsync(m_masterNodeManager, m_sourceNodeId, cancellationToken);
                         Volatile.Write(ref m_lookup, lookup);
                     }
                     return lookup;
                 }
             }
 
-            public bool TryGetCompleted(out NodeState? sourceNode)
+            /// <summary>
+            /// Forgets a lookup whose source instance was removed after it resolved, so that
+            /// the next <see cref="GetAsync"/> resolves the current instance.
+            /// </summary>
+            /// <param name="stale">The lookup that returned the removed instance.</param>
+            public void Refresh(Task<Snapshot> stale)
             {
-                Task<NodeState?>? lookup = Volatile.Read(ref m_lookup);
+                Interlocked.CompareExchange(ref m_lookup, null, stale);
+            }
+
+            public bool TryGetCompleted(out Snapshot source)
+            {
+                Task<Snapshot>? lookup = Volatile.Read(ref m_lookup);
                 if (lookup?.Status == TaskStatus.RanToCompletion)
                 {
-                    sourceNode = lookup.Result;
+                    source = lookup.Result;
                     return true;
                 }
-                sourceNode = null;
+                source = default;
                 return false;
+            }
+
+            private static async Task<Snapshot> ResolveAsync(
+                IMasterNodeManager masterNodeManager,
+                NodeId sourceNodeId,
+                CancellationToken cancellationToken)
+            {
+                while (true)
+                {
+                    // the instance may be removed between the lookup and reading its version,
+                    // which would leave its settled version looking current. A removal moves
+                    // AddressSpaceVersion before the instance's own version, so a version read
+                    // after the removal is always followed by a changed AddressSpaceVersion.
+                    long addressSpaceVersion = NodeState.AddressSpaceVersion;
+                    NodeState? node = await masterNodeManager
+                        .FindNodeInAddressSpaceAsync(sourceNodeId, cancellationToken)
+                        .ConfigureAwait(false);
+                    long version = node?.PermissionVersion ?? 0;
+                    if (NodeState.AddressSpaceVersion == addressSpaceVersion)
+                    {
+                        return new Snapshot(node, version);
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
             }
 
             private readonly Lock m_lock = new();
             private readonly IMasterNodeManager m_masterNodeManager;
             private readonly NodeId m_sourceNodeId;
-            private Task<NodeState?>? m_lookup;
+            private Task<Snapshot>? m_lookup;
         }
 
         /// <summary>
@@ -1647,21 +1799,24 @@ namespace Opc.Ua.Server
                 return false;
             }
             authorization = NotificationAuthorization.Capture(context.Session);
-            if (!sourceLookup.TryGetCompleted(out NodeState? sourceNode) ||
-                sourceNode == null ||
+            if (!sourceLookup.TryGetCompleted(out EventSourceLookup.Snapshot source) ||
+                source.Node is not { } sourceNode ||
+                source.IsStale ||
                 !m_eventPermissionCache.TryGetValue(
                     new EventPermissionCacheKey(monitoredItem.Id, eventTypeId, sourceNodeId),
                     out CachedEventPermission? cached) ||
                 !cached.Context.Matches(context) ||
                 !cached.SourceNode.TryGetTarget(out NodeState? cachedSourceNode) ||
-                !ReferenceEquals(cachedSourceNode, sourceNode))
+                !ReferenceEquals(cachedSourceNode, sourceNode) ||
+                cached.SourceVersion != source.Version ||
+                cached.AddressSpaceVersion != NodeState.AddressSpaceVersion)
             {
                 return false;
             }
             EndpointDescription? endpoint = MonitoredReadAuthorization.GetEndpoint(context.Session);
             if (!TryGetEventRestrictionVerdict(
                     endpoint,
-                    Volatile.Read(ref m_permissionGeneration),
+                    PermissionGeneration,
                     NamespaceDefaultPermissionReader.Generation,
                     Node.AccessRestrictions,
                     out _,
@@ -1713,10 +1868,22 @@ namespace Opc.Ua.Server
                     return (restrictions, authorization.Session, notificationAuthorization);
                 }
                 NodeState? sourceNode = null;
+                Task<EventSourceLookup.Snapshot>? sourceTask = null;
+                long sourceVersion = 0;
                 if (cacheable)
                 {
-                    sourceNode = await sourceLookup!.GetAsync(cancellationToken).ConfigureAwait(false);
+                    sourceTask = sourceLookup!.GetAsync(cancellationToken);
+                    EventSourceLookup.Snapshot source = await sourceTask.ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
+                    // the shared lookup may hold an instance removed after it resolved; a verdict
+                    // validated for it would not see the removal of the instance that replaced it.
+                    if (source.IsStale)
+                    {
+                        sourceLookup.Refresh(sourceTask);
+                        continue;
+                    }
+                    sourceNode = source.Node;
+                    sourceVersion = source.Version;
                     if (!authorization.Matches(CapturePermissionContext(monitoredItem)))
                     {
                         continue;
@@ -1727,13 +1894,18 @@ namespace Opc.Ua.Server
                 {
                     cacheable = false;
                 }
+                // the verdict also depends on what the event type NodeId resolves to; taken
+                // after the source lookup, whose own retries move it, and before the role check.
+                long addressSpaceVersion = NodeState.AddressSpaceVersion;
                 if (cacheable &&
                     m_eventPermissionCache.TryGetValue(
                         key,
                         out CachedEventPermission? cached) &&
                     cached.Context.Matches(authorization) &&
                     cached.SourceNode.TryGetTarget(out NodeState? cachedSourceNode) &&
-                    ReferenceEquals(cachedSourceNode, sourceNode))
+                    ReferenceEquals(cachedSourceNode, sourceNode) &&
+                    cached.SourceVersion == sourceVersion &&
+                    cached.AddressSpaceVersion == addressSpaceVersion)
                 {
                     result = cached.Result;
                 }
@@ -1744,7 +1916,8 @@ namespace Opc.Ua.Server
                     cancellationToken.ThrowIfCancellationRequested();
                     if (cacheable)
                     {
-                        m_eventPermissionCache[key] = new CachedEventPermission(authorization, sourceNode!, result);
+                        m_eventPermissionCache[key] = new CachedEventPermission(
+                            authorization, sourceNode!, sourceVersion, addressSpaceVersion, result);
                     }
                 }
                 if (!ServiceResult.IsBad(result))
@@ -1756,6 +1929,19 @@ namespace Opc.Ua.Server
                     {
                         return (currentRestrictions, authorization.Session, notificationAuthorization);
                     }
+                }
+                // the event source may be removed while the role check is suspended; that moves
+                // only the source's own version, not the notifier's context, so the verdict was
+                // computed for an instance that is gone and is validated again for the current one.
+                if (sourceNode != null && sourceNode.PermissionVersion != sourceVersion)
+                {
+                    sourceLookup!.Refresh(sourceTask!);
+                    continue;
+                }
+                // node management may have added or removed the event type meanwhile.
+                if (NodeState.AddressSpaceVersion != addressSpaceVersion)
+                {
+                    continue;
                 }
                 if (authorization.Matches(CapturePermissionContext(monitoredItem)))
                 {
@@ -1782,7 +1968,7 @@ namespace Opc.Ua.Server
         {
             ISession? session = monitoredItem.Session;
             EndpointDescription? endpoint = MonitoredReadAuthorization.GetEndpoint(session);
-            long generation = Volatile.Read(ref m_permissionGeneration);
+            long generation = PermissionGeneration;
             long defaultsGeneration = NamespaceDefaultPermissionReader.Generation;
             AccessRestrictionType? restrictions = Node.AccessRestrictions;
             if (TryGetEventRestrictionVerdict(
@@ -1790,7 +1976,7 @@ namespace Opc.Ua.Server
                 generation,
                 defaultsGeneration,
                 restrictions,
-                out NamespaceMetadataState? defaults,
+                out NamespaceMetadataNode? defaults,
                 out EventRestrictionVerdictSlot? slot))
             {
                 return ServiceResult.Good;
@@ -1802,7 +1988,7 @@ namespace Opc.Ua.Server
             if (slot != null &&
                 ServiceResult.IsGood(result) &&
                 ReferenceEquals(context.ChannelContext?.EndpointDescription, endpoint) &&
-                generation == Volatile.Read(ref m_permissionGeneration) &&
+                generation == PermissionGeneration &&
                 defaultsGeneration == NamespaceDefaultPermissionReader.Generation &&
                 restrictions == Node.AccessRestrictions &&
                 NamespaceDefaultPermissionReader.AreDefaultsStatic(defaults))
@@ -1823,7 +2009,7 @@ namespace Opc.Ua.Server
             long generation,
             long defaultsGeneration,
             AccessRestrictionType? restrictions,
-            out NamespaceMetadataState? defaults,
+            out NamespaceMetadataNode? defaults,
             out EventRestrictionVerdictSlot? slot)
         {
             defaults = null;
@@ -1835,13 +2021,24 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            slot = m_eventRestrictionVerdicts.GetValue(endpoint, static _ => new EventRestrictionVerdictSlot());
+            slot = LazyInitializer.EnsureInitialized(ref m_eventRestrictionVerdicts)
+                .GetValue(endpoint, static _ => new EventRestrictionVerdictSlot());
             EventRestrictionVerdict? verdict = Volatile.Read(ref slot.Current);
             return verdict != null &&
                 verdict.Matches(generation, defaultsGeneration, defaults, endpoint, restrictions) &&
-                generation == Volatile.Read(ref m_permissionGeneration) &&
+                generation == PermissionGeneration &&
                 defaultsGeneration == NamespaceDefaultPermissionReader.Generation &&
                 restrictions == Node.AccessRestrictions;
+        }
+
+        /// <summary>
+        /// Resolves the host that routes this node through the manager's own slot, without type-testing
+        /// the server's master NodeManager. The cached generation avoids the registry lookup once bound.
+        /// </summary>
+        private IDynamicNodeManagerBatchHost? GetRoutingHost()
+        {
+            return Volatile.Read(ref m_generation)?.Host ??
+                NodeManagerGenerationRegistry.Of(m_server).GetHost(m_nodeManager, out _);
         }
 
         /// <summary>
@@ -1851,10 +2048,11 @@ namespace Opc.Ua.Server
         {
             ISession? session = monitoredItem.Session;
             return new MonitoredItemPermissionContext(
-                Volatile.Read(ref m_permissionGeneration),
+                PermissionGeneration,
                 NodeState.RolePermissionsVersion,
                 Node,
-                (m_server.NodeManager as IDynamicNodeManagerBatchHost)?.RoutingRevision,
+                Node.PermissionVersion,
+                GetRoutingHost()?.RoutingRevision,
                 session,
                 session?.EffectiveIdentity ?? monitoredItem.EffectiveIdentity,
                 session?.CaptureIdentityRefreshSnapshot().Generation ?? 0);
@@ -2073,7 +2271,8 @@ namespace Opc.Ua.Server
 
         private async Task ProcessPendingSemanticResamplesAsync(CancellationToken cancellationToken)
         {
-            while (m_pendingSemanticResamples.TryDequeue(out SemanticResample? request))
+            ConcurrentQueue<SemanticResample>? pending = Volatile.Read(ref m_pendingSemanticResamples);
+            while (pending != null && pending.TryDequeue(out SemanticResample? request))
             {
                 await ProcessSemanticResampleAsync(request, cancellationToken).ConfigureAwait(false);
             }
@@ -2128,7 +2327,84 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Resolves current subscriber permissions and reuses only an unchanged exact-source grant.
         /// </summary>
-        private async ValueTask<(ServiceResult Result, ServerSystemContext Context)> GetDataChangePermissionAsync(
+        private ValueTask<(ServiceResult Result, ServerSystemContext Context)> GetDataChangePermissionAsync(
+            DataChangeSnapshot snapshot,
+            IDataChangeMonitoredItem2 monitoredItem,
+            PermissionType permission,
+            CancellationToken ct)
+        {
+            return TryGetCachedDataChangePermission(
+                monitoredItem,
+                ct,
+                out ServiceResult? result,
+                out ServerSystemContext? context)
+                ? new ValueTask<(ServiceResult, ServerSystemContext)>((result!, context!))
+                : ValidateDataChangePermissionAsync(snapshot, monitoredItem, permission, ct);
+        }
+
+        /// <summary>
+        /// Returns a current cached verdict without suspending, so a data change fan-out keeps
+        /// the permission context and read inputs of each item on the stack instead of copying
+        /// them into a state machine through the GC write barrier. It answers a cached bad
+        /// role verdict, or a cached good one whose exact-source read verdict may be reused;
+        /// anything else is left to <see cref="ValidateDataChangePermissionAsync"/>. No input is
+        /// awaited here, so one recapture of the context and inputs covers the whole path.
+        /// </summary>
+        private bool TryGetCachedDataChangePermission(
+            IDataChangeMonitoredItem2 monitoredItem,
+            CancellationToken ct,
+            out ServiceResult? result,
+            out ServerSystemContext? context)
+        {
+            result = null;
+            context = null;
+            if (ct.IsCancellationRequested)
+            {
+                return false;
+            }
+            _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, monitoredItem.Session);
+            MonitoredItemPermissionContext authorization = CapturePermissionContext(monitoredItem);
+            if (authorization.Session?.IsIdentityStale == true ||
+                !m_permissionCache.TryGetValue(monitoredItem.Id, out CachedDataChangePermission? cached))
+            {
+                return false;
+            }
+            long generation = authorization.Generation +
+                authorization.RolePermissionsVersion +
+                authorization.NodePermissionVersion +
+                authorization.IdentityGeneration;
+            var inputs = MonitoredReadInputs.Capture(monitoredItem.Session, Node);
+            ServerSystemContext cachedContext = GetSubscriberContext(GetSubscriberContextTemplate(), monitoredItem);
+            if (!cached.Matches(generation, cachedContext.OperationContext!.Session, cachedContext))
+            {
+                return false;
+            }
+            ServiceResult verdict = cached.Result;
+            if (!ServiceResult.IsBad(verdict))
+            {
+                if (!MonitoredReadVerdict.TryReuse(
+                    cached.Read, m_server, NodeManager, Node, monitoredItem.AttributeId, inputs,
+                    out ServiceResult? reused))
+                {
+                    return false;
+                }
+                verdict = reused;
+            }
+            if (!authorization.Matches(CapturePermissionContext(monitoredItem)) ||
+                !inputs.IsCurrent(monitoredItem.Session, Node))
+            {
+                return false;
+            }
+            result = verdict;
+            context = cachedContext;
+            return true;
+        }
+
+        /// <summary>
+        /// Validates the data change permission of an item, for every case that
+        /// <see cref="TryGetCachedDataChangePermission"/> does not answer.
+        /// </summary>
+        private async ValueTask<(ServiceResult Result, ServerSystemContext Context)> ValidateDataChangePermissionAsync(
             DataChangeSnapshot snapshot,
             IDataChangeMonitoredItem2 monitoredItem,
             PermissionType permission,
@@ -2141,6 +2417,7 @@ namespace Opc.Ua.Server
                 MonitoredItemPermissionContext authorization = CapturePermissionContext(monitoredItem);
                 long generation = authorization.Generation +
                     authorization.RolePermissionsVersion +
+                    authorization.NodePermissionVersion +
                     authorization.IdentityGeneration;
                 var inputs = MonitoredReadInputs.Capture(monitoredItem.Session, Node);
                 // the subscriber's own context, also when the reporter's context is not a
@@ -2154,13 +2431,8 @@ namespace Opc.Ua.Server
                     return (new ServiceResult(StatusCodes.BadUserAccessDenied), cachedContext);
                 }
                 MonitoredReadVerdict? readVerdict = null;
-                if (m_permissionCache.TryGetValue(
-                    monitoredItem.Id,
-                    out (long Generation, ISession? Session,
-                        ServerSystemContext? Context, ServiceResult Result, MonitoredReadVerdict? Read) cached) &&
-                    cached.Generation == generation &&
-                    ReferenceEquals(cached.Session, operationContext.Session) &&
-                    ReferenceEquals(cached.Context, cachedContext))
+                if (m_permissionCache.TryGetValue(monitoredItem.Id, out CachedDataChangePermission? cached) &&
+                    cached.Matches(generation, operationContext.Session, cachedContext))
                 {
                     result = cached.Result;
                     readVerdict = cached.Read;
@@ -2170,7 +2442,7 @@ namespace Opc.Ua.Server
                     result = await NodeManager.ValidateRolePermissionsAsync(
                         operationContext, snapshot.NodeId, permission, ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
-                    m_permissionCache[monitoredItem.Id] = (
+                    m_permissionCache[monitoredItem.Id] = new CachedDataChangePermission(
                         generation, operationContext.Session, cachedContext, result, null);
                 }
                 if (!ServiceResult.IsBad(result))
@@ -2192,7 +2464,7 @@ namespace Opc.Ua.Server
                         ct.ThrowIfCancellationRequested();
                         if (readVerdict != null)
                         {
-                            m_permissionCache[monitoredItem.Id] = (
+                            m_permissionCache[monitoredItem.Id] = new CachedDataChangePermission(
                                 generation, operationContext.Session, cachedContext, roleResult, readVerdict);
                         }
                     }
@@ -2374,7 +2646,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            foreach (KeyValuePair<uint, IEventMonitoredItem> kvp in EventMonitoredItems)
+            foreach (KeyValuePair<uint, IEventMonitoredItem> kvp in m_eventMonitoredItems)
             {
                 IEventMonitoredItem monitoredItem = kvp.Value;
                 if (monitoredItem?.Session?.Id.Equals(sessionId) == true)
@@ -2390,13 +2662,98 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Called when the namespace default permissions (<c>DefaultRolePermissions</c> or
-        /// <c>DefaultUserRolePermissions</c>) change. Invalidates the entire permission cache
-        /// so that all entries are re-validated on the next value change.
+        /// The stamp of every cached permission verdict of the node. It moves when the node
+        /// invalidates its caches and when the namespace default permissions
+        /// (<c>DefaultRolePermissions</c>, <c>DefaultUserRolePermissions</c> or
+        /// <c>DefaultAccessRestrictions</c>) change, so every verdict is validated again on its
+        /// next use. The defaults are observed through one server-wide counter instead of a
+        /// subscription per node, which keeps adding and removing items O(1).
         /// </summary>
-        private void OnDefaultPermissionsChanged(object? sender, EventArgs e)
+        private long PermissionGeneration =>
+            Volatile.Read(ref m_permissionGeneration) +
+            (DefaultPermissionsVersion.Get(m_server, ref m_defaultPermissionsVersion)?.Value ?? 0);
+
+        /// <summary>
+        /// Invalidates an item only while the deleted source still owns its binding.
+        /// </summary>
+        private void InvalidateDeletedSource(
+            uint itemId,
+            IMonitoredItem monitoredItem,
+            NodeBinding binding,
+            NodeManagerGenerationReference generation,
+            bool isEvent)
         {
-            InvalidatePermissionCaches();
+            if (monitoredItem is MonitoredItem concrete)
+            {
+                if (concrete.TryMarkDeletedSource(
+                    generation, this, binding, itemId, isEvent, out long sourceRevision,
+                    out NodeManagerGenerationReference? sourceGeneration))
+                {
+                    concrete.QueueDeletedSourceStatus(sourceRevision, sourceGeneration, this, binding);
+                }
+            }
+            else if (monitoredItem is IMonitoredItemGenerationBinding legacyBinding &&
+                IsCurrentDeletedSource(itemId, monitoredItem, binding, generation, isEvent))
+            {
+                legacyBinding.Invalidate(terminal: false);
+            }
+        }
+
+        /// <summary>
+        /// Checks a deleted source without acquiring the monitored-node gate.
+        /// </summary>
+        internal bool IsCurrentDeletedSource(
+            uint itemId,
+            IMonitoredItem monitoredItem,
+            NodeBinding binding,
+            NodeManagerGenerationReference generation,
+            bool isEvent)
+        {
+            if (Volatile.Read(ref m_disposed) ||
+                !ReferenceEquals(CaptureNodeBinding(), binding) ||
+                !ReferenceEquals(Volatile.Read(ref m_generation), generation) ||
+                !generation.TryGetGeneration(out NodeManagerGeneration? currentGeneration) ||
+                currentGeneration is null ||
+                currentGeneration.Gate.State != NodeManagerGenerationState.Live ||
+                (currentGeneration.ForwardingFacade is not null &&
+                    (m_server.TryGetNodeManager() is not MasterNodeManager master ||
+                        !master.TryGetVisibleForwardingFacade(currentGeneration, out _))))
+            {
+                return false;
+            }
+            if (isEvent)
+            {
+                return m_eventMonitoredItems.TryGetValue(itemId, out IEventMonitoredItem? currentEvent) &&
+                    ReferenceEquals(currentEvent, monitoredItem) &&
+                    ReferenceEquals(CaptureNodeBinding(), binding);
+            }
+            return m_dataChangeMonitoredItems.TryGetValue(itemId, out IDataChangeMonitoredItem2? currentDataChange) &&
+                ReferenceEquals(currentDataChange, monitoredItem) &&
+                ReferenceEquals(CaptureNodeBinding(), binding);
+        }
+
+        private void RenewNodeBinding()
+        {
+            NodeBinding previous;
+            NodeBinding replacement;
+            do
+            {
+                previous = CaptureNodeBinding();
+                replacement = new NodeBinding(previous.Node);
+            }
+            while (!ReferenceEquals(
+                Interlocked.CompareExchange(ref m_nodeBinding, replacement, previous), previous));
+        }
+
+        /// <summary>
+        /// Identifies one assignment of a monitored node and its manager.
+        /// </summary>
+        internal sealed class NodeBinding(NodeState node)
+        {
+            /// <summary>
+            /// Gets the node captured by this binding.
+            /// </summary>
+            internal NodeState Node { get; } = node;
         }
 
         private bool IsInCurrentGeneration(IMonitoredItem monitoredItem)
@@ -2406,8 +2763,10 @@ namespace Opc.Ua.Server
                 return true;
             }
 
-            return itemGeneration.SlotId == Generation.SlotId &&
-                itemGeneration.Number == Generation.Number;
+            NodeManagerGenerationReference? generation = Generation;
+            return generation is null
+                ? m_server.TryGetNodeManager() is not MasterNodeManager
+                : ReferenceEquals(itemGeneration.RoutingOwner, generation.RoutingOwner);
         }
 
         private void InvalidatePermissionCaches()
@@ -2433,21 +2792,21 @@ namespace Opc.Ua.Server
         }
 
 
-        private readonly ConcurrentDictionary<
-            uint, (long Generation, ISession? Session, ServerSystemContext? Context, ServiceResult Result,
-                MonitoredReadVerdict? Read)>
-            m_permissionCache = new();
+        private readonly ConcurrentDictionary<uint, CachedDataChangePermission> m_permissionCache =
+            CreateNodeDictionary<uint, CachedDataChangePermission>();
 
         private readonly ConcurrentDictionary<EventPermissionCacheKey, CachedEventPermission>
-            m_eventPermissionCache = new();
+            m_eventPermissionCache = CreateNodeDictionary<EventPermissionCacheKey, CachedEventPermission>();
 
         /// <summary>
         /// The good event restriction verdicts of the notifier, one per subscriber endpoint.
+        /// Created on first use: only event notifiers need it.
         /// </summary>
-        private readonly ConditionalWeakTable<EndpointDescription, EventRestrictionVerdictSlot>
-            m_eventRestrictionVerdicts = new();
+        private ConditionalWeakTable<EndpointDescription, EventRestrictionVerdictSlot>?
+            m_eventRestrictionVerdicts;
 
         private long m_permissionGeneration;
+        private DefaultPermissionsVersion? m_defaultPermissionsVersion;
 
 
         /// <summary>
@@ -2463,15 +2822,44 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Returns the items an event is delivered to. Until the items change, the events
+        /// share one array, so it must not be modified.
+        /// </summary>
+        internal IEventMonitoredItem[] GetEventItems()
+        {
+            if (Volatile.Read(ref m_eventItemsExposed))
+            {
+                return [.. m_eventMonitoredItems.Values];
+            }
+
+            IEventMonitoredItem[]? items = Volatile.Read(ref m_eventItems);
+            if (items != null)
+            {
+                return items;
+            }
+
+            // Add, Remove and Dispose change the dictionary under the same lock, so the copy
+            // cannot miss a concurrent registration.
+            lock (m_rebindLock)
+            {
+                items = m_eventItems;
+                if (items == null)
+                {
+                    items = [.. m_eventMonitoredItems.Values];
+                    if (!m_eventItemsExposed)
+                    {
+                        Volatile.Write(ref m_eventItems, items);
+                    }
+                }
+                return items;
+            }
+        }
+
+        /// <summary>
         /// Gets the data change items as an array that add and remove replace rather than change,
         /// so every change captures them without a copy, a lock or an enumerator allocation.
         /// Snapshots share the array, so it is never modified.
         /// </summary>
-        private KeyValuePair<uint, IDataChangeMonitoredItem2>[] GetDataChangeItems()
-        {
-            return GetDataChangeItemSet().Items;
-        }
-
         private DataChangeItemSet GetDataChangeItemSet()
         {
             if (Volatile.Read(ref m_dataChangeItemsExposed))
@@ -2590,9 +2978,14 @@ namespace Opc.Ua.Server
             }
         }
 
-        private readonly ConcurrentDictionary<uint, IDataChangeMonitoredItem2> m_dataChangeMonitoredItems = new();
+        private readonly ConcurrentDictionary<uint, IDataChangeMonitoredItem2> m_dataChangeMonitoredItems =
+            CreateNodeDictionary<uint, IDataChangeMonitoredItem2>();
         private DataChangeItemSet? m_dataChangeItems;
         private bool m_dataChangeItemsExposed;
+        private readonly ConcurrentDictionary<uint, IEventMonitoredItem> m_eventMonitoredItems =
+            CreateNodeDictionary<uint, IEventMonitoredItem>();
+        private IEventMonitoredItem[]? m_eventItems;
+        private bool m_eventItemsExposed;
 
         /// <summary>
         /// Delivered snapshots kept for reuse: as many as the channel holds plus the one the
@@ -2602,18 +2995,44 @@ namespace Opc.Ua.Server
         private ServerSystemContext? m_subscriberContextTemplate;
         private readonly IServerInternal m_server;
         private IAsyncNodeManager m_nodeManager = null!;
+        private NodeBinding m_nodeBinding;
+        private NodeManagerGenerationReference? m_generation;
+        private NodeManagerGenerationReference? m_retirementOwner;
         private readonly TimeProvider m_timeProvider;
+
+        /// <summary>
+        /// Creates a per-node table. A node usually has one or two items, its items are
+        /// added and removed under the rebind lock and its permission caches see little
+        /// write contention, while lookups stay lock free: one lock and a small table
+        /// instead of the per-processor locks and counters of the default constructor,
+        /// which cost about a kilobyte per dictionary on many-core machines.
+        /// </summary>
+        /// <typeparam name="TKey">The key type.</typeparam>
+        /// <typeparam name="TValue">The value type.</typeparam>
+        private static ConcurrentDictionary<TKey, TValue> CreateNodeDictionary<TKey, TValue>()
+            where TKey : notnull
+        {
+            return new ConcurrentDictionary<TKey, TValue>(concurrencyLevel: 1, capacity: 1);
+        }
+
+        /// <summary>One logger per logger factory, shared by every monitored node.</summary>
+        private static readonly ConditionalWeakTable<ILoggerFactory, ILogger> s_loggers = new();
+
         private readonly ILogger? m_logger;
         private readonly Channel<INodeNotification> m_channel;
         private readonly CancellationTokenSource m_consumerCts;
         private readonly Task m_consumerTask;
         private readonly bool m_useMultipleConsumers;
         private EventItemDelivery[] m_eventDeliveries = [];
-        private readonly EventDelivery[] m_eventBatch = new EventDelivery[k_maxEventsPerBatch];
+
+        /// <summary>The event batch of the consumer loop, created with the first event.</summary>
+        private EventDelivery[]? m_eventBatch;
         private long m_parallelEventDeliveryBudget;
         private int m_minItemsPerEventDeliveryRange = k_minItemsPerEventDeliveryRange;
         private readonly Lock m_rebindLock = new();
-        private readonly ConcurrentQueue<SemanticResample> m_pendingSemanticResamples = new();
+
+        /// <summary>Created with the first semantic resample request.</summary>
+        private ConcurrentQueue<SemanticResample>? m_pendingSemanticResamples;
         private bool m_disposed;
         private bool m_draining;
 
@@ -2637,9 +3056,17 @@ namespace Opc.Ua.Server
         /// Drains queued notifications before releasing the consumer resources.
         /// Use <see cref="Dispose()"/> instead to cancel delivery immediately.
         /// </summary>
-        /// <returns>A task that completes after queued notifications and resource cleanup finish.</returns>
+        /// <remarks>
+        /// If a retiring generation still has admitted work, disposal transfers to that generation rather than
+        /// waiting for the caller's own admission. The generation's retirement reports the physical cleanup outcome.
+        /// </remarks>
+        /// <returns>A task that completes after cleanup or after disposal has transferred to a retiring generation.</returns>
         public async ValueTask DisposeAsync()
         {
+            if (TryTransferRetiredDisposal())
+            {
+                return;
+            }
             try
             {
                 await DrainAsync().ConfigureAwait(false);
@@ -2652,10 +3079,42 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        // Retirement admission must precede derived Dispose(bool) implementations that release resources.
+        // TODO: Remove this exception when the analyzer supports guarded virtual-disposal admission.
+        [SuppressMessage("Design", "CA1063:Implement IDisposable Correctly",
+            Justification = "Retirement admission must run before any derived disposal hook releases resources.")]
         public void Dispose()
         {
+            if (TryTransferRetiredDisposal())
+            {
+                return;
+            }
             Dispose(true);
             GC.SuppressFinalize(this);
+        }
+
+        private bool TryTransferRetiredDisposal()
+        {
+            lock (m_rebindLock)
+            {
+                if (m_disposed)
+                {
+                    return true;
+                }
+                if (m_retirementOwner is { } owner)
+                {
+                    return !owner.TryGetGeneration(out NodeManagerGeneration? retained) ||
+                        !retained!.TryEnterRetiredConsumerDisposal(this);
+                }
+                if (Generation?.RoutingOwner.TryGetGeneration(out NodeManagerGeneration? generation) == true &&
+                    generation!.TryDeferDisposal(this))
+                {
+                    m_retirementOwner = generation.Reference;
+                    m_draining = true;
+                    return true;
+                }
+                return false;
+            }
         }
 
         /// <summary>
@@ -2670,9 +3129,10 @@ namespace Opc.Ua.Server
                     return;
                 }
                 if (disposing &&
-                    Generation.TryGetGeneration(out NodeManagerGeneration? generation) &&
+                    Generation?.RoutingOwner.TryGetGeneration(out NodeManagerGeneration? generation) == true &&
                     generation!.TryDeferDisposal(this))
                 {
+                    m_retirementOwner ??= generation.Reference;
                     m_draining = true;
                     return;
                 }
@@ -2680,7 +3140,6 @@ namespace Opc.Ua.Server
                 m_draining = true;
                 if (disposing)
                 {
-                    m_server.ConfigurationNodeManager?.DefaultPermissionsChanged -= OnDefaultPermissionsChanged;
                     if (Node.OnStateChangedAsync == OnMonitoredNodeChangedAsync)
                     {
                         Node.OnStateChangedAsync = null;
@@ -2693,7 +3152,8 @@ namespace Opc.Ua.Server
 
                     m_dataChangeMonitoredItems.Clear();
                     m_dataChangeItems = null;
-                    EventMonitoredItems.Clear();
+                    m_eventMonitoredItems.Clear();
+                    m_eventItems = null;
                 }
             }
 
@@ -2730,6 +3190,9 @@ namespace Opc.Ua.Server
         /// <param name="Generation">The monitored node's local invalidation generation.</param>
         /// <param name="RolePermissionsVersion">The version of node and user role-permission attributes.</param>
         /// <param name="Node">The current node-state instance, guarding against NodeId reuse.</param>
+        /// <param name="NodePermissionVersion">
+        /// The <see cref="NodeState.PermissionVersion"/> of <paramref name="Node"/>, which moves when it is removed.
+        /// </param>
         /// <param name="RoutingRevision">The address-space routing snapshot used to resolve event nodes.</param>
         /// <param name="Session">The subscription's current owning session.</param>
         /// <param name="Identity">The current effective identity, not merely the principal's display name.</param>
@@ -2738,6 +3201,7 @@ namespace Opc.Ua.Server
             long Generation,
             long RolePermissionsVersion,
             NodeState Node,
+            long NodePermissionVersion,
             NodeManagerRoutingTable.RoutingSnapshot? RoutingRevision,
             ISession? Session,
             IUserIdentity? Identity,
@@ -2751,6 +3215,7 @@ namespace Opc.Ua.Server
                 return Generation == other.Generation &&
                     RolePermissionsVersion == other.RolePermissionsVersion &&
                     ReferenceEquals(Node, other.Node) &&
+                    NodePermissionVersion == other.NodePermissionVersion &&
                     ReferenceEquals(RoutingRevision, other.RoutingRevision) &&
                     ReferenceEquals(Session, other.Session) &&
                     ReferenceEquals(Identity, other.Identity) &&
@@ -2766,7 +3231,7 @@ namespace Opc.Ua.Server
         private sealed class EventRestrictionVerdict(
             long generation,
             long defaultsGeneration,
-            NamespaceMetadataState? defaults,
+            NamespaceMetadataNode? defaults,
             EndpointDescription endpoint,
             AccessRestrictionType? restrictions)
         {
@@ -2776,7 +3241,7 @@ namespace Opc.Ua.Server
             public bool Matches(
                 long currentGeneration,
                 long currentDefaultsGeneration,
-                NamespaceMetadataState? currentDefaults,
+                NamespaceMetadataNode? currentDefaults,
                 EndpointDescription currentEndpoint,
                 AccessRestrictionType? currentRestrictions)
             {
@@ -2799,16 +3264,60 @@ namespace Opc.Ua.Server
             public CachedEventPermission(
                 in MonitoredItemPermissionContext context,
                 NodeState sourceNode,
+                long sourceVersion,
+                long addressSpaceVersion,
                 ServiceResult result)
             {
                 Context = context;
                 SourceNode = new WeakReference<NodeState>(sourceNode);
+                SourceVersion = sourceVersion;
+                AddressSpaceVersion = addressSpaceVersion;
                 Result = result;
             }
 
             public readonly MonitoredItemPermissionContext Context;
             public readonly WeakReference<NodeState> SourceNode;
+            public readonly long SourceVersion;
+            public readonly long AddressSpaceVersion;
             public readonly ServiceResult Result;
+        }
+
+        /// <summary>
+        /// A cached data change permission verdict of one item. It is a class, and a changed
+        /// verdict replaces the entry, because every node change reads one per item, and copying
+        /// a value tuple out of the cache takes the GC write barrier.
+        /// </summary>
+        private sealed class CachedDataChangePermission(
+            long generation,
+            ISession? session,
+            ServerSystemContext context,
+            ServiceResult result,
+            MonitoredReadVerdict? read)
+        {
+            /// <summary>The sum of the permission, role-permission and identity generations.</summary>
+            public readonly long Generation = generation;
+
+            /// <summary>The session the verdict was computed for.</summary>
+            public readonly ISession? Session = session;
+
+            /// <summary>The subscriber context the verdict was computed with.</summary>
+            public readonly ServerSystemContext Context = context;
+
+            /// <summary>The role-permission verdict.</summary>
+            public readonly ServiceResult Result = result;
+
+            /// <summary>The good exact-source read verdict, if one may be reused.</summary>
+            public readonly MonitoredReadVerdict? Read = read;
+
+            /// <summary>
+            /// Returns whether the verdict was computed for the generation, session and context.
+            /// </summary>
+            public bool Matches(long currentGeneration, ISession? currentSession, ServerSystemContext currentContext)
+            {
+                return Generation == currentGeneration &&
+                    ReferenceEquals(Session, currentSession) &&
+                    ReferenceEquals(Context, currentContext);
+            }
         }
 
         /// <summary>

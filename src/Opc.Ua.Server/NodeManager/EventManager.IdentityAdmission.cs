@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -48,8 +22,8 @@ namespace Opc.Ua.Server
         /// which bypass that pipeline are not supported.
         /// </summary>
         public bool SupportsEventIdentityAdmission =>
-            m_server.SubscriptionManager?.GetType() == typeof(SubscriptionManager) &&
-            m_server.SubscriptionStore is not ISubscriptionRetransmissionStore;
+            m_server.TryGetSubscriptionManager()?.GetType() == typeof(SubscriptionManager) &&
+            m_server.TryGetSubscriptionStore() is not ISubscriptionRetransmissionStore;
 
         /// <summary>
         /// Gets the continuity status of native evidence recorded since server startup.
@@ -241,13 +215,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Verifies that queued event fields originate from an admitted occurrence.
         /// </summary>
-        /// <param name="fields">The event field list.</param>
-        internal void AdmitEventFields(EventFieldList fields)
+        /// <param name="fields">The queued event.</param>
+        internal void AdmitEventFields(in QueuedEvent fields)
         {
-            if (fields is null)
-            {
-                throw new ArgumentNullException(nameof(fields));
-            }
             ThrowIfIdentityDisposed();
             if (fields.AdmissionStamp is EventFieldsStamp stamp && ReferenceEquals(stamp.Owner, this))
             {
@@ -275,30 +245,62 @@ namespace Opc.Ua.Server
         /// Associates event fields with the identity of their admitted occurrence.
         /// </summary>
         /// <remarks>
-        /// The association is kept on the fields themselves: it is made, verified and
-        /// released once per notification by the producers, Publish and Acknowledge, so a
-        /// shared table would make all of them meet in its lock. Fields dropped without being
-        /// released take their association with them.
+        /// The association is kept in the queued event (<see cref="QueuedEvent"/>): it is made
+        /// once per notification by the producers and verified by Publish, so a shared table
+        /// would make all of them meet in its lock. When the fields are copied into a
+        /// notification message the stamp moves to the message, which keeps it until its last
+        /// owner releases it.
         /// </remarks>
-        /// <param name="fields">The event field list.</param>
+        /// <param name="fields">The event field values.</param>
         /// <param name="occurrence">The filter target.</param>
-        internal void RegisterEventFields(EventFieldList fields, IFilterTarget occurrence)
+        /// <returns>The admission stamp to queue with the fields, or <c>null</c>.</returns>
+        internal object? RegisterEventFields(ArrayOf<Variant> fields, IFilterTarget occurrence)
         {
             IdentityStamp? stamp = AdmitEventCore(m_server.DefaultSystemContext, occurrence);
-            fields.AdmissionStamp = stamp != null ? new EventFieldsStamp(this, stamp, fields.EventFields) : null;
+            return stamp != null ? new EventFieldsStamp(this, stamp, fields) : null;
         }
 
         /// <summary>
-        /// Releases the identity association of event fields.
+        /// Associates event fields with a stamp created once for the event and the group of
+        /// items that share the field values (see <see cref="CreateSharedEventFieldsStamp"/>).
+        /// Falls back to <see cref="RegisterEventFields(ArrayOf{Variant}, IFilterTarget)"/> when
+        /// there is no shared stamp or it does not belong to these fields.
         /// </summary>
-        /// <param name="fields">The event field list.</param>
-        internal void ReleaseEventFields(EventFieldList fields)
+        /// <param name="fields">The event field values.</param>
+        /// <param name="occurrence">The filter target.</param>
+        /// <param name="sharedStamp">The stamp shared by the group, or <c>null</c>.</param>
+        /// <returns>The admission stamp to queue with the fields, or <c>null</c>.</returns>
+        internal object? RegisterEventFields(ArrayOf<Variant> fields, IFilterTarget occurrence, object? sharedStamp)
         {
-            if (fields.AdmissionStamp is EventFieldsStamp stamp && ReferenceEquals(stamp.Owner, this))
+            if (sharedStamp is EventFieldsStamp stamp && ReferenceEquals(stamp.Owner, this) &&
+                stamp.Fields.Span == fields.Span)
             {
-                fields.AdmissionStamp = null;
-                fields.Handle = null;
+                ThrowIfIdentityDisposed();
+                return stamp;
             }
+            return RegisterEventFields(fields, occurrence);
+        }
+
+        /// <summary>
+        /// Creates the stamp of event fields that every item of a group shares, or returns
+        /// <c>null</c> when the occurrence is not a sealed snapshot.
+        /// </summary>
+        /// <remarks>
+        /// A sealed snapshot was admitted once by the publication pipeline and is never
+        /// changed, so admitting it again per item returns the same identity stamp; the
+        /// stamp of the fields therefore depends only on the event and the shared field
+        /// values and can be created once for all items of the group.
+        /// </remarks>
+        /// <param name="occurrence">The filter target.</param>
+        /// <param name="fields">The field values shared by the group.</param>
+        internal object? CreateSharedEventFieldsStamp(IFilterTarget occurrence, Variant[] fields)
+        {
+            if (!TryGetSealedStamp(occurrence, out IdentityStamp? stamp))
+            {
+                return null;
+            }
+            ThrowIfIdentityDisposed();
+            return new EventFieldsStamp(this, stamp, fields);
         }
 
         /// <summary>
@@ -432,7 +434,11 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(StatusCodes.BadNotSupported,
                     "A native occurrence must expose its original EventId and Time for identity admission.");
             }
-            var facts = new List<Variant>(32);
+            // the facts are sized exactly, so the snapshot keeps the array they are read into.
+            bool isCondition = occurrence.IsTypeOf(filter, Ua.ObjectTypeIds.ConditionType);
+            var facts = new Variant[s_identityFields.Count +
+                (isCondition ? 1 + s_conditionIdentityFields.Count : 0)];
+            int count = 0;
             foreach (ArrayOf<QualifiedName> path in s_identityFields)
             {
                 Variant value = ReadIdentityField(occurrence, filter, path);
@@ -444,9 +450,9 @@ namespace Opc.Ua.Server
                     }
                     value = NodeId.ToExpandedNodeId(nodeId, context.NamespaceUris);
                 }
-                facts.Add(value);
+                facts[count++] = value;
             }
-            if (occurrence.IsTypeOf(filter, Ua.ObjectTypeIds.ConditionType))
+            if (isCondition)
             {
                 Variant conditionId = occurrence.GetAttributeValue(
                     filter, NodeId.Null, [], Attributes.NodeId, default);
@@ -454,7 +460,7 @@ namespace Opc.Ua.Server
                 {
                     conditionId = NodeId.ToExpandedNodeId(nodeId, context.NamespaceUris);
                 }
-                facts.Add(conditionId);
+                facts[count++] = conditionId;
                 foreach (ArrayOf<QualifiedName> path in s_conditionIdentityFields)
                 {
                     Variant value = occurrence.GetAttributeValue(
@@ -463,10 +469,10 @@ namespace Opc.Ua.Server
                     {
                         value = NodeId.ToExpandedNodeId(branchId, context.NamespaceUris);
                     }
-                    facts.Add(value);
+                    facts[count++] = value;
                 }
             }
-            return new IdentitySnapshot(eventId, facts.ToArrayOf());
+            return new IdentitySnapshot(eventId, facts);
         }
 
         private static Variant ReadIdentityField(

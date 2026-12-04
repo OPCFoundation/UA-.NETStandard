@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -141,8 +115,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             table.Add(original.Object, BatchNamespaceIndexes);
             NodeManagerGeneration generation = table.GetGeneration(original.Object);
             IAsyncNodeManager replacement = CreateManager();
-            table.Replace(original.Object, replacement, BatchNamespaceIndexes);
+            ReplaceThroughBatch(table, original.Object, replacement, BatchNamespaceIndexes);
             Task stopping = generation.PrepareForShutdownAsync();
+            NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
             try
             {
                 await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -151,8 +126,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     release.TrySetResult(true);
                     await stopping.WaitAsync(timeout.Token).ConfigureAwait(false);
                 }
-                Assert.That(() => table.Replace(replacement, original.Object, BatchNamespaceIndexes),
+                Assert.That(() =>
+                    table.Generations.CreateReplacement(table.GetGeneration(replacement), original.Object),
                     Throws.InvalidOperationException.With.Message.Contains("retired"));
+                Assert.That(table.Revision, Is.SameAs(before));
+                Assert.That(table.Generations.GetOrCreate(original.Object), Is.SameAs(generation));
                 Assert.That(table.Revision.VisibleNodeManagers, Does.Contain(replacement));
                 Assert.That(table.Revision.VisibleNodeManagers, Does.Not.Contain(original.Object));
                 Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
@@ -163,6 +141,34 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 release.TrySetResult(true);
                 await stopping.WaitAsync(timeout.Token).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// A replacement factory cannot revive a retired instance even before any producer-shutdown attempt.
+        /// </summary>
+        [Test]
+        public void ReplacementRejectsRetiredGenerationBeforeProducerShutdown()
+        {
+            var original = new Mock<IAsyncNodeManager>();
+            Mock<INodeManagerShutdown> shutdown = original.As<INodeManagerShutdown>();
+            NodeManagerRoutingTable table = CreateTable(out _, out _);
+            table.Add(original.Object, BatchNamespaceIndexes);
+            NodeManagerGeneration retired = table.GetGeneration(original.Object);
+            IAsyncNodeManager replacement = CreateManager();
+            ReplaceThroughBatch(table, original.Object, replacement, BatchNamespaceIndexes);
+            NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
+            NodeManagerGeneration current = table.GetGeneration(replacement);
+            Assert.That(retired.IsQuiescent, Is.True);
+
+            Assert.That(() =>
+                table.Generations.CreateReplacement(table.GetGeneration(replacement), original.Object),
+                Throws.InvalidOperationException.With.Message.Contains("retired"));
+
+            Assert.That(table.Revision, Is.SameAs(before));
+            Assert.That(retired.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
+            Assert.That(current.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
+            Assert.That(current.Slot.Current, Is.SameAs(current));
+            shutdown.Verify(value => value.PrepareForShutdownAsync(), Times.Never);
         }
 
         /// <summary>
@@ -194,14 +200,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration hiddenGeneration = table.GetGeneration(hidden.Object);
             NodeManagerGeneration? originalGeneration = replace ? table.GetGeneration(original) : null;
             NodeManagerGeneration generation = replace
-                ? NodeManagerGenerationRegistry.CreateReplacement(table.GetGeneration(original), candidate)
-                : NodeManagerGenerationRegistry.CreateAddition(candidate);
+                ? table.Generations.CreateReplacement(table.GetGeneration(original), candidate)
+                : table.Generations.CreateAddition(candidate);
             var prepared = new PreparedNodeManager(candidate, [], generation, replace ? original : null);
             using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                 [prepared], [], _ => BatchNamespaceIndexes,
                 new TypeTable(new NamespaceTable()), (EncodeableFactory)EncodeableFactory.Create());
             routes.Reserve();
-            NodeManagerGeneration candidateGeneration = NodeManagerGenerationRegistry.GetOrCreate(candidate);
+            NodeManagerGeneration candidateGeneration = table.Generations.GetOrCreate(candidate);
 
             decided = true;
             routes.Publish();
@@ -242,7 +248,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return null!;
                 });
                 var prepared = new PreparedNodeManager(manager.Object, [],
-                    NodeManagerGenerationRegistry.CreateAddition(manager.Object));
+                    table.Generations.CreateAddition(manager.Object));
                 using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
                     [prepared], [], _ => BatchNamespaceIndexes,
                     preparation.OriginalTypes, preparation.OriginalFactory);
@@ -266,9 +272,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
                 bool callbackObservedCommittedView = false;
                 bool callbackObservedOrderedRemoval = false;
+                var progress = new AddressSpacePublisher.PublicationProgress();
                 var publisher = new AddressSpacePublisher(
                     routes, namespaces, serverUris, types, factory,
-                    preparation.TypeTree, preparation.Factory, [prepared], [references],
+                    preparation.TypeTree, preparation.Factory, [prepared],
+                    new Dictionary<NodeState.ReferenceUpdate, NodeManagerGeneration>
+                    {
+                        [references] = routes.Next.GetGeneration(manager.Object)
+                    },
                     historianRegistrationsChanged =>
                     {
                         callbackObservedCommittedView = !ReferenceEquals(table.Revision, before) &&
@@ -280,8 +291,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             throw new InvalidOperationException("Post-commit application state failed.");
                         }
-                    });
+                    },
+                    progress);
                 Assert.That(candidateLookups, Is.EqualTo(1));
+                Assert.That(progress.CorePublicationStarted, Is.False);
 
                 decisionReturned = true;
                 if (callbackFails)
@@ -296,6 +309,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
 
                 Assert.That(candidateLookups, Is.EqualTo(1));
+                Assert.That(progress.CorePublicationStarted, Is.True);
                 Assert.That(callbackObservedCommittedView, Is.True);
                 Assert.That(callbackObservedOrderedRemoval, Is.True);
                 Assert.That(table.Revision.Revision, Is.GreaterThan(before.Revision));

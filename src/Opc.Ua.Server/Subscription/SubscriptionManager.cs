@@ -1,37 +1,12 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -103,6 +78,9 @@ namespace Opc.Ua.Server
                 .MaxNotificationsPerPublish;
             m_maxPublishRequestCount = configuration.ServerConfiguration.MaxPublishRequestCount;
             m_maxSubscriptionCount = configuration.ServerConfiguration.MaxSubscriptionCount;
+            m_maxStatusMessagesPerSession = Math.Min(
+                Math.Max(m_maxSubscriptionCount, kMinStatusMessagesPerSession),
+                kMaxStatusMessagesPerSession);
             m_maxMonitoredItemCount = configuration.ServerConfiguration.MaxMonitoredItemCount;
             m_maxMonitoredItemsPerSubscription = configuration.ServerConfiguration
                 .MaxMonitoredItemsPerSubscription;
@@ -111,7 +89,6 @@ namespace Opc.Ua.Server
 
             m_subscriptions = [];
             m_abandonedSubscriptions = [];
-            m_expiringSubscriptions = [];
             m_publishQueues = [];
             m_statusMessages = [];
             m_lastSubscriptionId = BitConverter.ToUInt32(
@@ -177,7 +154,6 @@ namespace Opc.Ua.Server
 
                     subscriptions = [.. m_subscriptions.Values];
                     m_subscriptions.Clear();
-                    m_expiringSubscriptions.Clear();
                 }
                 finally
                 {
@@ -338,9 +314,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public virtual async ValueTask ShutdownAsync(CancellationToken cancellationToken = default)
         {
-            // Stop and drain workers before taking the manager semaphore.
-            // Expiration claims performed by a publish sweep take the same
-            // semaphore synchronously.
+            // Stop and drain workers before taking the manager semaphore, which
+            // is then held across StoreSubscriptionsAsync.
             SignalConditionRefreshWorkerShutdown();
             var failures = new List<Exception>();
             try
@@ -391,7 +366,7 @@ namespace Opc.Ua.Server
             m_backgroundWorkStopped = true;
             await m_backgroundWork.DisposeAsync().ConfigureAwait(false);
 
-            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await EnterSemaphoreAfterTransfersAsync(null, cancellationToken).ConfigureAwait(false);
             try
             {
                 m_workerCts?.Dispose();
@@ -416,7 +391,6 @@ namespace Opc.Ua.Server
                 }
 
                 m_subscriptions.Clear();
-                m_expiringSubscriptions.Clear();
             }
             finally
             {
@@ -446,7 +420,7 @@ namespace Opc.Ua.Server
 
                 // an expired subscription whose cleanup did not run before the
                 // shutdown is closed (Part 4 5.14.1.1) and must not be resurrected.
-                if (m_expiringSubscriptions.ContainsKey(subscription.Id))
+                if (subscription is ISubscriptionPublishPipeline { IsExpirationClaimed: true })
                 {
                     continue;
                 }
@@ -630,7 +604,6 @@ namespace Opc.Ua.Server
             {
                 m_subscriptions.TryRemove(subscription.Id, out _);
                 m_abandonedSubscriptions.TryRemove(subscription.Id, out _);
-                m_expiringSubscriptions.TryRemove(subscription.Id, out _);
 
                 RaiseSubscriptionEvent(subscription, true);
 
@@ -744,8 +717,11 @@ namespace Opc.Ua.Server
             IList<ISubscriptionPublishPipeline>? sessionSubscriptions = null;
             SessionPublishQueue? publishQueue = null;
 
-            // close the publish queue for the session.
-            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // close the publish queue for the session, after any transfer into or
+            // out of it committed or rolled back.
+            await EnterSemaphoreAfterTransfersAsync(
+                (_, transfer) => transfer.Touches(sessionId),
+                cancellationToken).ConfigureAwait(false);
             try
             {
                 if (m_publishQueues.TryRemove(sessionId, out publishQueue))
@@ -952,7 +928,10 @@ namespace Opc.Ua.Server
             ISubscriptionPublishPipeline? subscription = null;
             ISession? ownerSession = null;
 
-            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+            // a transfer in flight decides the owner first.
+            await EnterSemaphoreAfterTransfersAsync(
+                (id, _) => id == subscriptionId,
+                cancellationToken).ConfigureAwait(false);
             try
             {
                 // remove from publish queue.
@@ -961,10 +940,12 @@ namespace Opc.Ua.Server
                     NodeId sessionId = subscription.SessionId;
 
                     // The owner, not the caller, loses the subscription. The expiry
-                    // cleanup deletes without a context while the owner is still open.
+                    // cleanup deletes with a server-initiated context while the owner
+                    // is still open; a null context is accepted the same way.
                     ownerSession = subscription.Session;
 
                     if (context != null &&
+                        !context.IsServerInitiated &&
                         !ReferenceEquals(context.Session, subscription.Session))
                     {
                         throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
@@ -982,8 +963,6 @@ namespace Opc.Ua.Server
                 {
                     m_logger.SubscriptionDELETEDABANDONEDIdSubscriptionId(subscriptionId);
                 }
-
-                m_expiringSubscriptions.TryRemove(subscriptionId, out _);
 
                 // remove subscription.
                 m_subscriptions.TryRemove(subscriptionId, out _);
@@ -1370,7 +1349,7 @@ namespace Opc.Ua.Server
                         subscription.SessionId,
                         out Queue<StatusMessage>? queue))
                 {
-                    queue.Enqueue(message);
+                    EnqueueStatusMessage(queue, message);
                 }
             }
         }
@@ -1378,72 +1357,151 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Claims an expiration from the exact current session queue entry.
         /// </summary>
+        /// <remarks>
+        /// Runs on the publish sweep, possibly inside <c>Parallel.For</c>, so it never
+        /// takes <see cref="m_semaphoreSlim"/>: the claim is decided by the
+        /// subscription's own expiry flag and the exact queue entry, both under the
+        /// queue lock (see the lock hierarchy at <see cref="m_semaphoreSlim"/>).
+        /// </remarks>
         internal bool TryClaimSubscriptionExpiration(
             SessionPublishQueue sourceQueue,
             ISession sourceSession,
             SessionPublishQueue.QueuedSubscription queuedSubscription)
         {
             ISubscriptionPublishPipeline subscription = queuedSubscription.Subscription;
-            m_semaphoreSlim.Wait();
-            try
+
+            // Lock-free pre-checks against the concurrent dictionaries; the queue
+            // entry claim below is what makes the expiry exclusive.
+            return m_subscriptions.TryGetValue(
+                    subscription.Id,
+                    out ISubscriptionPublishPipeline? currentSubscription) &&
+                ReferenceEquals(currentSubscription, subscription) &&
+                m_publishQueues.TryGetValue(
+                    sourceSession.Id,
+                    out SessionPublishQueue? currentQueue) &&
+                ReferenceEquals(currentQueue, sourceQueue) &&
+                sourceQueue.TryClaimForExpiration(queuedSubscription, sourceSession);
+        }
+
+        /// <summary>
+        /// Claims the expiration of an exact abandoned subscription.
+        /// </summary>
+        /// <remarks>
+        /// Runs on the publish sweep without <see cref="m_semaphoreSlim"/>, like
+        /// <see cref="TryClaimSubscriptionExpiration"/>.
+        /// </remarks>
+        private bool TryClaimAbandonedSubscriptionExpiration(ISubscriptionPublishPipeline subscription)
+        {
+            if (!m_subscriptions.TryGetValue(
+                    subscription.Id,
+                    out ISubscriptionPublishPipeline? currentSubscription) ||
+                !ReferenceEquals(currentSubscription, subscription) ||
+                !subscription.TryClaimExpiration(null))
             {
-                if (!m_subscriptions.TryGetValue(
-                        subscription.Id,
-                        out ISubscriptionPublishPipeline? currentSubscription) ||
-                    !ReferenceEquals(currentSubscription, subscription) ||
-                    m_expiringSubscriptions.ContainsKey(subscription.Id) ||
-                    !ReferenceEquals(subscription.Session, sourceSession) ||
-                    !m_publishQueues.TryGetValue(
-                        sourceSession.Id,
-                        out SessionPublishQueue? currentQueue) ||
-                    !ReferenceEquals(currentQueue, sourceQueue))
-                {
-                    return false;
-                }
-
-                m_expiringSubscriptions[subscription.Id] = subscription;
-                if (sourceQueue.TryRemoveForExpiration(queuedSubscription))
-                {
-                    return true;
-                }
-
-                m_expiringSubscriptions.TryRemove(subscription.Id, out _);
                 return false;
             }
-            finally
+
+            // A transfer of an abandoned subscription reserves it (TryBeginTransfer)
+            // before it removes it from the abandoned set, so with the claim held
+            // only a delete or a restore rollback can take the entry away first.
+            if (TryRemoveAbandonedSubscription(subscription))
             {
-                m_semaphoreSlim.Release();
+                return true;
+            }
+
+            subscription.ReleaseExpirationClaim();
+            return false;
+        }
+
+        /// <summary>
+        /// A transfer that has reserved its subscription and not yet committed or
+        /// rolled back.
+        /// </summary>
+        private sealed class TransferInFlight
+        {
+            public TransferInFlight(NodeId sourceSessionId, NodeId destinationSessionId)
+            {
+                SourceSessionId = sourceSessionId;
+                DestinationSessionId = destinationSessionId;
+            }
+
+            public NodeId SourceSessionId { get; }
+
+            public NodeId DestinationSessionId { get; }
+
+            public TaskCompletionSource<bool> Completed { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public bool Touches(NodeId sessionId)
+            {
+                return !sessionId.IsNull &&
+                    (sessionId == SourceSessionId || sessionId == DestinationSessionId);
             }
         }
 
-        private bool TryClaimAbandonedSubscriptionExpiration(ISubscriptionPublishPipeline subscription)
+        /// <summary>
+        /// Takes <see cref="m_semaphoreSlim"/> once no in-flight transfer matches
+        /// <paramref name="conflicts"/> (all of them when it is <c>null</c>).
+        /// </summary>
+        /// <remarks>
+        /// The semaphore is released while waiting, so the transfer can take it to
+        /// commit or roll back. On return the caller holds the semaphore.
+        /// </remarks>
+        private async ValueTask EnterSemaphoreAfterTransfersAsync(
+            Func<uint, TransferInFlight, bool>? conflicts,
+            CancellationToken cancellationToken)
         {
-            m_semaphoreSlim.Wait();
-            try
+            while (true)
             {
-                if (!m_subscriptions.TryGetValue(
-                        subscription.Id,
-                        out ISubscriptionPublishPipeline? currentSubscription) ||
-                    !ReferenceEquals(currentSubscription, subscription) ||
-                    m_expiringSubscriptions.ContainsKey(subscription.Id) ||
-                    subscription.Session != null)
+                await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+                Task? pending = null;
+                foreach (KeyValuePair<uint, TransferInFlight> entry in m_transfersInFlight)
                 {
-                    return false;
+                    if (conflicts == null || conflicts(entry.Key, entry.Value))
+                    {
+                        pending = entry.Value.Completed.Task;
+                        break;
+                    }
                 }
 
-                m_expiringSubscriptions[subscription.Id] = subscription;
-                if (TryRemoveAbandonedSubscription(subscription))
+                if (pending == null)
                 {
-                    return true;
+                    return;
                 }
 
-                m_expiringSubscriptions.TryRemove(subscription.Id, out _);
-                return false;
-            }
-            finally
-            {
                 m_semaphoreSlim.Release();
+                if (cancellationToken.CanBeCanceled)
+                {
+                    var cancelled = new TaskCompletionSource<bool>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    using (cancellationToken.Register(
+                        static state => ((TaskCompletionSource<bool>)state!).TrySetResult(true),
+                        cancelled))
+                    {
+                        await Task.WhenAny(pending, cancelled.Task).ConfigureAwait(false);
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+                else
+                {
+                    await pending.ConfigureAwait(false);
+                }
             }
+        }
+
+        /// <summary>
+        /// Ends an in-flight transfer and wakes the requests that wait for it.
+        /// </summary>
+        private void CompleteTransferInFlight(uint subscriptionId, TransferInFlight? inFlight)
+        {
+            if (inFlight == null)
+            {
+                return;
+            }
+
+            ((ICollection<KeyValuePair<uint, TransferInFlight>>)m_transfersInFlight)
+                .Remove(new KeyValuePair<uint, TransferInFlight>(subscriptionId, inFlight));
+            inFlight.Completed.TrySetResult(true);
         }
 
         private bool TryRemoveAbandonedSubscription(ISubscriptionPublishPipeline subscription)
@@ -1490,6 +1548,9 @@ namespace Opc.Ua.Server
                 out ArrayOf<StatusCode> acknowledgeResults,
                 out ArrayOf<DiagnosticInfo> acknowledgeDiagnosticInfos);
 
+            // not kept by the state machine while the request waits below
+            subscriptionAcknowledgements = default;
+
             // update diagnostics.
             context.Session?.UpdateDiagnostics(
                     diagnostics => diagnostics.CurrentPublishRequestsInQueue++);
@@ -1524,6 +1585,23 @@ namespace Opc.Ua.Server
                         parkSink,
                         cancellationToken).ConfigureAwait(false);
 
+                    // OPC 10000-4 7.40.6: the request was validated when it arrived, but it
+                    // may have waited past the expiration of the session's identity token.
+                    // Nothing is delivered then, neither notifications nor a status message
+                    // such as GoodSubscriptionTransferred: the subscription keeps its
+                    // notifications for the next request after the client has activated the
+                    // session again.
+                    if (context.Session is Session session && session.HaveCredentialsExpired())
+                    {
+                        if (subscription != null)
+                        {
+                            queue.Requeue(subscription);
+                        }
+                        throw new ServiceResultException(
+                            StatusCodes.BadIdentityTokenInvalid,
+                            "The user identity token has expired. Activate the session with a new token.");
+                    }
+
                     // check for pending status message that may have arrived while waiting.
                     if (ReturnPendingStatusMessage(context, out statusMessage, out statusSubscriptionId))
                     {
@@ -1549,6 +1627,7 @@ namespace Opc.Ua.Server
                         requeue = true;
                         continue;
                     }
+
 
                     bool moreNotifications = false;
 
@@ -1845,15 +1924,25 @@ namespace Opc.Ua.Server
                     SessionPublishQueue? destinationPublishQueue = null;
                     bool destinationAdded = false;
                     string? sourceApplicationUri = null;
-                    await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    TransferInFlight? inFlight = null;
+
+                    // Phase 1, under the manager semaphore: validate and reserve the
+                    // source. A transfer of the same subscription that is still in
+                    // flight completes first, so this one sees its outcome.
+                    uint subscriptionId = subscriptionIds[ii];
+                    await EnterSemaphoreAfterTransfersAsync(
+                        (id, _) => id == subscriptionId,
+                        cancellationToken).ConfigureAwait(false);
                     try
                     {
                         if (!m_subscriptions.TryGetValue(
                                 subscriptionIds[ii],
                                 out ISubscriptionPublishPipeline? currentSubscription) ||
                             !ReferenceEquals(currentSubscription, subscription) ||
-                            m_expiringSubscriptions.ContainsKey(subscription.Id))
+                            subscription.IsExpirationClaimed)
                         {
+                            // An expiry-claimed subscription is gone for every caller,
+                            // including its owner, even before cleanup removes it.
                             result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
                             results.Add(result);
                             if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
@@ -2006,6 +2095,25 @@ namespace Opc.Ua.Server
                             transferStarted = true;
                         }
 
+                        inFlight = new TransferInFlight(
+                            ownerSession?.Id ?? NodeId.Null,
+                            context.SessionId);
+                        m_transfersInFlight[subscription.Id] = inFlight;
+                    }
+                    finally
+                    {
+                        m_semaphoreSlim.Release();
+                    }
+
+                    try
+                    {
+                        // Phase 2, without the manager semaphore: the reservation taken
+                        // above keeps the subscription from expiring or being
+                        // transferred again, and closing either session or deleting the
+                        // subscription waits for m_transfersInFlight, so the publish
+                        // sweep and unrelated requests are not stalled by a slow
+                        // monitored item transfer.
+                        Exception? transferError = null;
                         try
                         {
                             preparedTransfer = await subscription
@@ -2015,63 +2123,91 @@ namespace Opc.Ua.Server
                                     sendInitialValues,
                                     cancellationToken)
                                 .ConfigureAwait(false);
-                            preparedTransfer.CommitOwnership();
+                        }
+                        catch (Exception e)
+                        {
+                            transferError = e;
+                        }
 
-                            // add to queue in new session, create queue if necessary
-                            if (!m_publishQueues.TryGetValue(
-                                    context.SessionId,
-                                    out destinationPublishQueue) ||
-                                destinationPublishQueue == null)
+                        // Phase 3, under the manager semaphore: commit. Not cancellable,
+                        // a prepared transfer must be committed or rolled back.
+                        if (transferError == null)
+                        {
+                            await m_semaphoreSlim.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                            try
                             {
-                                m_publishQueues[context.SessionId]
-                                    = destinationPublishQueue = new SessionPublishQueue(
-                                    m_server,
-                                    context.Session,
-                                    m_maxPublishRequestCount,
-                                    m_timeProvider);
-                            }
-                            destinationPublishQueue.Add(subscription);
-                            destinationAdded = true;
-                            preparedTransfer.CommitMonitoredItemEffects();
-                            subscription.CompleteTransfer(context.Session);
-                            if (sourceQueueClaim != null)
-                            {
-                                sourcePublishQueue!.CompleteTransferClaim(sourceQueueClaim);
-                            }
-                            preparedTransfer?.Complete();
+                                preparedTransfer!.CommitOwnership();
 
-                            // Create the destination status queue under the semaphore,
-                            // ordered with SessionClosingAsync removing it.
-                            lock (m_statusMessagesLock)
-                            {
-                                var processedQueue = new Queue<StatusMessage>();
-                                if (m_statusMessages.TryGetValue(
+                                // add to queue in new session, create queue if necessary
+                                if (!m_publishQueues.TryGetValue(
                                         context.SessionId,
-                                        out Queue<StatusMessage>? messagesQueue) &&
-                                    messagesQueue != null)
+                                        out destinationPublishQueue) ||
+                                    destinationPublishQueue == null)
                                 {
-                                    // There must not be any messages left from
-                                    // the transferred subscription
-                                    foreach (StatusMessage statusMessage in messagesQueue)
-                                    {
-                                        if (statusMessage.SubscriptionId == subscription.Id)
-                                        {
-                                            continue;
-                                        }
-                                        processedQueue.Enqueue(statusMessage);
-                                    }
+                                    m_publishQueues[context.SessionId]
+                                        = destinationPublishQueue = new SessionPublishQueue(
+                                        m_server,
+                                        context.Session,
+                                        m_maxPublishRequestCount,
+                                        m_timeProvider);
                                 }
-                                m_statusMessages[context.SessionId] = processedQueue;
+                                destinationPublishQueue.Add(subscription);
+                                destinationAdded = true;
+                                preparedTransfer.CommitMonitoredItemEffects();
+
+                                // Create the destination status queue under the semaphore,
+                                // ordered with SessionClosingAsync removing it. After the
+                                // last fallible commit step, so a rolled-back transfer never
+                                // loses filtered messages, and before CompleteTransfer
+                                // releases the reservation: from then on the sweep may
+                                // expire the subscription and queue its BadTimeout here,
+                                // which this filter must not drop.
+                                lock (m_statusMessagesLock)
+                                {
+                                    var processedQueue = new Queue<StatusMessage>();
+                                    if (m_statusMessages.TryGetValue(
+                                            context.SessionId,
+                                            out Queue<StatusMessage>? messagesQueue) &&
+                                        messagesQueue != null)
+                                    {
+                                        // There must not be any messages left from
+                                        // the transferred subscription
+                                        foreach (StatusMessage statusMessage in messagesQueue)
+                                        {
+                                            if (statusMessage.SubscriptionId == subscription.Id)
+                                            {
+                                                continue;
+                                            }
+                                            processedQueue.Enqueue(statusMessage);
+                                        }
+                                    }
+                                    m_statusMessages[context.SessionId] = processedQueue;
+                                }
+
+                                subscription.CompleteTransfer(context.Session);
+                                if (sourceQueueClaim != null)
+                                {
+                                    sourcePublishQueue!.CompleteTransferClaim(sourceQueueClaim);
+                                }
+                                preparedTransfer.Complete();
+                            }
+                            catch (Exception e)
+                            {
+                                transferError = e;
+                                if (destinationAdded && destinationPublishQueue != null)
+                                {
+                                    destinationPublishQueue.TryRemoveForTransfer(subscription);
+                                }
+                            }
+                            finally
+                            {
+                                m_semaphoreSlim.Release();
                             }
                         }
-                        catch (Exception transferError)
+
+                        if (transferError != null)
                         {
                             var rollbackErrors = new List<Exception>();
-                            if (destinationAdded && destinationPublishQueue != null)
-                            {
-                                destinationPublishQueue.TryRemoveForTransfer(subscription);
-                            }
-
                             if (preparedTransfer != null)
                             {
                                 try
@@ -2084,50 +2220,60 @@ namespace Opc.Ua.Server
                                     rollbackErrors.Add(rollbackError);
                                 }
                             }
-                            else if (!ReferenceEquals(subscription.Session, ownerSession) &&
-                                !subscription.TryRestoreSessionAfterFailedTransfer(
-                                    context.Session,
-                                    ownerSession))
-                            {
-                                rollbackErrors.Add(
-                                    new ServiceResultException(
-                                        StatusCodes.BadSubscriptionIdInvalid,
-                                        "Subscription ownership could not be restored."));
-                            }
 
-                            // Release the transfer reservation before the source queue entry
-                            // is restored: restoring the claim can hand the subscription to a
-                            // parked Publish whose continuation would otherwise still see the
-                            // transfer in progress and fault with Bad_SubscriptionIdInvalid.
-                            if (transferStarted)
+                            await m_semaphoreSlim.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                            try
                             {
-                                subscription.AbortTransfer(ownerSession);
-                            }
+                                if (preparedTransfer == null &&
+                                    !ReferenceEquals(subscription.Session, ownerSession) &&
+                                    !subscription.TryRestoreSessionAfterFailedTransfer(
+                                        context.Session,
+                                        ownerSession))
+                                {
+                                    rollbackErrors.Add(
+                                        new ServiceResultException(
+                                            StatusCodes.BadSubscriptionIdInvalid,
+                                            "Subscription ownership could not be restored."));
+                                }
 
-                            if (sourceQueueClaim != null &&
-                                !sourcePublishQueue!.RestoreTransferClaim(sourceQueueClaim))
-                            {
-                                rollbackErrors.Add(
-                                    new ServiceResultException(
-                                        StatusCodes.BadSubscriptionIdInvalid,
-                                        "Subscription source queue could not be restored."));
+                                // Release the transfer reservation before the source queue entry
+                                // is restored: restoring the claim can hand the subscription to a
+                                // parked Publish whose continuation would otherwise still see the
+                                // transfer in progress and fault with Bad_SubscriptionIdInvalid.
+                                if (transferStarted)
+                                {
+                                    subscription.AbortTransfer(ownerSession);
+                                }
+
+                                if (sourceQueueClaim != null &&
+                                    !sourcePublishQueue!.RestoreTransferClaim(sourceQueueClaim))
+                                {
+                                    rollbackErrors.Add(
+                                        new ServiceResultException(
+                                            StatusCodes.BadSubscriptionIdInvalid,
+                                            "Subscription source queue could not be restored."));
+                                }
+                                else if (sourceQueueClaim == null &&
+                                    sourceRemoved &&
+                                    sourcePublishQueue != null)
+                                {
+                                    sourcePublishQueue.Add(subscription);
+                                }
+                                else if (sourceRemoved &&
+                                    sourceIsAbandoned &&
+                                    !m_abandonedSubscriptions.TryAdd(
+                                        subscription.Id,
+                                        subscription))
+                                {
+                                    rollbackErrors.Add(
+                                        new ServiceResultException(
+                                            StatusCodes.BadSubscriptionIdInvalid,
+                                            "Abandoned subscription source could not be restored."));
+                                }
                             }
-                            else if (sourceQueueClaim == null &&
-                                sourceRemoved &&
-                                sourcePublishQueue != null)
+                            finally
                             {
-                                sourcePublishQueue.Add(subscription);
-                            }
-                            else if (sourceRemoved &&
-                                sourceIsAbandoned &&
-                                !m_abandonedSubscriptions.TryAdd(
-                                    subscription.Id,
-                                    subscription))
-                            {
-                                rollbackErrors.Add(
-                                    new ServiceResultException(
-                                        StatusCodes.BadSubscriptionIdInvalid,
-                                        "Abandoned subscription source could not be restored."));
+                                m_semaphoreSlim.Release();
                             }
 
                             if (rollbackErrors.Count > 0)
@@ -2135,12 +2281,12 @@ namespace Opc.Ua.Server
                                 rollbackErrors.Insert(0, transferError);
                                 throw new AggregateException(rollbackErrors);
                             }
-                            throw;
+                            ExceptionDispatchInfo.Capture(transferError).Throw();
                         }
                     }
                     finally
                     {
-                        m_semaphoreSlim.Release();
+                        CompleteTransferInFlight(subscription.Id, inFlight);
                     }
 
                     // the monitored items move with the subscription (Part 5 12.13).
@@ -2180,7 +2326,7 @@ namespace Opc.Ua.Server
                                     SubscriptionId = subscription.Id,
                                     Message = subscription.SubscriptionTransferred()
                                 };
-                                queue.Enqueue(message);
+                                EnqueueStatusMessage(queue, message);
                                 statusQueued = true;
                             }
                         }
@@ -3365,6 +3511,38 @@ namespace Opc.Ua.Server
             logger.ServerCleanupSubscriptionsTaskCompleted();
         }
 
+        /// <summary>
+        /// Queues a status message for a session and drops the oldest ones beyond the
+        /// per-session bound.
+        /// </summary>
+        /// <remarks>
+        /// The caller holds <c>m_statusMessagesLock</c>. Only a Publish of the session
+        /// dequeues these messages, and they are queued for subscriptions the session no
+        /// longer owns (transferred away or expired), which no subscription quota counts.
+        /// A session that does not publish would otherwise collect them without bound.
+        /// The bound is the server's subscription limit, at least
+        /// <see cref="kMinStatusMessagesPerSession"/> and at most
+        /// <see cref="kMaxStatusMessagesPerSession"/>.
+        /// </remarks>
+        private void EnqueueStatusMessage(Queue<StatusMessage> queue, StatusMessage message)
+        {
+            while (queue.Count >= m_maxStatusMessagesPerSession)
+            {
+                queue.Dequeue();
+            }
+            queue.Enqueue(message);
+        }
+
+        /// <summary>
+        /// The fewest status messages a session keeps.
+        /// </summary>
+        internal const int kMinStatusMessagesPerSession = 16;
+
+        /// <summary>
+        /// The most status messages a session keeps.
+        /// </summary>
+        internal const int kMaxStatusMessagesPerSession = 1000;
+
         private class StatusMessage
         {
             public uint SubscriptionId;
@@ -3580,7 +3758,41 @@ namespace Opc.Ua.Server
             MaxDegreeOfParallelism = Environment.ProcessorCount
         };
 
+        // Subscription manager locking (SB-4).
+        //
+        // m_semaphoreSlim covers the bookkeeping of m_publishQueues, m_statusMessages
+        // queue creation/removal, m_abandonedSubscriptions on session close and
+        // m_transfersInFlight registration. Request paths hold it only for that
+        // bookkeeping and never across an await; StartupAsync and ShutdownAsync hold
+        // it across the store/restore only while the publish worker is not running.
+        // The publish sweep never takes it: it reads the concurrent dictionaries
+        // lock-free and claims an expiry per subscription.
+        //
+        // Lock order: m_semaphoreSlim -> SessionPublishQueue.m_lock ->
+        // Subscription.m_lock, and m_semaphoreSlim -> m_statusMessagesLock ->
+        // Subscription.m_lock (SubscriptionExpired and the transferred status call
+        // PublishTimeout / SubscriptionTransferred under the status lock). The queue
+        // lock and the status lock are never held together, and neither is taken
+        // under Subscription.m_lock. The sweep starts at the queue lock.
+        //
+        // Invariants:
+        // - A subscription is never both expired and transferred: the expiry claim
+        //   (TryClaimExpiration) and the transfer reservation (TryBeginTransfer)
+        //   exclude each other under Subscription.m_lock; the expiry claim of a
+        //   queued subscription is taken under the queue lock together with the
+        //   removal of its exact entry, like a transfer claim.
+        // - A subscription is never transferred twice concurrently: the reservation
+        //   rejects a second one, and a second TransferSubscriptions of the same id
+        //   waits in phase 1 until m_transfersInFlight no longer holds it.
+        // - A failed transfer leaves the original owner intact: the source entry is
+        //   only claimed, not dropped, until the commit, and closing either session
+        //   or deleting the subscription waits for m_transfersInFlight, so the source
+        //   queue and the abandoned set still exist when the claim is restored.
         private readonly SemaphoreSlim m_semaphoreSlim = new(1, 1);
+
+        // Transfers between phase 1 (reserved) and the end of commit or rollback.
+        // Added under m_semaphoreSlim; removed without it, then completed.
+        private readonly ConcurrentDictionary<uint, TransferInFlight> m_transfersInFlight = new();
         private uint m_lastSubscriptionId;
         private readonly ILogger m_logger;
         private readonly IServerInternal m_server;
@@ -3600,6 +3812,7 @@ namespace Opc.Ua.Server
         private readonly uint m_maxNotificationsPerPublish;
         private readonly int m_maxPublishRequestCount;
         private readonly int m_maxSubscriptionCount;
+        private readonly int m_maxStatusMessagesPerSession;
         private readonly int m_maxMonitoredItemCount;
         private readonly int m_maxMonitoredItemsPerSubscription;
         private readonly Lock m_monitoredItemReservationLock = new();
@@ -3607,10 +3820,6 @@ namespace Opc.Ua.Server
         private readonly bool m_durableSubscriptionsEnabled;
         private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_subscriptions;
         private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_abandonedSubscriptions;
-        // Mutated under m_semaphoreSlim (the expiry claim must be atomic with the
-        // queue removal); concurrent so that StoreSubscriptionsAsync, which a host
-        // may call without the semaphore, can read it safely.
-        private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_expiringSubscriptions;
         private readonly NodeIdDictionary<Queue<StatusMessage>> m_statusMessages;
         private readonly NodeIdDictionary<SessionPublishQueue> m_publishQueues;
         private readonly ManualResetEvent m_shutdownEvent;

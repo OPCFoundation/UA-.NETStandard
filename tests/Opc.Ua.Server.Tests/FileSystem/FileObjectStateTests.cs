@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.IO;
@@ -174,7 +148,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             {
                 OpenMethodStateResult second = await alternate.Open!.OnCallAsync!(
                     m_context, alternate.Open, alternate.NodeId, 6, CancellationToken.None).ConfigureAwait(false);
-                Assert.That(second.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(second.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
                 Assert.That(second.FileHandle, Is.Zero);
             }
 
@@ -336,11 +310,11 @@ namespace Opc.Ua.Server.Tests.FileSystem
 
             Assert.Multiple(() =>
             {
-                Assert.That(readResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(writeResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(getPositionResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(setPositionResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(closeResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(readResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(writeResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(getPositionResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(setPositionResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(closeResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             });
         }
 
@@ -373,7 +347,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 otherContext, state.Read, state.NodeId, otherFileHandle, 1, ref data);
             Variant openCount = await ReadPropertyAsync(state.OpenCount!).ConfigureAwait(false);
 
-            Assert.That(readResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(readResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
             Assert.That(ServiceResult.IsGood(otherReadResult), Is.True);
             Assert.That(openCount.TryGetValue(out ushort count), Is.True);
             Assert.That(count, Is.EqualTo(1));
@@ -411,7 +385,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [Test]
-        public void ReadWithUnknownHandleReturnsBadInvalidState()
+        public void ReadWithUnknownHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
@@ -419,7 +393,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ServiceResult result = state.Read!.OnCall!(
                 m_context, state.Read, state.NodeId, 999u, 4, ref data);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
@@ -445,7 +419,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [Test]
-        public void WriteWithUnknownHandleReturnsBadInvalidState()
+        public void WriteWithUnknownHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("out.txt");
 
@@ -453,7 +427,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ServiceResult result = state.Write!.OnCall!(
                 m_context, state.Write, state.NodeId, 999u, payload);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
@@ -476,18 +450,18 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         [Test]
-        public void SetPositionWithUnknownHandleReturnsBadInvalidState()
+        public void SetPositionWithUnknownHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
             ServiceResult result = state.SetPosition!.OnCall!(
                 m_context, state.SetPosition, state.NodeId, 999u, 1u);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void GetPositionWithUnknownHandleReturnsBadInvalidState()
+        public void GetPositionWithUnknownHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
@@ -495,18 +469,18 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ServiceResult result = state.GetPosition!.OnCall!(
                 m_context, state.GetPosition, state.NodeId, 999u, ref position);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]
-        public void CloseWithInvalidHandleReturnsBadInvalidState()
+        public void CloseWithInvalidHandleReturnsBadInvalidArgument()
         {
             FileObjectState state = CreateFileState("data.txt", "hello");
 
             ServiceResult result = state.Close!.OnCall!(
                 m_context, state.Close, state.NodeId, 999u);
 
-            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
         [Test]

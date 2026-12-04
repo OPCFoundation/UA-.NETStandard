@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
@@ -443,28 +417,88 @@ namespace Opc.Ua.Server
                 return false;
             }
 
-            // create monitored item.
-            monitoredItem = m_samplingGroupManager.RestoreMonitoredItem(
+            NodeManagerGeneration sourceGeneration = MasterNodeManager.GetSourceGeneration(
+                server, m_nodeManager, context.OperationContext);
+            ISampledDataChangeMonitoredItem restoredItem = m_samplingGroupManager.RestoreMonitoredItem(
                 handle,
                 storedMonitoredItem,
                 savedOwnerIdentity);
-
-            var binding = (IMonitoredItemGenerationBinding)monitoredItem;
-            if (!binding.TryBindSource(binding.SourceRevision, m_nodeManager, handle, out _))
+            bool monitoringStopped = false;
+            bool changesApplied = false;
+            bool disposed = false;
+            try
             {
-                m_samplingGroupManager.StopMonitoring(monitoredItem);
-                monitoredItem.Dispose();
-                throw new InvalidOperationException("The restored source changed before native registration.");
+                var binding = (IMonitoredItemGenerationBinding)restoredItem;
+                bool bound = restoredItem is MonitoredItem concreteItem
+                    ? concreteItem.TryBindSource(
+                        binding.SourceRevision, m_nodeManager, handle, sourceGeneration, out _)
+                    : binding.TryBindSource(binding.SourceRevision, m_nodeManager, handle, out _);
+                if (!bound)
+                {
+                    throw new InvalidOperationException("The restored source changed before native registration.");
+                }
+
+                if (MonitoredItems.TryAdd(restoredItem.Id, restoredItem))
+                {
+                    monitoredItem = restoredItem;
+                    return true;
+                }
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                CleanupOrRetain(failure);
+                throw;
             }
 
-            // save monitored item.
-            if (!MonitoredItems.TryAdd(monitoredItem.Id, monitoredItem))
+            CleanupOrRetain(null);
+            monitoredItem = null!;
+            return false;
+
+            void CleanupOrRetain(Exception? failure)
             {
-                m_samplingGroupManager.StopMonitoring(monitoredItem);
-                return false;
+                try
+                {
+                    CompleteCleanup();
+                }
+                catch (Exception cleanupFailure) when (cleanupFailure is not OutOfMemoryException)
+                {
+                    long sourceRevision = restoredItem is IMonitoredItemGenerationBinding itemBinding
+                        ? itemBinding.SourceRevision
+                        : 0;
+                    sourceGeneration.RetainSourceRelease(restoredItem, sourceRevision, _ =>
+                    {
+                        CompleteCleanup();
+                        return default;
+                    });
+                    if (failure is not null)
+                    {
+                        throw new AggregateException(
+                            "Restoring the monitored item and cleaning up its sampling both failed.",
+                            failure,
+                            cleanupFailure);
+                    }
+                    throw;
+                }
             }
 
-            return true;
+            void CompleteCleanup()
+            {
+                if (!monitoringStopped)
+                {
+                    m_samplingGroupManager.StopMonitoring(restoredItem);
+                    monitoringStopped = true;
+                }
+                if (!changesApplied)
+                {
+                    m_samplingGroupManager.ApplyChanges();
+                    changesApplied = true;
+                }
+                if (!disposed)
+                {
+                    restoredItem.Dispose();
+                    disposed = true;
+                }
+            }
         }
 
         /// <inheritdoc/>
@@ -475,6 +509,11 @@ namespace Opc.Ua.Server
             bool unsubscribe)
         {
             MonitoredNode2? monitoredNode;
+            if (MonitoredItems.TryGetValue(monitoredItem.Id, out IMonitoredItem? registeredItem) &&
+                !ReferenceEquals(registeredItem, monitoredItem))
+            {
+                return (null, StatusCodes.BadMonitoredItemIdInvalid);
+            }
             // handle unsubscribe.
             if (unsubscribe)
             {
@@ -484,6 +523,12 @@ namespace Opc.Ua.Server
                     return (null, StatusCodes.BadNodeIdUnknown);
                 }
 
+                if (monitoredNode.TryGetEventItem(
+                    monitoredItem.Id, out IEventMonitoredItem? registeredEvent) &&
+                    !ReferenceEquals(registeredEvent, monitoredItem))
+                {
+                    return (monitoredNode, StatusCodes.BadMonitoredItemIdInvalid);
+                }
                 monitoredNode.Remove(monitoredItem);
 
                 // an all-events item can stay linked to other root notifiers; any
@@ -491,7 +536,8 @@ namespace Opc.Ua.Server
                 if (!monitoredItem.MonitoringAllEvents ||
                     !IsEventMonitoredItemLinked(monitoredItem.Id))
                 {
-                    MonitoredItems.TryRemove(monitoredItem.Id, out _);
+                    ((ICollection<KeyValuePair<uint, IMonitoredItem>>)MonitoredItems).Remove(
+                        new KeyValuePair<uint, IMonitoredItem>(monitoredItem.Id, monitoredItem));
                 }
 
                 // check if node is no longer being monitored.
@@ -523,14 +569,31 @@ namespace Opc.Ua.Server
                         IsMultiConsumerNode(source.NodeId));
             }
 
-            // remove existing monitored items with the same Id prior to insertion in order to avoid duplicates
-            // this is necessary since the SubscribeToEvents method is called also from ModifyMonitoredItemsForEvents
-            monitoredNode.EventMonitoredItems.TryRemove(monitoredItem.Id, out _);
+            bool linked = monitoredNode.TryGetEventItem(
+                monitoredItem.Id, out IEventMonitoredItem? existingEvent);
+            if (linked && !ReferenceEquals(existingEvent, monitoredItem))
+            {
+                return (monitoredNode, StatusCodes.BadMonitoredItemIdInvalid);
+            }
 
             // this links the node to specified monitored item and ensures all events
             // reported by the node are added to the monitored item's queue.
             monitoredNode.Add(monitoredItem);
-            MonitoredItems.TryAdd(monitoredItem.Id, monitoredItem);
+            if (!MonitoredItems.TryAdd(monitoredItem.Id, monitoredItem) &&
+                (!MonitoredItems.TryGetValue(monitoredItem.Id, out registeredItem) ||
+                    !ReferenceEquals(registeredItem, monitoredItem)))
+            {
+                if (!linked)
+                {
+                    monitoredNode.Remove(monitoredItem);
+                    if (!monitoredNode.HasMonitoredItems)
+                    {
+                        MonitoredNodes.Remove(source.NodeId);
+                        monitoredNode.Dispose();
+                    }
+                }
+                return (null, StatusCodes.BadMonitoredItemIdInvalid);
+            }
 
             return (monitoredNode, ServiceResult.Good);
         }
@@ -580,7 +643,7 @@ namespace Opc.Ua.Server
                 if (!MonitoredNodes.TryGetValue(
                     sourceId,
                     out MonitoredNode2? monitoredNode) ||
-                    !monitoredNode.EventMonitoredItems.TryGetValue(
+                    !monitoredNode.TryGetEventItem(
                         monitoredItem.Id,
                         out IEventMonitoredItem? eventItem) ||
                     !ReferenceEquals(eventItem, monitoredItem))
@@ -696,15 +759,11 @@ namespace Opc.Ua.Server
             long boundRevision = 0;
             try
             {
-                if (!binding.TryBindSource(expectedRevision, m_nodeManager, handle, out boundRevision))
+                if (!binding.TryBindSource(expectedRevision, m_nodeManager, handle, out boundRevision, adoption))
                 {
                     return (StatusCodes.BadInvalidState, false);
                 }
                 sourceBound = true;
-                if (adoption is not null)
-                {
-                    adoption.SourceRevision = boundRevision;
-                }
                 if (isEvent)
                 {
                     if (!MonitoredNodes.TryGetValue(handle.NodeId, out monitoredNode))
@@ -726,7 +785,7 @@ namespace Opc.Ua.Server
                     }
 
                     handle.MonitoredNode = monitoredNode;
-                    if (monitoredNode.EventMonitoredItems.TryGetValue(
+                    if (monitoredNode.TryGetEventItem(
                         monitoredItem.Id,
                         out IEventMonitoredItem? linkedEventItem))
                     {
@@ -773,9 +832,13 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                if (!attached && !rollbackAttempted)
+                if (!attached)
                 {
-                    RollbackRegistration();
+                    adoption?.Generation = null;
+                    if (!rollbackAttempted)
+                    {
+                        RollbackRegistration();
+                    }
                 }
             }
 
@@ -815,7 +878,7 @@ namespace Opc.Ua.Server
         {
             foreach (MonitoredNode2 monitoredNode in MonitoredNodes.Values)
             {
-                if (monitoredNode.EventMonitoredItems.ContainsKey(monitoredItemId))
+                if (monitoredNode.ContainsEventItem(monitoredItemId))
                 {
                     return true;
                 }

@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Buffers;
@@ -260,6 +234,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     return false;
                 }
                 m_monitoredItemsByName.Remove(monitoredItem.Name);
+                m_valueRefresh?.Remove(monitoredItem);
                 // Purge pending unresolved triggering deltas that
                 // reference this removed item (either by name as the
                 // pending triggering key, or as an inner triggered
@@ -323,6 +298,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     if (m_monitoredItems.Remove(clientHandle, out MonitoredItem? monitoredItem))
                     {
                         m_monitoredItemsByName.Remove(monitoredItem.Name);
+                        m_valueRefresh?.Remove(monitoredItem);
                         DropPendingForRemovedItem(monitoredItem);
                         m_deletedItems.Add(monitoredItem);
                     }
@@ -419,19 +395,21 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             AcknowledgementHandle acknowledgement = default,
             bool pooled = false)
         {
-            int count = notification.MonitoredItems.Count;
+            ReadOnlySpan<MonitoredItemNotification> items = notification.MonitoredItems.Span;
+            ReadOnlySpan<DiagnosticInfo> diagnosticInfos = notification.DiagnosticInfos.Span;
+            int count = items.Length;
             DataValueChange[] memory = pooled && count > 0
                 ? ArrayPool<DataValueChange>.Shared.Rent(count)
                 : new DataValueChange[count];
             uint partitionId = m_context.Id;
             lock (m_monitoredItemsLock)
             {
-                for (int i = 0; i < notification.MonitoredItems.Count; i++)
+                for (int i = 0; i < items.Length; i++)
                 {
-                    MonitoredItemNotification item = notification.MonitoredItems[i];
+                    ref readonly MonitoredItemNotification item = ref items[i];
                     m_monitoredItems.TryGetValue(item.ClientHandle, out MonitoredItem? monitored);
                     memory[i] = new DataValueChange(monitored,
-                        item.Value, i < notification.DiagnosticInfos.Count ? notification.DiagnosticInfos[i] : null)
+                        item.Value, i < diagnosticInfos.Length ? diagnosticInfos[i] : null)
                     {
                         ClientHandle = item.ClientHandle,
                         PartitionServerId = partitionId,
@@ -506,16 +484,22 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         /// <param name="once"></param>
         /// <param name="resetAll"></param>
         /// <param name="ct"></param>
+        /// <param name="deferRetries">
+        /// Apply only fresh work: leave changes, deletes and triggering operations
+        /// that already failed for the next full pass, so they keep their retry
+        /// backoff and do not spend their retry budget early.
+        /// </param>
         /// <returns></returns>
         internal async Task<bool> ApplyChangesAsync(bool once, bool resetAll,
-            CancellationToken ct)
+            CancellationToken ct, bool deferRetries = false)
         {
             bool modified = false;
             var attemptedChanges = new HashSet<MonitoredItem.Change>();
             var attemptedDeletes = new HashSet<MonitoredItem>();
             while (!ct.IsCancellationRequested &&
                 TryGetMonitoredItemChanges(
-                    out List<MonitoredItem>? itemsToDelete, out List<MonitoredItem.Change>? itemsToModify, resetAll))
+                    out List<MonitoredItem>? itemsToDelete, out List<MonitoredItem.Change>? itemsToModify, resetAll,
+                    deferRetries))
             {
                 if (modified &&
                     itemsToDelete.TrueForAll(attemptedDeletes.Contains) &&
@@ -531,6 +515,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                         lock (m_monitoredItemsLock)
                         {
                             m_deletedItems.AddRange(itemsToDelete);
+                            m_failedDeletes.UnionWith(itemsToDelete);
                         }
                     }
                     break;
@@ -552,8 +537,11 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             // the time the RPC fires. Pending operations whose
             // referenced items are not yet Created get re-queued (with
             // a bounded retry budget) for the next ApplyChangesAsync
-            // pass.
+            // pass. A pass that defers retries leaves the queue alone while it
+            // holds a retried operation: draining only part of it would reorder
+            // the operations, and later ones override earlier ones per edge.
             if (!ct.IsCancellationRequested &&
+                !(deferRetries && HasRetriedTriggeringOperation()) &&
                 await ApplyTriggeringOperationsAsync(ct).ConfigureAwait(false))
             {
                 modified = true;
@@ -638,6 +626,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                         lock (m_monitoredItemsLock)
                         {
                             m_deletedItems.Add(itemsToDelete[index]);
+                            m_failedDeletes.Add(itemsToDelete[index]);
                         }
                     }
                 }
@@ -646,6 +635,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     lock (m_monitoredItemsLock)
                     {
                         m_deletedItems.AddRange(itemsToDelete);
+                        m_failedDeletes.UnionWith(itemsToDelete);
                     }
                     m_logger.FailedDeleteMonitoredItems(ex);
                 }
@@ -667,6 +657,10 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     deletes[index].SetDeleteResult(
                         response.Results[index], index, response.DiagnosticInfos,
                         response.ResponseHeader);
+                    if (m_valueRefresh != null && !deletes[index].Item.Created)
+                    {
+                        m_valueRefresh.Remove(deletes[index].Item);
+                    }
                 }
             }
 
@@ -718,6 +712,10 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                         monitoredItems[index].SetMonitoringModeResult(
                             mode.Key, response.Results[index], index, response.DiagnosticInfos,
                             response.ResponseHeader);
+                        if (m_valueRefresh != null && StatusCode.IsGood(response.Results[index]))
+                        {
+                            m_valueRefresh.ResetValue(monitoredItems[index].Item);
+                        }
                     }
                 }
             }
@@ -746,6 +744,10 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                         monitoredItems[index].SetCreateResult(requests[index],
                             response.Results[index], index, response.DiagnosticInfos,
                             response.ResponseHeader);
+                        if (m_valueRefresh != null && monitoredItems[index].Item.Created)
+                        {
+                            RecordValueRefreshTarget(monitoredItems[index].Item, requests[index].ItemToMonitor);
+                        }
                         if (creationsNeedingTriggeringReplay.Contains(monitoredItems[index]) &&
                             StatusCode.IsGood(response.Results[index].StatusCode))
                         {
@@ -754,6 +756,21 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// True when a queued triggering operation already failed at least once.
+        /// </summary>
+        private bool HasRetriedTriggeringOperation()
+        {
+            foreach (TriggeringOperation op in m_triggeringOps)
+            {
+                if (Volatile.Read(ref op.RetryCount) > 0)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
@@ -801,25 +818,42 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         /// <param name="itemsToDelete"></param>
         /// <param name="itemsToModify"></param>
         /// <param name="resetAll"></param>
+        /// <param name="deferRetries">Leave deletes and changes that already
+        /// failed in the queue; fresh removals and changes are still taken.</param>
         /// <returns></returns>
         internal bool TryGetMonitoredItemChanges(out List<MonitoredItem> itemsToDelete,
-            out List<MonitoredItem.Change> itemsToModify, bool resetAll = false)
+            out List<MonitoredItem.Change> itemsToModify, bool resetAll = false,
+            bool deferRetries = false)
         {
             // modify the subscription.
             itemsToModify = [];
             lock (m_monitoredItemsLock)
             {
-                itemsToDelete = [.. m_deletedItems];
-                m_deletedItems.Clear();
+                if (deferRetries)
+                {
+                    // Take only fresh removals; deletes that failed keep
+                    // their retry deadline.
+                    itemsToDelete = m_deletedItems.FindAll(m => !m_failedDeletes.Contains(m));
+                    m_deletedItems.RemoveAll(m => !m_failedDeletes.Contains(m));
+                }
+                else
+                {
+                    itemsToDelete = [.. m_deletedItems];
+                    m_deletedItems.Clear();
+                    // A delete that fails again is marked again.
+                    m_failedDeletes.Clear();
+                }
 
                 foreach (MonitoredItem monitoredItem in m_monitoredItems.Values)
                 {
                     if (resetAll)
                     {
+                        m_valueRefresh?.Remove(monitoredItem);
                         monitoredItem.Reset();
                     }
                     // build item request.
-                    if (monitoredItem.TryGetPendingChange(out MonitoredItem.Change? change))
+                    if (monitoredItem.TryGetPendingChange(out MonitoredItem.Change? change) &&
+                        !(deferRetries && change.RetryCount > 0))
                     {
                         itemsToModify.Add(change);
                     }
@@ -902,6 +936,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     // Reset all items
                     foreach (MonitoredItem monitoredItem in m_monitoredItems.Values)
                     {
+                        m_valueRefresh?.Remove(monitoredItem);
                         monitoredItem.Reset();
                     }
                     return false;
@@ -986,6 +1021,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 }
 
                 m_deletedItems.Clear();
+                m_failedDeletes.Clear();
                 itemsToDelete = new ArrayOf<uint>(serverClientHandleMap.Keys
                     .Concat(duplicateServerHandles)
                     .Distinct()
@@ -999,6 +1035,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                         m_logger.SubscriptionRecreateClientItemItem(
                             m_context.Id,
                             missingOnServer.ClientHandle);
+                        m_valueRefresh?.Remove(missingOnServer);
                         missingOnServer.Reset();
                     }
                     else if (cachedOnly)
@@ -2092,9 +2129,32 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
 
         private int m_pendingTriggeringCount;
 
+        /// <summary>
+        /// Installs optional tracking before the first monitored-item operation.
+        /// </summary>
+        internal void EnableValueRefresh(SubscriptionValueRefresh refresh)
+        {
+            m_valueRefresh = refresh;
+        }
+
+        private void RecordValueRefreshTarget(MonitoredItem item, ReadValueId target)
+        {
+            lock (m_monitoredItemsLock)
+            {
+                if (m_monitoredItems.TryGetValue(item.ClientHandle, out MonitoredItem? current) &&
+                    ReferenceEquals(item, current))
+                {
+                    m_valueRefresh?.SetTarget(item, target);
+                }
+            }
+        }
+
         private readonly IMonitoredItemManagerContext m_context;
         private readonly List<MonitoredItem> m_deletedItems = [];
+        // Items in m_deletedItems whose delete already failed at least once.
+        private readonly HashSet<MonitoredItem> m_failedDeletes = [];
         private readonly Lock m_monitoredItemsLock = new();
+        private SubscriptionValueRefresh? m_valueRefresh;
         private readonly Dictionary<uint, MonitoredItem> m_monitoredItems = [];
         private readonly Dictionary<string, MonitoredItem> m_monitoredItemsByName = [];
         private readonly ILogger m_logger;

@@ -1,35 +1,10 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Server.StateMachines
@@ -55,7 +30,7 @@ namespace Opc.Ua.Server.StateMachines
     /// or vendor) and wires
     /// <see cref="OnEnterState"/> / <see cref="OnExitState"/> /
     /// <see cref="OnTransition"/> / <see cref="OnBeforeTransition"/> /
-    /// <see cref="WithCause"/> / <see cref="WithTimedTransition"/>
+    /// <see cref="WithCause(NodeId, bool)"/> / <see cref="WithTimedTransition"/>
     /// behavior on top of the existing tables.
     /// </description></item>
     /// </list>
@@ -934,6 +909,39 @@ namespace Opc.Ua.Server.StateMachines
             m_dispatcher.AddInitialStateSynchronizer(SyncChildToParentState);
             m_stateMachine.InitialStateSynchronization += SyncChildToParentState;
 
+            async ValueTask SyncChildToParentStateAsync(ISystemContext ctx, uint parentCurrentStateId)
+            {
+                bool attached = parentCurrentStateId == parentStateId;
+                uint? selectedState = null;
+                if (!attached)
+                {
+                    if (!preserveOnReentry)
+                    {
+                        selectedState = 0;
+                    }
+                }
+                else if (initialChildStateId != 0)
+                {
+                    bool childHasState = !(materializedChild.CurrentState?.Value.IsNullOrEmpty ?? true);
+                    if (Interlocked.Exchange(ref resetOnNextActivation, 0) != 0 ||
+                        !preserveOnReentry || !childHasState)
+                    {
+                        selectedState = initialChildStateId;
+                    }
+                }
+                if (materializedChild is FluentFiniteStateMachineState fluent)
+                {
+                    await fluent.SetSuspendedAsync(ctx, !attached, selectedState).ConfigureAwait(false);
+                }
+                else
+                {
+                    await materializedChild.SetStateAndActiveAsync(ctx, selectedState, attached)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            m_stateMachine.InitialStateSynchronizationAsync += SyncChildToParentStateAsync;
+
             void ScheduleChildSynchronization(ISystemContext ctx, TState parent)
             {
                 parent.ScheduleTransitionCompletion(materializedChild.NodeId, () =>
@@ -956,6 +964,16 @@ namespace Opc.Ua.Server.StateMachines
                 if (from == parentStateId || to == parentStateId)
                 {
                     ScheduleChildSynchronization(ctx, parent);
+                }
+            });
+
+            m_dispatcher.AddAsyncTransitionSynchronizer((ctx, parent, from, to) =>
+            {
+                if (from == parentStateId || to == parentStateId)
+                {
+                    parent.ScheduleAsyncTransitionCompletion(
+                        materializedChild.NodeId,
+                        () => SyncChildToParentStateAsync(ctx, ExtractCurrentStateId(parent)));
                 }
             });
 
@@ -1038,6 +1056,50 @@ namespace Opc.Ua.Server.StateMachines
                     "machine's children.",
                     nameof(methodNodeId));
 
+            InstallCause(method, causeId, reportExecutable);
+            return this;
+        }
+
+        /// <summary>
+        /// Binds an inbound call on <paramref name="method"/> to
+        /// <c>FiniteStateMachineState.DoCause</c> with an explicit
+        /// <paramref name="causeId"/>. Use this overload when the method
+        /// node is not a child of the state machine, or when its NodeId
+        /// does not carry the cause id (string or GUID NodeIds, or a
+        /// vendor cause numbering). The cause-to-transition mapping must
+        /// already exist on the state machine.
+        /// </summary>
+        /// <param name="method">The method node whose
+        /// <c>OnCallMethod2</c> handler will be installed.</param>
+        /// <param name="causeId">The internal cause id (for example
+        /// <c>Methods.ProgramStateMachineType_Start</c>).</param>
+        /// <param name="reportExecutable">See
+        /// <see cref="WithCause(NodeId, bool)"/>.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="method"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="causeId"/> is zero.</exception>
+        public StateMachineBuilder<TState> WithCause(
+            MethodState method,
+            uint causeId,
+            bool reportExecutable = true)
+        {
+            if (method is null)
+            {
+                throw new ArgumentNullException(nameof(method));
+            }
+            if (causeId == 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(causeId), causeId, "Cause ID must be non-zero.");
+            }
+            FreezeDefinition();
+            InstallCause(method, causeId, reportExecutable);
+            return this;
+        }
+
+        private void InstallCause(MethodState method, uint causeId, bool reportExecutable)
+        {
             m_dispatcher.InstallCauseMethod(method, causeId, reportExecutable);
 
             // Part 16 §4.4.11: every transition this cause can trigger
@@ -1048,7 +1110,64 @@ namespace Opc.Ua.Server.StateMachines
             {
                 fluent.AddCauseReferences(causeId, method);
             }
+        }
+
+        /// <summary>
+        /// Registers an automatic cause that fires after the machine has
+        /// been in <paramref name="fromStateId"/> for at least
+        /// <paramref name="timeout"/>. Unlike
+        /// <see cref="WithTimedTransition"/> the transition is resolved
+        /// from the machine's cause mappings
+        /// (<c>FiniteStateMachineState.DoCause</c>), so the same cause a
+        /// client could call fires automatically. The timer arms and
+        /// cancels exactly like <see cref="WithTimedTransition"/>.
+        /// </summary>
+        /// <param name="fromStateId">The state whose entry arms the
+        /// timer.</param>
+        /// <param name="timeout">The duration to wait before firing
+        /// the cause.</param>
+        /// <param name="causeId">The cause to fire.</param>
+        /// <exception cref="ArgumentOutOfRangeException">
+        /// <paramref name="timeout"/> is zero or negative, or
+        /// <paramref name="causeId"/> is zero.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// In definition mode, <paramref name="fromStateId"/> is not a
+        /// declared state.</exception>
+        public StateMachineBuilder<TState> WithTimedCause(
+            uint fromStateId,
+            TimeSpan timeout,
+            uint causeId)
+        {
+            if (timeout <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(timeout),
+                    "Timeout must be positive.");
+            }
+            if (causeId == 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(causeId), causeId, "Cause ID must be non-zero.");
+            }
+            FreezeDefinition();
+            ValidateDefinitionStateExists(fromStateId);
+            m_dispatcher.AddTimedTransition(
+                fromStateId, timeout, transitionId: 0, causeId);
             return this;
+        }
+
+        /// <summary>
+        /// Registers a guard that runs AFTER the machine's pre-existing
+        /// <c>OnBeforeTransition</c> handler and receives the captured
+        /// source state. Backs the Fluent
+        /// <see cref="Fluent.IStateMachineBuilder{TState}.OnBeforeTransition"/>
+        /// contract, which differs from <see cref="OnBeforeTransition"/>
+        /// in both order and arguments.
+        /// </summary>
+        internal void AddSourceStateGuard(
+            Func<ISystemContext, TState, uint, ServiceResult> guard)
+        {
+            FreezeDefinition();
+            m_dispatcher.AddSourceStateGuard(guard);
         }
 
         /// <summary>
@@ -1064,7 +1183,7 @@ namespace Opc.Ua.Server.StateMachines
         /// the transition.</param>
         /// <param name="transitionId">The transition to fire when the
         /// timer expires — driven via
-        /// <see cref="FiniteStateMachineState.DoTransition"/>.</param>
+        /// <c>FiniteStateMachineState.DoTransition</c>.</param>
         /// <param name="causeId">The cause id reported in the audit
         /// event (0 if no human-meaningful cause).</param>
         /// <exception cref="ArgumentOutOfRangeException">
@@ -1525,6 +1644,11 @@ namespace Opc.Ua.Server.StateMachines
         private readonly Dictionary<uint, List<Action<ISystemContext, TState>>> m_exitHandlers = [];
         private readonly List<Action<ISystemContext, TState, uint, uint>> m_transitionObservers = [];
         private readonly List<Func<ISystemContext, TState, uint, uint, ServiceResult>> m_guards = [];
+
+        /// <summary>
+        /// Guards evaluated after the original pre-transition callback with the captured source state.
+        /// </summary>
+        private readonly List<Func<ISystemContext, TState, uint, ServiceResult>> m_sourceStateGuards = [];
         private readonly Dictionary<uint, TimedTransitionEntry> m_timedTransitions = [];
 
         /// <summary>
@@ -1550,8 +1674,21 @@ namespace Opc.Ua.Server.StateMachines
 
         /// <summary>
         /// Preserves the machine's callback factory for composition with builder callbacks.
+        /// Captured when this dispatcher installs itself, so a dispatcher installed earlier
+        /// on the same machine is composed rather than overwritten.
         /// </summary>
-        private readonly StateMachineTransitionCallbackFactory? m_originalCallbacks;
+        private StateMachineTransitionCallbackFactory? m_originalCallbacks;
+
+        /// <summary>
+        /// Preserves native asynchronous coordination installed before this dispatcher.
+        /// Captured when this dispatcher installs itself.
+        /// </summary>
+        private StateMachineAsyncTransitionCallbackFactory? m_originalAsyncCallbacks;
+
+        /// <summary>
+        /// Schedules native hierarchical synchronization for an admitted asynchronous transition.
+        /// </summary>
+        private readonly List<Action<ISystemContext, TState, uint, uint>> m_transitionSynchronizersAsync = [];
 
         /// <summary>
         /// Protects timed-transition registrations and their shutdown state.
@@ -1585,7 +1722,6 @@ namespace Opc.Ua.Server.StateMachines
             m_stateMachine = stateMachine;
             m_context = context;
             m_timeProvider = timeProvider ?? TimeProvider.System;
-            m_originalCallbacks = stateMachine.TransitionCallbackFactory;
             m_logger = context.Telemetry.CreateLogger<StateMachineDispatcher<TState>>();
         }
 
@@ -1649,6 +1785,15 @@ namespace Opc.Ua.Server.StateMachines
         }
 
         /// <summary>
+        /// Registers hierarchical completion scheduling for native asynchronous transitions.
+        /// </summary>
+        public void AddAsyncTransitionSynchronizer(Action<ISystemContext, TState, uint, uint> synchronizer)
+        {
+            m_transitionSynchronizersAsync.Add(synchronizer);
+            EnsureInstalled();
+        }
+
+        /// <summary>
         /// Runs every registered synchronizer against
         /// <paramref name="stateId"/>, and re-arms the timed-transition
         /// timers to match — <c>SetState</c> fires no transition, so
@@ -1662,6 +1807,14 @@ namespace Opc.Ua.Server.StateMachines
                 SafeInvoke(() => synchronizer(context, stateId), 0, stateId);
             }
 
+            SynchronizeInitialTimers(stateId);
+        }
+
+        /// <summary>
+        /// Brings timed registrations in line with initial state without invoking synchronous child synchronizers.
+        /// </summary>
+        private void SynchronizeInitialTimers(uint stateId, bool nativeAsync = false)
+        {
             KeyValuePair<uint, TimedTransitionEntry>[] snapshot;
             lock (m_timerLock)
             {
@@ -1675,7 +1828,7 @@ namespace Opc.Ua.Server.StateMachines
             {
                 if (timed.Key == stateId)
                 {
-                    ArmTimer(timed.Key, timed.Value);
+                    ArmTimer(timed.Key, timed.Value, nativeAsync);
                 }
                 else
                 {
@@ -1748,6 +1901,16 @@ namespace Opc.Ua.Server.StateMachines
             Func<ISystemContext, TState, uint, uint, ServiceResult> guard)
         {
             m_guards.Add(guard);
+            EnsureInstalled();
+        }
+
+        /// <summary>
+        /// Registers a guard that runs after the original pre-transition callback and receives the source state.
+        /// </summary>
+        public void AddSourceStateGuard(
+            Func<ISystemContext, TState, uint, ServiceResult> guard)
+        {
+            m_sourceStateGuards.Add(guard);
             EnsureInstalled();
         }
 
@@ -1831,7 +1994,17 @@ namespace Opc.Ua.Server.StateMachines
                 return;
             }
             m_installed = true;
+            // Capture whatever is installed now (including another builder's
+            // dispatcher for this machine) so it is composed, not replaced.
+            m_originalCallbacks = m_stateMachine.TransitionCallbackFactory;
+            m_originalAsyncCallbacks = m_stateMachine.AsyncTransitionCallbackFactory;
             m_stateMachine.TransitionCallbackFactory = CreateCallbacks;
+            m_stateMachine.AsyncTransitionCallbackFactory = CreateAsyncCallbacks;
+            m_stateMachine.InitialStateSynchronizationAsync += (_, stateId) =>
+            {
+                SynchronizeInitialTimers(stateId, nativeAsync: true);
+                return default;
+            };
         }
 
         /// <summary>
@@ -1849,9 +2022,98 @@ namespace Opc.Ua.Server.StateMachines
             }
             return (
                 (context, machine, transition, cause, inputs, outputs) =>
-                    DispatchBefore(context, machine, transition, cause, inputs, outputs, before),
+                    DispatchBefore(context, machine, transition, cause, inputs, outputs, from, before),
                 (context, machine, transition, cause, inputs, outputs) =>
                     DispatchAfter(context, machine, transition, cause, inputs, outputs, from, to, after));
+        }
+
+        /// <summary>
+        /// Composes native callbacks without using this dispatcher's synchronous notification coordinators.
+        /// </summary>
+        private (StateMachineTransitionHandler? Before, StateMachineTransitionAsyncHandler? After) CreateAsyncCallbacks(
+            uint from,
+            uint to,
+            StateMachineTransitionHandler? before,
+            StateMachineTransitionHandler? after,
+            StateMachineTransitionAsyncHandler? afterAsync)
+        {
+            StateMachineTransitionAsyncHandler? originalAfterAsync = afterAsync;
+            if (m_originalAsyncCallbacks != null)
+            {
+                (before, originalAfterAsync) = m_originalAsyncCallbacks(from, to, before, after, afterAsync);
+                after = null;
+            }
+            else if (m_originalCallbacks != null)
+            {
+                (before, after) = m_originalCallbacks(from, to, before, after);
+            }
+            return (
+                (context, machine, transition, cause, inputs, outputs) =>
+                    DispatchBefore(context, machine, transition, cause, inputs, outputs, from, before),
+                (context, machine, transition, cause, inputs, outputs, ct) =>
+                    DispatchAfterAsync(
+                        context, machine, transition, cause, inputs, outputs, from, to, after, originalAfterAsync));
+        }
+
+        /// <summary>
+        /// Awaits original native coordination and schedules native child synchronization before lifecycle observers.
+        /// </summary>
+        private async ValueTask<ServiceResult> DispatchAfterAsync(
+            ISystemContext context,
+            StateMachineState machine,
+            uint transitionId,
+            uint causeId,
+            ArrayOf<Variant> inputArguments,
+            List<Variant>? outputArguments,
+            uint from,
+            uint to,
+            StateMachineTransitionHandler? originalAfter,
+            StateMachineTransitionAsyncHandler? originalAfterAsync)
+        {
+            long revision = m_stateMachine.StateRevision;
+            if (from != 0)
+            {
+                CancelTimer(from);
+            }
+            List<Exception> failures = [];
+            ServiceResult result = ServiceResult.Good;
+            try
+            {
+                if (originalAfterAsync != null)
+                {
+                    result = await originalAfterAsync(
+                        context, machine, transitionId, causeId,
+                        inputArguments, outputArguments, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                else if (originalAfter != null)
+                {
+                    result = originalAfter(
+                        context, machine, transitionId, causeId, inputArguments, outputArguments);
+                }
+            }
+            catch (Exception ex)
+            {
+                failures.Add(ex);
+            }
+            foreach (Action<ISystemContext, TState, uint, uint> synchronizer in m_transitionSynchronizersAsync)
+            {
+                try
+                {
+                    synchronizer(context, m_stateMachine, from, to);
+                }
+                catch (Exception ex)
+                {
+                    failures.Add(ex);
+                }
+            }
+            m_stateMachine.ScheduleAsyncTransitionObserver(
+                () => DispatchLifecycleAsync(context, from, to, revision));
+            if (failures.Count != 0)
+            {
+                throw new AggregateException("Native transition coordination failed.", failures);
+            }
+            return result;
         }
 
         /// <summary>
@@ -1864,6 +2126,7 @@ namespace Opc.Ua.Server.StateMachines
             uint causeId,
             ArrayOf<Variant> inputArguments,
             List<Variant>? outputArguments,
+            uint from,
             StateMachineTransitionHandler? originalBefore)
         {
             // Builder guards run before any pre-existing OnBefore.
@@ -1877,9 +2140,24 @@ namespace Opc.Ua.Server.StateMachines
             }
             if (originalBefore != null)
             {
-                return originalBefore(
+                ServiceResult originalResult = originalBefore(
                     context, machine, transitionId, causeId,
                     inputArguments, outputArguments);
+                if (m_sourceStateGuards.Count == 0 || ServiceResult.IsBad(originalResult))
+                {
+                    return originalResult;
+                }
+            }
+            // Source-state guards (the Fluent IStateMachineBuilder
+            // contract) run after the pre-existing OnBefore, so its veto
+            // short-circuits them.
+            foreach (Func<ISystemContext, TState, uint, ServiceResult> g in m_sourceStateGuards)
+            {
+                ServiceResult r = g(context, m_stateMachine, from);
+                if (ServiceResult.IsBad(r))
+                {
+                    return r;
+                }
             }
             return ServiceResult.Good;
         }
@@ -1905,26 +2183,53 @@ namespace Opc.Ua.Server.StateMachines
             }
             // Pre-existing OnAfter runs first so its side effects (e.g.
             // stack-shipped state-change reporting) complete before the
-            // builder's observers see the new state.
+            // builder's observers see the new state. The state has already
+            // committed, so a failing pre-existing handler must not suppress
+            // the lifecycle callbacks (or timer re-arming); its failure is
+            // reported to the caller after they are dispatched, as in the
+            // asynchronous path.
+            List<Exception>? failures = null;
             ServiceResult? originalResult = null;
             if (originalAfter != null)
             {
-                originalResult = originalAfter(
-                    context, machine, transitionId, causeId,
-                    inputArguments, outputArguments);
+                try
+                {
+                    originalResult = originalAfter(
+                        context, machine, transitionId, causeId,
+                        inputArguments, outputArguments);
+                }
+                catch (Exception ex)
+                {
+                    (failures ??= []).Add(ex);
+                }
             }
 
             if (m_transitionSynchronizers.Count != 0)
             {
                 foreach (Action<ISystemContext, TState, uint, uint> synchronizer in m_transitionSynchronizers)
                 {
-                    synchronizer(context, m_stateMachine, from, to);
+                    try
+                    {
+                        synchronizer(context, m_stateMachine, from, to);
+                    }
+                    catch (Exception ex)
+                    {
+                        (failures ??= []).Add(ex);
+                    }
                 }
                 m_stateMachine.ScheduleTransitionObserver(() => DispatchLifecycle(context, from, to, revision));
             }
             else
             {
                 DispatchLifecycle(context, from, to, revision);
+            }
+            if (failures != null)
+            {
+                if (failures.Count == 1)
+                {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+                }
+                throw new AggregateException("Transition coordination failed.", failures);
             }
             return originalResult ?? ServiceResult.Good;
         }
@@ -1989,9 +2294,103 @@ namespace Opc.Ua.Server.StateMachines
         }
 
         /// <summary>
+        /// Awaits lifecycle callbacks in exit, transition, entry order while admission retains the live state.
+        /// </summary>
+        private async ValueTask DispatchLifecycleAsync(ISystemContext context, uint from, uint to, long revision)
+        {
+            List<Exception> failures = [];
+            if (from != 0 && m_exitHandlers.TryGetValue(from, out List<Action<ISystemContext, TState>>? exits))
+            {
+                foreach (Action<ISystemContext, TState> handler in exits)
+                {
+                    InvokeObserved(() => handler(context, m_stateMachine), failures);
+                }
+            }
+            if (from != 0 && m_exitHandlersAsync.TryGetValue(
+                from, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncExits))
+            {
+                foreach (Func<ISystemContext, TState, CancellationToken, ValueTask> handler in asyncExits)
+                {
+                    await InvokeObservedAsync(
+                        () => handler(context, m_stateMachine, CancellationToken.None), failures).ConfigureAwait(false);
+                }
+            }
+            foreach (Action<ISystemContext, TState, uint, uint> observer in m_transitionObservers)
+            {
+                InvokeObserved(() => observer(context, m_stateMachine, from, to), failures);
+            }
+            foreach (Func<ISystemContext, TState, uint, uint, CancellationToken, ValueTask> observer
+                in m_transitionObserversAsync)
+            {
+                await InvokeObservedAsync(
+                    () => observer(context, m_stateMachine, from, to, CancellationToken.None), failures)
+                    .ConfigureAwait(false);
+            }
+            if (to != 0 && m_enterHandlers.TryGetValue(to, out List<Action<ISystemContext, TState>>? entries))
+            {
+                foreach (Action<ISystemContext, TState> handler in entries)
+                {
+                    InvokeObserved(() => handler(context, m_stateMachine), failures);
+                }
+            }
+            if (to != 0 && m_enterHandlersAsync.TryGetValue(
+                to, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncEntries))
+            {
+                foreach (Func<ISystemContext, TState, CancellationToken, ValueTask> handler in asyncEntries)
+                {
+                    await InvokeObservedAsync(
+                        () => handler(context, m_stateMachine, CancellationToken.None), failures).ConfigureAwait(false);
+                }
+            }
+            TimedTransitionEntry? armEntry;
+            lock (m_timerLock)
+            {
+                m_timedTransitions.TryGetValue(to, out armEntry);
+            }
+            if (to != 0 && armEntry != null && m_stateMachine.StateRevision == revision)
+            {
+                InvokeObserved(() => ArmTimer(to, armEntry, nativeAsync: true), failures);
+            }
+            if (failures.Count != 0)
+            {
+                throw new AggregateException("Native lifecycle observers failed.", failures);
+            }
+        }
+
+        /// <summary>
+        /// Retains a synchronous observer's failure without skipping subsequent lifecycle callbacks.
+        /// </summary>
+        private static void InvokeObserved(Action action, List<Exception> failures)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                failures.Add(ex);
+            }
+        }
+
+        /// <summary>
+        /// Retains an asynchronous observer's failure without skipping subsequent lifecycle callbacks.
+        /// </summary>
+        private static async ValueTask InvokeObservedAsync(Func<ValueTask> action, List<Exception> failures)
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                failures.Add(ex);
+            }
+        }
+
+        /// <summary>
         /// Arms a one-shot transition whose callback must still own its registration and state revision when fired.
         /// </summary>
-        private void ArmTimer(uint stateId, TimedTransitionEntry entry)
+        private void ArmTimer(uint stateId, TimedTransitionEntry entry, bool nativeAsync = false)
         {
             TimedTransitionRegistration? previous;
             TimedTransitionRegistration registration;
@@ -2012,12 +2411,30 @@ namespace Opc.Ua.Server.StateMachines
             {
                 registration.SetTimer(m_timeProvider.CreateTimer(_ =>
                 {
+                    if (nativeAsync)
+                    {
+                        // Timer providers can invoke callbacks in the arming operation's execution context.
+                        // Do not inherit its admission: the expired transition must wait as a separate invocation.
+                        QueueTimedTransition(stateId, revision, entry, registration, nativeAsync: true);
+                        return;
+                    }
+                    bool deferred = false;
                     try
                     {
                         ServiceResult result = m_stateMachine.TryTimedTransition(
                             m_context, stateId, revision, entry.TransitionId, entry.CauseId,
                             () => !registration.IsDisposed &&
-                                ReferenceEquals(Interlocked.CompareExchange(ref entry.Active, null, registration), registration));
+                                ReferenceEquals(
+                                    Interlocked.CompareExchange(ref entry.Active, null, registration), registration));
+                        if (result.StatusCode == StatusCodes.BadInvalidState &&
+                            !registration.IsDisposed &&
+                            m_stateMachine.StateRevision == revision &&
+                            ReferenceEquals(Volatile.Read(ref entry.Active), registration))
+                        {
+                            QueueTimedTransition(stateId, revision, entry, registration, nativeAsync: false);
+                            deferred = true;
+                            return;
+                        }
                         if (ServiceResult.IsGood(result))
                         {
                             m_stateMachine.ClearChangeMasks(m_context, true);
@@ -2033,8 +2450,11 @@ namespace Opc.Ua.Server.StateMachines
                     }
                     finally
                     {
-                        Interlocked.CompareExchange(ref entry.Active, null, registration);
-                        registration.Dispose();
+                        if (!deferred)
+                        {
+                            Interlocked.CompareExchange(ref entry.Active, null, registration);
+                            registration.Dispose();
+                        }
                     }
                 }, null, entry.Timeout, Timeout.InfiniteTimeSpan));
             }
@@ -2043,6 +2463,128 @@ namespace Opc.Ua.Server.StateMachines
                 Interlocked.CompareExchange(ref entry.Active, null, registration);
                 registration.Dispose();
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Starts an independent invocation without inheriting the admission that armed or fired the timer.
+        /// </summary>
+        private void QueueTimedTransition(
+            uint stateId,
+            long revision,
+            TimedTransitionEntry entry,
+            TimedTransitionRegistration registration,
+            bool nativeAsync)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(
+                unused =>
+                {
+                    _ = ExecuteTimedTransitionAsync(stateId, revision, entry, registration, nativeAsync);
+                }, null);
+        }
+
+        /// <summary>
+        /// Waits for live notifications to finish before validating and executing an expired native timer.
+        /// </summary>
+        private async Task ExecuteTimedTransitionAsync(
+            uint stateId,
+            long revision,
+            TimedTransitionEntry entry,
+            TimedTransitionRegistration registration,
+            bool nativeAsync)
+        {
+            try
+            {
+                if (!nativeAsync)
+                {
+                    await RetrySynchronousTimedTransitionAsync(stateId, revision, entry, registration)
+                        .ConfigureAwait(false);
+                    return;
+                }
+                ServiceResult result = await m_stateMachine.ExecuteStateOperationAsync(
+                    m_context,
+                    async cancellationToken =>
+                    {
+                        if (m_stateMachine.StateRevision != revision ||
+                            ExtractStateId(m_stateMachine.CurrentState?.Id?.Value ?? NodeId.Null) != stateId ||
+                            registration.IsDisposed ||
+                            !ReferenceEquals(
+                                Interlocked.CompareExchange(ref entry.Active, null, registration), registration))
+                        {
+                            return StatusCodes.BadInvalidState;
+                        }
+                        return entry.TransitionId == 0
+                            ? await m_stateMachine.DoCauseAsync(
+                                m_context, null, entry.CauseId, default, [], cancellationToken).ConfigureAwait(false)
+                            : await m_stateMachine.DoTransitionAsync(
+                                m_context, entry.TransitionId, entry.CauseId, default, [], cancellationToken)
+                                .ConfigureAwait(false);
+                    },
+                    registration.CancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsBad(result) && result.StatusCode != StatusCodes.BadInvalidState)
+                {
+                    m_logger.TimedTransitionRejected(stateId, result);
+                }
+            }
+            catch (OperationCanceledException) when (registration.IsDisposed)
+            {
+                // Retired timers must not retain an admission waiter or execute after shutdown.
+            }
+            catch (Exception ex)
+            {
+                m_logger.TimedTransitionFailed(ex, stateId);
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref entry.Active, null, registration);
+                registration.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Waits outside the original invocation and retries synchronous dispatch without changing override semantics.
+        /// </summary>
+        private async Task RetrySynchronousTimedTransitionAsync(
+            uint stateId,
+            long revision,
+            TimedTransitionEntry entry,
+            TimedTransitionRegistration registration)
+        {
+            while (!registration.IsDisposed &&
+                m_stateMachine.StateRevision == revision &&
+                ReferenceEquals(Volatile.Read(ref entry.Active), registration))
+            {
+                ServiceResult admitted = await m_stateMachine.ExecuteStateOperationAsync(
+                    m_context,
+                    cancellationToken =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return new ValueTask<ServiceResult>(ServiceResult.Good);
+                    },
+                    registration.CancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsBad(admitted))
+                {
+                    return;
+                }
+                registration.CancellationToken.ThrowIfCancellationRequested();
+                ServiceResult result = m_stateMachine.TryTimedTransition(
+                    m_context, stateId, revision, entry.TransitionId, entry.CauseId,
+                    () => !registration.IsDisposed &&
+                        ReferenceEquals(
+                            Interlocked.CompareExchange(ref entry.Active, null, registration), registration));
+                if (ServiceResult.IsGood(result))
+                {
+                    m_stateMachine.ClearChangeMasks(m_context, true);
+                }
+                else if (result.StatusCode != StatusCodes.BadInvalidState)
+                {
+                    m_logger.TimedTransitionRejected(stateId, result);
+                }
+                if (result.StatusCode != StatusCodes.BadInvalidState ||
+                    ExtractStateId(m_stateMachine.CurrentState?.Id?.Value ?? NodeId.Null) != stateId)
+                {
+                    return;
+                }
             }
         }
 
@@ -2165,9 +2707,22 @@ namespace Opc.Ua.Server.StateMachines
         private sealed class TimedTransitionRegistration : IDisposable
         {
             /// <summary>
+            /// Captures the cancellation token before the registration can be disposed.
+            /// </summary>
+            public TimedTransitionRegistration()
+            {
+                CancellationToken = m_cancellation.Token;
+            }
+
+            /// <summary>
             /// Gets whether this registration has been retired and must no longer fire its transition.
             /// </summary>
             public bool IsDisposed => Volatile.Read(ref m_disposed) != 0;
+
+            /// <summary>
+            /// Gets the token that retires pending asynchronous admission.
+            /// </summary>
+            public CancellationToken CancellationToken { get; }
 
             /// <summary>
             /// Attaches the timer, disposing it immediately if the registration was already retired.
@@ -2184,9 +2739,25 @@ namespace Opc.Ua.Server.StateMachines
             /// <inheritdoc/>
             public void Dispose()
             {
-                Interlocked.Exchange(ref m_disposed, 1);
-                Interlocked.Exchange(ref m_timer, null)?.Dispose();
+                if (Interlocked.Exchange(ref m_disposed, 1) != 0)
+                {
+                    return;
+                }
+                try
+                {
+                    m_cancellation.Cancel();
+                }
+                finally
+                {
+                    m_cancellation.Dispose();
+                    Interlocked.Exchange(ref m_timer, null)?.Dispose();
+                }
             }
+
+            /// <summary>
+            /// Cancels admission waits when this registration is replaced, stopped, or completed.
+            /// </summary>
+            private readonly CancellationTokenSource m_cancellation = new();
 
             /// <summary>
             /// Atomically records that the registration is no longer eligible to fire.
@@ -2226,5 +2797,13 @@ namespace Opc.Ua.Server.StateMachines
         [LoggerMessage(EventId = ServerEventIds.StateMachineBuilder + 2, Level = LogLevel.Error,
             Message = "State machine lifecycle handler (from state {FromState}, to state {ToState}) failed.")]
         public static partial void LifecycleHandlerFailed(this ILogger logger, Exception exception, uint fromState, uint toState);
+
+        /// <summary>
+        /// Reports a polled timed cause (Fluent <c>IStateMachineBuilder.WithTimedTransition</c>)
+        /// rejected while its source state remains current.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.FluentStateMachineBuilder, Level = LogLevel.Warning,
+            Message = "Timed cause from state {StateId} was rejected: {Result}.")]
+        public static partial void FluentTimedTransitionRejected(this ILogger logger, uint stateId, ServiceResult result);
     }
 }

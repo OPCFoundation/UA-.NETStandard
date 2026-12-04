@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Solution>
   <Folder Name="/samples/">
     <File Path="samples/UAReferenceServer.ctt.xml" />
@@ -71,6 +73,9 @@
   <Folder Name="/samples/Scales/">
     <Project Path="samples/Scales/ScalesServer/ScalesServer.csproj" />
     <Project Path="samples/Scales/ScalesClient/ScalesClient.csproj" />
+  </Folder>
+  <Folder Name="/samples/PackML/">
+    <Project Path="samples/PackML/PackMLSample/PackMLSample.csproj" />
   </Folder>
   <Folder Name="/samples/IA/">
     <File Path="samples/IA/README.md" />
@@ -196,6 +201,8 @@
     <Project Path="src/Opc.Ua.PADIM.Client/Opc.Ua.PADIM.Client.csproj" />
     <Project Path="src/Opc.Ua.PADIM.Server/Opc.Ua.PADIM.Server.csproj" />
     <Project Path="src/Opc.Ua.PackML/Opc.Ua.PackML.csproj" />
+    <Project Path="src/Opc.Ua.PackML.Client/Opc.Ua.PackML.Client.csproj" />
+    <Project Path="src/Opc.Ua.PackML.Server/Opc.Ua.PackML.Server.csproj" />
     <Project Path="src/Opc.Ua.Machinery/Opc.Ua.Machinery.csproj" />
     <Project Path="src/Opc.Ua.Machinery.Jobs/Opc.Ua.Machinery.Jobs.csproj" />
     <Project Path="src/Opc.Ua.Machinery.Result/Opc.Ua.Machinery.Result.csproj" />
@@ -245,6 +252,7 @@
     <Project Path="src/Opc.Ua.Extrusion.Server/Opc.Ua.Extrusion.Server.csproj" />
     <Project Path="src/Opc.Ua.Extrusion/Opc.Ua.Extrusion.csproj" />
     <Project Path="src/Opc.Ua.Gds.Client/Opc.Ua.Gds.Client.csproj" />
+    <Project Path="src/Opc.Ua.Gds.Fdo/Opc.Ua.Gds.Fdo.csproj" />
     <Project Path="src/Opc.Ua.Gds.Server/Opc.Ua.Gds.Server.csproj" />
     <Project Path="src/Opc.Ua.ISA95.Client/Opc.Ua.ISA95.Client.csproj" />
     <Project Path="src/Opc.Ua.ISA95.Server/Opc.Ua.ISA95.Server.csproj" />
@@ -367,6 +375,7 @@
     <File Path="docs/WhatsNewIn2.0.md" />
     <File Path="docs/WotCon.md" />
     <File Path="docs/WotNodeSetConversion.md" />
+    <File Path="docs/WotExportTool.md" />
   </Folder>
   <Folder Name="/Solution Items/docs/migrate/" />
   <Folder Name="/Solution Items/docs/migrate/2.0.x/">
@@ -385,6 +394,10 @@
     <File Path="docs/migrate/2.0.x/timeprovider.md" />
     <File Path="docs/migrate/2.0.x/types.md" />
   </Folder>
+  <Folder Name="/Solution Items/docs/migrate/2.0.3/">
+    <File Path="docs/migrate/2.0.3/node-managers.md" />
+    <File Path="docs/migrate/2.0.3/README.md" />
+  </Folder>
   <Folder Name="/Solution Items/docs/perf/">
     <File Path="docs/perf/PooledNotificationBenchmarks.md" />
   </Folder>
@@ -392,6 +405,7 @@
     <File Path=".github/agents/coverage-test-generator.agent.md" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Opc.Ua.Wot.Exporter.Tests/Opc.Ua.Wot.Exporter.Tests.csproj" />
     <Project Path="tests/Opc.Ua.Lens.Artifacts.Tests/Opc.Ua.Lens.Artifacts.Tests.csproj" />
     <Project Path="tests/Opc.Ua.Lens.Desktop.Tests/Opc.Ua.Lens.Desktop.Tests.csproj" />
     <Project Path="tests/Opc.Ua.Lens.Tests/Opc.Ua.Lens.Tests.csproj" />
@@ -453,6 +467,7 @@
     <Project Path="tests/Opc.Ua.ECM.IntegrationTests/Opc.Ua.ECM.Integration.Tests.csproj" />
     <Project Path="tests/Opc.Ua.PADIM.Tests/Opc.Ua.PADIM.Tests.csproj" />
     <Project Path="tests/Opc.Ua.Scales.Tests/Opc.Ua.Scales.Tests.csproj" />
+    <Project Path="tests/Opc.Ua.PackML.Tests/Opc.Ua.PackML.Tests.csproj" />
     <Project Path="tests/Opc.Ua.AMB.Tests/Opc.Ua.AMB.Tests.csproj" />
     <Project Path="tests/Opc.Ua.AutoID.Tests/Opc.Ua.AutoID.Tests.csproj" />
     <Project Path="tests/Opc.Ua.LADS.Tests/Opc.Ua.LADS.Tests.csproj" />
@@ -487,6 +502,7 @@
     <Project Path="tools/Opc.Ua.Lens.AppHost/Opc.Ua.Lens.AppHost.csproj" />
     <Project Path="tools/Opc.Ua.Lens/Opc.Ua.Lens.csproj" />
     <Project Path="tools/Opc.Ua.Mcp/Opc.Ua.Mcp.csproj" />
+    <Project Path="tools/Opc.Ua.Wot.Exporter/Opc.Ua.Wot.Exporter.csproj" />
     <Project Path="tools/Opc.Ua.Mcp.AMB/Opc.Ua.Mcp.AMB.csproj" />
     <Project Path="tools/Opc.Ua.Mcp.AutoID/Opc.Ua.Mcp.AutoID.csproj" />
     <Project Path="tools/Opc.Ua.Mcp.Core/Opc.Ua.Mcp.Core.csproj" />

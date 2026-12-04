@@ -553,11 +553,33 @@ Three store types are supported out of the box. Custom store types can be regist
 
 On Windows, private-key directories grant inheritable access to the application
 account, SYSTEM, and Administrators, preserving access to existing keys during
-upgrades. The .NET 8+ Unix implementation uses owner-only directory/file modes
+upgrades. The .NET 10+ Unix implementation uses owner-only directory/file modes
 (`0700`/`0600`). A permission-update failure aborts the write unless the path
 already existed and its current permissions are verified to restrict key access
 to the trusted Windows identities or the Unix owner. That exception is logged;
 unverifiable or overly broad permissions are never silently accepted.
+
+Deployments where an administrator manages the permissions of the store folder
+(for example, services under different accounts that share the application
+certificate) can turn this off. Then the store does not change the permissions of
+the private key folder or key files. A new key file gets the permissions it
+inherits from the folder (Windows) or from the process umask (Unix), so the
+folder must already be protected:
+
+```xml
+<!-- application project: applies to every directory store in the process -->
+<ItemGroup>
+  <RuntimeHostConfigurationOption
+    Include="Opc.Ua.DirectoryCertificateStore.KeepPrivateKeyPermissions"
+    Value="true" />
+</ItemGroup>
+```
+
+The same switch can be set in `runtimeconfig.json` or with
+`AppContext.SetSwitch(DirectoryCertificateStore.KeepPrivateKeyPermissionsSwitchName, true)`
+before the first store is opened. For a single store, set
+`DirectoryCertificateStore.RestrictPrivateKeyAccess = false`. For the stores a
+`CertificateManager` opens, register `new DirectoryStoreProvider(restrictPrivateKeyAccess: false)`.
 
 #### Certificate List Population
 

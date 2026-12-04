@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -511,6 +485,61 @@ namespace Opc.Ua.Client.Tests
             session.Channel.Verify(
                 c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(), It.IsAny<CancellationToken>()),
                 browseNext ? Times.Once() : Times.Never());
+        }
+
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(true, false, true)]
+        [TestCase(false, false, false)]
+        public async Task ManagedBrowsePreservesPageStatusAsync(bool firstUncertain, bool nextUncertain, bool nextBad)
+        {
+            StatusCode firstStatus = firstUncertain ? StatusCodes.UncertainNotAllNodesAvailable : StatusCodes.Good;
+            StatusCode nextStatus = nextBad
+                ? StatusCodes.BadNodeIdUnknown
+                : nextUncertain ? StatusCodes.UncertainNotAllNodesAvailable : StatusCodes.Good;
+            StatusCode expectedStatus = nextBad
+                ? StatusCodes.BadNodeIdUnknown
+                : firstUncertain || nextUncertain ? StatusCodes.UncertainNotAllNodesAvailable : StatusCodes.Good;
+            using SessionMock session = SessionMock.Create();
+            session.Channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IServiceResponse>(new BrowseResponse
+                {
+                    Results =
+                    [
+                        new BrowseResult
+                        {
+                            StatusCode = firstStatus,
+                            References = [CreateReferenceDescription("FirstPage")],
+                            ContinuationPoint = ByteString.From([1])
+                        }
+                    ],
+                    DiagnosticInfos = []
+                }));
+            session.Channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IServiceResponse>(new BrowseNextResponse
+                {
+                    Results =
+                    [
+                        new BrowseResult
+                        {
+                            StatusCode = nextStatus,
+                            References = [CreateReferenceDescription("NextPage")]
+                        }
+                    ],
+                    DiagnosticInfos = []
+                }));
+
+            (ArrayOf<ArrayOf<ReferenceDescription>> references, ArrayOf<ServiceResult> errors) =
+                await session.ManagedBrowseAsync(
+                    null, null, [ObjectIds.RootFolder], 1, BrowseDirection.Forward,
+                    ReferenceTypeIds.HierarchicalReferences, true, 0).ConfigureAwait(false);
+
+            Assert.That(errors[0].StatusCode, Is.EqualTo(expectedStatus));
+            Assert.That(references[0], Has.Count.EqualTo(2));
+            Assert.That(references[0][0].BrowseName, Is.EqualTo(new QualifiedName("FirstPage")));
+            Assert.That(references[0][1].BrowseName, Is.EqualTo(new QualifiedName("NextPage")));
         }
 
         private static ReferenceDescription CreateReferenceDescription(string name)

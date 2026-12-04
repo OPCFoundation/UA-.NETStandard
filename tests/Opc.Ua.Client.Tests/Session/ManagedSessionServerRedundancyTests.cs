@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
@@ -34,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.TestFramework;
@@ -70,7 +45,7 @@ namespace Opc.Ua.Client.Tests
             set.Backup.SetServiceLevel(250);
 
             await using UaManagedSession session = await set.ConnectAsync(
-                new ServerRedundancyOptions(), timeout.Token).ConfigureAwait(false);
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false }, timeout.Token).ConfigureAwait(false);
 
             Assert.That(ServerUriOf(session), Is.EqualTo(set.Primary.ApplicationUri));
             ServerRedundancyInfo info = await WaitForResolvedMemberAsync(session, set.Backup, timeout.Token)
@@ -87,31 +62,156 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
-        /// With probing, the initial connect switches to the member with the
-        /// higher ServiceLevel.
+        /// Initial placement picks the higher ServiceLevel and keeps the seed on a tie.
         /// </summary>
-        [Test]
-        public async Task ConnectWithProbingSelectsMemberWithHigherServiceLevelAsync()
+        [TestCase(150, 250, true)]
+        [TestCase(200, 255, true)]
+        [TestCase(250, 250, false)]
+        public async Task DefaultInitialSelectionRanksVerifiedServiceLevelsAsync(
+            byte seedLevel,
+            byte peerLevel,
+            bool selectPeer)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
-            set.Primary.SetServiceLevel(210);
-            set.Backup.SetServiceLevel(250);
+            set.Primary.SetServiceLevel(seedLevel);
+            set.Backup.SetServiceLevel(peerLevel);
 
             await using UaManagedSession session = await set.ConnectAsync(
-                new ServerRedundancyOptions { ProbeMemberServiceLevel = true }, timeout.Token).ConfigureAwait(false);
+                new ServerRedundancyOptions(), timeout.Token).ConfigureAwait(false);
 
-            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(ServerUriOf(session), Is.EqualTo((selectPeer ? set.Backup : set.Primary).ApplicationUri));
             ServerRedundancyInfo? info = session.RedundancyInfo;
             Assert.That(info, Is.Not.Null);
-            Assert.That(info!.ServiceLevel, Is.EqualTo(250));
+            byte expectedLevel = selectPeer ? peerLevel : seedLevel;
+            Assert.That(info!.ServiceLevel, Is.EqualTo(expectedLevel));
             DataValue level = await session.ReadValueAsync(VariableIds.Server_ServiceLevel, timeout.Token)
                 .ConfigureAwait(false);
-            Assert.That(level.GetValue<byte>(0), Is.EqualTo(250));
-            Assert.That(
-                await EventuallyAsync(() => set.Primary.SessionCount == 0).ConfigureAwait(false),
-                Is.True,
-                "The session replaced on the Server connected to first must be closed there.");
+            Assert.That(level.GetValue<byte>(0), Is.EqualTo(expectedLevel));
+            if (selectPeer)
+            {
+                Assert.That(
+                    await EventuallyAsync(() => set.Primary.SessionCount == 0).ConfigureAwait(false),
+                    Is.True,
+                    "The session replaced on the Server connected to first must be closed there.");
+            }
+        }
+
+        /// <summary>
+        /// Ordinary connections can use URL-only discovery; redundancy requires independent URI authority.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task UrlDiscoveryDoesNotChooseRedundancyPeerIdentityAsync(
+            bool enableRedundancy, bool configureExpectedUri)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            set.Primary.SetServiceLevel(ServiceLevels.Maximum);
+            var builder = new ManagedSessionBuilder(set.Client.Config, set.Telemetry)
+                .UseEndpoint(set.Primary.Url)
+                .WithUserIdentity(new UserIdentity("user1", "password"u8))
+                .WithServerRedundancyOptions(new ServerRedundancyOptions
+                {
+                    ExpectedServerApplicationUri = configureExpectedUri ? set.Primary.ApplicationUri : null
+                });
+            if (enableRedundancy)
+            {
+                builder.WithServerRedundancy();
+            }
+
+            if (enableRedundancy && !configureExpectedUri)
+            {
+                await Assert.ThatAsync(
+                    () => builder.ConnectAsync(timeout.Token),
+                    Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo((StatusCode)StatusCodes.BadCertificateUriInvalid)).ConfigureAwait(false);
+                Assert.That(set.Primary.CreatedSessionCount, Is.Zero);
+            }
+            else
+            {
+                await using UaManagedSession session = await builder.ConnectAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(ServerUriOf(session), Is.EqualTo(set.Primary.ApplicationUri));
+                Assert.That(session.Identity.TokenType, Is.EqualTo(UserTokenType.UserName));
+                Assert.That(session.RedundancyInfo != null, Is.EqualTo(enableRedundancy));
+            }
+        }
+
+        /// <summary>
+        /// A fully populated discovery result is still routing metadata, not client trust configuration.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public async Task DiscoveredEndpointDoesNotAuthorizeCredentialedRedundancyAsync(
+            bool configureExpectedUri, bool tokenReuseOnly)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            set.Primary.SetServiceLevel(ServiceLevels.Maximum);
+            ConfiguredEndpoint discoveryResult = set.Primary.Endpoint;
+            Assert.That(discoveryResult.Description.Server.ApplicationUri, Is.EqualTo(set.Primary.ApplicationUri));
+            Assert.That(discoveryResult.Description.ServerCertificate.IsEmpty, Is.False);
+            var builder = new ManagedSessionBuilder(set.Client.Config, set.Telemetry)
+                .UseEndpoint(discoveryResult)
+                .WithUserIdentity(new UserIdentity("user1", "password"u8));
+            if (tokenReuseOnly)
+            {
+                builder.WithTokenReuseFailover();
+            }
+            else
+            {
+                builder.WithServerRedundancy();
+            }
+
+            if (!configureExpectedUri)
+            {
+                await Assert.ThatAsync(
+                    () => builder.ConnectAsync(timeout.Token),
+                    Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo((StatusCode)StatusCodes.BadCertificateUriInvalid)).ConfigureAwait(false);
+                Assert.That(set.Primary.ActivatedIdentityTypes, Is.Empty);
+                Assert.That(set.Primary.CreatedSessionCount, Is.Zero);
+                return;
+            }
+
+            builder.WithServerRedundancyOptions(new ServerRedundancyOptions
+            {
+                ExpectedServerApplicationUri = set.Primary.ApplicationUri
+            });
+            await using UaManagedSession session = await builder.ConnectAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(session.Identity.TokenType, Is.EqualTo(UserTokenType.UserName));
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Primary.ApplicationUri));
+        }
+
+        /// <summary>
+        /// A cached endpoint is not sufficient authority to resume a redundancy session.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RedundantTakeoverRequiresIndependentPeerConfigurationAsync(bool supplyCachedEndpoint)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            await using UaManagedSession original = await set.ConnectAsync(
+                new ServerRedundancyOptions(), timeout.Token).ConfigureAwait(false);
+            SessionHandoff handoff = await original.RetireAsync(timeout.Token).ConfigureAwait(false);
+            int activations = set.Primary.ActivatedIdentityTypes.Count;
+            var builder = new ManagedSessionBuilder(set.Client.Config, set.Telemetry)
+                .WithServerRedundancy()
+                .TakeOver(handoff);
+            if (supplyCachedEndpoint)
+            {
+                builder.UseEndpoint(CoreUtils.Clone(handoff.Session.ConfiguredEndpoint)!);
+            }
+
+            await Assert.ThatAsync(
+                () => builder.ConnectAsync(timeout.Token),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo((StatusCode)StatusCodes.BadCertificateUriInvalid)).ConfigureAwait(false);
+            Assert.That(set.Primary.ActivatedIdentityTypes, Has.Count.EqualTo(activations));
         }
 
         /// <summary>
@@ -123,16 +223,16 @@ namespace Opc.Ua.Client.Tests
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
-            set.Primary.SetServiceLevel(210);
+            set.Primary.SetServiceLevel(150);
             set.Backup.SetServiceLevel(250);
-            ConfiguredEndpoint secured = await set.Client.GetEndpointAsync(
-                new Uri(set.Backup.Url), SecurityPolicies.Basic256Sha256).ConfigureAwait(false);
-            Assert.That(secured.Description.SecurityMode, Is.Not.EqualTo(MessageSecurityMode.None));
+            ConfiguredEndpoint unsecured = await set.Client.GetEndpointAsync(
+                new Uri(set.Backup.Url), SecurityPolicies.None).ConfigureAwait(false);
+            Assert.That(unsecured.Description.SecurityMode, Is.EqualTo(MessageSecurityMode.None));
 
             await using UaManagedSession session = await set.ConnectAsync(
                 new ServerRedundancyOptions { ProbeMemberServiceLevel = true },
                 timeout.Token,
-                backupEndpoint: secured).ConfigureAwait(false);
+                backupEndpoint: unsecured).ConfigureAwait(false);
 
             Assert.That(ServerUriOf(session), Is.EqualTo(set.Primary.ApplicationUri));
             RedundantServer backup = Member(session.RedundancyInfo!, set.Backup);
@@ -147,36 +247,98 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
-        /// A probe works on a copy of the resolved endpoint and of the identity in
-        /// use, so it changes neither.
+        /// A probe uses only the configured probe user, or anonymous by default.
         /// </summary>
-        [Test]
-        public async Task ProbeUsesCopiesOfEndpointAndIdentityAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ProbeDoesNotForwardTheActiveIdentityAsync(bool useDedicatedIdentity)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
-            set.Primary.SetServiceLevel(ServiceLevels.Maximum);
-            set.Backup.SetServiceLevel(230);
+            set.Primary.SetServiceLevel(190);
+            set.Backup.SetServiceLevel(180);
+            set.Backup.RefuseRead(VariableIds.Server_NamespaceArray);
+            IUserIdentity? probeIdentity = useDedicatedIdentity ? new UserIdentity("user2", "password1"u8) : null;
             set.Backup.Endpoint.UpdateBeforeConnect = true;
-            var factory = new RecordingSessionFactory(set.Telemetry);
-
             await using UaManagedSession session = await set.ConnectAsync(
-                new ServerRedundancyOptions { ProbeMemberServiceLevel = true },
+                new ServerRedundancyOptions { ProbeIdentity = probeIdentity, ServiceLevelMonitoringInterval = null },
                 timeout.Token,
-                sessionFactory: factory,
-                identity: new UserIdentity()).ConfigureAwait(false);
+                identity: new UserIdentity("user1", "password"u8)).ConfigureAwait(false);
 
             Assert.That(ServerUriOf(session), Is.EqualTo(set.Primary.ApplicationUri));
-            Assert.That(Member(session.RedundancyInfo!, set.Backup).ServiceLevel, Is.EqualTo(230));
-            (ConfiguredEndpoint endpoint, IUserIdentity? identity) = factory.Calls
-                .First(c => c.Endpoint.Description.Server?.ApplicationUri == set.Backup.ApplicationUri);
+            Assert.That(Member(session.RedundancyInfo!, set.Backup).ServiceLevel, Is.EqualTo(180));
             Assert.Multiple(() =>
             {
                 Assert.That(set.Backup.Endpoint.UpdateBeforeConnect, Is.True);
-                Assert.That(endpoint, Is.Not.SameAs(set.Backup.Endpoint));
-                Assert.That(identity, Is.Not.Null);
-                Assert.That(identity, Is.Not.SameAs(session.Identity));
-                Assert.That(identity!.TokenHandler, Is.Not.SameAs(session.Identity.TokenHandler));
+                Assert.That(session.Identity.TokenType, Is.EqualTo(UserTokenType.UserName));
+                Assert.That(set.Backup.ActivatedIdentityTypes,
+                    Is.EqualTo(new[] { useDedicatedIdentity ? UserTokenType.UserName : UserTokenType.Anonymous }));
+                if (useDedicatedIdentity)
+                {
+                    Assert.That(set.Backup.ActivatedIdentityNames.Single(), Is.EqualTo("user2"));
+                }
+            });
+        }
+
+        /// <summary>
+        /// A configured application URI must agree with the channel certificate before a switch can activate.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailoverRejectsPeerCertificateWithDifferentApplicationUriAsync(bool reuseToken)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            const string expectedMemberUri = "urn:redundancy:misconfigured-member";
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token, expectedMemberUri)
+                .ConfigureAwait(false);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions(), timeout.Token,
+                identity: new UserIdentity("user1", "password"u8)).ConfigureAwait(false);
+            session.EnableTokenReuseFailover = reuseToken;
+
+            var target = new ConfiguredEndpoint(
+                null,
+                CoreUtils.Clone(set.Backup.Endpoint.Description)!,
+                set.Backup.Endpoint.Configuration);
+            target.Description.Server.ApplicationUri = expectedMemberUri;
+
+            await Assert.ThatAsync(
+                () => session.FailoverAsync(target, timeout.Token),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo((StatusCode)StatusCodes.BadCertificateUriInvalid)).ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(set.Backup.CreatedSessionCount, Is.Zero);
+                Assert.That(set.Backup.ActivatedIdentityTypes, Is.Empty);
+            });
+        }
+
+        /// <summary>
+        /// Resolution cannot substitute the configured URI of a different member.
+        /// </summary>
+        [Test]
+        public async Task ProbeRequiresEndpointToIdentifyTheListedMemberAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            set.Primary.SetServiceLevel(150);
+            var target = new ConfiguredEndpoint(
+                null,
+                CoreUtils.Clone(set.Backup.Endpoint.Description)!,
+                set.Backup.Endpoint.Configuration);
+            target.Description.Server.ApplicationUri = "urn:redundancy:misconfigured-member";
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = true },
+                timeout.Token,
+                backupEndpoint: target).ConfigureAwait(false);
+
+            RedundantServer backup = Member(session.RedundancyInfo!, set.Backup);
+            Assert.Multiple(() =>
+            {
+                Assert.That(backup.ResolutionError?.StatusCode,
+                    Is.EqualTo((StatusCode)StatusCodes.BadCertificateUriInvalid));
+                Assert.That(backup.ServiceLevelKnown, Is.False);
+                Assert.That(set.Backup.CreatedSessionCount, Is.Zero);
             });
         }
 
@@ -189,8 +351,8 @@ namespace Opc.Ua.Client.Tests
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
-            set.Primary.SetServiceLevel(ServiceLevels.Maximum);
-            set.Backup.SetServiceLevel(230);
+            set.Primary.SetServiceLevel(ServiceLevels.HealthyMinimum);
+            set.Backup.SetServiceLevel(ServiceLevels.HealthyMinimum);
             var options = new ServerRedundancyOptions
             {
                 ProbeMemberServiceLevel = true,
@@ -199,14 +361,14 @@ namespace Opc.Ua.Client.Tests
 
             await using UaManagedSession session = await set.ConnectAsync(options, timeout.Token)
                 .ConfigureAwait(false);
-            await Task.Delay(500, timeout.Token).ConfigureAwait(false);
             int probesAfterConnect = set.Backup.CreatedSessionCount;
+            set.Backup.SetServiceLevel(ServiceLevels.Maximum);
             await Task.Delay(1500, timeout.Token).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
                 Assert.That(ServerUriOf(session), Is.EqualTo(set.Primary.ApplicationUri));
-                Assert.That(probesAfterConnect, Is.EqualTo(1));
+                Assert.That(probesAfterConnect, Is.GreaterThan(0));
                 Assert.That(set.Backup.CreatedSessionCount, Is.EqualTo(probesAfterConnect));
             });
         }
@@ -220,7 +382,7 @@ namespace Opc.Ua.Client.Tests
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
-            set.Primary.SetServiceLevel(210);
+            set.Primary.SetServiceLevel(150);
             set.Backup.SetServiceLevel(250);
             set.Backup.RefuseRead(VariableIds.Server_ServiceLevel);
 
@@ -247,7 +409,7 @@ namespace Opc.Ua.Client.Tests
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
-            set.Primary.SetServiceLevel(210);
+            set.Primary.SetServiceLevel(150);
             set.Backup.SetServiceLevel(250);
             set.Backup.RefuseRead(VariableIds.Server_ServerStatus_State);
 
@@ -294,10 +456,10 @@ namespace Opc.Ua.Client.Tests
         /// <summary>
         /// A degraded ServiceLevel of the Server in use fails over to the
         /// healthy member while connected, without a connection loss, and the
-        /// subscription continues on the new Server.
+        /// subscription continues and refreshes conditions on the new Server.
         /// </summary>
         [Test]
-        public async Task DegradedServiceLevelFailsOverAndSubscriptionContinuesAsync()
+        public async Task DegradedServiceLevelFailsOverAndRefreshesConditionsAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
@@ -314,7 +476,7 @@ namespace Opc.Ua.Client.Tests
             var stateChanges = new ConcurrentQueue<ConnectionStateChangedEventArgs>();
             session.ConnectionStateChanged += (_, e) => stateChanges.Enqueue(e);
 
-            var recorder = new DataChangeRecorder();
+            var recorder = new FailoverNotificationRecorder();
             ISubscriptionManager manager = session.RequireSubscriptionManager();
             ISubscription subscription = manager.Add(
                 recorder,
@@ -334,7 +496,18 @@ namespace Opc.Ua.Client.Tests
                     QueueSize = 1
                 }),
                 out _), Is.True);
+            Assert.That(subscription.MonitoredItems.TryAdd(
+                "Conditions",
+                OptionsFactory.Create(new Subscriptions.MonitoredItems.MonitoredItemOptions
+                {
+                    StartNodeId = ObjectIds.Server,
+                    AttributeId = Attributes.EventNotifier,
+                    QueueSize = 10,
+                    Filter = CreateRefreshEventFilter()
+                }),
+                out Subscriptions.MonitoredItems.IMonitoredItem? conditions), Is.True);
             await WaitUntilAsync(() => recorder.Count >= 3, timeout.Token).ConfigureAwait(false);
+            await WaitUntilAsync(() => conditions?.Created == true, timeout.Token).ConfigureAwait(false);
             Assert.That(
                 stateChanges.ToArray().Where(static change =>
                     change.PreviousState == ConnectionState.Connected),
@@ -354,6 +527,8 @@ namespace Opc.Ua.Client.Tests
             DateTime failedOverAt = DateTime.UtcNow;
             await WaitUntilAsync(() => recorder.LatestSourceTimestamp > failedOverAt, timeout.Token)
                 .ConfigureAwait(false);
+            await WaitUntilAsync(() => recorder.RefreshMarkers.Contains(ObjectTypeIds.RefreshEndEventType),
+                timeout.Token).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -366,11 +541,220 @@ namespace Opc.Ua.Client.Tests
                 Assert.That(manager.Items.Single(), Is.SameAs(subscription));
                 Assert.That(session.RedundancyInfo?.ServiceLevel, Is.EqualTo(230));
                 Assert.That(recorder.Errors, Is.Empty);
+                Assert.That(recorder.RefreshMarkers, Is.EqualTo(new[]
+                {
+                    ObjectTypeIds.RefreshStartEventType, ObjectTypeIds.RefreshEndEventType
+                }));
             });
             Assert.That(
                 await EventuallyAsync(() => set.Primary.SessionCount == 0).ConfigureAwait(false),
                 Is.True,
                 "The session on the Server left must be closed there.");
+        }
+
+        /// <summary>
+        /// Classic event subscriptions receive one refresh sequence after failover.
+        /// </summary>
+        [Test]
+        public async Task FailoverRefreshesClassicEventSubscriptionAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            set.Primary.SetServiceLevel(ServiceLevels.Maximum);
+            set.Backup.SetServiceLevel(230);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions(),
+                timeout.Token,
+                engineFactory: ClassicSubscriptionEngineFactory.Instance).ConfigureAwait(false);
+
+            var markers = new ConcurrentQueue<NodeId>();
+            using var subscription = new Subscription(set.Telemetry)
+            {
+                PublishingEnabled = true,
+                PublishingInterval = 100
+            };
+            var item = new MonitoredItem(set.Telemetry)
+            {
+                NodeClass = NodeClass.Object,
+                StartNodeId = ObjectIds.Server,
+                AttributeId = Attributes.EventNotifier,
+                QueueSize = 10,
+                Filter = CreateRefreshEventFilter()
+            };
+            item.Notification += (_, notification) =>
+            {
+                if (notification.NotificationValue is EventFieldList fields)
+                {
+                    RecordRefreshMarker(fields.EventFields, markers);
+                }
+            };
+            subscription.AddItem(item);
+            Assert.That(session.AddSubscription(subscription), Is.True);
+            await subscription.CreateAsync(timeout.Token).ConfigureAwait(false);
+
+            await session.FailoverAsync(set.Backup.Endpoint, timeout.Token).ConfigureAwait(false);
+            await WaitUntilAsync(() => markers.Contains(ObjectTypeIds.RefreshEndEventType), timeout.Token)
+                .ConfigureAwait(false);
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(markers, Is.EqualTo(new[]
+            {
+                ObjectTypeIds.RefreshStartEventType, ObjectTypeIds.RefreshEndEventType
+            }));
+        }
+
+        /// <summary>
+        /// The client retires its session when the only reachable member enters Maintenance.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task MaintenanceWithNoEligiblePeerClosesSessionAsync(bool useChannelManager)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            await using ClientChannelManager? channels = useChannelManager
+                ? new ClientChannelManager(set.Client.Config, set.Telemetry)
+                : null;
+            set.Primary.SetServiceLevel(ServiceLevels.Maximum);
+            set.Backup.SetServiceLevel(ServiceLevels.NoData);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ServiceLevelMonitoringInterval = TimeSpan.FromMilliseconds(100) },
+                timeout.Token, channelManager: channels, engineFactory: ClassicSubscriptionEngineFactory.Instance)
+                .ConfigureAwait(false);
+            using var subscription = new Subscription(set.Telemetry)
+            {
+                PublishingEnabled = true,
+                PublishingInterval = 1000,
+                KeepAliveCount = 30,
+                LifetimeCount = 100
+            };
+            Assert.That(session.AddSubscription(subscription), Is.True);
+            await subscription.CreateAsync(timeout.Token).ConfigureAwait(false);
+            await WaitUntilAsync(() => session.GoodPublishRequestCount > 0, timeout.Token).ConfigureAwait(false);
+
+            set.Primary.SetServiceLevel(ServiceLevels.Maintenance);
+            await WaitUntilAsync(() => session.StateMachine.State == ConnectionState.Disconnected, timeout.Token)
+                .ConfigureAwait(false);
+
+            await Assert.ThatAsync(
+                () => session.ReadValueAsync(VariableIds.Server_ServiceLevel, timeout.Token),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo((StatusCode)StatusCodes.BadServerHalted)).ConfigureAwait(false);
+            Assert.That(await EventuallyAsync(() => set.Primary.SessionCount == 0).ConfigureAwait(false), Is.True);
+            int createdSessions = set.Primary.CreatedSessionCount;
+            session.StateMachine.TriggerReconnect();
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Disconnected));
+            Assert.That(set.Primary.CreatedSessionCount, Is.EqualTo(createdSessions));
+        }
+
+        /// <summary>
+        /// A failed CurrentServerId read does not hide a later transparent takeover.
+        /// </summary>
+        [Test]
+        public async Task TransparentReconnectRefreshesConditionsAfterMissingServerIdAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            var handler = new Mock<IServerRedundancyHandler>();
+            string serverId = "server-a";
+            handler.Setup(value => value.FetchRedundancyInfoAsync(
+                    It.IsAny<ISession>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<ServerRedundancyInfo>(new ServerRedundancyInfo
+                {
+                    Mode = RedundancySupport.Transparent,
+                    CurrentServerId = Volatile.Read(ref serverId)
+                }));
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions(), timeout.Token, redundancyHandler: handler.Object)
+                .ConfigureAwait(false);
+            var recorder = new FailoverNotificationRecorder();
+            ISubscription subscription = session.RequireSubscriptionManager().Add(
+                recorder,
+                OptionsFactory.Create(new Subscriptions.SubscriptionOptions
+                {
+                    PublishingEnabled = true,
+                    PublishingInterval = TimeSpan.FromMilliseconds(100)
+                }));
+            Assert.That(subscription.MonitoredItems.TryAdd(
+                "Conditions",
+                OptionsFactory.Create(new Subscriptions.MonitoredItems.MonitoredItemOptions
+                {
+                    StartNodeId = ObjectIds.Server,
+                    AttributeId = Attributes.EventNotifier,
+                    QueueSize = 10,
+                    Filter = CreateRefreshEventFilter()
+                }),
+                out Subscriptions.MonitoredItems.IMonitoredItem? conditions), Is.True);
+            await WaitUntilAsync(() => conditions?.Created == true, timeout.Token).ConfigureAwait(false);
+
+            Volatile.Write(ref serverId, string.Empty);
+            await session.ReconnectAsync(null, null, timeout.Token).ConfigureAwait(false);
+            Assert.That(session.RedundancyInfo?.CurrentServerId, Is.Empty);
+            Assert.That(recorder.RefreshMarkers, Is.Empty);
+
+            Volatile.Write(ref serverId, "server-b");
+            await session.ReconnectAsync(null, null, timeout.Token).ConfigureAwait(false);
+            await WaitUntilAsync(() => recorder.RefreshMarkers.Contains(ObjectTypeIds.RefreshEndEventType),
+                timeout.Token).ConfigureAwait(false);
+            Assert.That(recorder.RefreshMarkers, Is.EqualTo(new[]
+            {
+                ObjectTypeIds.RefreshStartEventType, ObjectTypeIds.RefreshEndEventType
+            }));
+        }
+
+        /// <summary>
+        /// A new session restores local subscriptions after the announced Maintenance interval.
+        /// </summary>
+        [Test]
+        public async Task MaintenanceRecoveryRecreatesSubscriptionsAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            set.Primary.SetServiceLevel(ServiceLevels.Maximum);
+            set.Backup.SetServiceLevel(ServiceLevels.NoData);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ServiceLevelMonitoringInterval = TimeSpan.FromMilliseconds(100) },
+                timeout.Token).ConfigureAwait(false);
+
+            NamespaceTable namespaceUris = session.NamespaceUris;
+            StringTable serverUris = session.ServerUris;
+            var recorder = new FailoverNotificationRecorder();
+            ISubscriptionManager manager = session.RequireSubscriptionManager();
+            ISubscription subscription = manager.Add(
+                recorder,
+                OptionsFactory.Create(new Subscriptions.SubscriptionOptions
+                {
+                    PublishingEnabled = true,
+                    PublishingInterval = TimeSpan.FromMilliseconds(100),
+                    KeepAliveCount = 10,
+                    LifetimeCount = 100
+                }));
+            Assert.That(subscription.MonitoredItems.TryAdd(
+                "CurrentTime",
+                OptionsFactory.Create(new Subscriptions.MonitoredItems.MonitoredItemOptions
+                {
+                    StartNodeId = VariableIds.Server_ServerStatus_CurrentTime,
+                    SamplingInterval = TimeSpan.FromMilliseconds(100),
+                    QueueSize = 1
+                }),
+                out _), Is.True);
+            await WaitUntilAsync(() => recorder.Count > 0, timeout.Token).ConfigureAwait(false);
+
+            set.Primary.SetEstimatedReturnTime(DateTime.UtcNow.AddSeconds(4));
+            set.Primary.SetServiceLevel(ServiceLevels.Maintenance);
+            await WaitUntilAsync(
+                () => session.StateMachine.State == ConnectionState.Disconnected && set.Primary.SessionCount == 0,
+                timeout.Token).ConfigureAwait(false);
+            DateTime restoredAt = DateTime.UtcNow;
+            set.Primary.SetServiceLevel(ServiceLevels.Maximum);
+
+            await WaitUntilAsync(() => session.StateMachine.IsConnected, timeout.Token).ConfigureAwait(false);
+            await WaitUntilAsync(() => recorder.LatestSourceTimestamp > restoredAt, timeout.Token)
+                .ConfigureAwait(false);
+            Assert.That(session.MessageContext.NamespaceUris, Is.SameAs(namespaceUris));
+            Assert.That(session.MessageContext.ServerUris, Is.SameAs(serverUris));
+            Assert.That(manager.Items.Single(), Is.SameAs(subscription));
+            Assert.That(recorder.Errors, Is.Empty);
         }
 
         /// <summary>
@@ -391,14 +775,19 @@ namespace Opc.Ua.Client.Tests
             await using UaManagedSession session = await set.ConnectAsync(
                 new ServerRedundancyOptions(), timeout.Token, channelManager: channels).ConfigureAwait(false);
             Assert.That(set.Primary.SessionCount, Is.EqualTo(1));
-            var states = new ConcurrentQueue<ConnectionState>();
-            session.ConnectionStateChanged += (_, e) => states.Enqueue(e.NewState);
+            ConcurrentQueue<ConnectionState> states = RecordStatesAfterConnect(session);
 
             await session.FailoverAsync(set.Backup.Endpoint, timeout.Token).ConfigureAwait(false);
-            await WaitUntilAsync(() => states.Contains(ConnectionState.Connected), timeout.Token).ConfigureAwait(false);
+            await WaitUntilAsync(
+                () => states.SkipWhile(s => s != ConnectionState.Failover).Contains(ConnectionState.Connected),
+                timeout.Token).ConfigureAwait(false);
 
             Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
-            Assert.That(states.ToArray(), Is.EqualTo(new[] { ConnectionState.Failover, ConnectionState.Connected }));
+            // the Connected change of the initial connect can be raised after the handler is
+            // attached; only the transitions from the failover on belong to this call.
+            Assert.That(
+                states.SkipWhile(s => s != ConnectionState.Failover).ToArray(),
+                Is.EqualTo(new[] { ConnectionState.Failover, ConnectionState.Connected }));
             DataValue level = await session.ReadValueAsync(VariableIds.Server_ServiceLevel, timeout.Token)
                 .ConfigureAwait(false);
             Assert.That(level.GetValue<byte>(0), Is.EqualTo(230));
@@ -456,6 +845,24 @@ namespace Opc.Ua.Client.Tests
             return session.ConfiguredEndpoint.Description.Server?.ApplicationUri;
         }
 
+        /// <summary>
+        /// Records the connection states the session enters from now on. The connect
+        /// call can return before the notification of the initial Connecting to Connected
+        /// transition is delivered, so that late notification is not recorded.
+        /// </summary>
+        private static ConcurrentQueue<ConnectionState> RecordStatesAfterConnect(UaManagedSession session)
+        {
+            var states = new ConcurrentQueue<ConnectionState>();
+            session.ConnectionStateChanged += (_, e) =>
+            {
+                if (e.PreviousState != ConnectionState.Connecting)
+                {
+                    states.Enqueue(e.NewState);
+                }
+            };
+            return states;
+        }
+
         private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct)
         {
             while (!condition())
@@ -481,6 +888,31 @@ namespace Opc.Ua.Client.Tests
         private static RedundantServer Member(ServerRedundancyInfo info, RedundantMember member)
         {
             return info.RedundantServers.ToList().Single(s => s.ServerUri == member.ApplicationUri);
+        }
+
+        private static EventFilter CreateRefreshEventFilter()
+        {
+            return new EventFilter
+            {
+                SelectClauses =
+                [
+                    new SimpleAttributeOperand
+                    {
+                        TypeDefinitionId = ObjectTypeIds.BaseEventType,
+                        BrowsePath = [new QualifiedName(BrowseNames.EventType)],
+                        AttributeId = Attributes.Value
+                    }
+                ]
+            };
+        }
+
+        private static void RecordRefreshMarker(ArrayOf<Variant> fields, ConcurrentQueue<NodeId> markers)
+        {
+            if (fields.Count != 0 && fields[0].TryGetValue(out NodeId eventType) &&
+                (eventType == ObjectTypeIds.RefreshStartEventType || eventType == ObjectTypeIds.RefreshEndEventType))
+            {
+                markers.Enqueue(eventType);
+            }
         }
 
         private static async Task<ServerRedundancyInfo> WaitForResolvedMemberAsync(
@@ -521,7 +953,7 @@ namespace Opc.Ua.Client.Tests
 
             public ITelemetryContext Telemetry { get; }
 
-            public static async Task<RedundantSet> StartAsync(CancellationToken ct)
+            public static async Task<RedundantSet> StartAsync(CancellationToken ct, string? backupMemberUri = null)
             {
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
                 string root = Path.Combine(Path.GetTempPath(), "redundancy-" + Guid.NewGuid().ToString("N")[..8]);
@@ -530,13 +962,14 @@ namespace Opc.Ua.Client.Tests
                 {
                     set.Primary = await RedundantMember.StartAsync(root, "Primary").ConfigureAwait(false);
                     set.Backup = await RedundantMember.StartAsync(root, "Backup").ConfigureAwait(false);
-                    await set.Primary.PublishSetAsync([set.Backup.ApplicationUri], ct).ConfigureAwait(false);
+                    await set.Primary.PublishSetAsync([backupMemberUri ?? set.Backup.ApplicationUri], ct)
+                        .ConfigureAwait(false);
                     await set.Backup.PublishSetAsync([set.Primary.ApplicationUri], ct).ConfigureAwait(false);
                     await set.Client.LoadClientConfigurationAsync(root, "RedundancyClient").ConfigureAwait(false);
                     set.Primary.Endpoint = await set.Client.GetEndpointAsync(
-                        new Uri(set.Primary.Url), SecurityPolicies.None).ConfigureAwait(false);
+                        new Uri(set.Primary.Url), SecurityPolicies.Basic256Sha256).ConfigureAwait(false);
                     set.Backup.Endpoint = await set.Client.GetEndpointAsync(
-                        new Uri(set.Backup.Url), SecurityPolicies.None).ConfigureAwait(false);
+                        new Uri(set.Backup.Url), SecurityPolicies.Basic256Sha256).ConfigureAwait(false);
                     return set;
                 }
                 catch
@@ -551,9 +984,10 @@ namespace Opc.Ua.Client.Tests
                 CancellationToken ct,
                 bool withRedundancyHandler = true,
                 ConfiguredEndpoint? backupEndpoint = null,
-                ISessionFactory? sessionFactory = null,
                 IUserIdentity? identity = null,
-                IClientChannelManager? channelManager = null)
+                IClientChannelManager? channelManager = null,
+                ISubscriptionEngineFactory? engineFactory = null,
+                IServerRedundancyHandler? redundancyHandler = null)
             {
                 var resolver = new MemberEndpointResolver(new Dictionary<string, ConfiguredEndpoint>
                 {
@@ -563,14 +997,15 @@ namespace Opc.Ua.Client.Tests
                 return UaManagedSession.CreateAsync(
                     Client.Config,
                     Primary.Endpoint,
-                    sessionFactory ?? Client.SessionFactory,
+                    Client.SessionFactory,
                     identity: identity,
-                    redundancyHandler: withRedundancyHandler
+                    redundancyHandler: redundancyHandler ?? (withRedundancyHandler
                         ? new DefaultServerRedundancyHandler(resolver, options: options)
-                        : null,
+                        : null),
                     telemetry: Telemetry,
                     channelManager: channelManager,
-                    serverRedundancy: options,
+                    engineFactory: engineFactory,
+                    serverRedundancy: options with { ExpectedServerApplicationUri = Primary.ApplicationUri },
                     ct: ct);
             }
 
@@ -616,6 +1051,12 @@ namespace Opc.Ua.Client.Tests
                 m_setServiceLevel = ((IServerServiceLevelControl)server.CurrentInstance).ClaimServiceLevelControl();
                 server.CurrentInstance.SessionManager.SessionCreated +=
                     (_, _) => Interlocked.Increment(ref m_createdSessions);
+                server.CurrentInstance.SessionManager.SessionActivated +=
+                    (session, _) =>
+                    {
+                        ActivatedIdentityTypes.Enqueue(session.EffectiveIdentity.TokenType);
+                        ActivatedIdentityNames.Enqueue(session.EffectiveIdentity.DisplayName);
+                    };
             }
 
             public string ApplicationUri { get; }
@@ -634,6 +1075,10 @@ namespace Opc.Ua.Client.Tests
             /// </summary>
             public int CreatedSessionCount => Volatile.Read(ref m_createdSessions);
 
+            public ConcurrentQueue<UserTokenType> ActivatedIdentityTypes { get; } = new();
+
+            public ConcurrentQueue<string> ActivatedIdentityNames { get; } = new();
+
             public static async Task<RedundantMember> StartAsync(string root, string name, int reverseConnectTimeout = 0)
             {
                 var fixture = new ServerFixture<ReferenceServer>(context => new ReferenceServer(context))
@@ -645,6 +1090,8 @@ namespace Opc.Ua.Client.Tests
                 string pki = Path.Combine(root, name);
                 await fixture.LoadConfigurationAsync(pki).ConfigureAwait(false);
                 fixture.Config.ApplicationUri = Utils.ReplaceLocalhost("urn:localhost:UA:RedundantMember:" + name);
+                fixture.Config.ServerConfiguration!.UserTokenPolicies =
+                    [new(UserTokenType.Anonymous), new(UserTokenType.UserName)];
                 ReferenceServer server = await fixture.StartAsync(pki).ConfigureAwait(false);
                 return new RedundantMember(fixture, server);
             }
@@ -652,6 +1099,11 @@ namespace Opc.Ua.Client.Tests
             public void SetServiceLevel(byte level)
             {
                 m_setServiceLevel(level);
+            }
+
+            public void SetEstimatedReturnTime(DateTime time)
+            {
+                m_server.CurrentInstance.ServerObject!.EstimatedReturnTime!.Value = time;
             }
 
             /// <summary>
@@ -701,7 +1153,9 @@ namespace Opc.Ua.Client.Tests
                     ? serverObject.ServiceLevel!
                     : variableId == VariableIds.Server_ServerStatus_State
                         ? serverObject.ServerStatus!.State!
-                        : serverObject.ServerRedundancy!.RedundantServerArray!;
+                        : variableId == VariableIds.Server_NamespaceArray
+                            ? serverObject.NamespaceArray!
+                            : serverObject.ServerRedundancy!.RedundantServerArray!;
                 variable.AccessLevel = AccessLevels.None;
                 variable.UserAccessLevel = AccessLevels.None;
                 variable.ClearChangeMasks(server.DefaultSystemContext, false);
@@ -725,53 +1179,17 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
-        /// Records the endpoint and identity of every session the factory creates
-        /// without a reverse connection.
+        /// Records data changes and condition refresh markers from a subscription.
         /// </summary>
-        private sealed class RecordingSessionFactory : DefaultSessionFactory
-        {
-            public RecordingSessionFactory(ITelemetryContext telemetry)
-                : base(telemetry)
-            {
-            }
-
-            public ConcurrentQueue<(ConfiguredEndpoint Endpoint, IUserIdentity? Identity)> Calls { get; } = new();
-
-            public override Task<ISession> CreateAsync(
-                ApplicationConfiguration configuration,
-                ConfiguredEndpoint endpoint,
-                bool updateBeforeConnect,
-                bool checkDomain,
-                string sessionName,
-                uint sessionTimeout,
-                IUserIdentity? identity,
-                ArrayOf<string> preferredLocales,
-                CancellationToken ct = default)
-            {
-                Calls.Enqueue((endpoint, identity));
-                return base.CreateAsync(
-                    configuration,
-                    endpoint,
-                    updateBeforeConnect,
-                    checkDomain,
-                    sessionName,
-                    sessionTimeout,
-                    identity,
-                    preferredLocales,
-                    ct);
-            }
-        }
-
-        /// <summary>
-        /// Records the source timestamps of the data changes of a subscription.
-        /// </summary>
-        private sealed class DataChangeRecorder : ISubscriptionNotificationHandler
+        private sealed class FailoverNotificationRecorder : ISubscriptionNotificationHandler
         {
             public int Count => Volatile.Read(ref m_count);
 
             public DateTime LatestSourceTimestamp => new(Interlocked.Read(ref m_latestTicks), DateTimeKind.Utc);
 
             public ConcurrentQueue<StatusCode> Errors { get; } = new();
+
+            public ConcurrentQueue<NodeId> RefreshMarkers { get; } = new();
 
             public ValueTask OnDataChangeNotificationAsync(
                 ISubscription subscription,
@@ -812,6 +1230,10 @@ namespace Opc.Ua.Client.Tests
                 PublishState publishStateMask,
                 IReadOnlyList<string> stringTable)
             {
+                foreach (EventNotification value in notification.Span)
+                {
+                    RecordRefreshMarker(value.Fields, RefreshMarkers);
+                }
                 return default;
             }
 
