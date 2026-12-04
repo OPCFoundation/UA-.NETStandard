@@ -209,8 +209,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                     using (Assert.EnterMultipleScope())
                     {
-                        Assert.That(firstIndexDuringCreate, Is.EqualTo(2));
-                        Assert.That(secondIndexDuringCreate, Is.EqualTo(3),
+                        // Asynchronous factories reserve their namespaces in registration order.
+                        Assert.That(firstIndexDuringCreate, Is.EqualTo(twoFactories ? 3 : 2));
+                        Assert.That(secondIndexDuringCreate, Is.EqualTo(twoFactories ? 2 : 3),
                             "Repeated declarations must not consume an extra namespace index.");
                         Assert.That(sharedNamespaces!.GetIndex(Ua.Namespaces.OpcUa + "Diagnostics"), Is.EqualTo(4));
                         Assert.That(sharedNamespaces.GetIndex(discoveredUri) >= 0, Is.EqualTo(!reject));

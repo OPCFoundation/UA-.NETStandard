@@ -508,11 +508,24 @@ namespace Opc.Ua.Server
             ArrayOf<string> Profiles) : INodeManagerReadImage;
 
         /// <summary>
-        /// Finds the routed manager's contribution.
+        /// Finds the routed manager's contribution, including a resource behind a synchronous adapter.
         /// </summary>
         private static IConformanceContributor? GetNodeManagerContributor(IAsyncNodeManager manager)
         {
-            return manager as IConformanceContributor;
+            if (manager is IConformanceContributor contributor)
+            {
+                return contributor;
+            }
+            // TODO: Drop the synchronous contribution lookup when legacy managers are removed.
+#pragma warning disable CS0618, UA0031 // Keep contributions from wrapped synchronous managers.
+            INodeManager? synchronous = manager.SyncNodeManager;
+#pragma warning restore CS0618, UA0031
+            if (synchronous is SyncNodeManagerAdapter adapter)
+            {
+                return adapter as IConformanceContributor ??
+                    adapter.AsyncNodeManager as IConformanceContributor;
+            }
+            return synchronous as IConformanceContributor;
         }
 
         /// <summary>

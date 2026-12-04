@@ -2552,7 +2552,8 @@ namespace Opc.Ua.Server
                         ? manager
                         : GetIdentity(synchronous.AsyncNodeManager);
                 }
-                return resource as IAsyncNodeManager ?? manager;
+                // Facades over one plain synchronous manager share the first facade as identity.
+                return resource as IAsyncNodeManager ?? s_syncResourceIdentities.GetValue(resource, _ => manager);
 #pragma warning restore CS0618, UA0031
             });
         }
@@ -3224,6 +3225,12 @@ namespace Opc.Ua.Server
         private static readonly ConditionalWeakTable<IAsyncNodeManager, IAsyncNodeManager> s_resourceIdentities =
             new();
 #endif
+
+        /// <summary>The first facade seen for each plain synchronous manager, the identity every facade over it shares.</summary>
+#pragma warning disable CS0618, UA0031 // Plain synchronous managers still reach the runtime through SyncNodeManager.
+        private static readonly ConditionalWeakTable<INodeManager, IAsyncNodeManager> s_syncResourceIdentities =
+            new();
+#pragma warning restore CS0618, UA0031
 
         /// <summary>Serializes the cleanup of generations that no server registry associates.</summary>
         private static readonly Lock s_isolatedCleanupLock = new();
