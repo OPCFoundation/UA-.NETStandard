@@ -397,10 +397,8 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             using (var decoder = new XmlDecoder(
                 XmlReader.Create(new StringReader(xml), CoreUtils.DefaultXmlReaderSettings()),
-                context)
-            {
-                TreatWhitespaceOnlyStringsAsEmpty = true
-            })
+                context,
+                new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true }))
             {
                 decoder.PushNamespace(kNs);
                 LocalizedText text = decoder.ReadLocalizedText("Text");
