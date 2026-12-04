@@ -370,23 +370,28 @@ out of an older line.
 Ports an already-merged, already-tested fix from `master` onto a release
 branch for an upcoming patch.
 
-For the 2.0 line, port the fix onto `master20` instead of
-`release/2.0`: branch from `origin/master20` and open the PR against
-`master20`. The fix then reaches `release/2.0` with the next patch's
-`master20` merge. A fix that is written on `master20` first must also be
-ported forward to `master`.
+The **backport target** below is the branch that collects fixes for the
+line's next patch:
+
+- For the 2.0 line it is `master20`, never `release/2.0` directly. The fix
+  reaches `release/2.0` with the next patch's `master20` merge (see
+  [Patch release](#patch-release) step 2). A fix that is written on
+  `master20` first must also be ported forward to `master`.
+- For every other line it is the release branch itself,
+  `release/<major>.<minor>`.
 
 **Owner**: any contributor.
 
 **Preconditions**: the fix already has a merged commit on `master`; the
-[common preflight](#common-preflight) is complete; you know the target
-`release/<major>.<minor>` branch and the commit SHA to port.
+[common preflight](#common-preflight) is complete; you know the
+backport target and the commit SHA to port.
 
-1. Branch from the release line, not from `master`:
+1. Branch from the backport target, not from `master`. For the 2.0 line:
    ```powershell
-   git fetch origin release/2.0
-   git switch -c backport-<short-description> origin/release/2.0
+   git fetch origin master20
+   git switch -c backport-<short-description> origin/master20
    ```
+   For another line, use `release/<major>.<minor>` in place of `master20`.
 
 2. Cherry-pick the fix with traceability to its source commit. Never
    cherry-pick a version-only or release-preparation commit (that would
@@ -398,11 +403,11 @@ ported forward to `master`.
    unrelated `master`-only changes, and do not alter `version.json` or
    `preview-version.props` in this PR.
 
-3. Push and open a PR **against the release branch**
-   (`release/<major>.<minor>`, not `master`). Reference the original `master`
-   PR/commit in the description.
-   *Completion evidence*: required checks pass on the release branch build;
-   the PR is reviewed and merged.
+3. Push and open a PR **against the backport target** (`master20` for the
+   2.0 line, otherwise `release/<major>.<minor>`; never `master`). Reference
+   the original `master` PR/commit in the description.
+   *Completion evidence*: required checks pass on the backport target's
+   build; the PR is reviewed and merged.
 
 4. Confirm the fix is included in the next
    [Patch release](#patch-release) for that line.
