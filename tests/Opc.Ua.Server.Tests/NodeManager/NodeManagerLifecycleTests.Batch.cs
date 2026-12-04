@@ -1912,7 +1912,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns(new Mock<ICoreNodeManager>().Object);
                 Data.SetMainNodeManagerFactory(mainFactory.Object);
                 ServingManager = CreateManager(DeterministicServerMock.TestNamespaceUri);
-                Master = new MasterNodeManager(Data, configuration, null, [ServingManager.Object], null);
+                Master = new MasterNodeManager(Data, configuration, null, ServingManager.Object);
                 Data.SetNodeManager(Master);
                 var host = new Mock<INodeManagerLifecycleHost>(MockBehavior.Strict);
                 host.SetupGet(value => value.CurrentInstance).Returns(Data);

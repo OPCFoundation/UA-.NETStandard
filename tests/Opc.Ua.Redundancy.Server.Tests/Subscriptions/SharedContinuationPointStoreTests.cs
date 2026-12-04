@@ -277,7 +277,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                         MaxBrowseContinuationPoints = 10
                     }
                 },
-                null);
+                (string?)null);
         }
     }
 }

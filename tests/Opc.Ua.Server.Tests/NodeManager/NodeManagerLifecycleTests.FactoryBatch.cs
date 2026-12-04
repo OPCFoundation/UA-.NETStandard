@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -87,17 +85,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         /// <param name="sharedStore">Whether both generations use the same backend instance.</param>
         /// <param name="publish">Whether the replacement is committed or abandoned.</param>
-        /// <param name="adapted">Whether both managers are hosted through their synchronous adapters.</param>
-        [TestCase(true, true, false)]
-        [TestCase(false, true, false)]
-        [TestCase(true, false, false)]
-        [TestCase(false, false, false)]
-        [TestCase(true, true, true)]
-        [TestCase(false, true, true)]
-        [TestCase(true, false, true)]
-        [TestCase(false, false, true)]
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(false, false)]
         public async Task AliasReplacementOwnsRegistrationAcrossPhysicalRetirementAsync(
-            bool sharedStore, bool publish, bool adapted)
+            bool sharedStore, bool publish)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             CancellationToken ct = timeout.Token;
@@ -128,8 +121,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ChangePreparer.StagingServer? claim = ChangePreparer.GetServer(current.NodeManager);
                 Assert.That(claim, Is.Not.Null);
                 Assert.That(ChangePreparer.GetServer(managers[0]), Is.SameAs(claim));
-                Assert.That(ChangePreparer.GetServer(new AsyncNodeManagerAdapter(managers[0].SyncNodeManager)),
-                    Is.SameAs(claim));
                 Assert.That(registry.GetStoreForCategory(category), Is.SameAs(originalStore));
                 await using ILifecycleWriter exactWriter2 = await Capture(
                     m_server.NodeManagerLifecycle, current).BeginAsync(ct).ConfigureAwait(false);
@@ -205,11 +196,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             It.IsAny<IAsyncNodeManager>(), It.IsAny<CancellationToken>()))
                             .Returns(new ValueTask<ArrayOf<LocalReference>>([]));
                         managers.Add(manager.Object);
-                        if (adapted)
-                        {
-                            return new ValueTask<IAsyncNodeManager>(
-                                new AsyncNodeManagerAdapter(manager.Object.SyncNodeManager));
-                        }
                         return new ValueTask<IAsyncNodeManager>(manager.Object);
                     });
                 return factory.Object;
@@ -377,8 +363,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     server.NodeManager.RegisterNamespaceManager(discoveredUri, manager.Object);
                     server.NodeManager.RegisterNamespaceManager(discoveredUri, manager.Object);
                     server.NodeManager.RegisterNamespaceManager(removedUri, manager.Object);
-                    Assert.That(server.NodeManager.UnregisterNamespaceManager(
-                        removedUri, manager.Object.SyncNodeManager!), Is.True);
+                    Assert.That(server.NodeManager.UnregisterNamespaceManager(removedUri, manager.Object), Is.True);
                     Assert.That(server.NodeManager.UnregisterNamespaceManager(removedUri, manager.Object), Is.False);
                 })
                 .Returns(default(ValueTask));
@@ -471,22 +456,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Concurrent factories returning one manager cannot both claim its staging metadata.
         /// </summary>
-        /// <param name="adapted">Whether each factory call returns a fresh round-trip facade.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ConcurrentCandidateClaimsHaveExactlyOneOwnerAsync(bool adapted)
+        [Test]
+        public async Task ConcurrentCandidateClaimsHaveExactlyOneOwnerAsync()
         {
             var first = new ChangePreparer(m_server.CurrentInstance);
             var second = new ChangePreparer(m_server.CurrentInstance);
             Mock<IAsyncNodeManager> manager = CreateLifecycleNodeManager(kModelNamespaceUri);
-            manager.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(manager.Object));
             IAsyncNodeManager resource = manager.Object;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns(() => new ValueTask<IAsyncNodeManager>(adapted
-                    ? new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(resource))
-                    : resource));
+                .Returns(() => new ValueTask<IAsyncNodeManager>(resource));
             using var claims = new Barrier(2);
             bool[] results = await Task.WhenAll(
                 Task.Run(() => ClaimAsync(first)),
@@ -691,15 +671,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// A factory cannot restore a retired owner while an admitted operation still prevents its reclamation.
         /// </summary>
-        /// <param name="synchronous">Whether a fresh adapter returns the same synchronous resource identity.</param>
-        /// <param name="roundtrip">
-        /// Whether a fresh adapter wraps the retiring asynchronous resource's sync facade.
-        /// </param>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        public async Task FactoryCannotRestoreRetiringGenerationBeforeItsAdmissionDrainsAsync(
-            bool synchronous, bool roundtrip)
+        [Test]
+        public async Task FactoryCannotRestoreRetiringGenerationBeforeItsAdmissionDrainsAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             TrackingLifecycleNodeManager? tracked = null;
@@ -708,11 +681,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
                 {
-                    if (synchronous)
-                    {
-                        return new ValueTask<IAsyncNodeManager>(new AsyncNodeManagerAdapter(
-                            new ReferenceSynchronousNodeManager(server, configuration)));
-                    }
                     tracked = new TrackingLifecycleNodeManager(
                         server, configuration, m_logger, kModelNamespaceUri, kFirstRegistrationValue);
                     return new ValueTask<IAsyncNodeManager>(tracked);
@@ -751,9 +719,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var host = (IDynamicNodeManagerBatchHost)m_server.CurrentInstance.NodeManager;
                 NodeManagerRoutingTable.RoutingSnapshot view = host.RoutingRevision;
                 long revision = lifecycle.Revision;
-                IAsyncNodeManager reused = synchronous || roundtrip
-                    ? new AsyncNodeManagerAdapter(RequireLifecycleValue(original.NodeManager.SyncNodeManager))
-                    : original.NodeManager;
+                IAsyncNodeManager reused = original.NodeManager;
                 var reuseFactory = new Mock<IAsyncNodeManagerFactory>();
                 reuseFactory.Setup(value => value.CreateAsync(
                     It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
@@ -1184,21 +1150,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ],
                 DefaultNamespaceUri = RuntimeNodeSetTestServer.NamespaceUri
             };
-        }
-
-        /// <summary>
-        /// Supplies the synchronous fixture's real reload capability through the transparent stack adapter.
-        /// </summary>
-        private sealed partial class ReferenceSynchronousNodeManager : INodeManagerReloadParticipant
-        {
-            /// <inheritdoc/>
-            public ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(
-                IAsyncNodeManager replacement,
-                CancellationToken ct = default)
-            {
-                ct.ThrowIfCancellationRequested();
-                return new ValueTask<ArrayOf<LocalReference>>([]);
-            }
         }
 
         private sealed class ForeignBatchFactory(IEncodeableFactory factory) : IEncodeableFactory

@@ -257,79 +257,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Calling the obsolete overload starts a top-level registration through the registration overload.
-        /// </summary>
-        [Test]
-        public async Task ObsoleteOverloadStartsTopLevelRegistrationAsync()
-        {
-            await using ProbeNodeManager manager = CreateManager();
-            BaseObjectState root = CreateObject(manager, "ObsoleteRoot");
-            BaseObjectState child = CreateChild(manager, root, "ObsoleteChild");
-            ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
-            var announced = new ConcurrentQueue<NodeState>();
-            addressSpace.NodeAdded += announced.Enqueue;
-
-            await manager.RegisterThroughObsoleteOverloadAsync(root).AsTask()
-                .WaitAsync(kDeadline).ConfigureAwait(false);
-
-            Assert.That(announced, Is.EqualTo(new NodeState[] { root }));
-            Assert.That(manager.Registrations.Select(entry => (entry.Node, entry.IsNested)), Is.EqualTo(new[]
-            {
-                ((NodeState)root, false),
-                ((NodeState)child, true)
-            }));
-        }
-
-        /// <summary>
-        /// A node manager that still overrides the obsolete overload keeps working on every registration
-        /// path; its override runs once for every node, only the registration guarantees are reduced.
-        /// </summary>
-        /// <exception cref="ArgumentOutOfRangeException"></exception>
-        [TestCase("top-level")]
-        [TestCase("address-space")]
-        [TestCase("add-nodes")]
-        public async Task ObsoleteOverrideStillRegistersNodesAsync(string path)
-        {
-            await using LegacyOverrideNodeManager manager = CreateLegacyManager();
-            BaseObjectState parent = CreateObject(manager, "LegacyParent");
-            BaseObjectState child = CreateChild(manager, parent, "LegacyChild");
-            ILocalAddressSpace addressSpace = ((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace();
-            var announced = new ConcurrentQueue<NodeState>();
-            addressSpace.NodeAdded += announced.Enqueue;
-
-            switch (path)
-            {
-                case "top-level":
-                    await manager.AddPredefinedNodeAsync(parent).AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
-                    break;
-                case "address-space":
-                    await addressSpace.AddOrUpdateNodeAsync(parent).AsTask()
-                        .WaitAsync(kDeadline).ConfigureAwait(false);
-                    break;
-                case "add-nodes":
-                    await manager.AddPredefinedNodeAsync(parent).AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
-                    var requested = new NodeId("LegacyRequested", manager.NamespaceIndexes[0]);
-                    (ServiceResult result, NodeId added) = await manager.AddNodeAsync(
-                        CreateAddNodesContext(), CreateAddNodesItem(manager, parent, requested, "Requested"))
-                        .AsTask().WaitAsync(kDeadline).ConfigureAwait(false);
-                    Assert.That(ServiceResult.IsGood(result), Is.True, $"AddNodes failed: {result}");
-                    Assert.That(added, Is.EqualTo(requested));
-                    Assert.That(addressSpace.TryGetNode(requested, out NodeState? created), Is.True);
-                    Assert.That(manager.Overridden, Does.Contain(created));
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(path));
-            }
-
-            Assert.That(manager.Overridden.Count(node => ReferenceEquals(node, parent)), Is.EqualTo(1));
-            Assert.That(manager.Overridden.Count(node => ReferenceEquals(node, child)), Is.EqualTo(1));
-            Assert.That(addressSpace.TryGetNode(parent.NodeId, out NodeState? indexedParent), Is.True);
-            Assert.That(indexedParent, Is.SameAs(parent));
-            Assert.That(addressSpace.TryGetNode(child.NodeId, out NodeState? indexedChild), Is.True);
-            Assert.That(indexedChild, Is.SameAs(child));
-            Assert.That(announced, Does.Contain(parent));
-        }
-        /// <summary>
         /// An external write in escaped work must not inherit the framework-bump notification suppression.
         /// </summary>
         [TestCase(false)]
@@ -509,15 +436,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             IServerInternal server = CreateServer(out MonitoredItemQueueFactory queues);
             return new ProbeNodeManager(server, queues);
-        }
-
-        /// <summary>
-        /// Creates a socket-free manager that overrides the obsolete registration overload.
-        /// </summary>
-        private static LegacyOverrideNodeManager CreateLegacyManager()
-        {
-            IServerInternal server = CreateServer(out MonitoredItemQueueFactory queues);
-            return new LegacyOverrideNodeManager(server, queues);
         }
 
         /// <summary>
@@ -705,16 +623,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Starts a registration through the obsolete overload.
-            /// </summary>
-            public ValueTask RegisterThroughObsoleteOverloadAsync(NodeState node)
-            {
-#pragma warning disable CS0618 // Type or member is obsolete
-                return AddPredefinedNodeAsync(SystemContext, node);
-#pragma warning restore CS0618 // Type or member is obsolete
-            }
-
-            /// <summary>
             /// Seeds the adapter's dictionary inside its supplied add delegate.
             /// </summary>
             public void Index(NodeState node)
@@ -773,53 +681,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await probe(predefinedNode).ConfigureAwait(false);
                 }
                 return predefinedNode;
-            }
-
-            /// <summary>The test-owned queue factory.</summary>
-            private readonly MonitoredItemQueueFactory m_queues;
-        }
-
-        /// <summary>
-        /// A node manager written against the obsolete registration overload.
-        /// </summary>
-        private sealed class LegacyOverrideNodeManager : AsyncCustomNodeManager
-        {
-            /// <summary>
-            /// Creates the manager.
-            /// </summary>
-            public LegacyOverrideNodeManager(IServerInternal server, MonitoredItemQueueFactory queues)
-                : base(server, new ApplicationConfiguration
-                {
-                    ServerConfiguration = new ServerConfiguration()
-                }, new Mock<ILogger>().Object, "urn:opcfoundation.org:Tests:F12")
-            {
-                m_queues = queues;
-            }
-
-            /// <summary>
-            /// Gets every node the obsolete override saw, in order.
-            /// </summary>
-            public ConcurrentQueue<NodeState> Overridden { get; } = new();
-
-            /// <inheritdoc/>
-            public override bool AllowNodeManagement => true;
-
-            /// <inheritdoc/>
-            public override async ValueTask DisposeAsync()
-            {
-                await base.DisposeAsync().ConfigureAwait(false);
-                m_queues.Dispose();
-            }
-
-            /// <inheritdoc/>
-            [Obsolete("Exercises the obsolete overload.")]
-            protected override ValueTask AddPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState node,
-                CancellationToken cancellationToken = default)
-            {
-                Overridden.Enqueue(node);
-                return base.AddPredefinedNodeAsync(context, node, cancellationToken);
             }
 
             /// <summary>The test-owned queue factory.</summary>

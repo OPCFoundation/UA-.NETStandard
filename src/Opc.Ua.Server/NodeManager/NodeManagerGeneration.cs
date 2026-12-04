@@ -2203,13 +2203,6 @@ namespace Opc.Ua.Server
                 server = custom.Server;
                 return server is not null;
             }
-#pragma warning disable CS0618, UA0031 // The synchronous base class still exposes its server.
-            if (owner.SyncNodeManager is CustomNodeManager2 synchronous)
-            {
-                server = synchronous.Server;
-                return server is not null;
-            }
-#pragma warning restore CS0618, UA0031
             server = null;
             return false;
         }
@@ -2504,36 +2497,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Creates a generation-lookup key, normalizing stack adapters but not other custom facades.
+        /// Creates a generation-lookup key. Custom facades are not normalized.
         /// </summary>
         /// <param name="nodeManager">The manager to normalize for generation lookup.</param>
         /// <returns>The normalized lookup key.</returns>
         internal static IAsyncNodeManager GetGenerationIdentity(IAsyncNodeManager nodeManager)
         {
-            if (!IsStandardAdapter(nodeManager))
-            {
-                return nodeManager;
-            }
-            // TODO: Remove legacy adapter normalization when synchronous managers are removed.
-#pragma warning disable CS0618, UA0031 // Normalize transparent legacy adapters without changing the generation key.
-            var adapter = (AsyncNodeManagerAdapter)nodeManager;
-            if (adapter.SyncNodeManager.GetType() == typeof(SyncNodeManagerAdapter))
-            {
-                var synchronous = (SyncNodeManagerAdapter)adapter.SyncNodeManager;
-                return GetGenerationIdentity(synchronous.AsyncNodeManager);
-            }
-            return adapter.SyncNodeManager.ToAsyncNodeManager();
-#pragma warning restore CS0618, UA0031
-        }
-
-        /// <summary>
-        /// Identifies the stack's transparent async adapter without treating subclasses as aliases.
-        /// </summary>
-        internal static bool IsStandardAdapter(IAsyncNodeManager nodeManager)
-        {
-#pragma warning disable CS0618, UA0031 // Only the exact legacy stack adapter is transparent.
-            return nodeManager.GetType() == typeof(AsyncNodeManagerAdapter);
-#pragma warning restore CS0618, UA0031
+            return nodeManager;
         }
 
         /// <summary>
@@ -2567,11 +2537,11 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="nodeManager">The facade supplied by the owner.</param>
         /// <returns>The canonical resource key.</returns>
-#pragma warning disable CS0618, UA0031 // Unwraps legacy adapters to one canonical identity.
         internal static IAsyncNodeManager GetIdentity(IAsyncNodeManager nodeManager)
         {
             return s_resourceIdentities.GetValue(nodeManager, static manager =>
             {
+#pragma warning disable CS0618, UA0031 // A facade names its resource through the legacy SyncNodeManager view.
                 if (manager.SyncNodeManager is not { } resource)
                 {
                     return manager;
@@ -2582,7 +2552,8 @@ namespace Opc.Ua.Server
                         ? manager
                         : GetIdentity(synchronous.AsyncNodeManager);
                 }
-                return resource.ToAsyncNodeManager();
+                return resource as IAsyncNodeManager ?? manager;
+#pragma warning restore CS0618, UA0031
             });
         }
 
@@ -3221,7 +3192,6 @@ namespace Opc.Ua.Server
             /// <summary>Records disposal without removing the physical resource's terminal tombstone.</summary>
             private bool m_cleanupDisposed;
         }
-#pragma warning restore CS0618, UA0031
 
         /// <summary>Serializes generation identity changes on writer paths.</summary>
         private readonly Lock m_lock = new();
@@ -3245,9 +3215,7 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// Process-wide on purpose. The memo guarantees that a facade's <see cref="IAsyncNodeManager.SyncNodeManager"/>
         /// getter, which is application code, runs once, during preparation and never after a publication
-        /// decision. The identity is a property of the facade object, not of a server, and it is derived from
-        /// <see cref="AsyncNodeManagerAdapterFactory.ToAsyncNodeManager"/>, whose adapter cache is process-wide
-        /// public behaviour anyway. A per-server memo would have to be threaded through every static caller,
+        /// decision. The identity is a property of the facade object, not of a server. A per-server memo would have to be threaded through every static caller,
         /// including the staging and validation paths, without isolating anything.
         /// </remarks>
 #if NET8_0_OR_GREATER

@@ -31,45 +31,10 @@ namespace Opc.Ua.Server
         private const string kSee = " See docs/migrate/2.0.3/node-managers.md.";
 
         /// <summary>
-        /// Message for <see cref="CustomNodeManager2"/>.
-        /// </summary>
-        public const string CustomNodeManager2 =
-            "CustomNodeManager2 is the synchronous node manager base class. Derive from AsyncCustomNodeManager, " +
-            "or use FluentNodeManagerBase / the [NodeManager] source generator for new code." + kSee;
-
-        /// <summary>
         /// Message for <see cref="INodeManager"/>, <see cref="INodeManager2"/> and <see cref="INodeManager3"/>.
         /// </summary>
         public const string INodeManager =
             "The synchronous INodeManager interfaces are deprecated. Implement IAsyncNodeManager and the " +
             "per-service capability interfaces (IReadAsyncNodeManager, ...), or derive from AsyncCustomNodeManager." + kSee;
-
-        /// <summary>
-        /// Message for <see cref="INodeManagerFactory"/>.
-        /// </summary>
-        public const string INodeManagerFactory =
-            "INodeManagerFactory creates synchronous node managers. Implement IAsyncNodeManagerFactory instead." + kSee;
-
-        /// <summary>
-        /// Message for <see cref="AsyncNodeManagerAdapter"/> and
-        /// <see cref="AsyncNodeManagerAdapterFactory.ToAsyncNodeManager"/>.
-        /// </summary>
-        public const string AsyncNodeManagerAdapter =
-            "AsyncNodeManagerAdapter wraps a synchronous INodeManager. Implement IAsyncNodeManager directly, " +
-            "or derive from AsyncCustomNodeManager." + kSee;
-
-        /// <summary>
-        /// Message for members that register or return synchronous node managers on the master node manager.
-        /// </summary>
-        public const string MasterSyncNodeManager =
-            "Synchronous INodeManager registration and lookup are deprecated. Use the IAsyncNodeManager " +
-            "overload (AsyncNodeManagers, GetManagerHandleAsync, RegisterNamespaceManager(string, IAsyncNodeManager))." + kSee;
-
-        /// <summary>
-        /// Message for members that register synchronous node manager factories.
-        /// </summary>
-        public const string SyncNodeManagerFactory =
-            "Registering an INodeManagerFactory is deprecated. Register an IAsyncNodeManagerFactory instead " +
-            "(AddNodeManager(IAsyncNodeManagerFactory), AsyncNodeManagerFactories)." + kSee;
     }
 }

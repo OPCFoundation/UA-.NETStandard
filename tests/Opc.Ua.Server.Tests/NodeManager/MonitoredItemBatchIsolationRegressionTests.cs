@@ -113,6 +113,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
                 var owner = new Mock<IAsyncNodeManager>();
+                owner.As<IAllEventsSubscriptionAsyncNodeManager>();
                 owner.SetupGet(value => value.NamespaceUris).Returns([uri]);
                 owner.Setup(value => value.GetManagerHandleAsync(
                         source.NodeId, It.IsAny<CancellationToken>()))
@@ -211,6 +212,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     int ownerNumber = ownerIndex;
                     var owner = new Mock<IAsyncNodeManager>();
+                    owner.As<IAllEventsSubscriptionAsyncNodeManager>();
                     owner.SetupGet(value => value.NamespaceUris).Returns(["urn:batch-owner:" + ownerIndex]);
                     owner.Setup(value => value.DeleteMonitoredItemsAsync(
                             It.IsAny<OperationContext>(), It.IsAny<IList<IMonitoredItem>>(),
@@ -270,9 +272,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     int ownerIndex = i;
                     var owner = Mock.Get(m_owners[i]);
-                    owner.Setup(value => value.SubscribeToAllEventsAsync(
+                    owner.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                             It.IsAny<OperationContext>(), 1, It.IsAny<IEventMonitoredItem>(),
-                            true, It.IsAny<CancellationToken>()))
+                            true, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                         .Returns(() => Unsubscribe(ownerIndex, all: true));
                     owner.Setup(value => value.SubscribeToEventsAsync(
                             It.IsAny<OperationContext>(), It.IsAny<object>(), 1, It.IsAny<IEventMonitoredItem>(),

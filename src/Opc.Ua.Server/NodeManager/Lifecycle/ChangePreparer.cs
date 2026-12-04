@@ -234,11 +234,7 @@ namespace Opc.Ua.Server
             }
             return identity is AsyncCustomNodeManager asynchronous
                 ? asynchronous.Server as StagingServer
-#pragma warning disable CS0618, UA0031 // Legacy CustomNodeManager2 owners stage through their server.
-                : identity is AsyncNodeManagerAdapter { SyncNodeManager: CustomNodeManager2 synchronous }
-                    ? synchronous.Server as StagingServer
-                    : null;
-#pragma warning restore CS0618, UA0031
+                : null;
         }
 
         /// <summary>

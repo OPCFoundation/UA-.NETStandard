@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -80,7 +77,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// A propagated origin cannot authorize another custom facade merely through shared resource association.
         /// </summary>
         [Test]
-        public void SourceOriginRejectsAnotherFacadeButAcceptsItsOwnerAliases()
+        public void SourceOriginRejectsAnotherFacadeButAcceptsItsOwnerAndResource()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
@@ -98,83 +95,30 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, owner.Object, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
                 using MasterNodeManager.SourceEmissionOrigin origin = parent!.Value.TransferToOrigin();
-                IAsyncNodeManager ownerAlias =
-                    new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(owner.Object));
-                IAsyncNodeManager candidateAlias =
-                    new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(candidate.Object));
                 MasterNodeManager.SourceEmissionAdmission? ownerAdmission = null;
                 MasterNodeManager.SourceEmissionAdmission? rawAdmission = null;
-                MasterNodeManager.SourceEmissionAdmission? aliasAdmission = null;
                 MasterNodeManager.SourceEmissionAdmission? candidateAdmission = null;
-                MasterNodeManager.SourceEmissionAdmission? candidateAliasAdmission = null;
                 try
                 {
                     bool ownerAccepted = origin.TryCapture(
                         master, owner.Object, generation.Reference, false, out ownerAdmission);
                     bool rawAccepted = origin.TryCapture(
                         master, resource.Object, generation.Reference, false, out rawAdmission);
-                    bool aliasAccepted = origin.TryCapture(
-                        master, ownerAlias, generation.Reference, false, out aliasAdmission);
                     bool candidateAccepted = origin.TryCapture(
                         master, candidate.Object, generation.Reference, false, out candidateAdmission);
-                    bool candidateAliasAccepted = origin.TryCapture(
-                        master, candidateAlias, generation.Reference, false, out candidateAliasAdmission);
                     Assert.Multiple(() =>
                     {
                         Assert.That(ownerAccepted, Is.True);
                         Assert.That(rawAccepted, Is.True);
-                        Assert.That(aliasAccepted, Is.True);
                         Assert.That(candidateAccepted, Is.False);
-                        Assert.That(candidateAliasAccepted, Is.False);
                     });
                 }
                 finally
                 {
                     ownerAdmission?.Dispose();
                     rawAdmission?.Dispose();
-                    aliasAdmission?.Dispose();
                     candidateAdmission?.Dispose();
-                    candidateAliasAdmission?.Dispose();
                 }
-            }
-        }
-
-        /// <summary>
-        /// Exact facade aliases remain resolvable even when an unbound physical source is ambiguous.
-        /// </summary>
-        [Test]
-        public void RoutingResolvesDerivedFacadesAndTheirStandardAliasesSeparately()
-        {
-            INodeManager resource = Mock.Of<INodeManager>();
-            var first = new DerivedAsyncAdapter(resource);
-            var second = new DerivedAsyncAdapter(resource);
-            IAsyncNodeManager firstAlias = new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(first));
-            IAsyncNodeManager secondAlias = new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(second));
-            IAsyncNodeManager raw = resource.ToAsyncNodeManager();
-            IAsyncNodeManager rawAlias = new AsyncNodeManagerAdapter(resource);
-            var snapshot = new NodeManagerRoutingTable.RoutingSnapshot(
-                [first, second],
-                new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(),
-                []);
-            try
-            {
-                Assert.That(snapshot.TryGetSourceGeneration(first, out NodeManagerGeneration? firstGeneration),
-                    Is.True);
-                Assert.That(snapshot.TryGetSourceGeneration(second, out NodeManagerGeneration? secondGeneration),
-                    Is.True);
-                Assert.That(firstGeneration, Is.Not.SameAs(secondGeneration));
-                Assert.That(snapshot.TryGetSourceGeneration(firstAlias, out NodeManagerGeneration? firstResolved),
-                    Is.True);
-                Assert.That(snapshot.TryGetSourceGeneration(secondAlias, out NodeManagerGeneration? secondResolved),
-                    Is.True);
-                Assert.That(firstResolved, Is.SameAs(firstGeneration));
-                Assert.That(secondResolved, Is.SameAs(secondGeneration));
-                Assert.That(snapshot.TryGetSourceGeneration(raw, out _), Is.False);
-                Assert.That(snapshot.TryGetSourceGeneration(rawAlias, out _), Is.False);
-            }
-            finally
-            {
-                snapshot.Epoch.Close();
             }
         }
 
@@ -930,13 +874,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(),
                 [],
                 registry: registry);
-        }
-
-        /// <summary>
-        /// Represents a customized facade over a synchronous manager.
-        /// </summary>
-        private sealed class DerivedAsyncAdapter(INodeManager manager) : AsyncNodeManagerAdapter(manager)
-        {
         }
     }
 }

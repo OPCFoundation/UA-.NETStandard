@@ -51,32 +51,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A subclass that still overrides the obsolete synchronous
-        /// <c>CreateMasterNodeManager</c> keeps its override; its call to the base reaches
-        /// the asynchronous hook.
-        /// </summary>
-        [Test]
-        public async Task StartupCallsLegacySyncNodeManagerOverrideAsync()
-        {
-            var fixture = new ServerFixture<SyncHookServer>(telemetry => new SyncHookServer(telemetry))
-            {
-                SecurityNone = true
-            };
-            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
-            await fixture.StartAsync().ConfigureAwait(false);
-            try
-            {
-                Assert.That(fixture.Server.SyncCalls, Is.EqualTo(1));
-                Assert.That(fixture.Server.AsyncCalls, Is.EqualTo(1));
-                Assert.That(fixture.Server.CurrentInstance.CurrentState, Is.EqualTo(ServerState.Running));
-            }
-            finally
-            {
-                await fixture.StopAsync().ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
         /// Cancelling the startup while the node-manager hook runs ends the startup with
         /// an <see cref="OperationCanceledException"/>.
         /// </summary>
@@ -351,32 +325,6 @@ namespace Opc.Ua.Server.Tests
                 return base.CreateMasterNodeManagerAsync(server, configuration, cancellationToken);
             }
         }
-
-#pragma warning disable CS0618, CS0672 // the legacy synchronous hook is obsolete
-        private sealed class SyncHookServer(ITelemetryContext telemetry) : StandardServer(telemetry)
-        {
-            public int SyncCalls { get; private set; }
-
-            public int AsyncCalls { get; private set; }
-
-            protected override IMasterNodeManager CreateMasterNodeManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                SyncCalls++;
-                return base.CreateMasterNodeManager(server, configuration);
-            }
-
-            protected override ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
-                IServerInternal server,
-                ApplicationConfiguration configuration,
-                CancellationToken cancellationToken = default)
-            {
-                AsyncCalls++;
-                return base.CreateMasterNodeManagerAsync(server, configuration, cancellationToken);
-            }
-        }
-#pragma warning restore CS0618, CS0672
 
         private sealed class BlockingHookServer(ITelemetryContext telemetry) : StandardServer(telemetry)
         {

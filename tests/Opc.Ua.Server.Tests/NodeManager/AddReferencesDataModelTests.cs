@@ -541,7 +541,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public ValueTask RegisterAsync(NodeState node)
             {
-                return AddPredefinedNodeAsync(SystemContext, node);
+                return AddPredefinedNodeAsync(node);
             }
         }
     }

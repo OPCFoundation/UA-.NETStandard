@@ -9038,10 +9038,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     variable.AddChild(euRange);
                 }
                 root.AddChild(variable);
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    root,
-                    cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
                 MasterNodeManager.CreateExternalReference(
                     externalReferences,
                     externalParentId,
@@ -9355,7 +9352,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Value = 42
                     };
                     root.AddChild(child);
-                    await AddPredefinedNodeAsync(SystemContext, child, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(child, cancellationToken).ConfigureAwait(false);
                 }
             }
 

@@ -912,40 +912,10 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Identifies the exact disposal target of a transparent stack adapter without unwrapping custom facades.
+        /// Identifies the disposal target of a manager without unwrapping custom facades.
         /// </summary>
         private static NodeManagerCleanupResource ResolveManagerDisposalResource(IAsyncNodeManager manager)
         {
-            while (NodeManagerGenerationRegistry.IsStandardAdapter(manager))
-            {
-                // TODO: Remove this disposal bridge when the legacy adapter is removed.
-#pragma warning disable CS0618, UA0031 // Unwrap only the legacy stack adapter, not custom facades.
-                var adapter = (AsyncNodeManagerAdapter)manager;
-#pragma warning restore CS0618, UA0031
-                if (adapter.SyncNodeManager is SyncNodeManagerAdapter synchronousAdapter)
-                {
-                    IAsyncNodeManager wrapped = synchronousAdapter.AsyncNodeManager;
-                    if (wrapped is IAsyncDisposable)
-                    {
-                        manager = wrapped;
-                        continue;
-                    }
-                    if (wrapped is IDisposable wrappedDisposable)
-                    {
-                        return NodeManagerCleanupResource.FromDisposable(wrappedDisposable);
-                    }
-                    break;
-                }
-                if (adapter.SyncNodeManager is IAsyncDisposable asynchronous)
-                {
-                    return NodeManagerCleanupResource.FromAsyncDisposable(asynchronous);
-                }
-                if (adapter.SyncNodeManager is IDisposable synchronous)
-                {
-                    return NodeManagerCleanupResource.FromDisposable(synchronous);
-                }
-                break;
-            }
             if (manager is IAsyncDisposable asyncDisposable)
             {
                 return NodeManagerCleanupResource.FromAsyncDisposable(asyncDisposable);

@@ -327,6 +327,29 @@ Framework targets. To silence it project-wide while you migrate, add
 
 ## Changes in 2.1
 
+**The deprecated synchronous API is removed.** Everything listed under
+[What is deprecated](#what-is-deprecated) is gone except `INodeManager`,
+`INodeManager2`, `INodeManager3`, `SyncNodeManagerAdapter` and
+`SyncNodeManagerAdapterFactory.ToSyncNodeManager`, which stay for
+`IAsyncNodeManager.SyncNodeManager` (see [What stays and why](#what-stays-and-why)).
+The obsolete overloads without the newer parameter are removed as well:
+`AsyncCustomNodeManager.AddPredefinedNodeAsync(context, node, ct)` (pass a
+`PredefinedNodeRegistration`, `PredefinedNodeRegistration.TopLevel` for a new
+registration), `SubscribeToEventsAsync` without `AllEventsRootChange`,
+`SubscribeToAllEventsAsync` without `AllEventsBinding` (also removed from
+`IAsyncNodeManager`; implement `IAllEventsSubscriptionAsyncNodeManager`, a
+manager without it receives no all-events subscriptions), the
+`TransferMonitoredItemsAsync` overloads without `MonitoredItemTransferOptions`,
+`EventManager.ReportEvent`, `MonitoredNode2.OnReportEvent` and
+`OnMonitoredNodeChanged`, the `MonitoredItem` constructor taking an
+`INodeManager`, `StandardServer.CreateMasterNodeManager` (override
+`CreateMasterNodeManagerAsync`), the public `MasterNodeManager` constructors
+that take preconstructed managers, the public virtual
+`MasterNodeManager.GetManagerHandleAsync(NodeId, ct)` (override the overload
+with an `OperationContext`; `IMasterNodeManager.GetManagerHandleAsync` stays)
+and the `INodeManager` overloads of
+`MasterNodeManager.RegisterNamespaceManagerAsync`/`UnregisterNamespaceManagerAsync`.
+
 These changes affect custom node managers built on the asynchronous API.
 
 **Permission checks fail closed for client requests.** Before a service

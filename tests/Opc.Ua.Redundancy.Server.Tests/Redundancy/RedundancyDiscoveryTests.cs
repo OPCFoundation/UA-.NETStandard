@@ -280,12 +280,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 return this;
             }
 
-            public IOpcUaServerBuilder AddSyncNodeManager<TFactory>()
-                where TFactory : class, INodeManagerFactory
-            {
-                return this;
-            }
-
             public IOpcUaServerBuilder AddNodeManager(
                 string namespaceUri,
                 Action<Fluent.INodeManagerBuilder> build)

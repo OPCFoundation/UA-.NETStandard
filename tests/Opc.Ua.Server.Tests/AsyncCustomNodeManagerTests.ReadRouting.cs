@@ -44,12 +44,9 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(many[1].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(diagnostics.IsNull, Is.True);
             });
-            if (m_managerType != AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-            {
-                // the default handle lookup finds the node again without a handle; a node
-                // manager that overrides it gets the handle routed (see WriteRouting).
-                Assert.That(single.Handle, Is.Null);
-            }
+            // the default handle lookup finds the node again without a handle; a node
+            // manager that overrides it gets the handle routed (see WriteRouting).
+            Assert.That(single.Handle, Is.Null);
         }
 
         /// <summary>

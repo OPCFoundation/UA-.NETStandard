@@ -821,12 +821,6 @@ namespace Opc.Ua.Server
             {
                 return node;
             }
-#pragma warning disable CS0618, UA0031 // Preserve reference staging for legacy synchronous owners until they are removed.
-            if (owner.SyncNodeManager is CustomNodeManager2)
-            {
-                return node;
-            }
-#pragma warning restore CS0618, UA0031
             // A facade may return a validated handle without owning an in-memory node.
             // Only adopt the handle when the underlying manager indexes that exact instance.
             return NodeManagerGenerationRegistry.GetIdentity(owner) is AsyncCustomNodeManager resource &&

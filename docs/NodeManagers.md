@@ -179,9 +179,9 @@ await builder.Build().RunAsync();
 `AddOpcUa()` registers a `ServiceProviderTelemetryContext` that adapts
 the host's `ILoggerFactory` to `ITelemetryContext` — no separate logging
 pipeline is required. `IOpcUaServerBuilder.AddNodeManager<T>()` registers
-an `IAsyncNodeManagerFactory`. `AddSyncNodeManager<T>()` still registers a
-legacy `INodeManagerFactory`, but it is obsolete since 2.0.3 (`UA0031`, see
-[the 2.0.3 migration notes](migrate/2.0.3/node-managers.md)). For advanced configuration (custom security
+an `IAsyncNodeManagerFactory`. The synchronous `AddSyncNodeManager<T>()` and
+`INodeManagerFactory` were removed in 2.1 (see
+[the node manager migration notes](migrate/2.0.3/node-managers.md)). For advanced configuration (custom security
 policies, additional builder calls), set `OpcUaServerOptions.ConfigureBuilder`.
 
 That's the whole server. The Boiler version is in
@@ -381,12 +381,11 @@ monitoring, and synchronization infrastructure. For application models, prefer
 source-generated managers or an application-owned `AsyncCustomNodeManager`.
 
 > [!WARNING]
-> Since 2.0.3, `CustomNodeManager2`, the synchronous `INodeManager`, `INodeManager2`,
-> `INodeManager3` and `INodeManagerFactory` interfaces, `AsyncNodeManagerAdapter`, and the
-> master and server members that register or return synchronous node managers are marked
-> `[Obsolete]` (diagnostic `UA0031` on .NET 5 and later, `CS0618` on .NET Framework). They
-> keep working unchanged and will be removed in a later major version. `CustomNodeManager2`
-> remains the synchronous compatibility base until then. See
+> In 2.1, `CustomNodeManager2`, `INodeManagerFactory`, `AsyncNodeManagerAdapter`, and the
+> master and server members that register or return synchronous node managers were removed.
+> The synchronous `INodeManager`, `INodeManager2` and `INodeManager3` interfaces remain only as
+> the `[Obsolete]` view returned by `IAsyncNodeManager.SyncNodeManager`. Mentions of
+> `CustomNodeManager2` elsewhere in this guide describe the 2.0 behavior. See
 > [Migrating to the asynchronous node manager API](migrate/2.0.3/node-managers.md).
 
 ### Storage and data structures

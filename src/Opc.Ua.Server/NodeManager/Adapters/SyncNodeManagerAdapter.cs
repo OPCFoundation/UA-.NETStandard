@@ -67,9 +67,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets whether the wrapped manager has an actual readiness callback.
         /// </summary>
-        internal bool HasReadinessParticipant => m_nodeManager is AsyncNodeManagerAdapter adapter
-            ? adapter.HasReadinessParticipant
-            : m_nodeManager is INodeManagerReadinessInitializer or INodeManagerReadinessNotification;
+        internal bool HasReadinessParticipant =>
+            m_nodeManager is INodeManagerReadinessInitializer or INodeManagerReadinessNotification;
 
         /// <inheritdoc/>
         public ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(

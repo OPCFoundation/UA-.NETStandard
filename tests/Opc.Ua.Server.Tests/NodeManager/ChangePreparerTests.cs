@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -28,21 +25,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// bound to the serving server has no staging server, so rollback still cleans its live entries.
         /// </remarks>
         [Test]
-        public async Task GetServerResolvesSynchronousCandidateThroughCustomFacadeAsync()
+        public async Task GetServerResolvesCandidateThroughCustomFacadeAsync()
         {
             Mock<IServerInternal> server = CreateServer();
             await using ChangePreparer.StagingServer staging = new ChangePreparer(server.Object).CreateServer();
-            await using var alternateAdapter = new AsyncNodeManagerAdapter(
-                new SynchronousManager(staging, kStagedNamespaceUri));
-            await using var serving = new SynchronousManager(server.Object, kBaseNamespaceUri);
-            INodeManager candidate = alternateAdapter.SyncNodeManager;
-            IAsyncNodeManager adapter = candidate.ToAsyncNodeManager();
+            await using var candidate = new StagedManager(staging, kStagedNamespaceUri);
+            await using var serving = new StagedManager(server.Object, kBaseNamespaceUri);
             var candidateFacade = new Mock<IAsyncNodeManager>();
-            candidateFacade.SetupGet(value => value.SyncNodeManager).Returns(candidate);
+            candidateFacade.SetupGet(value => value.SyncNodeManager).Returns(candidate.SyncNodeManager);
             var servingFacade = new Mock<IAsyncNodeManager>();
-            servingFacade.SetupGet(value => value.SyncNodeManager).Returns(serving);
+            servingFacade.SetupGet(value => value.SyncNodeManager).Returns(serving.SyncNodeManager);
             Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.Null,
-                "Sharing a synchronous resource does not claim another logical facade's staging metadata.");
+                "Sharing a resource does not claim another logical facade's staging metadata.");
             staging.Attach(candidateFacade.Object);
             await using ChangePreparer.StagingServer rejected = new ChangePreparer(server.Object).CreateServer();
             Assert.That(() => rejected.Attach(candidateFacade.Object),
@@ -50,17 +44,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             Assert.Multiple(() =>
             {
-                Assert.That(adapter, Is.InstanceOf<AsyncNodeManagerAdapter>());
-                Assert.That(ChangePreparer.GetServer(adapter), Is.SameAs(staging));
-                Assert.That(alternateAdapter, Is.Not.SameAs(adapter));
-                Assert.That(ChangePreparer.GetServer(alternateAdapter), Is.SameAs(staging));
+                Assert.That(ChangePreparer.GetServer(candidate), Is.SameAs(staging));
                 Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.SameAs(staging));
                 Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.Not.SameAs(rejected));
                 Assert.That(staging.IsStaging, Is.True);
                 Assert.That(staging.IsDetached, Is.False);
                 Assert.That(staging.NamespaceUris.GetIndex(kStagedNamespaceUri), Is.GreaterThanOrEqualTo(0));
                 Assert.That(server.Object.NamespaceUris.GetIndex(kStagedNamespaceUri), Is.EqualTo(-1));
-                Assert.That(ChangePreparer.GetServer(serving.ToAsyncNodeManager()), Is.Null);
+                Assert.That(ChangePreparer.GetServer(serving), Is.Null);
                 Assert.That(ChangePreparer.GetServer(servingFacade.Object), Is.Null);
             });
 
@@ -69,8 +60,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.Multiple(() =>
             {
                 Assert.That(staging.IsStaging, Is.False);
-                Assert.That(ChangePreparer.GetServer(adapter), Is.SameAs(staging));
-                Assert.That(ChangePreparer.GetServer(alternateAdapter), Is.SameAs(staging));
+                Assert.That(ChangePreparer.GetServer(candidate), Is.SameAs(staging));
                 Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.SameAs(staging));
             });
         }
@@ -821,14 +811,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             new(99004, "urn:opcfoundation.org:Tests:ChangePreparer:Encodeables");
 
         /// <summary>
-        /// A synchronous NodeManager bound to the server it is constructed with.
+        /// A NodeManager bound to the server it is constructed with.
         /// </summary>
-        private sealed class SynchronousManager : CustomNodeManager2
+        private sealed class StagedManager : AsyncCustomNodeManager
         {
             /// <summary>
             /// Creates the NodeManager for one namespace.
             /// </summary>
-            public SynchronousManager(IServerInternal server, string namespaceUri)
+            public StagedManager(IServerInternal server, string namespaceUri)
                 : base(server, NullLogger.Instance, namespaceUri)
             {
             }

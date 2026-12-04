@@ -137,64 +137,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
-        /// <summary>
-        /// An override of the obsolete context-free overload is still called by service dispatch and does not
-        /// fail. It receives no context, so its base delegation resolves on live routing without the request's
-        /// readiness, and dispatch still confines a managed owner to the pinned image.
-        /// </summary>
-        [Test]
-        public async Task ObsoleteLookupOverrideStillDispatchesWithoutContextAsync()
-        {
-            Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                var table = new NodeManagerRoutingTable();
-                await using var master = new LegacyLookupMaster(
-                    server.Object,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    table);
-                server.SetupGet(value => value.NodeManager).Returns(master);
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-
-                var pending = new Mock<IAsyncNodeManager>();
-                var pendingId = new NodeId("LegacyPending", 1);
-                pending.Setup(value => value.GetManagerHandleAsync(pendingId, It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(new object());
-                NodeManagerGeneration generation = table.Generations.CreateAddition(pending.Object);
-                generation.ReadinessPending = true;
-                table.Add(pending.Object, [1]);
-
-                using var readiness = new NodeManagerReadinessScope(server.Object, generation);
-                using var context = new OperationContext(
-                    new RequestHeader(), null, RequestType.Read, RequestLifetime.None)
-                {
-                    Readiness = readiness
-                };
-                var routing = (IRequestRouting)master;
-                routing.PinRequest(context);
-
-                var laterId = new NodeId("LegacyLater", 2);
-                var later = new Mock<IAsyncNodeManager>();
-                later.Setup(value => value.GetManagerHandleAsync(laterId, It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(new object());
-                table.Add(later.Object, [2]);
-
-                (object? pendingHandle, IAsyncNodeManager? pendingOwner) =
-                    await routing.GetManagerHandleAsync(context, pendingId, timeout.Token).ConfigureAwait(false);
-                (object? laterHandle, IAsyncNodeManager? laterOwner) =
-                    await routing.GetManagerHandleAsync(context, laterId, timeout.Token).ConfigureAwait(false);
-
-                using (Assert.EnterMultipleScope())
-                {
-                    Assert.That(master.LookupCount, Is.EqualTo(2));
-                    Assert.That(pendingHandle, Is.Null);
-                    Assert.That(pendingOwner, Is.Null);
-                    Assert.That(laterHandle, Is.Null);
-                    Assert.That(laterOwner, Is.Null);
-                }
-            }
-        }
-
         private static Mock<IServerInternal> CreateServer(out MonitoredItemQueueFactory queues)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out queues);
@@ -260,43 +202,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <summary>The exception message used by the failure case.</summary>
             public const string Error = "Context lookup failed.";
-        }
-
-        /// <summary>
-        /// Overrides only the obsolete context-free lookup and delegates to the base implementation.
-        /// </summary>
-        private sealed class LegacyLookupMaster : MasterNodeManager
-        {
-            /// <summary>
-            /// Creates a master using the supplied routing owner.
-            /// </summary>
-            public LegacyLookupMaster(
-                IServerInternal server,
-                ApplicationConfiguration configuration,
-                NodeManagerRoutingTable table)
-                : base(server, configuration, table)
-            {
-            }
-
-            /// <summary>
-            /// Gets the number of legacy override invocations.
-            /// </summary>
-            public int LookupCount => Volatile.Read(ref m_lookupCount);
-
-            /// <inheritdoc/>
-#pragma warning disable CS0672 // Member overrides obsolete member
-            public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
-                NodeId nodeId,
-                CancellationToken cancellationToken = default)
-#pragma warning restore CS0672 // Member overrides obsolete member
-            {
-                Interlocked.Increment(ref m_lookupCount);
-#pragma warning disable CS0618 // Type or member is obsolete
-                return base.GetManagerHandleAsync(nodeId, cancellationToken);
-#pragma warning restore CS0618 // Type or member is obsolete
-            }
-
-            private int m_lookupCount;
         }
     }
 }

@@ -408,9 +408,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void BatchReplacementPreservesEqualPeerAndRouteOrder()
         {
             var table = new NodeManagerRoutingTable();
-            var original = new EqualNodeManager();
-            var peer = new EqualNodeManager();
-            var replacement = new EqualNodeManager();
+            IAsyncNodeManager original = CreateEqualManager();
+            IAsyncNodeManager peer = CreateEqualManager();
+            IAsyncNodeManager replacement = CreateEqualManager();
             table.Add(original, BatchNamespaceIndexes);
             table.Add(peer, BatchNamespaceIndexes);
             NodeManagerGeneration originalGeneration = table.GetGeneration(original);
@@ -444,8 +444,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void BatchRejectsUnregisteredEqualManager()
         {
             var table = new NodeManagerRoutingTable();
-            var registered = new EqualNodeManager();
-            var unrelated = new EqualNodeManager();
+            IAsyncNodeManager registered = CreateEqualManager();
+            IAsyncNodeManager unrelated = CreateEqualManager();
             table.Add(registered, BatchNamespaceIndexes);
             NodeManagerRoutingTable.RoutingSnapshot serving = table.Revision;
             NodeManagerGeneration generation = table.GetGeneration(registered);
@@ -465,8 +465,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void BatchRetirementPreservesEqualPeer()
         {
             var table = new NodeManagerRoutingTable();
-            var retiring = new EqualNodeManager();
-            var peer = new EqualNodeManager();
+            IAsyncNodeManager retiring = CreateEqualManager();
+            IAsyncNodeManager peer = CreateEqualManager();
             table.Add(retiring, BatchNamespaceIndexes);
             table.Add(peer, BatchNamespaceIndexes);
             NodeManagerGeneration peerGeneration = table.GetGeneration(peer);
@@ -1013,30 +1013,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             AssertSingleManagerRoute(namespaceRouteSnapshot, 3, lifecycleManager);
         }
 
-        [Test]
-        public void RoutingMutationsMatchAdaptersBySynchronousManagerIdentity()
-        {
-            NodeManagerRoutingTable table = CreateTable(out _, out _);
-            INodeManager syncManager = new Mock<INodeManager>().Object;
-            IAsyncNodeManager registeredAdapter =
-                new AsyncNodeManagerAdapter(syncManager);
-            IAsyncNodeManager lookupAdapter =
-                new AsyncNodeManagerAdapter(syncManager);
-            table.Add(registeredAdapter, [2]);
-
-            table.RegisterNamespace(3, lookupAdapter);
-
-            Assert.That(table.NamespaceManagers[3], Has.Count.EqualTo(1));
-            Assert.That(
-                table.NamespaceManagers[3][0],
-                Is.SameAs(registeredAdapter));
-
-            table.Remove(lookupAdapter);
-
-            Assert.That(table, Has.Count.EqualTo(2));
-            Assert.That(table.NamespaceManagers, Is.Empty);
-        }
-
         /// <summary>
         /// Opaque facades over one synchronous resource keep independent namespace and registration owners.
         /// </summary>
@@ -1267,7 +1243,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var table = new NodeManagerRoutingTable();
 
-            Assert.That(table.UnregisterNamespace(1, CreateManager(), null), Is.False);
+            Assert.That(table.UnregisterNamespace(1, CreateManager()), Is.False);
         }
 
         [Test]
@@ -1276,7 +1252,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var table = new NodeManagerRoutingTable();
             table.RegisterNamespace(7, CreateManager());
 
-            Assert.That(table.UnregisterNamespace(7, CreateManager(), null), Is.False);
+            Assert.That(table.UnregisterNamespace(7, CreateManager()), Is.False);
         }
 
         [Test]
@@ -1286,7 +1262,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager manager = CreateManager();
             table.RegisterNamespace(7, manager);
 
-            bool removed = table.UnregisterNamespace(7, manager, null);
+            bool removed = table.UnregisterNamespace(7, manager);
 
             Assert.That(removed, Is.True);
             Assert.That(table.NamespaceManagers.ContainsKey(7), Is.False);
@@ -1301,24 +1277,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             table.RegisterNamespace(7, first);
             table.RegisterNamespace(7, second);
 
-            bool removed = table.UnregisterNamespace(7, first, null);
+            bool removed = table.UnregisterNamespace(7, first);
 
             Assert.That(removed, Is.True);
             AssertSingleManagerRoute(table.NamespaceManagers, 7, second);
-        }
-
-        [Test]
-        public void UnregisterNamespaceMatchesBySyncNodeManagerWhenAsyncNodeManagerIsNull()
-        {
-            var table = new NodeManagerRoutingTable();
-            INodeManager syncManager = new Mock<INodeManager>().Object;
-            IAsyncNodeManager manager = CreateManagerWithSync(syncManager);
-            table.RegisterNamespace(7, manager);
-
-            bool removed = table.UnregisterNamespace(7, null, syncManager);
-
-            Assert.That(removed, Is.True);
-            Assert.That(table.NamespaceManagers.ContainsKey(7), Is.False);
         }
 
         [Test]
@@ -1332,18 +1294,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
-        public void RemoveNamespaceManagerRemovesAcrossAllNamespacesAndMatchesBySyncNodeManager()
+        public void RemoveNamespaceManagerRemovesAcrossAllNamespaces()
         {
             var table = new NodeManagerRoutingTable();
-            INodeManager syncManager = new Mock<INodeManager>().Object;
-            IAsyncNodeManager registeredManager = new AsyncNodeManagerAdapter(syncManager);
-            IAsyncNodeManager lookupManager = new AsyncNodeManagerAdapter(syncManager);
+            IAsyncNodeManager registeredManager = CreateManager();
             IAsyncNodeManager unrelated = CreateManager();
             table.RegisterNamespace(2, registeredManager);
             table.RegisterNamespace(3, registeredManager);
             table.RegisterNamespace(3, unrelated);
 
-            table.RemoveNamespaceManager(lookupManager);
+            table.RemoveNamespaceManager(registeredManager);
 
             Assert.That(table.NamespaceManagers.ContainsKey(2), Is.False);
             AssertSingleManagerRoute(table.NamespaceManagers, 3, unrelated);
@@ -1688,17 +1648,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(routes[namespaceIndex][0], Is.SameAs(expected));
         }
 
-        private sealed class EqualNodeManager() : AsyncNodeManagerAdapter(new Mock<INodeManager>().Object)
+        /// <summary>
+        /// Creates a manager that compares equal to every other manager without being the same instance.
+        /// </summary>
+        private static IAsyncNodeManager CreateEqualManager()
         {
-            public override bool Equals(object? obj)
-            {
-                return obj is EqualNodeManager;
-            }
-
-            public override int GetHashCode()
-            {
-                return 0;
-            }
+            var manager = new Mock<IAsyncNodeManager>();
+            manager.Setup(value => value.Equals(It.IsAny<object>()))
+                .Returns((object other) => other is IAsyncNodeManager);
+            manager.Setup(value => value.GetHashCode()).Returns(0);
+            return manager.Object;
         }
     }
 }

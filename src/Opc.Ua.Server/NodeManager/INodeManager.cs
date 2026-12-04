@@ -9,31 +9,6 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// An interface to an object that creates a INodeManager object.
-    /// </summary>
-#if NET5_0_OR_GREATER
-    [Obsolete(SyncNodeManagerDeprecation.INodeManagerFactory,
-        DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-        UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-    [Obsolete(SyncNodeManagerDeprecation.INodeManagerFactory)]
-#endif
-    public interface INodeManagerFactory
-    {
-        /// <summary>
-        /// The INodeManager factory.
-        /// </summary>
-        /// <param name="server">The server instance.</param>
-        /// <param name="configuration">The application configuration.</param>
-        INodeManager Create(IServerInternal server, ApplicationConfiguration configuration);
-
-        /// <summary>
-        /// The namespace table of the NodeManager.
-        /// </summary>
-        ArrayOf<string> NamespacesUris { get; }
-    }
-
-    /// <summary>
     /// An interface to an object that manages a set of nodes in the address space.
     /// </summary>
 #if NET5_0_OR_GREATER
@@ -1022,23 +997,6 @@ namespace Opc.Ua.Server
         ValueTask<ServiceResult> SubscribeToEventsAsync(
             OperationContext context,
             object sourceId,
-            uint subscriptionId,
-            IEventMonitoredItem monitoredItem,
-            bool unsubscribe,
-            CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Tells the NodeManager to report events all events from all sources.
-        /// </summary>
-        /// <remarks>
-        /// This method may be called multiple times for the name monitoredItemId if the
-        /// context for that MonitoredItem changes (i.e. UserIdentity and/or Locales).
-        /// The server calls <see cref="IAllEventsSubscriptionAsyncNodeManager.SubscribeToAllEventsAsync"/>
-        /// instead when the node manager implements it, and this member only otherwise.
-        /// </remarks>
-        [Obsolete(EventSubscriptionDeprecation.AllEventsWithoutBinding)]
-        ValueTask<ServiceResult> SubscribeToAllEventsAsync(
-            OperationContext context,
             uint subscriptionId,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,

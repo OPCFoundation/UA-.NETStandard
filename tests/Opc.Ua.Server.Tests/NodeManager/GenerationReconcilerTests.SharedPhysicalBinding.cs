@@ -477,7 +477,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     raw.EventSubscriptionCallback = static (_, _) => default;
                     await raw.SubscribeToAllEventsAsync(
-                        context, item.SubscriptionId, item, true, CancellationToken.None).ConfigureAwait(false);
+                        context, item.SubscriptionId, item, true, null, CancellationToken.None).ConfigureAwait(false);
                     events.DeleteMonitoredItem(item.Id);
                 }
 

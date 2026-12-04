@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -864,40 +861,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Explicit stack adapters for one synchronous owner share its published emission generation.
-        /// </summary>
-        [Test]
-        public void ExplicitAdapterAliasUsesPublishedEmissionGeneration()
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                var sync = new Mock<INodeManager>();
-                sync.SetupGet(value => value.NamespaceUris).Returns([]);
-                using var owner = new AsyncNodeManagerAdapter(sync.Object);
-                using var alias = new AsyncNodeManagerAdapter(sync.Object);
-                using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [owner]);
-                NodeManagerGeneration generation = master.Generations.GetOrCreate(owner);
-
-                bool eventAccepted = MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, alias, out MasterNodeManager.SourceEmissionAdmission? eventAdmission,
-                    generation.Reference);
-                bool valueAccepted = MasterNodeManager.TryCaptureItemEmission(
-                    server.Object, alias, generation.Reference,
-                    out MasterNodeManager.SourceEmissionAdmission? valueAdmission);
-                eventAdmission?.Dispose();
-                valueAdmission?.Dispose();
-
-                Assert.Multiple(() =>
-                {
-                    Assert.That(eventAccepted, Is.True);
-                    Assert.That(valueAccepted, Is.True);
-                    Assert.That(generation.Gate.ActiveCount, Is.Zero);
-                });
-            }
-        }
-
-        /// <summary>
         /// A monitored node created before publication binds once the resource has one visible owner.
         /// </summary>
         [Test]
@@ -1000,8 +963,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var second = new Mock<IAsyncNodeManager>();
                 first.SetupGet(value => value.SyncNodeManager).Returns(sync);
                 second.SetupGet(value => value.SyncNodeManager).Returns(sync);
-                using var alias = new AsyncNodeManagerAdapter(sync);
-                using var facadeAlias = new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(second.Object));
                 IAsyncNodeManager[] owners = registerResource
                     ? [resource.Object, first.Object, second.Object]
                     : [first.Object, second.Object];
@@ -1013,14 +974,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 MasterNodeManager.SourceEmissionAdmission? unboundEvent = null;
                 MasterNodeManager.SourceEmissionAdmission? unboundItem = null;
-                MasterNodeManager.SourceEmissionAdmission? unboundAlias = null;
                 MasterNodeManager.SourceEmissionAdmission? firstEvent = null;
                 MasterNodeManager.SourceEmissionAdmission? firstItem = null;
                 MasterNodeManager.SourceEmissionAdmission? secondEvent = null;
                 MasterNodeManager.SourceEmissionAdmission? secondItem = null;
-                MasterNodeManager.SourceEmissionAdmission? boundAlias = null;
-                MasterNodeManager.SourceEmissionAdmission? exactFacadeAlias = null;
-                MasterNodeManager.SourceEmissionAdmission? wrongFacadeAlias = null;
                 MasterNodeManager.SourceEmissionAdmission? retiredEvent = null;
                 MasterNodeManager.SourceEmissionAdmission? remainingItem = null;
                 try
@@ -1029,8 +986,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         server.Object, resource.Object, out unboundEvent);
                     bool unboundItemAccepted = MasterNodeManager.TryCaptureItemEmission(
                         server.Object, resource.Object, null, out unboundItem);
-                    bool unboundAliasAccepted = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, alias, out unboundAlias);
                     bool firstEventAccepted = MasterNodeManager.TryCaptureSourceEmission(
                         server.Object, resource.Object, out firstEvent, firstGeneration.Reference);
                     bool firstItemAccepted = MasterNodeManager.TryCaptureItemEmission(
@@ -1039,18 +994,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         server.Object, resource.Object, out secondEvent, secondGeneration.Reference);
                     bool secondItemAccepted = MasterNodeManager.TryCaptureItemEmission(
                         server.Object, resource.Object, secondGeneration.Reference, out secondItem);
-                    bool boundAliasAccepted = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, alias, out boundAlias, secondGeneration.Reference);
-                    bool exactFacadeAliasAccepted = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, facadeAlias, out exactFacadeAlias, secondGeneration.Reference);
-                    bool wrongFacadeAliasAccepted = MasterNodeManager.TryCaptureSourceEmission(
-                        server.Object, facadeAlias, out wrongFacadeAlias, firstGeneration.Reference);
 
                     Assert.Multiple(() =>
                     {
                         Assert.That(unboundEventAccepted, Is.False);
                         Assert.That(unboundItemAccepted, Is.False);
-                        Assert.That(unboundAliasAccepted, Is.False);
                         Assert.That(firstEventAccepted, Is.True);
                         Assert.That(firstEvent?.Generation, Is.SameAs(firstGeneration));
                         Assert.That(firstItemAccepted, Is.True);
@@ -1059,12 +1007,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(secondEvent?.Generation, Is.SameAs(secondGeneration));
                         Assert.That(secondItemAccepted, Is.True);
                         Assert.That(secondItem?.Generation, Is.SameAs(secondGeneration));
-                        Assert.That(boundAliasAccepted, Is.True);
-                        Assert.That(boundAlias?.Generation, Is.SameAs(secondGeneration));
-                        Assert.That(exactFacadeAliasAccepted, Is.True);
-                        Assert.That(exactFacadeAlias?.Generation, Is.SameAs(secondGeneration));
-                        Assert.That(wrongFacadeAliasAccepted, Is.False);
-                        Assert.That(wrongFacadeAlias.HasValue, Is.False);
                     });
 
                     firstGeneration.Gate.Retire();
@@ -1088,81 +1030,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     unboundEvent?.Dispose();
                     unboundItem?.Dispose();
-                    unboundAlias?.Dispose();
                     firstEvent?.Dispose();
                     firstItem?.Dispose();
                     secondEvent?.Dispose();
                     secondItem?.Dispose();
-                    boundAlias?.Dispose();
-                    exactFacadeAlias?.Dispose();
-                    wrongFacadeAlias?.Dispose();
                     retiredEvent?.Dispose();
                     remainingItem?.Dispose();
                 }
             }
-        }
-
-        /// <summary>
-        /// An unbound adapter alias must not select the first of conflicting visible generations.
-        /// </summary>
-        [TestCase(false, false, true)]
-        [TestCase(true, false, false)]
-        [TestCase(true, true, true)]
-        public void AdapterAliasRequiresOneVisibleGeneration(bool conflicting, bool hideSecond, bool expected)
-        {
-            INodeManager sync = Mock.Of<INodeManager>();
-            using var first = new AsyncNodeManagerAdapter(sync);
-            using var second = new AsyncNodeManagerAdapter(sync);
-            using var source = new AsyncNodeManagerAdapter(sync);
-            var view = new NodeManagerRoutingTable.RoutingSnapshot(
-                [first, second],
-                new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(),
-                hideSecond ? [second] : []);
-            NodeManagerGeneration original = view.Generations[0];
-            Assert.That(view.Generations[1], Is.SameAs(original));
-            if (conflicting)
-            {
-                var secondOwner = new NodeManagerRoutingTable.RoutingOwner(
-                    second,
-                    new NodeManagerGeneration(new NodeManagerSlot(), 1, second, NodeManagerGenerationState.Live));
-                view = new NodeManagerRoutingTable.RoutingSnapshot(
-                    [new NodeManagerRoutingTable.RoutingOwner(first, original), secondOwner],
-                    new Dictionary<int, NodeManagerRoutingTable.RoutingOwner[]>(),
-                    hideSecond ? [secondOwner] : [],
-                    null,
-                    null,
-                    null);
-            }
-
-            bool found = view.TryGetSourceGeneration(source, out NodeManagerGeneration? generation);
-            Assert.That(found, Is.EqualTo(expected));
-            Assert.That(generation, expected ? Is.SameAs(original) : Is.Null);
-            Assert.That(view.TryGetSourceGeneration(first, out NodeManagerGeneration? exact), Is.True);
-            Assert.That(exact, Is.SameAs(original));
-            if (hideSecond)
-            {
-                Assert.That(view.TryGetSourceGeneration(source, out _, includeHidden: true), Is.False);
-            }
-        }
-
-        /// <summary>
-        /// A resource and its standard adapter aliases retain one unambiguous source identity.
-        /// </summary>
-        [Test]
-        public void RegisteredResourceAndStandardAliasRemainUnambiguous()
-        {
-            var resource = new Mock<IAsyncNodeManager>();
-            var sync = new SyncNodeManagerAdapter(resource.Object);
-            resource.SetupGet(value => value.SyncNodeManager).Returns(sync);
-            using var alias = new AsyncNodeManagerAdapter(sync);
-            var view = new NodeManagerRoutingTable.RoutingSnapshot(
-                [resource.Object, alias],
-                new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(),
-                []);
-
-            Assert.That(view.Generations[1], Is.SameAs(view.Generations[0]));
-            Assert.That(view.TryGetSourceGeneration(resource.Object, out NodeManagerGeneration? generation), Is.True);
-            Assert.That(generation, Is.SameAs(view.Generations[0]));
         }
 
         /// <summary>
@@ -1720,7 +1595,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     manager.MonitoredNodes[replacement.NodeId].EventMonitoredItems.ContainsKey(item.Id), Is.True);
                 Assert.That(replacement.AreEventsMonitored, Is.True);
 
-                await manager.SubscribeToAllEventsAsync(context, 1, item, true).ConfigureAwait(false);
+                await manager.SubscribeToAllEventsAsync(context, 1, item, true, null).ConfigureAwait(false);
                 events.DeleteMonitoredItem(item.Id);
             }
         }
@@ -1818,7 +1693,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
                 try
                 {
-                    ServiceResult result = await manager.SubscribeToAllEventsAsync(context, 1, item.Object, false)
+                    ServiceResult result = await manager.SubscribeToAllEventsAsync(context, 1, item.Object, false, null)
                         .ConfigureAwait(false);
 
                     Assert.That(result.StatusCode,
@@ -1833,7 +1708,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 finally
                 {
-                    ServiceResult cleanup = await manager.SubscribeToAllEventsAsync(context, 1, item.Object, true)
+                    ServiceResult cleanup = await manager.SubscribeToAllEventsAsync(context, 1, item.Object, true, null)
                         .ConfigureAwait(false);
                     Assert.That(cleanup.StatusCode, Is.EqualTo(StatusCodes.Good));
                 }
@@ -1885,7 +1760,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
 
-                ServiceResult result = await manager.SubscribeToAllEventsAsync(context, 1, item.Object, false)
+                ServiceResult result = await manager.SubscribeToAllEventsAsync(context, 1, item.Object, false, null)
                     .ConfigureAwait(false);
 
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -1906,7 +1781,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                     return default;
                 };
-                ServiceResult deleted = await manager.SubscribeToAllEventsAsync(context, 1, item.Object, true)
+                ServiceResult deleted = await manager.SubscribeToAllEventsAsync(context, 1, item.Object, true, null)
                     .ConfigureAwait(false);
                 Assert.That(deleted.StatusCode,
                     Is.EqualTo(cleanupFailure ? StatusCodes.BadServerNotConnected : StatusCodes.Good));
@@ -1963,7 +1838,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
                 ServiceResult subscribed = await manager.SubscribeToAllEventsAsync(
-                    context, 1, item.Object, false).ConfigureAwait(false);
+                    context, 1, item.Object, false, null).ConfigureAwait(false);
                 Assert.That(subscribed.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(manager.MonitoredNodes[root.NodeId].EventMonitoredItems[item.Object.Id],
                     Is.SameAs(item.Object));
@@ -1978,7 +1853,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return default;
                 };
                 ServiceResult firstRelease = await manager.SubscribeToAllEventsAsync(
-                    context, 1, item.Object, true).ConfigureAwait(false);
+                    context, 1, item.Object, true, null).ConfigureAwait(false);
                 Assert.That(firstRelease.StatusCode, Is.EqualTo(StatusCodes.BadServerNotConnected));
                 Assert.That(releaseAttempts, Is.EqualTo(multipleRoots ? 2 : 1));
                 AssertSourceLinkReleased(root);
@@ -1988,13 +1863,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
 
                 ServiceResult retry = await manager.SubscribeToAllEventsAsync(
-                    context, 1, item.Object, true).ConfigureAwait(false);
+                    context, 1, item.Object, true, null).ConfigureAwait(false);
                 Assert.That(retry.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(releaseAttempts, Is.EqualTo(multipleRoots ? 3 : 2),
                     "Only the failed provider release is retried after its native link is removed.");
 
                 ServiceResult repeated = await manager.SubscribeToAllEventsAsync(
-                    context, 1, item.Object, true).ConfigureAwait(false);
+                    context, 1, item.Object, true, null).ConfigureAwait(false);
                 Assert.That(repeated.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(releaseAttempts, Is.EqualTo(multipleRoots ? 3 : 2));
 
@@ -2113,8 +1988,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_terminal = CreateOwner("urn:tests:terminal-events", failure, StatusCodes.Good);
                 if (throws)
                 {
-                    m_terminal.Setup(value => value.SubscribeToAllEventsAsync(
+                    m_terminal.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                             It.IsAny<OperationContext>(), 1, It.IsAny<IEventMonitoredItem>(), false,
+                            It.IsAny<AllEventsBinding?>(),
                             It.IsAny<CancellationToken>()))
                         .ThrowsAsync(new ServiceResultException(failure));
                 }
@@ -2205,10 +2081,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IMonitoredItem first = Item;
                 await CreateAsync().ConfigureAwait(false);
                 IMonitoredItem second = Item;
-                Moq.Language.Flow.ISetup<IAsyncNodeManager, ValueTask<ServiceResult>> failing = m_terminal
+                Moq.Language.Flow.ISetup<IAllEventsSubscriptionAsyncNodeManager, ValueTask<ServiceResult>> failing =
+                    m_terminal
+                    .As<IAllEventsSubscriptionAsyncNodeManager>()
                     .Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), 1,
                     It.Is<IEventMonitoredItem>(item => item.Id == first.Id), false,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()));
                 if (throws)
                 {
@@ -2301,8 +2180,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 foreach (Mock<IAsyncNodeManager> owner in new[] { m_supported, m_unsupported, m_terminal })
                 {
-                    owner.Verify(value => value.SubscribeToAllEventsAsync(
+                    owner.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(), 1, It.IsAny<IEventMonitoredItem>(), unsubscribe,
+                        It.IsAny<AllEventsBinding?>(),
                         CancellationToken.None), Times.Exactly(count));
                 }
             }
@@ -2317,13 +2197,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private static Mock<IAsyncNodeManager> CreateOwner(string uri, StatusCode subscribe, StatusCode unsubscribe)
             {
                 var owner = new Mock<IAsyncNodeManager>();
+                owner.As<IAllEventsSubscriptionAsyncNodeManager>();
                 owner.SetupGet(value => value.NamespaceUris).Returns([uri]);
-                owner.Setup(value => value.SubscribeToAllEventsAsync(
+                owner.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(), 1, It.IsAny<IEventMonitoredItem>(), false,
+                        It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(new ServiceResult(subscribe)));
-                owner.Setup(value => value.SubscribeToAllEventsAsync(
+                owner.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(), 1, It.IsAny<IEventMonitoredItem>(), true,
+                        It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(new ServiceResult(unsubscribe)));
                 return owner;

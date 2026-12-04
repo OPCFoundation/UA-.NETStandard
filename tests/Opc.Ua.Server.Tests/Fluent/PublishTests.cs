@@ -1839,7 +1839,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 bool unsubscribe,
                 CancellationToken ct = default)
             {
-                return SubscribeToEventsAsync(SystemContext, source, item, unsubscribe, ct);
+                return SubscribeToEventsAsync(SystemContext, source, item, unsubscribe, null, ct);
             }
 
             public ValueTask<NodeId> AddPublic(

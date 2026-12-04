@@ -3375,15 +3375,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets registered factories in their initial address-space creation order.
         /// </summary>
-        /// <returns>The asynchronous factories followed by adapted synchronous factories.</returns>
+        /// <returns>The registered factories in registration order.</returns>
         protected ArrayOf<IAsyncNodeManagerFactory> GetInitialNodeManagerFactories()
         {
-            return
-            [
-                .. m_asyncNodeManagerFactories,
-                .. m_nodeManagerFactories.Select(
-                    static factory => new LifecycleChangeExtensions.SyncFactoryAdapter(factory))
-            ];
+            return [.. m_asyncNodeManagerFactories];
         }
 
         /// <summary>
@@ -3397,11 +3392,7 @@ namespace Opc.Ua.Server
         /// This is the hook the startup awaits, with the startup cancellation token.
         /// Subclasses that need to plug in custom node managers should override this
         /// method. The default implementation awaits each registered
-        /// <see cref="IAsyncNodeManagerFactory"/> and delegates the synchronous
-        /// factories to the same initial Add pipeline after the system address spaces are initialized.
-        /// A subclass that still overrides the obsolete synchronous
-        /// <see cref="CreateMasterNodeManager"/> keeps working: the startup calls that
-        /// override instead of this method.
+        /// <see cref="IAsyncNodeManagerFactory"/> after the system address spaces are initialized.
         /// </remarks>
         protected virtual async ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
             IServerInternal server,
@@ -3422,71 +3413,6 @@ namespace Opc.Ua.Server
             finally
             {
                 master?.Dispose();
-            }
-        }
-
-        /// <summary>
-        /// Creates the master node manager for the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns the master node manager for the server, the return type is <seealso cref="MasterNodeManager"/>.</returns>
-        /// <remarks>
-        /// The startup no longer calls this method unless a subclass overrides it; it
-        /// awaits <see cref="CreateMasterNodeManagerAsync"/> instead. The default
-        /// implementation blocks on <see cref="CreateMasterNodeManagerAsync"/>.
-        /// </remarks>
-        [Obsolete("Override CreateMasterNodeManagerAsync instead; the startup awaits it with the startup cancellation token.")]
-        protected virtual IMasterNodeManager CreateMasterNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return CreateMasterNodeManagerAsync(server, configuration).AsTask().GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Creates the master node manager during startup: awaits
-        /// <see cref="CreateMasterNodeManagerAsync"/>, or calls the synchronous
-        /// <see cref="CreateMasterNodeManager"/> when a subclass still overrides it.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <param name="cancellationToken">Cancels the startup.</param>
-        /// <returns>The master node manager of the server.</returns>
-        private ValueTask<IMasterNodeManager> CreateMasterNodeManagerForStartupAsync(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            CancellationToken cancellationToken)
-        {
-            if (IsSyncMasterNodeManagerHookOverridden())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-#pragma warning disable CS0618 // Type or member is obsolete
-                return new ValueTask<IMasterNodeManager>(CreateMasterNodeManager(server, configuration));
-#pragma warning restore CS0618 // Type or member is obsolete
-            }
-            return CreateMasterNodeManagerAsync(server, configuration, cancellationToken);
-        }
-
-        /// <summary>
-        /// Whether the runtime type overrides the obsolete synchronous
-        /// <see cref="CreateMasterNodeManager"/>. A delegate to the virtual method binds
-        /// the most derived override. When the method cannot be inspected, the
-        /// synchronous hook is treated as overridden: its default implementation
-        /// still reaches <see cref="CreateMasterNodeManagerAsync"/>, only blocking.
-        /// </summary>
-        private bool IsSyncMasterNodeManagerHookOverridden()
-        {
-            try
-            {
-#pragma warning disable CS0618 // Type or member is obsolete
-                Func<IServerInternal, ApplicationConfiguration, IMasterNodeManager> create = CreateMasterNodeManager;
-#pragma warning restore CS0618 // Type or member is obsolete
-                return create.Method.DeclaringType != typeof(StandardServer);
-            }
-            catch (Exception)
-            {
-                return true;
             }
         }
 
@@ -3791,31 +3717,8 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-        public IEnumerable<INodeManagerFactory> NodeManagerFactories => m_nodeManagerFactories;
-
-        /// <inheritdoc/>
         public IEnumerable<IAsyncNodeManagerFactory> AsyncNodeManagerFactories
             => m_asyncNodeManagerFactories;
-
-        /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-        public virtual void AddNodeManager(INodeManagerFactory nodeManagerFactory)
-        {
-            m_nodeManagerFactories.Add(nodeManagerFactory);
-        }
 
         /// <inheritdoc/>
         public virtual void AddNodeManager(IAsyncNodeManagerFactory nodeManagerFactory)
@@ -3877,19 +3780,6 @@ namespace Opc.Ua.Server
                 }
             }
             m_preStartupTasks.Add(task);
-        }
-
-        /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-        public virtual void RemoveNodeManager(INodeManagerFactory nodeManagerFactory)
-        {
-            m_nodeManagerFactories.Remove(nodeManagerFactory);
         }
 
         /// <inheritdoc/>
@@ -3967,9 +3857,6 @@ namespace Opc.Ua.Server
         /// </summary>
         internal DiscoveryRegistration DiscoveryRegistration => m_discoveryRegistration;
         private int m_minNonceLength;
-#pragma warning disable CS0618, UA0031 // Backs the obsolete INodeManagerFactory registration.
-        private readonly List<INodeManagerFactory> m_nodeManagerFactories = [];
-#pragma warning restore CS0618, UA0031
         private readonly List<IAsyncNodeManagerFactory> m_asyncNodeManagerFactories = [];
 
         private readonly List<HistorianProviderRegistration>

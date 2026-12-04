@@ -42,13 +42,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Verified private abort recovery never invokes dependent disposal and preserves the prepared-batch failure.
         /// </summary>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task PrivateAbortRecoveryPreservesOriginalFailureWithoutDisposalAsync(
-            bool asynchronous,
-            bool standardAdapter)
+            bool asynchronous)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             string namespaceUri = kModelNamespaceUri + ":PrivateAbortRecovery:" + Guid.NewGuid().ToString("N");
@@ -71,12 +68,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 manager.As<IDisposable>().Setup(value => value.Dispose()).Callback(cleanup.Dispose);
             }
             IAsyncNodeManager registeredManager = manager.Object;
-            if (standardAdapter)
-            {
-                var synchronous = new SyncNodeManagerAdapter(manager.Object);
-                manager.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                registeredManager = new AsyncNodeManagerAdapter(synchronous);
-            }
             var factory = new CountingNodeManagerFactory(
                 [namespaceUri], (_, _, _) => new ValueTask<IAsyncNodeManager>(registeredManager));
             var lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
@@ -171,18 +162,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Failed private and retired manager disposal retains the exact instance until verified recovery.
         /// </summary>
-        [TestCase(false, false, false)]
-        [TestCase(false, true, false)]
-        [TestCase(true, false, false)]
-        [TestCase(true, true, false)]
-        [TestCase(false, false, true)]
-        [TestCase(false, true, true)]
-        [TestCase(true, false, true)]
-        [TestCase(true, true, true)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
         public async Task ManagerDisposalRequiresVerifiedRecoveryWithoutRepeatingCallbackAsync(
             bool privateCandidate,
-            bool asynchronous,
-            bool standardAdapter)
+            bool asynchronous)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             string namespaceUri = kModelNamespaceUri + ":ManagerRecovery:" + Guid.NewGuid().ToString("N");
@@ -219,12 +205,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             }
             IAsyncNodeManager registeredManager = manager.Object;
-            if (standardAdapter)
-            {
-                var synchronous = new SyncNodeManagerAdapter(manager.Object);
-                manager.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                registeredManager = new AsyncNodeManagerAdapter(synchronous);
-            }
             var factory = new CountingNodeManagerFactory(
                 [namespaceUri], (_, _, _) => new ValueTask<IAsyncNodeManager>(registeredManager));
             var lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Legacy adapter coverage; TODO: remove with synchronous manager support.
+#pragma warning disable CS0618, UA0031 // Forwarding facades expose the legacy SyncNodeManager view.
 
 using System;
 using System.Collections.Generic;
@@ -3010,7 +3010,6 @@ namespace Opc.Ua.PackML.Tests
         /// </summary>
         /// <param name="facade">The facade returned by the candidate factory.</param>
         [TestCase(ManagerFacadeKind.Direct)]
-        [TestCase(ManagerFacadeKind.Adapted)]
         [TestCase(ManagerFacadeKind.Forwarded)]
         public async Task PreparedPackMLRootAttachesExistingServerSubscribersAfterPublication(
             ManagerFacadeKind facade)
@@ -3089,7 +3088,6 @@ namespace Opc.Ua.PackML.Tests
         /// </summary>
         /// <param name="facade">The facade returned by the candidate factory.</param>
         [TestCase(ManagerFacadeKind.Direct)]
-        [TestCase(ManagerFacadeKind.Adapted)]
         [TestCase(ManagerFacadeKind.Forwarded)]
         public async Task AbortedPreparedPackMLRootsDoNotAttachExistingServerSubscribers(ManagerFacadeKind facade)
         {
@@ -3390,8 +3388,6 @@ namespace Opc.Ua.PackML.Tests
         /// <param name="facade">The facade returned by the candidate factory.</param>
         [TestCase(false, ManagerFacadeKind.Direct)]
         [TestCase(true, ManagerFacadeKind.Direct)]
-        [TestCase(false, ManagerFacadeKind.Adapted)]
-        [TestCase(true, ManagerFacadeKind.Adapted)]
         [TestCase(false, ManagerFacadeKind.Forwarded)]
         [TestCase(true, ManagerFacadeKind.Forwarded)]
         public async Task PublishedPackMLUnitReferencesAreRemovedOnRetirement(
@@ -3418,8 +3414,6 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(registered, Is.SameAs(factory.RegisteredManager));
             Assert.That(ReferenceEquals(factory.RegisteredManager, candidate),
                 Is.EqualTo(facade == ManagerFacadeKind.Direct));
-            Assert.That(factory.RegisteredManager is AsyncNodeManagerAdapter,
-                Is.EqualTo(facade == ManagerFacadeKind.Adapted));
             Assert.That(factory.RegisteredManager!.SyncNodeManager, Is.SameAs(candidate.SyncNodeManager));
             Unit added = await candidate.Runtime.AddUnitAsync(
                 new QualifiedName("AfterPublication", candidate.NamespaceIndexes[0]),
@@ -3448,8 +3442,6 @@ namespace Opc.Ua.PackML.Tests
         /// <param name="addedAfterPublication">Whether the unit is added after its manager is published.</param>
         [TestCase(ManagerFacadeKind.Direct, false)]
         [TestCase(ManagerFacadeKind.Direct, true)]
-        [TestCase(ManagerFacadeKind.Adapted, false)]
-        [TestCase(ManagerFacadeKind.Adapted, true)]
         [TestCase(ManagerFacadeKind.Forwarded, false)]
         [TestCase(ManagerFacadeKind.Forwarded, true)]
         public async Task LivePackMLUnitDeletionRemovesExternalReferences(
@@ -3476,8 +3468,6 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(registered, Is.SameAs(factory.RegisteredManager));
             Assert.That(ReferenceEquals(factory.RegisteredManager, candidate),
                 Is.EqualTo(facade == ManagerFacadeKind.Direct));
-            Assert.That(factory.RegisteredManager is AsyncNodeManagerAdapter,
-                Is.EqualTo(facade == ManagerFacadeKind.Adapted));
             Assert.That(factory.RegisteredManager!.SyncNodeManager, Is.SameAs(candidate.SyncNodeManager));
             await using var addedRuntime = new PackMLRuntime(candidate);
             Unit unit = addedAfterPublication
@@ -3515,8 +3505,6 @@ namespace Opc.Ua.PackML.Tests
         /// <param name="facade">The facade returned by the candidate factory.</param>
         [TestCase(false, ManagerFacadeKind.Direct)]
         [TestCase(true, ManagerFacadeKind.Direct)]
-        [TestCase(false, ManagerFacadeKind.Adapted)]
-        [TestCase(true, ManagerFacadeKind.Adapted)]
         [TestCase(false, ManagerFacadeKind.Forwarded)]
         [TestCase(true, ManagerFacadeKind.Forwarded)]
         public async Task DeletedPreparedUnitReferencesDoNotReturnOrMaskLaterUnit(
@@ -3543,8 +3531,6 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(registered, Is.SameAs(factory.RegisteredManager));
             Assert.That(ReferenceEquals(factory.RegisteredManager, candidate),
                 Is.EqualTo(facade == ManagerFacadeKind.Direct));
-            Assert.That(factory.RegisteredManager is AsyncNodeManagerAdapter,
-                Is.EqualTo(facade == ManagerFacadeKind.Adapted));
             Assert.That(factory.RegisteredManager!.SyncNodeManager, Is.SameAs(candidate.SyncNodeManager));
             NodeId unitId = candidate.CreatedUnit.Node.NodeId;
             NodeId modeId = candidate.CreatedUnit.ModeDataType.NodeId;
@@ -3608,8 +3594,6 @@ namespace Opc.Ua.PackML.Tests
         /// <param name="publish">Whether the deciding batch publishes.</param>
         [TestCase(ManagerFacadeKind.Direct, false)]
         [TestCase(ManagerFacadeKind.Direct, true)]
-        [TestCase(ManagerFacadeKind.Adapted, false)]
-        [TestCase(ManagerFacadeKind.Adapted, true)]
         [TestCase(ManagerFacadeKind.Forwarded, false)]
         [TestCase(ManagerFacadeKind.Forwarded, true)]
         public async Task LiveDeletionDuringLifecycleDecisionDoesNotWaitForAdmission(
@@ -3725,14 +3709,10 @@ namespace Opc.Ua.PackML.Tests
         /// <param name="duplicateFolder">Whether the candidate indexes its own PackMLObjects folder.</param>
         [TestCase(ManagerFacadeKind.Direct, false, false)]
         [TestCase(ManagerFacadeKind.Direct, true, false)]
-        [TestCase(ManagerFacadeKind.Adapted, false, false)]
-        [TestCase(ManagerFacadeKind.Adapted, true, false)]
         [TestCase(ManagerFacadeKind.Forwarded, false, false)]
         [TestCase(ManagerFacadeKind.Forwarded, true, false)]
         [TestCase(ManagerFacadeKind.Direct, false, true)]
         [TestCase(ManagerFacadeKind.Direct, true, true)]
-        [TestCase(ManagerFacadeKind.Adapted, false, true)]
-        [TestCase(ManagerFacadeKind.Adapted, true, true)]
         [TestCase(ManagerFacadeKind.Forwarded, false, true)]
         [TestCase(ManagerFacadeKind.Forwarded, true, true)]
         public async Task LiveDeletionOfReservedSourceReferencesCompletesAfterDecision(
@@ -5305,11 +5285,6 @@ namespace Opc.Ua.PackML.Tests
             Direct,
 
             /// <summary>
-            /// Returns an asynchronous adapter over the manager's synchronous adapter.
-            /// </summary>
-            Adapted,
-
-            /// <summary>
             /// Returns a custom forwarding facade with the same synchronous resource.
             /// </summary>
             Forwarded
@@ -5367,7 +5342,6 @@ namespace Opc.Ua.PackML.Tests
                 RegisteredManager = m_facade switch
                 {
                     ManagerFacadeKind.Direct => Manager,
-                    ManagerFacadeKind.Adapted => new AsyncNodeManagerAdapter(Manager.SyncNodeManager),
                     ManagerFacadeKind.Forwarded => CreateForwardingFacade(Manager),
                     _ => throw new InvalidOperationException("The candidate facade is not supported.")
                 };

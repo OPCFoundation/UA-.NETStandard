@@ -238,7 +238,7 @@ scenarios, with the CPU time of the native workers in `client-per-op:`.
 | `--server-priority` | `Normal` | `ProcessPriorityClass` of the server process, for example `BelowNormal` so that co-located workers preempt server threads. |
 | `--thread-states` | 0 | 1: sample the scheduling state of the server threads (see below). |
 | `--security` | `none` | `encrypt`: Basic256Sha256 SignAndEncrypt with DER identities written to `{pki}` (`native-read` only; the subscription worker has no identity, so `native-counters` rejects it). |
-| `--async-node-manager`, `--counter-lock`, `--queue` | see below | Configuration of the harness child. |
+| `--counter-lock`, `--queue` | see below | Configuration of the harness child. |
 | `--threads` | 200 | `MaxRequestThreadCount` of the harness child. |
 | `--trace <file>`, `--trace-profile`, `--duration` | | Record the server for `--duration` seconds: `native-read` from the start of the measurement (default 20 s); `native-counters` from before the window is armed, by default long enough for the settle time, the warm-up and the window. |
 | `--verbose` | 0 | 1: echo the worker output. |
@@ -253,13 +253,12 @@ The harness child is configured like the benchmark's .NET worker for UA-.NETStan
 
 | Setting | Default | Override |
 |---|---|---|
-| Node managers (contract and counters) | `AsyncCustomNodeManager` | `--async-node-manager 0`: `CustomNodeManager2` |
+| Node managers (contract and counters) | `AsyncCustomNodeManager` | none |
 | Counter increment | under a lock owned by the counters | `--counter-lock 0`: interlocked |
 | Garbage collector | Server GC | `SERVER_DOTNET_gcServer=0` |
 | `MaxQueuedRequestCount` | clients × in flight + 3 (minimum 200): the whole worker pipeline plus the three reserved bootstrap, reconnect and control slots, as the benchmark runner sizes it for 2.0.1 (current builds add the reserved slots on top of the configured value, so the + 3 is headroom) | `--queue` |
 
-The `counters` scenario keeps `CustomNodeManager2` with interlocked increments unless
-`--async-node-manager 1` or `--counter-lock 1` is given.
+The `counters` scenario uses interlocked increments unless `--counter-lock 1` is given.
 
 ### Many sampled sessions with the managed client
 
@@ -270,7 +269,7 @@ holds sessions × subscriptions × nodes counters and one sample advances exactl
 Nothing is written: every notification comes from the server's sampling loop.
 
 ```bash
-ServerLoadHarness.exe run --scenario counters --sessions 48 --subs 5 --nodes 1000 --sampling 100 --pub 100 --async-node-manager 1 --duration 20 --warmup 15
+ServerLoadHarness.exe run --scenario counters --sessions 48 --subs 5 --nodes 1000 --sampling 100 --pub 100 --duration 20 --warmup 15
 ```
 
 The `client:` line adds `delivered`, the notifications received against one per item and

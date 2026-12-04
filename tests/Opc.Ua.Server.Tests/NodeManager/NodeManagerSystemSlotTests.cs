@@ -97,7 +97,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [NonParallelizable]
         public async Task InitialFactoryNamespaceBootstrapOrderSurvivesAbortAndRestartAsync(
             bool failFirst,
-            bool mixedFactories)
+            bool twoFactories)
         {
             const string firstUri = "urn:opcfoundation:tests:bootstrap:first";
             const string secondUri = "urn:opcfoundation:tests:bootstrap:second";
@@ -111,11 +111,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var creationOrder = new List<string>();
             var addressSpaceOrder = new List<string>();
             IAsyncNodeManager? asyncManager = null;
-            INodeManager? syncManager = null;
+            IAsyncNodeManager? secondManager = null;
             bool reject = failFirst;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.SetupGet(value => value.NamespacesUris)
-                .Returns(mixedFactories ? [secondUri, firstUri] : [firstUri, firstUri, secondUri]);
+                .Returns(twoFactories ? [secondUri, firstUri] : [firstUri, firstUri, secondUri]);
             factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns((IServerInternal staged, ApplicationConfiguration _, CancellationToken _) =>
@@ -141,28 +141,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(shared.NodeManager.AsyncNodeManagers, Does.Not.Contain(manager.Object));
                     return new ValueTask<IAsyncNodeManager>(manager.Object);
                 });
-            var syncFactory = new Mock<INodeManagerFactory>();
-            syncFactory.SetupGet(value => value.NamespacesUris).Returns([firstUri, firstUri]);
-            syncFactory.Setup(value => value.Create(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()))
+            var secondFactory = new Mock<IAsyncNodeManagerFactory>();
+            secondFactory.SetupGet(value => value.NamespacesUris).Returns([firstUri, firstUri]);
+            secondFactory.Setup(value => value.CreateAsync(
+                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
-                    creationOrder.Add("sync");
-                    var manager = new Mock<INodeManager>();
+                    creationOrder.Add("second");
+                    var manager = new Mock<IAsyncNodeManager>();
                     manager.SetupGet(value => value.NamespaceUris).Returns([firstUri]);
-                    manager.Setup(value => value.CreateAddressSpace(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>()))
-                        .Callback(() => addressSpaceOrder.Add("sync"));
-                    syncManager = manager.Object;
-                    return manager.Object;
+                    manager.Setup(value => value.CreateAddressSpaceAsync(
+                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
+                        .Callback(() => addressSpaceOrder.Add("second"));
+                    secondManager = manager.Object;
+                    return new ValueTask<IAsyncNodeManager>(manager.Object);
                 });
             var fixture = new ServerFixture<StandardServer>(telemetry =>
             {
                 owner = new StandardServer(telemetry);
                 owner.AddNodeManager(factory.Object);
-                if (mixedFactories)
+                if (twoFactories)
                 {
-                    owner.AddNodeManager(syncFactory.Object);
+                    owner.AddNodeManager(secondFactory.Object);
                 }
                 return owner;
             })
@@ -192,15 +192,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         StandardServer started = await fixture.StartAsync(pki).ConfigureAwait(false);
                         Assert.That(started.CurrentInstance.NamespaceUris.GetIndex(discoveredUri),
                             Is.GreaterThan(3), "A successful initial publication retains candidate discoveries.");
-                        string[] expectedOrder = mixedFactories ? ["async", "sync"] : ["async"];
+                        string[] expectedOrder = twoFactories ? ["async", "second"] : ["async"];
                         Assert.That(creationOrder, Is.EqualTo(expectedOrder));
                         Assert.That(addressSpaceOrder, Is.EqualTo(expectedOrder));
                         IReadOnlyList<IAsyncNodeManager> managers =
                             started.CurrentInstance.NodeManager.AsyncNodeManagers;
-                        if (mixedFactories)
+                        if (twoFactories)
                         {
                             Assert.That(managers[managers.Count - 2], Is.SameAs(asyncManager));
-                            Assert.That(managers[managers.Count - 1].SyncNodeManager, Is.SameAs(syncManager));
+                            Assert.That(managers[managers.Count - 1], Is.SameAs(secondManager));
                         }
                         else
                         {

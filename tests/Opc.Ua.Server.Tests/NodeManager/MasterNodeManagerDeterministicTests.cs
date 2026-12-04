@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -184,8 +182,7 @@ namespace Opc.Ua.Server.Tests
                 () => new MasterNodeManager(
                     null!,
                     m_fixture.Config,
-                    null,
-                    Array.Empty<INodeManager>()),
+                    (string?)null),
                 Throws.TypeOf<ArgumentNullException>()
                     .With.Property("ParamName").EqualTo("server"));
         }
@@ -197,8 +194,7 @@ namespace Opc.Ua.Server.Tests
                 () => new MasterNodeManager(
                     m_server.CurrentInstance,
                     null!,
-                    null,
-                    Array.Empty<INodeManager>()),
+                    (string?)null),
                 Throws.TypeOf<ArgumentNullException>()
                     .With.Property("ParamName").EqualTo("configuration"));
         }
@@ -209,34 +205,22 @@ namespace Opc.Ua.Server.Tests
             using MasterNodeManager sut = CreateMasterNodeManager();
 
             Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(2));
-            Assert.That(sut.NodeManagers, Has.Count.EqualTo(2));
         }
 
         /// <summary>
         /// Cleanup callbacks after routing withdrawal must see an unresolved node rather than index a missing core.
         /// </summary>
-        [TestCase(false, (ushort)0)]
-        [TestCase(true, (ushort)0)]
-        [TestCase(false, ushort.MaxValue)]
-        [TestCase(true, ushort.MaxValue)]
-        public async Task HandleResolutionAfterRoutingWithdrawalReturnsUnresolvedAsync(bool synchronous, ushort ns)
+        [TestCase((ushort)0)]
+        [TestCase(ushort.MaxValue)]
+        public async Task HandleResolutionAfterRoutingWithdrawalReturnsUnresolvedAsync(ushort ns)
         {
             MasterNodeManager manager = CreateMasterNodeManager();
             await manager.DisposeAsync().ConfigureAwait(false);
             var nodeId = new NodeId(1, ns);
-            if (synchronous)
-            {
-                object? handle = manager.GetManagerHandle(nodeId, out INodeManager? owner);
-                Assert.That(handle, Is.Null);
-                Assert.That(owner, Is.Null);
-            }
-            else
-            {
-                (object? handle, IAsyncNodeManager? owner) = await manager.GetManagerHandleAsync(nodeId)
-                    .ConfigureAwait(false);
-                Assert.That(handle, Is.Null);
-                Assert.That(owner, Is.Null);
-            }
+            (object? handle, IAsyncNodeManager? owner) = await ((IMasterNodeManager)manager)
+                .GetManagerHandleAsync(nodeId).ConfigureAwait(false);
+            Assert.That(handle, Is.Null);
+            Assert.That(owner, Is.Null);
         }
 
         [Test]

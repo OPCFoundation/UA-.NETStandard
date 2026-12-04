@@ -2234,7 +2234,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public ValueTask AddPredefinedNodeAsyncPublic(ISystemContext context, NodeState node, CancellationToken ct = default)
             {
-                return AddPredefinedNodeAsync(context, node, ct);
+                return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel, ct);
             }
 
             /// <summary>

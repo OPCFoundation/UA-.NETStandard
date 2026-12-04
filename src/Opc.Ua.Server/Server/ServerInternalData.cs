@@ -897,8 +897,8 @@ namespace Opc.Ua.Server
             List<T> asyncManagers = [.. nodeManager.AsyncNodeManagers.OfType<T>()];
 
             return asyncManagers.Concat(
-#pragma warning disable CS0618, UA0031 // Legacy managers registered only through the sync list still count.
-                nodeManager.NodeManagers
+#pragma warning disable CS0618, UA0031 // The synchronous face is still exposed by IAsyncNodeManager.SyncNodeManager.
+                nodeManager.AsyncNodeManagers.Select(manager => manager.SyncNodeManager)
 #pragma warning restore CS0618, UA0031
                     .OfType<T>()
                     .Where(manager => !asyncManagers.Exists(known => ReferenceEquals(known, manager))));

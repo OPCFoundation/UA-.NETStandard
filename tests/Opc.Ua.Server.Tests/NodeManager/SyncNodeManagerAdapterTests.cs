@@ -49,6 +49,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void AllMethodsForwardToAsyncNodeManager()
         {
             var manager = new Mock<IAsyncNodeManager>(MockBehavior.Strict);
+            manager.As<IAllEventsSubscriptionAsyncNodeManager>();
             var adapter = new SyncNodeManagerAdapter(manager.Object);
             OperationContext context = NewOpContext(RequestType.Read);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
@@ -392,11 +393,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     false,
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(eventResult));
-            manager.Setup(m => m.SubscribeToAllEventsAsync(
+            manager.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(m => m.SubscribeToAllEventsAsync(
                     context,
                     2,
                     monitoredItem,
                     true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(allEventsResult));
             manager.Setup(m => m.ConditionRefreshAsync(context, eventItems, It.IsAny<CancellationToken>()))

@@ -250,10 +250,7 @@ namespace Opc.Ua.Server.Tests
 
                 Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
                 // each value is 1 + (1 + 4 + 8192) bytes: the 128th passes 1 MiB.
-                if (m_managerType != AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-                {
-                    Assert.That(reads.Value, Is.EqualTo(128));
-                }
+                Assert.That(reads.Value, Is.EqualTo(128));
             }
         }
 
@@ -419,7 +416,7 @@ namespace Opc.Ua.Server.Tests
 
         private async Task<(MasterNodeManager, BaseObjectState, MethodState, Counter)> CreateCallDispatcherAsync()
         {
-            ITestNodeManager manager = CreateManager(asynchronousLegacyCall: true);
+            ITestNodeManager manager = CreateManager();
             MasterNodeManager dispatcher = CreateDispatcher(manager);
             ushort ns = manager.NamespaceIndexes[0];
             var owner = new BaseObjectState(null)

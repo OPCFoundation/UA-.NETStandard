@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Support of the TAP (Task Asynchronous Pattern) for server operations
 
 The OPC UA .NET Standard stack has long supported asynchronous server
@@ -16,16 +21,13 @@ The server library provides these TAP features:
 - Task-based `RequestQueue` and `TransportListenerCallback`
 - Generated code and `MasterNodeManager` support Task-based operations.
 - The `IAsyncNodeManager` interface supports fully asynchronous node managers.
-- `AsyncNodeManagerAdapter` and `SyncNodeManagerAdapter` let synchronous
-  and asynchronous node managers run side by side. `AsyncNodeManagerAdapter`
-  only serves the deprecated synchronous `INodeManager` and is obsolete
-  since 2.0.3.
+- `SyncNodeManagerAdapter` exposes an asynchronous node manager through the
+  obsolete synchronous `INodeManager` view (`IAsyncNodeManager.SyncNodeManager`).
 
 > [!IMPORTANT]
-> Since 2.0.3 the synchronous node manager API (`CustomNodeManager2`,
-> `INodeManager`, `INodeManager2`, `INodeManager3`, `INodeManagerFactory`) is
-> marked `[Obsolete]` with diagnostic `UA0031`. It keeps working and will be
-> removed in a later major version. New code derives from
+> The synchronous node manager API (`CustomNodeManager2`, `INodeManagerFactory`,
+> `AsyncNodeManagerAdapter`) was deprecated in 2.0.3 (`UA0031`) and removed in
+> 2.1. Mentions of `CustomNodeManager2` below describe the 2.0 behavior. Code derives from
 > `AsyncCustomNodeManager` or uses `FluentNodeManagerBase` / the `[NodeManager]`
 > source generator. See
 > [Migrating to the asynchronous node manager API](migrate/2.0.3/node-managers.md).
@@ -51,10 +53,9 @@ The server library provides these TAP features:
   node managers; see [AsyncCustomNodeManager](#asynccustomnodemanager) and the
   [2.0.3 migration notes](migrate/2.0.3/node-managers.md), which map every
   `CustomNodeManager2` hook to its asynchronous equivalent.
-- Register it through an `IAsyncNodeManagerFactory`, not an
-  `INodeManagerFactory`.
-- Until you have migrated, an existing `CustomNodeManager2` keeps working
-  (with `UA0031` warnings). It can implement the asynchronous interfaces your
+- Register it through an `IAsyncNodeManagerFactory`.
+- In 2.0, an existing `CustomNodeManager2` kept working (with `UA0031`
+  warnings) and could implement the asynchronous interfaces your
   server needs one service at a time:
   - `IAsyncNodeManager` for full async support
   - `ICallAsyncNodeManager` for async method calls

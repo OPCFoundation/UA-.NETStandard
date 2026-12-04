@@ -49,6 +49,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 sessions.Setup(value => value.GetSessions()).Returns(() => [currentSession]);
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 var manager = new Mock<IAsyncNodeManager>();
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>();
                 var calls = new List<string>();
                 manager.Setup(value => value.SessionActivatedAsync(
                     It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()))
@@ -477,6 +478,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 var reconciler = new GenerationReconciler(server.Object);
                 var manager = new Mock<IAsyncNodeManager>();
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>();
                 var generation = new NodeManagerGeneration(
                     new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
                 var ids = new MonitoredItemIdFactory();
@@ -485,11 +487,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IEventMonitoredItem? successfulItem = null;
                 int subscriptions = 0;
                 bool reject = true;
-                manager.Setup(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<bool>(), It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns((OperationContext _, uint _, IEventMonitoredItem item, bool unsubscribe,
-                        CancellationToken _) =>
+                        AllEventsBinding? _, CancellationToken _) =>
                     {
                         if (!unsubscribe)
                         {
@@ -518,8 +520,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 Assert.That(successfulItem, Is.Not.Null);
                 Assert.That(generation.EventBindings.ContainsKey(successfulItem!), Is.True);
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), successfulItem!, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Never);
                 reject = false;
                 GenerationReconciler.Bindings recovered = await reconciler.BindAsync(
@@ -527,8 +530,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 Assert.That(recovered.EventMonitoredItems, Has.Count.EqualTo(2));
                 Assert.That(subscriptions, Is.EqualTo(3), "Only the failed binding may repeat.");
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), successfulItem!, false,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
                 Assert.That(generation.EventBindings, Has.Count.EqualTo(2));
@@ -536,8 +540,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     Assert.That(record.State, Is.EqualTo(GenerationEventBindingState.Removed));
                 }
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), successfulItem!, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
             }
         }
@@ -632,9 +637,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var reconciler = new GenerationReconciler(server.Object);
                 var manager = new Mock<IAsyncNodeManager>();
-                manager.Setup(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                    true, It.IsAny<CancellationToken>()))
+                    true, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 var generation = new NodeManagerGeneration(
                     new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
@@ -679,8 +684,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
                 Assert.That(record.State, Is.EqualTo(GenerationEventBindingState.Removed));
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), item.Object, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
             }
         }
@@ -792,9 +798,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 var reconciler = new GenerationReconciler(server.Object);
                 var manager = new Mock<IAsyncNodeManager>();
-                manager.Setup(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<bool>(), It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadNotSupported)));
                 IEventMonitoredItem item = CreateAllEventsItem(events, manager.Object, context);
                 NodeManagerGeneration generation =
@@ -805,13 +811,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(bindings.EventMonitoredItems, Is.Empty);
                 Assert.That(generation.EventBindings.ContainsKey(item), Is.True);
                 await reconciler.BindAsync(generation, CancellationToken.None).ConfigureAwait(false);
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), item, false,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
                 await reconciler.ReleaseRetiredEventsAsync(generation, CancellationToken.None).ConfigureAwait(false);
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
             }
         }
@@ -832,9 +840,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var reconciler = new GenerationReconciler(server.Object);
                 var manager = new Mock<IAsyncNodeManager>();
-                manager.Setup(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                    true, It.IsAny<CancellationToken>()))
+                    true, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(unsupportedRelease
                         ? new ServiceResult(StatusCodes.BadNotSupported)
                         : ServiceResult.Good));
@@ -854,8 +862,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 Assert.That(record.State, Is.EqualTo(GenerationEventBindingState.Removed));
                 Assert.That(generation.EventBindings, Is.Empty);
-                manager.Verify(value => value.SubscribeToAllEventsAsync(
+                manager.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true,
+                    It.IsAny<AllEventsBinding?>(),
                     It.IsAny<CancellationToken>()), Times.Once);
             }
         }
@@ -922,14 +931,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 sessions.Setup(value => value.GetSessions()).Returns([session.Object]);
                 server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
                 var resource = new Mock<IAsyncNodeManager>();
+                resource.As<IAllEventsSubscriptionAsyncNodeManager>();
                 resource.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
                 resource.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(resource.Object));
                 int releases = 0;
-                resource.Setup(value => value.SubscribeToAllEventsAsync(
+                resource.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                        It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                        It.IsAny<bool>(), It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns((OperationContext _, uint _, IEventMonitoredItem _, bool unsubscribe,
-                        CancellationToken _) =>
+                        AllEventsBinding? _, CancellationToken _) =>
                     {
                         if (unsubscribe && failFirstRelease && ++releases == 1)
                         {
@@ -938,11 +948,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         return new ValueTask<ServiceResult>(ServiceResult.Good);
                     });
                 var facade = new Mock<IAsyncNodeManager>();
+                facade.As<IAllEventsSubscriptionAsyncNodeManager>();
                 facade.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
                 facade.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(resource.Object));
-                facade.Setup(value => value.SubscribeToAllEventsAsync(
+                facade.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(), It.IsAny<uint>(), It.IsAny<IEventMonitoredItem>(),
-                        It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                        It.IsAny<bool>(), It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 // The item, its raw generation and the published facade share one server registry.
                 var routing = new NodeManagerRoutingTable();
@@ -973,17 +984,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await reconciler.UnbindRetiredAsync(published, true, CancellationToken.None).ConfigureAwait(false);
                 await reconciler.UnbindRetiredAsync(published, true, CancellationToken.None).ConfigureAwait(false);
 
-                resource.Verify(value => value.SubscribeToAllEventsAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, false, It.IsAny<CancellationToken>()),
+                resource.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, false, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()),
                     Times.Once);
-                facade.Verify(value => value.SubscribeToAllEventsAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, false, It.IsAny<CancellationToken>()),
+                facade.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, false, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()),
                     Times.Once);
-                resource.Verify(value => value.SubscribeToAllEventsAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true, It.IsAny<CancellationToken>()),
+                resource.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()),
                     Times.Exactly(failFirstRelease ? 2 : 1));
-                facade.Verify(value => value.SubscribeToAllEventsAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true, It.IsAny<CancellationToken>()),
+                facade.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<uint>(), item, true, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()),
                     Times.Once);
                 resource.Verify(value => value.SessionClosingAsync(
                     It.IsAny<OperationContext>(), sessionId, false, It.IsAny<CancellationToken>()), Times.Once);

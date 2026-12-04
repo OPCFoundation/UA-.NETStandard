@@ -1175,10 +1175,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// A factory cannot prepare a retained candidate resource again after its private cleanup.
         /// </summary>
-        /// <param name="useAdapter">Whether the second factory returns an adapter around the same resource.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task AbortedCandidateRejectsSameResourceFactoryWithoutChangingSnapshotAsync(bool useAdapter)
+        [Test]
+        public async Task AbortedCandidateRejectsSameResourceFactoryWithoutChangingSnapshotAsync()
         {
             await using var harness = new ChangeSetCleanupHarness();
             var resource = new Mock<INodeManager>();
@@ -1197,9 +1195,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(ChangePreparer.GetServer(candidate.Object), Is.Not.Null);
             await prepared.DisposeAsync().ConfigureAwait(false);
 
-            IAsyncNodeManager reused = useAdapter
-                ? new AsyncNodeManagerAdapter(resource.Object)
-                : candidate.Object;
+            IAsyncNodeManager reused = candidate.Object;
             int calls = 0;
             var reuseFactory = new Mock<IAsyncNodeManagerFactory>();
             reuseFactory.Setup(value => value.CreateAsync(
@@ -2228,7 +2224,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns(new Mock<ICoreNodeManager>().Object);
                 Data.SetMainNodeManagerFactory(mainFactory.Object);
                 ServingManager = CreateManager(DeterministicServerMock.TestNamespaceUri);
-                Master = new MasterNodeManager(Data, configuration, null, [ServingManager.Object], null);
+                Master = new MasterNodeManager(Data, configuration, null, ServingManager.Object);
                 Data.SetNodeManager(Master);
                 var host = new Mock<INodeManagerLifecycleHost>(MockBehavior.Strict);
                 m_host = host;

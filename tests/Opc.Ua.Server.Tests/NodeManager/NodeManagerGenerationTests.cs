@@ -287,7 +287,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(true)]
         public void SharedSynchronousFacadesRetainDistinctUnregisteredGenerations(bool standardAdapter)
         {
-            INodeManager resource = Mock.Of<INodeManager>();
+            INodeManager resource = CreateSynchronousResource();
             IAsyncNodeManager owner = CreateResourceFacade(resource, standardAdapter);
             IAsyncNodeManager alias = CreateResourceFacade(resource, false);
 
@@ -302,7 +302,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Is.SameAs(NodeManagerGenerationRegistry.GetIdentity(owner)));
             Assert.That(
                 registry.TryGet(
-                    resource.ToAsyncNodeManager(), out NodeManagerGeneration? found),
+                    (IAsyncNodeManager)resource, out NodeManagerGeneration? found),
                 Is.EqualTo(standardAdapter));
             Assert.That(found, standardAdapter ? Is.SameAs(generation) : Is.Null);
             Assert.That(generation.NodeManager, Is.SameAs(owner));
@@ -318,7 +318,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(true)]
         public void RetiredResourceCannotBeRegisteredThroughAnotherFacade(bool standardAdapter)
         {
-            INodeManager resource = Mock.Of<INodeManager>();
+            INodeManager resource = CreateSynchronousResource();
             IAsyncNodeManager owner = CreateResourceFacade(resource, standardAdapter);
             IAsyncNodeManager alias = CreateResourceFacade(resource, false);
             var registry = new NodeManagerGenerationRegistry();
@@ -338,7 +338,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(true)]
         public void PreparedResourceFacadesKeepExactGenerations(bool standardAdapter)
         {
-            INodeManager resource = Mock.Of<INodeManager>();
+            INodeManager resource = CreateSynchronousResource();
             IAsyncNodeManager owner = CreateResourceFacade(resource, standardAdapter);
             IAsyncNodeManager alias = CreateResourceFacade(resource, false);
 
@@ -368,13 +368,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(true)]
         public void IndependentFacadeCanReplaceUnrelatedSlotWhileResourceRemainsLive(bool standardAdapter)
         {
-            INodeManager resource = Mock.Of<INodeManager>();
+            INodeManager resource = CreateSynchronousResource();
             IAsyncNodeManager owner = CreateResourceFacade(resource, standardAdapter);
             IAsyncNodeManager alias = CreateResourceFacade(resource, false);
             var registry = new NodeManagerGenerationRegistry();
             NodeManagerGeneration generation = registry.GetOrCreate(owner);
             NodeManagerGeneration unrelated = registry.GetOrCreate(
-                CreateResourceFacade(Mock.Of<INodeManager>(), false));
+                CreateResourceFacade(CreateSynchronousResource(), false));
 
             NodeManagerGeneration replacement = registry.CreateReplacement(unrelated, alias);
             Assert.That(replacement, Is.Not.SameAs(generation));
@@ -400,6 +400,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var routing = new NodeManagerRoutingTable();
             var resource = new Mock<INodeManager>();
             resource.As<IDisposable>();
+            resource.As<IAsyncNodeManager>();
             resource.SetupGet(value => value.NamespaceUris).Returns(s_sharedResourceNamespaceUris);
             var first = new Mock<IAsyncNodeManager>();
             var second = new Mock<IAsyncNodeManager>();
@@ -506,7 +507,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager anotherFacade = CreateResourceFacade(resource, false);
             Assert.That(() => registry.CreateAddition(anotherFacade),
                 Throws.InvalidOperationException);
-            Assert.That(() => registry.GetOrCreate(resource.ToAsyncNodeManager()),
+            Assert.That(() => registry.GetOrCreate((IAsyncNodeManager)resource),
                 Throws.InvalidOperationException);
             GC.KeepAlive(resource);
         }
@@ -518,7 +519,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task SharedPhysicalCleanupWaitsForSiblingRecoveryAdmissionAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            INodeManager resource = Mock.Of<INodeManager>();
+            INodeManager resource = CreateSynchronousResource();
             var registry = new NodeManagerGenerationRegistry();
             NodeManagerGeneration first = registry.GetOrCreate(
                 CreateResourceFacade(resource, false));
@@ -563,7 +564,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task AcceptedFactoryReservationProtectsResourceBeforeGenerationAssignmentAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            INodeManager resource = Mock.Of<INodeManager>();
+            INodeManager resource = CreateSynchronousResource();
             var registry = new NodeManagerGenerationRegistry();
             NodeManagerGeneration original = registry.GetOrCreate(
                 CreateResourceFacade(resource, false));
@@ -632,25 +633,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A synchronous round trip still identifies the native asynchronous owner.
-        /// </summary>
-        [Test]
-        public void RoundTripAdaptersRetainNativeGenerationIdentity()
-        {
-            var manager = new Mock<IAsyncNodeManager>();
-            manager.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(manager.Object));
-            IAsyncNodeManager alias = new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(manager.Object));
-
-            var registry = new NodeManagerGenerationRegistry();
-            NodeManagerGeneration generation = registry.GetOrCreate(manager.Object);
-
-            Assert.That(registry.GetOrCreate(alias), Is.SameAs(generation));
-            Assert.That(NodeManagerGenerationRegistry.GetIdentity(alias), Is.SameAs(manager.Object));
-            Assert.That(generation.NodeManager, Is.SameAs(manager.Object));
-        }
-
-        /// <summary>
-        /// Resolving a registered generation finds the owner and its stack aliases, and fails clearly for a
+        /// Resolving a registered generation finds the owner, and fails clearly for a
         /// manager the registry does not know, without creating a generation for it.
         /// </summary>
         [Test]
@@ -658,7 +641,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var manager = new Mock<IAsyncNodeManager>();
             manager.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(manager.Object));
-            IAsyncNodeManager alias = new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(manager.Object));
             var unknown = new Mock<IAsyncNodeManager>();
 
             var registry = new NodeManagerGenerationRegistry();
@@ -667,42 +649,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.Multiple(() =>
             {
                 Assert.That(registry.GetRegistered(manager.Object), Is.SameAs(generation));
-                Assert.That(registry.GetRegistered(alias), Is.SameAs(generation));
                 Assert.That(() => registry.GetRegistered(unknown.Object),
                     Throws.InvalidOperationException.With.Message.Contains("not registered"));
                 Assert.That(registry.TryGet(unknown.Object, out _), Is.False);
                 Assert.That(() => registry.GetRegistered(null!), Throws.ArgumentNullException);
-            });
-        }
-
-        /// <summary>
-        /// Custom adapter subclasses remain distinct logical facades over the same physical resource.
-        /// </summary>
-        [Test]
-        public void DerivedAdaptersDoNotBecomeLogicalAliases()
-        {
-            INodeManager synchronous = Mock.Of<INodeManager>();
-            var first = new DerivedAsyncAdapter(synchronous);
-            var second = new DerivedAsyncAdapter(synchronous);
-            IAsyncNodeManager firstAlias = new AsyncNodeManagerAdapter(new SyncNodeManagerAdapter(first));
-
-            var native = new Mock<IAsyncNodeManager>();
-            var derivedSync = new DerivedSyncAdapter(native.Object);
-            IAsyncNodeManager adaptedDerivedSync = new AsyncNodeManagerAdapter(derivedSync);
-            IAsyncNodeManager canonicalDerivedSync = derivedSync.ToAsyncNodeManager();
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(NodeManagerGenerationRegistry.GetGenerationIdentity(first),
-                    Is.Not.SameAs(NodeManagerGenerationRegistry.GetGenerationIdentity(second)));
-                Assert.That(NodeManagerGenerationRegistry.GetGenerationIdentity(firstAlias), Is.SameAs(first));
-                Assert.That(NodeManagerGenerationRegistry.GetIdentity(first),
-                    Is.SameAs(NodeManagerGenerationRegistry.GetIdentity(second)));
-                Assert.That(NodeManagerGenerationRegistry.GetGenerationIdentity(adaptedDerivedSync),
-                    Is.SameAs(NodeManagerGenerationRegistry.GetGenerationIdentity(canonicalDerivedSync)));
-                Assert.That(NodeManagerGenerationRegistry.GetGenerationIdentity(adaptedDerivedSync),
-                    Is.Not.SameAs(native.Object));
-                Assert.That(NodeManagerGenerationRegistry.GetIdentity(adaptedDerivedSync), Is.SameAs(native.Object));
             });
         }
 
@@ -714,9 +664,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var registry = new NodeManagerGenerationRegistry();
             NodeManagerGeneration first = registry.GetOrCreate(
-                CreateResourceFacade(Mock.Of<INodeManager>(), false));
+                CreateResourceFacade(CreateSynchronousResource(), false));
             NodeManagerGeneration second = registry.GetOrCreate(
-                CreateResourceFacade(Mock.Of<INodeManager>(), false));
+                CreateResourceFacade(CreateSynchronousResource(), false));
 
             Assert.That(first, Is.Not.SameAs(second));
             Assert.That(first.Slot, Is.Not.SameAs(second.Slot));
@@ -1209,14 +1159,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                IAsyncNodeManager unrelated = CreateResourceFacade(Mock.Of<INodeManager>(), false);
+                IAsyncNodeManager unrelated = CreateResourceFacade(CreateSynchronousResource(), false);
                 Task<IAsyncNodeManager> second = Task.Factory.StartNew(
                     () => NodeManagerGenerationRegistry.GetIdentity(unrelated),
                     timeout.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 try
                 {
                     IAsyncNodeManager resolved = await second.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                    Assert.That(resolved.SyncNodeManager, Is.SameAs(unrelated.SyncNodeManager));
+                    Assert.That(resolved, Is.SameAs(unrelated.SyncNodeManager));
                 }
                 finally
                 {
@@ -1241,7 +1191,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             WeakReference<NodeManagerGeneration> Generation) CreateCollectibleResourceIdentity(
             NodeManagerGenerationRegistry registry)
         {
-            INodeManager resource = Mock.Of<INodeManager>();
+            INodeManager resource = CreateSynchronousResource();
             IAsyncNodeManager facade = CreateResourceFacade(resource, false);
             NodeManagerGeneration generation = registry.GetOrCreate(facade);
             return (new(facade), new(resource), new(generation));
@@ -1257,6 +1207,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var resource = new Mock<INodeManager>();
             resource.As<IDisposable>();
+            resource.As<IAsyncNodeManager>();
             resource.SetupGet(value => value.NamespaceUris).Returns(s_borrowedResourceNamespaceUris);
             var manager = new Mock<IAsyncNodeManager>();
             manager.As<IDisposable>();
@@ -1329,13 +1280,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Creates a standard adapter or a custom facade for the same synchronous resource.
+        /// Creates the resource's own asynchronous face or a custom facade for the same synchronous resource.
         /// </summary>
         private static IAsyncNodeManager CreateResourceFacade(INodeManager resource, bool standardAdapter)
         {
             if (standardAdapter)
             {
-                return new AsyncNodeManagerAdapter(resource);
+                return (IAsyncNodeManager)resource;
             }
             var facade = new Mock<IAsyncNodeManager>();
             facade.SetupGet(value => value.SyncNodeManager).Returns(resource);
@@ -1343,17 +1294,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Represents a customized asynchronous facade over a synchronous manager.
+        /// Creates a synchronous resource whose asynchronous face is its canonical resource identity.
         /// </summary>
-        private sealed class DerivedAsyncAdapter(INodeManager manager) : AsyncNodeManagerAdapter(manager)
+        private static INodeManager CreateSynchronousResource()
         {
-        }
-
-        /// <summary>
-        /// Represents a customized synchronous facade over an asynchronous manager.
-        /// </summary>
-        private sealed class DerivedSyncAdapter(IAsyncNodeManager manager) : SyncNodeManagerAdapter(manager)
-        {
+            var resource = new Mock<INodeManager>();
+            resource.As<IAsyncNodeManager>();
+            return resource.Object;
         }
 
         /// <summary>
