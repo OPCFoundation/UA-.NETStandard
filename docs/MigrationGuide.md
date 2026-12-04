@@ -1787,6 +1787,10 @@ dependency injection, and stop resolving `INodeManagerCleanupRecovery`.
 Code that caught `NodeManagerCleanupDeferredException` catches
 `InvalidOperationException`; the deferred cleanup stays with the server.
 
+There is no in-process recovery API for applications in 2.1. A retained
+cleanup failure lives only in process memory, so restarting the server
+clears it.
+
 ### What stays public
 
 | Type | Why it is public |
