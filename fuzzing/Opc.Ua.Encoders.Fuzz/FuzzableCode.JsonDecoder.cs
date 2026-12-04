@@ -1022,7 +1022,7 @@ namespace Opc.Ua.Fuzzing
                 if (property.CanRead &&
                     property.GetIndexParameters().Length == 0 &&
                     property.Name != nameof(ArrayOf<int>.Span) &&
-                    property.Name != nameof(ReadValueId.Handle))
+                    property.Name != nameof(WriteValue.Handle))
                 {
                     yield return property;
                 }
