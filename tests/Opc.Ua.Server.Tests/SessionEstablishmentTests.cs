@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -185,32 +187,32 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task CreateSessionKeepsTheRuntimeItStartedWithAsync()
+        public void ServiceStateMachinesKeepNoRuntimeAcrossAwaits()
         {
-            using var fixture = new Fixture();
-            var restarted = new Mock<IServerInternal>();
-            fixture.SessionManager
-                .Setup(NoCreateSession())
-                .Callback(() => fixture.Component.Bind(
-                    new SessionEstablishmentRuntime(restarted.Object, null, 1, Fixture.MinNonceLength)))
-                .ReturnsAsync(new CreateSessionResult
+            // a field of a service's async state machine is allocated with the state
+            // machine on every request that suspends; the services read the bound
+            // runtime at each use instead.
+            var stateMachines = new List<Type>();
+            var pending = new Stack<Type>([typeof(SessionEstablishment)]);
+            while (pending.Count > 0)
+            {
+                foreach (Type nested in pending.Pop().GetNestedTypes(BindingFlags.NonPublic))
                 {
-                    Session = fixture.Session.Object,
-                    SessionId = Fixture.SessionId,
-                    AuthenticationToken = Fixture.AuthenticationToken,
-                    ServerNonce = ByteString.From(new byte[32]),
-                    RevisedSessionTimeout = 60000
-                });
+                    pending.Push(nested);
+                    if (typeof(IAsyncStateMachine).IsAssignableFrom(nested))
+                    {
+                        stateMachines.Add(nested);
+                    }
+                }
+            }
 
-            CreateSessionResponse response = await fixture.CreateSessionAsync();
-
-            Assert.That(response.MaxRequestMessageSize, Is.EqualTo((uint)Fixture.MaxMessageSize));
-            Assert.That(fixture.Diagnostics.CurrentSessionCount, Is.EqualTo(1));
-            Assert.That(fixture.Diagnostics.CumulatedSessionCount, Is.EqualTo(1));
-            Assert.That(fixture.SingleAudit<AuditCreateSessionEventState>().Status!.Value, Is.True);
-            restarted.Verify(
-                s => s.UpdateServerDiagnostics(It.IsAny<Action<ServerDiagnosticsSummaryDataType>>()),
-                Times.Never);
+            Assert.That(stateMachines, Is.Not.Empty);
+            string[] runtimeFields = [.. stateMachines
+                .SelectMany(t => t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+                .Where(f => f.FieldType == typeof(SessionEstablishmentRuntime) ||
+                    f.FieldType == typeof(IServerInternal))
+                .Select(f => f.DeclaringType!.Name + "." + f.Name)];
+            Assert.That(runtimeFields, Is.Empty);
         }
 
         [Test]
