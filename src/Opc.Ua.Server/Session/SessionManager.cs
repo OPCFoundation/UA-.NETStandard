@@ -1,37 +1,12 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -102,6 +77,7 @@ namespace Opc.Ua.Server
             m_minSessionTimeout = configuration.ServerConfiguration!.MinSessionTimeout;
             m_maxSessionTimeout = configuration.ServerConfiguration.MaxSessionTimeout;
             m_maxSessionCount = configuration.ServerConfiguration.MaxSessionCount;
+            m_sessionNonceLength = GetSessionNonceLength(configuration);
             m_maxFailedAuthenticationAttempts = configuration.ServerConfiguration
                 .MaxFailedAuthenticationAttempts;
             m_maxRequestAge = configuration.ServerConfiguration.MaxRequestAge;
@@ -110,6 +86,8 @@ namespace Opc.Ua.Server
                 .MaxBrowseContinuationPoints;
             m_maxHistoryContinuationPoints = configuration.ServerConfiguration
                 .MaxHistoryContinuationPoints;
+            m_maxHistoryContinuationPointValues = configuration.ServerConfiguration
+                .MaxHistoryContinuationPointValues;
 
             // Lockout duration / failure expiration are stored in TimestampFrequency
             // ticks so they can be compared directly against TimeProvider.GetTimestamp().
@@ -434,7 +412,7 @@ namespace Opc.Ua.Server
                 }
 
                 // create server nonce.
-                tempNonce = Nonce.CreateNonce(kSessionNonceLength);
+                tempNonce = Nonce.CreateNonce(m_sessionNonceLength, enforceMinimumLength: false);
                 serverNonceObject = tempNonce;
 
                 // assign client name (Part 4 5.7.2.2). The session id is only
@@ -466,6 +444,12 @@ namespace Opc.Ua.Server
                     m_maxRequestAge,
                     m_maxBrowseContinuationPoints);
                 tempNonce = null; // ownership transferred to session
+
+                // bound the values the history continuation points of the session may buffer.
+                if (session.ContinuationPoints is SessionContinuationPoints sessionContinuationPoints)
+                {
+                    sessionContinuationPoints.MaxHistoryValues = m_maxHistoryContinuationPointValues;
+                }
 
                 // A client certificate whose validation error was accepted establishes
                 // no trusted application identity. Recorded before the session is
@@ -823,7 +807,7 @@ namespace Opc.Ua.Server
                     {
                         // Session nonces are application nonces, independent of
                         // SecureChannel policy nonce or ephemeral-key sizes.
-                        serverNonceObject = Nonce.CreateNonce(kSessionNonceLength);
+                        serverNonceObject = Nonce.CreateNonce(m_sessionNonceLength, enforceMinimumLength: false);
 
                         (newIdentity, userTokenPolicy) = await session
                             .ValidateBeforeActivateAsync(
@@ -982,6 +966,10 @@ namespace Opc.Ua.Server
                             session,
                             context,
                             activationState.RestorePending,
+                            serverNonce,
+                            clientUserTokenType,
+                            clientUserId,
+                            userTokenPolicy,
                             CancellationToken.None).ConfigureAwait(false);
                     }
                     finally
@@ -1266,7 +1254,24 @@ namespace Opc.Ua.Server
                 bool removed = false;
                 try
                 {
-                    await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    if (!m_sessions.TryGetValue(authenticationToken, out ISession? foundSession) ||
+                        !ReferenceEquals(foundSession, session))
+                    {
+                        return;
+                    }
+
+                    ExceptionDispatchInfo? closeFailure = null;
+                    try
+                    {
+                        await OnSessionClosingAsync(authenticationToken, session, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        closeFailure = ExceptionDispatchInfo.Capture(ex);
+                    }
+
+                    await m_semaphoreSlim.WaitAsync(CancellationToken.None).ConfigureAwait(false);
                     try
                     {
                         lock (m_bindingsLock)
@@ -1277,6 +1282,7 @@ namespace Opc.Ua.Server
                                 !ReferenceEquals(currentSession, session) ||
                                 !m_sessions.TryRemove(authenticationToken, out _))
                             {
+                                closeFailure?.Throw();
                                 return;
                             }
                             removed = true;
@@ -1298,6 +1304,7 @@ namespace Opc.Ua.Server
                     // must finish: a cancelled close would leave its SessionDiagnostics
                     // node and array entry behind for a session that no longer exists.
                     await session.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+                    closeFailure?.Throw();
                 }
                 finally
                 {
@@ -1514,8 +1521,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Called once for a Session materialized by <see cref="RestoreSessionAsync"/>,
         /// after its first <c>ActivateSession</c> passed the client signature, user
-        /// identity and continuity checks and the session was activated locally, immediately
-        /// before the activation is bound and committed.
+        /// identity and continuity checks, before activation is committed locally.
         /// </summary>
         /// <remarks>
         /// A distributed manager consumes its single-use restore state here (for example
@@ -1526,9 +1532,8 @@ namespace Opc.Ua.Server
         /// discarded from this manager without going through
         /// <see cref="CloseSessionAsync"/>, so mirrored state is not deleted. Only the binding,
         /// which fails only for a session that is being closed, commits after this call returns
-        /// <c>true</c>, so the request's cancellation is not passed: a restore must not be
-        /// consumed and then abandoned. Work that must only happen for a committed activation
-        /// belongs in <see cref="OnSessionActivatedAsync"/>.
+        /// <c>true</c>, so the request's cancellation is not passed. Work that must only
+        /// happen after the local activation belongs in <see cref="OnSessionActivatedAsync"/>.
         /// </remarks>
         /// <param name="authenticationToken">The Session authentication token.</param>
         /// <param name="session">The restored Session.</param>
@@ -1567,6 +1572,49 @@ namespace Opc.Ua.Server
                     context,
                     cancellationToken)
                 : new ValueTask<bool>(true);
+        }
+
+        /// <summary>
+        /// Admits the validated activation under the per-Session activation gate, with
+        /// the new state available to implementations that commit it in a shared store.
+        /// </summary>
+        /// <param name="authenticationToken">The session authentication token.</param>
+        /// <param name="session">The session with its previous activation state.</param>
+        /// <param name="context">The operation context of the activation.</param>
+        /// <param name="isRestoredSession">Whether this is the first activation of a restored session.</param>
+        /// <param name="serverNonce">The nonce to issue on success.</param>
+        /// <param name="clientUserTokenType">The validated user token type.</param>
+        /// <param name="clientUserId">The validated identity continuity key.</param>
+        /// <param name="userTokenPolicy">The policy used to validate the user token.</param>
+        /// <param name="cancellationToken">The cancellation token for the commit.</param>
+        /// <returns><c>true</c> to proceed with activation; <c>false</c> to reject it.</returns>
+        protected virtual ValueTask<bool> AdmitActivationAsync(
+            NodeId authenticationToken,
+            ISession session,
+            OperationContext context,
+            bool isRestoredSession,
+            ByteString serverNonce,
+            UserTokenType clientUserTokenType,
+            string? clientUserId,
+            UserTokenPolicy? userTokenPolicy,
+            CancellationToken cancellationToken)
+        {
+            return AdmitActivationAsync(authenticationToken, session, context, isRestoredSession, cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs under the per-Session activation gate before an explicit or timed-out close
+        /// removes the session. Local teardown still runs if this callback fails.
+        /// </summary>
+        /// <param name="authenticationToken">The session authentication token.</param>
+        /// <param name="session">The session being closed.</param>
+        /// <param name="cancellationToken">The cancellation token for the close.</param>
+        protected virtual ValueTask OnSessionClosingAsync(
+            NodeId authenticationToken,
+            ISession session,
+            CancellationToken cancellationToken)
+        {
+            return default;
         }
 
         /// <summary>
@@ -1712,6 +1760,15 @@ namespace Opc.Ua.Server
                         .ConfigureAwait(false);
                 }
 
+                NodeId authenticationToken = requestHeader.AuthenticationToken;
+                bool requiresAdmission = RequiresSessionRequestAdmission(session);
+                SessionActivationState? admissionState = null;
+                SessionBindingContext? admissionBinding = null;
+                if (requiresAdmission && m_sessionActivationStates.TryGetValue(session, out admissionState))
+                {
+                    admissionBinding = admissionState.DispatchBinding;
+                }
+
                 // validate request header.
                 session!.ValidateRequest(requestHeader, secureChannelContext, requestType);
 
@@ -1720,6 +1777,21 @@ namespace Opc.Ua.Server
                 if (SessionTermination.IsClosingOrClaimed(session))
                 {
                     throw new ServiceResultException(StatusCodes.BadSessionClosed);
+                }
+
+                if (requiresAdmission)
+                {
+                    try
+                    {
+                        EnsureSessionRequestBinding(authenticationToken, session, admissionState, admissionBinding);
+                        await ValidateSessionRequestAdmissionAsync(
+                            authenticationToken, session, requestLifetime.CancellationToken).ConfigureAwait(false);
+                    }
+                    catch (ServiceResultException error)
+                    {
+                        (session as Session)?.UpdateRejectedRequestCounters(requestType, error.StatusCode);
+                        throw;
+                    }
                 }
 
                 // Part 18 §4.4.1 — if a Role configuration change marked the
@@ -1739,8 +1811,24 @@ namespace Opc.Ua.Server
                 // re-evaluation so the privilege reflects the roles the request runs with.
                 session.ValidateDiagnosticInfo(requestHeader);
 
-                // return context.
-                return new OperationContext(requestHeader, secureChannelContext, requestType, requestLifetime, session);
+                var context = new OperationContext(
+                    requestHeader, secureChannelContext, requestType, requestLifetime, session);
+                if (requiresAdmission)
+                {
+                    try
+                    {
+                        // The ownership read admits this activation, not any replacement
+                        // binding or identity installed while the read was outstanding.
+                        EnsureSessionRequestBinding(authenticationToken, session, admissionState, admissionBinding);
+                    }
+                    catch (ServiceResultException error)
+                    {
+                        context.Dispose();
+                        (session as Session)?.UpdateRejectedRequestCounters(requestType, error.StatusCode);
+                        throw;
+                    }
+                }
+                return context;
             }
             catch (ServiceResultException sre)
             {
@@ -1781,6 +1869,49 @@ namespace Opc.Ua.Server
             catch (Exception e)
             {
                 throw ServiceResultException.Unexpected(e, e.Message);
+            }
+        }
+
+        /// <summary>
+        /// Whether session service requests need an authoritative admission check in addition
+        /// to validation of the local channel and session state.
+        /// </summary>
+        /// <param name="session">The local session named by the request.</param>
+        /// <returns><c>true</c> to validate admission before dispatch.</returns>
+        protected virtual bool RequiresSessionRequestAdmission(ISession session)
+        {
+            return false;
+        }
+
+        /// <summary>
+        /// Validates whether an otherwise valid local session may still admit a service request.
+        /// </summary>
+        /// <param name="authenticationToken">The session token.</param>
+        /// <param name="session">The local session named by the request.</param>
+        /// <param name="cancellationToken">The request's lifetime token.</param>
+        /// <exception cref="ServiceResultException">The session may not admit the request.</exception>
+        protected virtual ValueTask ValidateSessionRequestAdmissionAsync(
+            NodeId authenticationToken,
+            ISession session,
+            CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        private void EnsureSessionRequestBinding(
+            NodeId authenticationToken,
+            ISession session,
+            SessionActivationState? state,
+            SessionBindingContext? binding)
+        {
+            // An unactivated session has no committed binding but can be closed.
+            if (state == null ||
+                (binding == null && (state.IsCommitting || session.Activated)) ||
+                !ReferenceEquals(state.DispatchBinding, binding) ||
+                !ReferenceEquals(GetSession(authenticationToken), session) ||
+                SessionTermination.IsClosingOrClaimed(session))
+            {
+                throw new ServiceResultException(StatusCodes.BadSessionIdInvalid);
             }
         }
 
@@ -1846,41 +1977,28 @@ namespace Opc.Ua.Server
 
             try
             {
-                OperationContext context;
-                if (handler != null)
-                {
-                    var args = new ValidateSessionLessRequestEventArgs(
-                        requestHeader.AuthenticationToken,
-                        requestType);
-                    handler(this, args);
-
-                    if (ServiceResult.IsBad(args.Error))
-                    {
-                        throw new ServiceResultException(args.Error);
-                    }
-
-                    context = new OperationContext(
-                        requestHeader,
-                        secureChannelContext,
-                        requestType,
-                        requestLifetime,
-                        MapSessionlessRoles(args.Identity, secureChannelContext));
-                }
-                else
-                {
-                    IUserIdentity identity = await ValidateSessionlessRequestAsync(
+                IUserIdentity? identity = handler != null
+                    ? await ResolveSessionlessIdentityAsync(
+                            requestHeader.AuthenticationToken,
+                            secureChannelContext,
+                            requestType,
+                            sessionless,
+                            handler,
+                            requestLifetime.CancellationToken)
+                        .ConfigureAwait(false)
+                    : await ValidateSessionlessRequestAsync(
                             requestHeader.AuthenticationToken,
                             secureChannelContext,
                             sessionless!,
                             requestLifetime.CancellationToken)
                         .ConfigureAwait(false);
-                    context = new OperationContext(
-                        requestHeader,
-                        secureChannelContext,
-                        requestType,
-                        requestLifetime,
-                        MapSessionlessRoles(identity, secureChannelContext));
-                }
+
+                var context = new OperationContext(
+                    requestHeader,
+                    secureChannelContext,
+                    requestType,
+                    requestLifetime,
+                    MapSessionlessRoles(identity, secureChannelContext));
 
                 if (lease != null)
                 {
@@ -1982,8 +2100,7 @@ namespace Opc.Ua.Server
                 // An Access Token (§6.3.1). Session tokens are UInt32 or
                 // ByteString NodeIds; a String NodeId carries the token itself.
                 if (!options.AcceptAccessTokens ||
-                    !authenticationToken.TryGetValue(out string accessToken) ||
-                    string.IsNullOrEmpty(accessToken))
+                    !TryGetAccessToken(authenticationToken, out string accessToken))
                 {
                     throw new ServiceResultException(StatusCodes.BadSessionIdInvalid);
                 }
@@ -1998,27 +2115,20 @@ namespace Opc.Ua.Server
                         "An Access Token requires an encrypted SecureChannel.");
                 }
 
-                var tokenHandler = new IssuedIdentityTokenHandler(
-                    Profiles.JwtUserToken,
-                    System.Text.Encoding.UTF8.GetBytes(accessToken));
-                var policy = new UserTokenPolicy
-                {
-                    TokenType = UserTokenType.IssuedToken,
-                    IssuedTokenType = Profiles.JwtUserToken
-                };
-                AuthenticationResult result = await m_server.IdentityRegistry
-                    .AuthenticateAsync(
-                        new AuthenticationContext(tokenHandler, policy, endpoint, m_server.MessageContext),
+                IdentityResolution resolution = await ResolveAccessTokenAsync(
+                        accessToken,
+                        endpoint,
+                        legacyFallback: null,
                         cancellationToken)
                     .ConfigureAwait(false);
-                if (result.Outcome == AuthenticationOutcome.Accepted && result.Identity != null)
+                if (resolution.Outcome == AuthenticationOutcome.Accepted && resolution.Identity != null)
                 {
-                    return result.Identity;
+                    return resolution.Identity;
                 }
 
-                m_logger.SessionlessAccessTokenRejected(result.Outcome);
+                m_logger.SessionlessAccessTokenRejected(resolution.Outcome);
                 throw new ServiceResultException(
-                    result.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
+                    resolution.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
             }
 
             if (options.AllowAnonymous)
@@ -2030,6 +2140,121 @@ namespace Opc.Ua.Server
             throw ServiceResultException.Create(
                 StatusCodes.BadIdentityTokenInvalid,
                 "The Session-less request carries no Access Token.");
+        }
+
+        /// <summary>
+        /// Determines the identity of a Session-less request while a
+        /// <see cref="ValidateSessionLessRequest"/> handler is attached, in
+        /// the order ActivateSession uses: the identity registry decides an
+        /// Access Token first, and the handler only decides what no
+        /// authenticator handles. A rejection by the registry is final.
+        /// </summary>
+        /// <remarks>
+        /// The registry sees the Access Token where the built-in rules would
+        /// pass it on: when <paramref name="options"/> accept Access Tokens
+        /// (or are not set) and the channel keeps the token confidential.
+        /// A request the registry has nothing to decide on, such as one
+        /// without an Access Token, is the handler's.
+        /// </remarks>
+        /// <exception cref="ServiceResultException">
+        /// The registry or the handler rejects the request.
+        /// </exception>
+        private async ValueTask<IUserIdentity?> ResolveSessionlessIdentityAsync(
+            NodeId authenticationToken,
+            SecureChannelContext secureChannelContext,
+            RequestType requestType,
+            SessionlessInvocationOptions? options,
+            EventHandler<ValidateSessionLessRequestEventArgs> handler,
+            CancellationToken cancellationToken)
+        {
+            bool handlerDecided = false;
+            IdentityResolution RaiseHandler()
+            {
+                handlerDecided = true;
+                var args = new ValidateSessionLessRequestEventArgs(authenticationToken, requestType);
+                handler(this, args);
+                return ServiceResult.IsBad(args.Error)
+                    ? IdentityResolution.Reject(args.Error)
+                    : IdentityResolution.Accept(args.Identity, args.Identity);
+            }
+
+            EndpointDescription? endpoint = secureChannelContext.EndpointDescription;
+            IdentityResolution resolution;
+            if ((options?.AcceptAccessTokens ?? true) &&
+                TryGetAccessToken(authenticationToken, out string accessToken) &&
+                endpoint != null &&
+                IsConfidential(endpoint))
+            {
+                resolution = await ResolveAccessTokenAsync(
+                        accessToken,
+                        endpoint,
+                        RaiseHandler,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                resolution = RaiseHandler();
+            }
+
+            if (!handlerDecided &&
+                (resolution.Outcome != AuthenticationOutcome.Accepted || resolution.Identity == null))
+            {
+                m_logger.SessionlessAccessTokenRejected(resolution.Outcome);
+                throw new ServiceResultException(
+                    resolution.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
+            }
+
+            if (resolution.Outcome == AuthenticationOutcome.Rejected)
+            {
+                throw new ServiceResultException(resolution.Error!);
+            }
+
+            // a handler may leave the request without an identity, as it always could.
+            return resolution.Identity;
+        }
+
+        /// <summary>
+        /// Asks the identity registry about a Session-less Access Token, a JWT
+        /// (OPC 10000-6 §7.6.5.2.3), through <see cref="ResolveIdentityAsync"/>.
+        /// </summary>
+        private ValueTask<IdentityResolution> ResolveAccessTokenAsync(
+            string accessToken,
+            EndpointDescription endpoint,
+            Func<IdentityResolution>? legacyFallback,
+            CancellationToken cancellationToken)
+        {
+            var tokenHandler = new IssuedIdentityTokenHandler(
+                Profiles.JwtUserToken,
+                System.Text.Encoding.UTF8.GetBytes(accessToken));
+            var policy = new UserTokenPolicy
+            {
+                TokenType = UserTokenType.IssuedToken,
+                IssuedTokenType = Profiles.JwtUserToken
+            };
+            return ResolveIdentityAsync(
+                new AuthenticationContext(tokenHandler, policy, endpoint, m_server.MessageContext),
+                legacyFallback,
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Returns whether <paramref name="authenticationToken"/> carries an
+        /// Access Token: a non-empty String NodeId. Session tokens are UInt32
+        /// or ByteString NodeIds.
+        /// </summary>
+        private static bool TryGetAccessToken(NodeId authenticationToken, out string accessToken)
+        {
+            if (!authenticationToken.IsNull &&
+                authenticationToken.TryGetValue(out string value) &&
+                !string.IsNullOrEmpty(value))
+            {
+                accessToken = value;
+                return true;
+            }
+
+            accessToken = string.Empty;
+            return false;
         }
 
         /// <summary>
@@ -2077,8 +2302,9 @@ namespace Opc.Ua.Server
             }
 
             // Anonymous only where an anonymous Session would be possible: the
-            // check of ActivateSession for an anonymous user identity token.
-            if (!endpoint.UserIdentityTokens.IsEmpty && !OffersAnonymousUserTokenPolicy(endpoint))
+            // check of ActivateSession for an anonymous user identity token. An
+            // empty list accepts no token type (Part 4 7.14), anonymous included.
+            if (!OffersAnonymousUserTokenPolicy(endpoint))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadIdentityTokenRejected,
@@ -2175,23 +2401,6 @@ namespace Opc.Ua.Server
                     channelCert,
                     channelAppUri);
 
-                AuthenticationResult authResult = await m_server.IdentityRegistry
-                    .AuthenticateAsync(authCtx, cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (authResult.Outcome == AuthenticationOutcome.Accepted)
-                {
-                    return (authResult.Identity, authResult.Identity, null);
-                }
-
-                if (authResult.Outcome == AuthenticationOutcome.Rejected)
-                {
-                    return (
-                        null,
-                        null,
-                        authResult.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
-                }
-
                 // check if the application has a callback which validates the identity tokens.
                 // The callback may be slow (password hashing, directory lookups), so it runs
                 // outside m_eventLock, which every session event of every request takes.
@@ -2201,28 +2410,138 @@ namespace Opc.Ua.Server
                     impersonateUser = m_ImpersonateUser;
                 }
 
-                if (impersonateUser != null)
-                {
-                    var args = new ImpersonateEventArgs(
-                        newIdentity,
-                        userTokenPolicy,
-                        endpointDescription);
-                    impersonateUser(session, args);
+                IdentityResolution resolution = await ResolveIdentityAsync(
+                        authCtx,
+                        impersonateUser == null
+                            ? null
+                            : () =>
+                            {
+                                var args = new ImpersonateEventArgs(
+                                    newIdentity,
+                                    userTokenPolicy,
+                                    endpointDescription);
+                                impersonateUser(session, args);
 
-                    if (ServiceResult.IsBad(args.IdentityValidationError))
-                    {
-                        return (null, null, args.IdentityValidationError);
-                    }
+                                return ServiceResult.IsBad(args.IdentityValidationError)
+                                    ? IdentityResolution.Reject(args.IdentityValidationError)
+                                    : IdentityResolution.Accept(args.Identity, args.EffectiveIdentity);
+                            },
+                        cancellationToken)
+                    .ConfigureAwait(false);
 
-                    return (args.Identity, args.EffectiveIdentity, null);
-                }
-
-                return (null, null, null);
+                return (resolution.Identity, resolution.EffectiveIdentity, resolution.Error);
             }
             finally
             {
                 channelCert?.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Resolves the identity of a user token the way both ActivateSession
+        /// and a Session-less request do: the identity registry
+        /// (<see cref="IUserTokenAuthenticator"/>s) decides first; only when
+        /// no authenticator handles the token does the legacy event, if any,
+        /// decide. A rejection by the registry is final.
+        /// </summary>
+        /// <param name="context">The token to authenticate.</param>
+        /// <param name="legacyFallback">
+        /// Raises the obsolete event of the path, or <see langword="null"/>
+        /// when no handler is attached.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the authentication.</param>
+        private async ValueTask<IdentityResolution> ResolveIdentityAsync(
+            AuthenticationContext context,
+            Func<IdentityResolution>? legacyFallback,
+            CancellationToken cancellationToken)
+        {
+            AuthenticationResult result = await m_server.IdentityRegistry
+                .AuthenticateAsync(context, cancellationToken)
+                .ConfigureAwait(false);
+
+            switch (result.Outcome)
+            {
+                case AuthenticationOutcome.Accepted:
+                    return IdentityResolution.Accept(result.Identity, result.Identity);
+                case AuthenticationOutcome.Rejected:
+                    return IdentityResolution.Reject(
+                        ReportRejectedUserCertificate(context.TokenHandler, result.Error) ??
+                            new ServiceResult(StatusCodes.BadIdentityTokenRejected));
+                default:
+                    return legacyFallback?.Invoke() ?? IdentityResolution.NotHandled;
+            }
+        }
+
+        /// <summary>
+        /// What <see cref="ResolveIdentityAsync"/> decided.
+        /// </summary>
+        private readonly struct IdentityResolution
+        {
+            private IdentityResolution(
+                AuthenticationOutcome outcome,
+                IUserIdentity? identity,
+                IUserIdentity? effectiveIdentity,
+                ServiceResult? error)
+            {
+                Outcome = outcome;
+                Identity = identity;
+                EffectiveIdentity = effectiveIdentity;
+                Error = error;
+            }
+
+            public static IdentityResolution NotHandled => default;
+
+            public AuthenticationOutcome Outcome { get; }
+
+            public IUserIdentity? Identity { get; }
+
+            public IUserIdentity? EffectiveIdentity { get; }
+
+            public ServiceResult? Error { get; }
+
+            public static IdentityResolution Accept(IUserIdentity? identity, IUserIdentity? effectiveIdentity)
+            {
+                return new IdentityResolution(AuthenticationOutcome.Accepted, identity, effectiveIdentity, null);
+            }
+
+            public static IdentityResolution Reject(ServiceResult error)
+            {
+                return new IdentityResolution(AuthenticationOutcome.Rejected, null, null, error);
+            }
+        }
+
+        /// <summary>
+        /// Raises the AuditCertificate event for a rejected X.509 user certificate
+        /// (Part 4 §6.5.6) and returns the rejection without the certificate validation
+        /// detail, which is only meant for the audit trail.
+        /// </summary>
+        private ServiceResult? ReportRejectedUserCertificate(
+            IUserIdentityTokenHandler token,
+            ServiceResult? error)
+        {
+            if (error?.InnerResult is not ServiceResult validationError ||
+                token.Token is not X509IdentityToken x509Token ||
+                x509Token.CertificateData.IsEmpty)
+            {
+                return error;
+            }
+
+            // the authenticator already parsed this certificate to validate it.
+            using Certificate? userCertificate = Certificate.FromRawData(x509Token.CertificateData);
+            if (userCertificate != null)
+            {
+                m_server.ReportAuditCertificateEvent(
+                    userCertificate,
+                    new ServiceResultException(validationError),
+                    m_logger);
+            }
+
+            return new ServiceResult(
+                error.NamespaceUri,
+                error.StatusCode,
+                error.LocalizedText,
+                error.AdditionalInfo,
+                (ServiceResult?)null);
         }
 
         /// <summary>
@@ -2909,6 +3228,7 @@ namespace Opc.Ua.Server
 
         private readonly int m_maxBrowseContinuationPoints;
         private readonly int m_maxHistoryContinuationPoints;
+        private readonly int m_maxHistoryContinuationPointValues;
 
         private readonly ConcurrentDictionary<string, ClientLockoutInfo> m_clientLockouts = new();
         private readonly int m_maxFailedAuthenticationAttempts;
@@ -2951,8 +3271,26 @@ namespace Opc.Ua.Server
         /// ephemeral key pair for the ECC policies. The ECC ephemeral key is a
         /// separate value carried in the AdditionalParameters ECDHKey entry.
         /// </remarks>
-        private const int kSessionNonceLength = 32;
+        private const int kMinSessionNonceLength = 32;
+        private const int kMaxSessionNonceLength = 128;
+        private readonly int m_sessionNonceLength;
         private const int kMaxCapEvictionAttempts = 3;
+
+        /// <summary>
+        /// Gets the length of the Session nonces this Server issues: its own
+        /// <see cref="SecurityConfiguration.NonceLength"/>, kept within the 32 to
+        /// 128 bytes OPC 10000-4 5.7.2.2 (Table 15) allows.
+        /// </summary>
+        /// <remarks>
+        /// The length used to come from the process wide minimum the server set
+        /// with <c>Nonce.SetMinNonceValue</c>, so a second server in the process
+        /// changed the nonce length of the first.
+        /// </remarks>
+        private static int GetSessionNonceLength(ApplicationConfiguration configuration)
+        {
+            int configured = configuration.SecurityConfiguration?.NonceLength ?? kMinSessionNonceLength;
+            return Math.Min(Math.Max(configured, kMinSessionNonceLength), kMaxSessionNonceLength);
+        }
 
         /// <summary>
         /// Pairs an activated identity with the effective identity it was mapped to.
@@ -3102,10 +3440,10 @@ namespace Opc.Ua.Server
             /// </summary>
             public bool IsCommitting
             {
-                get => m_isCommitting;
+                get => Volatile.Read(ref m_isCommitting);
                 set
                 {
-                    m_isCommitting = value;
+                    Volatile.Write(ref m_isCommitting, value);
                     PublishDispatchBinding();
                 }
             }
@@ -3275,6 +3613,11 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        [Obsolete(
+            "Replaced by IUserTokenAuthenticator + IServerIdentityRegistry, which Session-less requests " +
+            "ask first, as ActivateSession does; this event only decides what no authenticator handles. " +
+            "Register authenticators via services.AddIdentityAuthenticator<T>() or " +
+            "server.CurrentInstance.IdentityRegistry.Register(...). See docs/SessionlessInvocation.md.")]
         public event EventHandler<ValidateSessionLessRequestEventArgs> ValidateSessionLessRequest
         {
             add
@@ -3308,6 +3651,30 @@ namespace Opc.Ua.Server
                 return session;
             }
             return null;
+        }
+
+        /// <summary>
+        /// Checks whether this exact session object is still registered after a NodeManager callback.
+        /// </summary>
+        internal static bool ContainsRegisteredSession(ISessionManager manager, ISession session)
+        {
+            if (manager is SessionManager stock &&
+                stock.GetType() == typeof(SessionManager) &&
+                session is Session stockSession &&
+                stockSession.GetType() == typeof(Session))
+            {
+                return stockSession.IsRegisteredWith(stock);
+            }
+
+            // A custom manager may override GetSessions or register its sessions differently.
+            foreach (ISession current in manager.GetSessions())
+            {
+                if (ReferenceEquals(current, session))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>

@@ -1,31 +1,7 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
 
 using System;
 using System.Collections.Generic;
@@ -314,7 +290,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.Manager.Setup(value => value.GetManagerHandleAsync(
                     It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns((NodeId id, CancellationToken _) =>
-                    new ValueTask<object>(new NodeHandle { NodeId = id }));
+                    new ValueTask<object?>(new NodeHandle { NodeId = id }));
             harness.Manager.Setup(value => value.TranslateBrowsePathAsync(
                     It.IsAny<OperationContext>(), It.IsAny<object>(), It.IsAny<RelativePathElement>(),
                     It.IsAny<IList<ExpandedNodeId>>(), It.IsAny<IList<NodeId>>(), It.IsAny<CancellationToken>()))
@@ -485,7 +461,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new BrowseHarness();
             var resource = new Mock<IDisposable>();
             ContinuationPoint point = harness.AddPoint(resource);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             generation.Gate.Retire();
 
             (ArrayOf<BrowseResult> results, _) = await harness.Master.BrowseNextAsync(
@@ -595,7 +571,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 return new ContinuationPoint
                 {
                     Id = Guid.NewGuid(),
-                    Manager = Manager.Object,
+                    // The routed generation, as the dispatcher records it when the point is issued.
+                    Generation = Master.Generations.GetOrCreate(Manager.Object).Reference,
                     NodeToBrowse = Metadata.Handle,
                     RequestedNodeId = Metadata.NodeId,
                     MaxResultsToReturn = 1,
@@ -615,8 +592,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
                         CancellationToken _) =>
                     {
-                            current.Data ??= new BrowseContinuationData(Metadata.NodeId);
-                            references.Add(new ReferenceDescription { NodeId = Metadata.NodeId });
+                        current.Data ??= new BrowseContinuationData(Metadata.NodeId);
+                        references.Add(new ReferenceDescription { NodeId = Metadata.NodeId });
                         return new ValueTask<ContinuationPoint?>(current);
                     });
             }
@@ -666,7 +643,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var resource = new Mock<IDisposable>();
             ContinuationPoint point = harness.AddPoint(resource);
             ByteString token = Token(point);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(harness.Manager.Object);
+            NodeManagerGeneration generation = harness.Master.Generations.GetOrCreate(harness.Manager.Object);
             generation.Gate.Retire();
             if (disposedGeneration)
             {
@@ -794,7 +771,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(next[0].References[0].NodeId,
                         Is.EqualTo((ExpandedNodeId)new NodeId("ProxyChild", 1)));
 
-                    NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(proxy.Object);
+                    NodeManagerGeneration generation = master.Generations.GetOrCreate(proxy.Object);
                     generation.Gate.Retire();
                     (ArrayOf<BrowseResult> released, _) = await master.BrowseNextAsync(
                         context, true, [next[0].ContinuationPoint]).ConfigureAwait(false);
@@ -828,7 +805,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
-                NodeId nodeId, CancellationToken cancellationToken = default)
+                OperationContext? context, NodeId nodeId, CancellationToken cancellationToken = default)
             {
                 return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((m_handle, m_proxy));
             }

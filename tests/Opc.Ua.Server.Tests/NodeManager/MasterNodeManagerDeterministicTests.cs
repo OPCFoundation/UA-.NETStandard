@@ -1,34 +1,11 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -115,6 +92,89 @@ namespace Opc.Ua.Server.Tests
             {
                 Assert.That(results[0].Targets, Is.Empty);
             }
+        }
+
+        /// <summary>
+        /// Builds the audit finding #9 path: AuditConditionEnableEventType (i=2803) has 26
+        /// inverse AlwaysGeneratesEvent references from Methods named Enable, each of which
+        /// points back to i=2803, so every inverse/forward pair multiplies the leaves by 26
+        /// unless the walk deduplicates its states.
+        /// </summary>
+        private static BrowsePath CreateEnableFanOutPath(int elements)
+        {
+            var path = new RelativePathElement[elements];
+            for (int ii = 0; ii < elements; ii++)
+            {
+                bool inverse = ii % 2 == 0;
+                path[ii] = new RelativePathElement
+                {
+                    ReferenceTypeId = ReferenceTypeIds.AlwaysGeneratesEvent,
+                    IsInverse = inverse,
+                    IncludeSubtypes = false,
+                    TargetName = new QualifiedName(
+                        inverse ? BrowseNames.Enable : BrowseNames.AuditConditionEnableEventType)
+                };
+            }
+            return new BrowsePath
+            {
+                StartingNode = ObjectTypeIds.AuditConditionEnableEventType,
+                RelativePath = new RelativePath { Elements = path }
+            };
+        }
+
+        /// <summary>
+        /// Audit finding #9: the walk expanded every branch again, so 5 elements returned
+        /// 26^3 = 17576 targets and 21 elements ran for hours. Each (node, depth) state is
+        /// now expanded once and each target returned once.
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(5)]
+        [TestCase(21)]
+        public async Task TranslateBrowsePathFanOutIsDeduplicatedAsync(int elements)
+        {
+            using var context = new OperationContext(
+                new RequestHeader(), null, RequestType.TranslateBrowsePathsToNodeIds,
+                RequestLifetime.None, new UserIdentity());
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+            (ArrayOf<BrowsePathResult> results, _) =
+                await m_server.CurrentInstance.NodeManager.TranslateBrowsePathsToNodeIdsAsync(
+                    context, [CreateEnableFanOutPath(elements)], timeout.Token).ConfigureAwait(false);
+
+            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            var targets = new HashSet<ExpandedNodeId>();
+            foreach (BrowsePathTarget target in results[0].Targets)
+            {
+                Assert.That(targets.Add(target.TargetId), Is.True, $"{target.TargetId} is returned twice");
+                Assert.That(target.RemainingPathIndex, Is.EqualTo(uint.MaxValue));
+            }
+            Assert.That(targets, Has.Count.EqualTo(26), "the 26 Enable Methods, each once");
+        }
+
+        /// <summary>
+        /// Audit finding #9: a path whose deduplicated walk still exceeds the work cap of a
+        /// browse path ends with BadQueryTooComplex instead of running on.
+        /// </summary>
+        [Test]
+        public async Task TranslateBrowsePathOverItsWorkCapReturnsBadQueryTooComplexAsync()
+        {
+            using var context = new OperationContext(
+                new RequestHeader(), null, RequestType.TranslateBrowsePathsToNodeIds,
+                RequestLifetime.None, new UserIdentity());
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+
+            // each pair costs 79 units of work (1 + 26 for the inverse step, 26 x 2 for
+            // the forward step), so 4095 elements need about 160k.
+            (ArrayOf<BrowsePathResult> results, _) =
+                await m_server.CurrentInstance.NodeManager.TranslateBrowsePathsToNodeIdsAsync(
+                    context,
+                    [CreateEnableFanOutPath(4095), CreateEnableFanOutPath(3)],
+                    timeout.Token).ConfigureAwait(false);
+
+            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadQueryTooComplex));
+            Assert.That(results[0].Targets, Is.Empty);
+            Assert.That(results[1].StatusCode, Is.EqualTo(StatusCodes.Good), "the next path is translated");
+            Assert.That(results[1].Targets, Has.Count.EqualTo(26));
         }
 
         [Test]
@@ -860,6 +920,69 @@ namespace Opc.Ua.Server.Tests
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadNodeIdUnknown));
         }
 
+        /// <summary>
+        /// Part 4 §6.5.8: a write the dispatcher rejects before it reaches a node manager
+        /// is a failed invocation and raises an AuditWriteUpdateEvent.
+        /// </summary>
+        [Test]
+        public async Task WriteAsyncRejectedItemIsAuditedAsync()
+        {
+            var audits = new List<AuditEventState>();
+            using MasterNodeManager sut = CreateAuditingMasterNodeManager(audits);
+            using OperationContext ctx = CreateContext();
+
+            (ArrayOf<StatusCode> results, _) = await sut.WriteAsync(
+                ctx,
+                new WriteValue[]
+                {
+                    new()
+                    {
+                        NodeId = new NodeId(99999u),
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(new Variant(123))
+                    }
+                }.ToArrayOf(),
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(StatusCode.IsBad(results[0]), Is.True);
+            AuditWriteUpdateEventState audit = audits.OfType<AuditWriteUpdateEventState>().Single();
+            Assert.That(audit.Status!.Value, Is.False);
+        }
+
+        /// <summary>
+        /// Part 4 §6.5.9: a call the dispatcher rejects before it reaches a node manager
+        /// is a failed invocation and raises an AuditUpdateMethodEvent.
+        /// </summary>
+        [Test]
+        public async Task CallAsyncRejectedItemIsAuditedAsync()
+        {
+            var audits = new List<AuditEventState>();
+            using MasterNodeManager sut = CreateAuditingMasterNodeManager(audits);
+            using OperationContext ctx = CreateContext();
+
+            (ArrayOf<CallMethodResult> results, _) = await sut.CallAsync(
+                ctx,
+                new CallMethodRequest[]
+                {
+                    new()
+                    {
+                        ObjectId = new NodeId(99998u),
+                        MethodId = new NodeId(99999u),
+                        InputArguments = new Variant[]
+                        {
+                            new(new byte[] { 0x53, 0x45, 0x43, 0x52, 0x45, 0x54 }.ToByteString())
+                        }.ToArrayOf()
+                    }
+                }.ToArrayOf(),
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(StatusCode.IsBad(results[0].StatusCode), Is.True);
+            AuditUpdateMethodEventState audit = audits.OfType<AuditUpdateMethodEventState>().Single();
+            Assert.That(audit.Status!.Value, Is.False);
+            // a rejected call may carry a private key or password; it is not audited.
+            Assert.That(audit.InputArguments?.Value.Count ?? 0, Is.Zero);
+        }
+
         [Test]
         public void HistoryReadAsync_NullDetails_ThrowsBadHistoryOperationInvalid()
         {
@@ -1266,6 +1389,97 @@ namespace Opc.Ua.Server.Tests
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
+        /// <summary>
+        /// A lifecycle handoff can release a removed item's source after the dispatcher read the
+        /// owner but before the owner deletes it. The owner no longer finds the item; the delete
+        /// still succeeds because the item left that owner.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task DeleteMonitoredItemsAsyncSourceReleasedDuringDeleteReturnsGoodAsync(bool ownerProcessesItem)
+        {
+            using MasterNodeManager sut = CreateMasterNodeManager();
+            var owner = new Mock<IAsyncNodeManager>();
+            var item = new Mock<IMonitoredItem>();
+            IAsyncNodeManager? currentOwner = owner.Object;
+            item.SetupGet(monitoredItem => monitoredItem.NodeManager).Returns(() => currentOwner);
+            item.As<IMonitoredItemGenerationBinding>().SetupGet(binding => binding.IsRemoved).Returns(true);
+            owner.Setup(manager => manager.DeleteMonitoredItemsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<IList<IMonitoredItem>>(),
+                    It.IsAny<IList<bool>>(),
+                    It.IsAny<IList<ServiceResult>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback((
+                    OperationContext _,
+                    IList<IMonitoredItem> _,
+                    IList<bool> processed,
+                    IList<ServiceResult> results,
+                    CancellationToken _) =>
+                {
+                    // The handoff released the source while the owner waited for its lock.
+                    currentOwner = null;
+                    if (ownerProcessesItem)
+                    {
+                        processed[0] = true;
+                        results[0] = StatusCodes.BadMonitoredItemIdInvalid;
+                    }
+                })
+                .Returns(default(ValueTask));
+            var errors = new List<ServiceResult> { ServiceResult.Good };
+
+            using OperationContext context = CreateContext();
+            await sut.DeleteMonitoredItemsAsync(
+                context,
+                1u,
+                [item.Object],
+                errors,
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// An item that still names its owner but is missing there is reported as invalid.
+        /// </summary>
+        [Test]
+        public async Task DeleteMonitoredItemsAsyncItemMissingAtUnchangedOwnerReturnsBadMonitoredItemIdInvalidAsync()
+        {
+            using MasterNodeManager sut = CreateMasterNodeManager();
+            var owner = new Mock<IAsyncNodeManager>();
+            var item = new Mock<IMonitoredItem>();
+            item.SetupGet(monitoredItem => monitoredItem.NodeManager).Returns(owner.Object);
+            item.As<IMonitoredItemGenerationBinding>().SetupGet(binding => binding.IsRemoved).Returns(true);
+            owner.Setup(manager => manager.DeleteMonitoredItemsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<IList<IMonitoredItem>>(),
+                    It.IsAny<IList<bool>>(),
+                    It.IsAny<IList<ServiceResult>>(),
+                    It.IsAny<CancellationToken>()))
+                .Callback((
+                    OperationContext _,
+                    IList<IMonitoredItem> _,
+                    IList<bool> processed,
+                    IList<ServiceResult> results,
+                    CancellationToken _) =>
+                {
+                    processed[0] = true;
+                    results[0] = StatusCodes.BadMonitoredItemIdInvalid;
+                })
+                .Returns(default(ValueTask));
+            var errors = new List<ServiceResult> { ServiceResult.Good };
+
+            using OperationContext context = CreateContext();
+            await sut.DeleteMonitoredItemsAsync(
+                context,
+                1u,
+                [item.Object],
+                errors,
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
+        }
+
         [Test]
         public async Task ModifyMonitoredItemsAsyncDetachedItemUpdatesParametersAndKeepsBadDataAsync()
         {
@@ -1382,6 +1596,70 @@ namespace Opc.Ua.Server.Tests
             {
                 Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemFilterUnsupported));
                 Assert.That(item.ClientHandle, Is.Not.EqualTo(44U));
+            });
+        }
+
+        [Test]
+        public async Task ModifyMonitoredItemsAsyncDetachedVariableKeepsSourceMetadataAsync()
+        {
+            var variable = new BaseDataVariableState(null)
+            {
+                NodeId = new NodeId("DetachedVariable", 2),
+                BrowseName = new QualifiedName("DetachedVariable", 2),
+                DataType = DataTypeIds.Double,
+                MinimumSamplingInterval = 5000
+            };
+            var euRange = new Range { Low = 0, High = 100 };
+            variable.AddChild(new PropertyState(variable)
+            {
+                BrowseName = QualifiedName.From(BrowseNames.EURange),
+                Value = new Variant(new ExtensionObject(euRange))
+            });
+            using MasterNodeManager sut = CreateMasterNodeManager();
+            using MonitoredItem item = CreateDetachedMonitoredItem(
+                managerHandle: new NodeHandle(variable.NodeId, variable));
+            ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
+
+            // changes to the node after it left the address space do not reach the snapshot.
+            euRange.High = 1;
+            variable.MinimumSamplingInterval = 0;
+
+            var request = new MonitoredItemModifyRequest
+            {
+                MonitoredItemId = item.Id,
+                RequestedParameters = new MonitoringParameters
+                {
+                    ClientHandle = 45,
+                    SamplingInterval = 2000,
+                    QueueSize = 1,
+                    DiscardOldest = true,
+                    Filter = new ExtensionObject(new DataChangeFilter
+                    {
+                        Trigger = DataChangeTrigger.StatusValue,
+                        DeadbandType = (uint)DeadbandType.Percent,
+                        DeadbandValue = 10
+                    })
+                }
+            };
+            var errors = new List<ServiceResult> { ServiceResult.Good };
+            var filterResults = new List<MonitoringFilterResult> { null! };
+
+            using OperationContext context = CreateContext();
+            await sut.ModifyMonitoredItemsAsync(
+                context,
+                TimestampsToReturn.Both,
+                [item],
+                new[] { request }.ToArrayOf(),
+                errors,
+                filterResults,
+                cancellationToken: CancellationToken.None).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
+                Assert.That(item.ClientHandle, Is.EqualTo(45U));
+                Assert.That(item.SamplingInterval, Is.EqualTo(5000));
+                Assert.That(item.ToStorableMonitoredItem().Range, Is.EqualTo(100));
             });
         }
 
@@ -1777,18 +2055,32 @@ namespace Opc.Ua.Server.Tests
                 m_server.CurrentInstance, m_fixture.Config);
         }
 
+        private MasterNodeManager CreateAuditingMasterNodeManager(List<AuditEventState> audits)
+        {
+            return DeterministicServerMock.CreateIsolatedMasterNodeManager(
+                m_server.CurrentInstance,
+                m_fixture.Config,
+                configure: server =>
+                {
+                    server.SetupGet(s => s.Auditing).Returns(true);
+                    server.Setup(s => s.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
+                        .Callback((ISystemContext _, AuditEventState e) => audits.Add(e));
+                });
+        }
+
         private MonitoredItem CreateDetachedMonitoredItem(
-            MonitoringMode monitoringMode = MonitoringMode.Reporting)
+            MonitoringMode monitoringMode = MonitoringMode.Reporting,
+            object? managerHandle = null)
         {
             var monitoredItem = new MonitoredItem(
                 m_server.CurrentInstance,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                managerHandle ?? new object(),
                 subscriptionId: 1,
                 id: 2,
                 itemToMonitor: new ReadValueId
                 {
-                    NodeId = new NodeId("Detached", 2),
+                    NodeId = (managerHandle as NodeHandle)?.NodeId ?? new NodeId("Detached", 2),
                     AttributeId = Attributes.Value
                 },
                 diagnosticsMasks: DiagnosticsMasks.None,

@@ -1,0 +1,116 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
+
+namespace Opc.Ua.Server.Tests
+{
+    /// <summary>
+    /// The default configuration-file reload of <see cref="StandardServer"/> releases the
+    /// certificate manager that loading the file created, and keeps the running server's
+    /// manager. The assembly leak detector fails the run if the loaded manager's
+    /// certificates stay undisposed.
+    /// </summary>
+    [TestFixture]
+    [Category("Server")]
+    [SetCulture("en-us")]
+    [SetUICulture("en-us")]
+    [NonParallelizable]
+    public class ConfigurationReloadReleaseTests
+    {
+        /// <summary>
+        /// Reloading a saved configuration through the default path applies it and disposes
+        /// the certificate manager that the load created, without a manual dispose.
+        /// </summary>
+        [Test]
+        public Task DefaultReloadReleasesLoadedCertificateManagerAsync()
+        {
+            return ReloadAndAssertReleasedAsync(swapInRunningManager: false);
+        }
+
+        /// <summary>
+        /// An update hook that assigns the running manager to the loaded configuration keeps
+        /// the running manager alive, and the reload still releases the manager the load created.
+        /// </summary>
+        [Test]
+        public Task ReloadReleasesLoadedManagerWhenHookSwapsInRunningManagerAsync()
+        {
+            return ReloadAndAssertReleasedAsync(swapInRunningManager: true);
+        }
+
+        private static async Task ReloadAndAssertReleasedAsync(bool swapInRunningManager)
+        {
+            var fixture = new ServerFixture<ReloadCaptureServer>(telemetry => new ReloadCaptureServer(telemetry))
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            await fixture.StartAsync().ConfigureAwait(false);
+            ReloadCaptureServer server = fixture.Server;
+            server.SwapInRunningManager = swapInRunningManager;
+            string filePath = Path.Combine(Path.GetTempPath(), $"reload-release-{Guid.NewGuid():N}.xml");
+            try
+            {
+                fixture.Config.SaveToFile(filePath);
+
+                for (int ii = 0; ii < 2; ii++)
+                {
+                    await server.CallDefaultReloadAsync(
+                        new ConfigurationWatcherEventArgs(fixture.Config, filePath)).ConfigureAwait(false);
+
+                    Assert.That(server.UpdateCalls, Is.EqualTo(ii + 1));
+                    CertificateManager? loaded = server.LoadedCertificateManager;
+                    Assert.That(loaded, Is.Not.Null, "Loading the configuration must create a certificate manager.");
+                    Assert.That(loaded, Is.Not.SameAs(server.CertificateManager));
+                    Assert.That(
+                        () => loaded!.OpenCertificateStore(
+                            fixture.Config.SecurityConfiguration.TrustedPeerCertificates.StorePath!).Dispose(),
+                        Throws.InstanceOf<ObjectDisposedException>(),
+                        "The reload must release the certificate manager the load created.");
+                }
+
+                // The running server's manager stays usable.
+                using ICertificateStore store = server.CertificateManager!.OpenCertificateStore(
+                    fixture.Config.SecurityConfiguration.TrustedPeerCertificates.StorePath!);
+                Assert.That(store, Is.Not.Null);
+            }
+            finally
+            {
+                File.Delete(filePath);
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        private sealed class ReloadCaptureServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        {
+            public int UpdateCalls { get; private set; }
+
+            public CertificateManager? LoadedCertificateManager { get; private set; }
+
+            public bool SwapInRunningManager { get; set; }
+
+            public Task CallDefaultReloadAsync(ConfigurationWatcherEventArgs args)
+            {
+                return OnConfigurationChangedAsync(args, CancellationToken.None);
+            }
+
+            protected override ValueTask OnUpdateConfigurationAsync(
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                UpdateCalls++;
+                LoadedCertificateManager = configuration.CertificateManager as CertificateManager;
+                if (SwapInRunningManager)
+                {
+                    configuration.CertificateManager = CertificateManager!;
+                }
+                return base.OnUpdateConfigurationAsync(configuration, cancellationToken);
+            }
+        }
+    }
+}

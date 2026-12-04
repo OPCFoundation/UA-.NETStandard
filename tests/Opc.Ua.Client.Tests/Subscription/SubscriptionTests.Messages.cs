@@ -1,26 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included
- * in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
- * OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
- * DEALINGS IN THE SOFTWARE.
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
@@ -330,6 +309,63 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// A message buffered behind a gap must not reach the application once the
+        /// subscription shuts down, even when the message that closes the gap is still in
+        /// its handler.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task DisposalDoesNotDeliverBufferedMessagesAsync(CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var deliveries = new ConcurrentQueue<uint>();
+            Mock<ISubscriptionNotificationMessageHandler> messages =
+                m_mockNotificationDataHandler.As<ISubscriptionNotificationMessageHandler>();
+            messages.Setup(value => value.OnNotificationMessageAsync(
+                    It.IsAny<SubscriptionNotificationMessage>(), It.IsAny<CancellationToken>()))
+                .Returns((SubscriptionNotificationMessage message, CancellationToken token) =>
+                {
+                    deliveries.Enqueue(message.Acknowledgement.SequenceNumber);
+                    if (message.Acknowledgement.SequenceNumber != 2)
+                    {
+                        return default;
+                    }
+                    entered.TrySetResult(true);
+                    return new ValueTask(Task.Delay(Timeout.Infinite, token));
+                });
+            var subscription = new TestSubscription(
+                m_session, m_mockNotificationDataHandler.Object, m_completion, m_options, m_telemetry, 7);
+            try
+            {
+                await subscription.OnPublishReceivedAsync(BuildDataMessage(1), [1], []).ConfigureAwait(false);
+                await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+
+                // Message 3 waits in the reorder buffer for message 2. Ingress is ordered
+                // by sequence number, so message 2 must not be submitted before the
+                // worker has counted the gap, or it would overtake message 3.
+                await subscription.OnPublishReceivedAsync(BuildDataMessage(3), [1, 2, 3], [])
+                    .ConfigureAwait(false);
+                while (subscription.MissingMessageCount == 0)
+                {
+                    await Task.Delay(1, ct).ConfigureAwait(false);
+                }
+
+                await subscription.OnPublishReceivedAsync(BuildDataMessage(2), [1, 2, 3], [])
+                    .ConfigureAwait(false);
+                await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                await subscription.DisposeAsync().ConfigureAwait(false);
+            }
+
+            Assert.That(deliveries, Is.EqualTo(new uint[] { 1, 2 }),
+                "A buffered message must not enter application callbacks after shutdown.");
+            Assert.That(m_completion.QueuedAcks.Select(acknowledgement => acknowledgement.SequenceNumber),
+                Has.No.Member(3u));
+        }
+
+        /// <summary>
         /// Manager shutdown must release a Publish worker blocked by a full ingress buffer
         /// before waiting for subscription shutdown to cancel the active message handler.
         /// </summary>
@@ -394,10 +430,12 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                 });
             };
+            // Two workers: one parks on the full queue, the other stays free (a single
+            // worker never parks, it leaves the message on the server for Republish).
             var manager = new SubscriptionManager(context, m_telemetry.LoggerFactory, DiagnosticsMasks.None)
             {
-                MinPublishWorkerCount = 1,
-                MaxPublishWorkerCount = 1
+                MinPublishWorkerCount = 2,
+                MaxPublishWorkerCount = 2
             };
             Task? disposing = null;
             string stage = "starting the subscription manager";
@@ -410,7 +448,8 @@ namespace Opc.Ua.Client.Subscriptions
                 await entered.Task.WaitAsync(ct).ConfigureAwait(false);
                 stage = "waiting for ingress saturation";
                 await saturated.Task.WaitAsync(ct).ConfigureAwait(false);
-                Assert.That(Volatile.Read(ref received), Is.EqualTo(kCapacity + 1));
+                Assert.That(Volatile.Read(ref received), Is.GreaterThanOrEqualTo(kCapacity + 1));
+                Assert.That(manager.ParkedPublishWorkerCount, Is.EqualTo(1));
 
                 stage = "waiting for manager shutdown";
                 disposing = manager.DisposeAsync().AsTask();

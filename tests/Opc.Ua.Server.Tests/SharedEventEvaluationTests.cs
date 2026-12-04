@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 // CA2000: the monitored items are disposed by the fixture.
 #pragma warning disable CA2000
@@ -152,11 +126,11 @@ namespace Opc.Ua.Server.Tests
             }
             await monitoredNode.DisposeAsync().ConfigureAwait(false);
 
-            var published = new List<List<EventFieldList>>();
+            var published = new List<List<QueuedEvent>>();
             for (int ii = 0; ii < specs.Length; ii++)
             {
-                List<EventFieldList> expected = Publish(alone[ii]);
-                List<EventFieldList> actual = Publish(shared[ii]);
+                List<QueuedEvent> expected = Publish(alone[ii]);
+                List<QueuedEvent> actual = Publish(shared[ii]);
                 published.Add(actual);
                 Assert.That(actual, Has.Count.EqualTo(expected.Count), $"item {ii}");
                 for (int jj = 0; jj < expected.Count; jj++)
@@ -225,11 +199,11 @@ namespace Opc.Ua.Server.Tests
             }
             await monitoredNode.DisposeAsync().ConfigureAwait(false);
 
-            List<EventFieldList> expected = Publish(alone);
+            List<QueuedEvent> expected = Publish(alone);
             Assert.That(expected, Has.Count.EqualTo(2));
             foreach (MonitoredItem item in derived.Cast<MonitoredItem>().Append(plain))
             {
-                List<EventFieldList> actual = Publish(item);
+                List<QueuedEvent> actual = Publish(item);
                 Assert.That(actual, Has.Count.EqualTo(2));
                 for (int jj = 0; jj < expected.Count; jj++)
                 {
@@ -259,11 +233,11 @@ namespace Opc.Ua.Server.Tests
             {
                 ambientDuringQueue = NodeManager.DeterministicServerMock.HasImplicitEventSource(
                     m_server, monitored.NodeManager);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(monitored.NodeManager);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(monitored.NodeManager);
                 generation.Gate.Retire();
                 if (rebind)
                 {
-                    NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+                    NodeManagerGeneration replacement = master.Generations.CreateReplacement(
                         generation, new Mock<IAsyncNodeManager>().Object);
                     ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
                 }
@@ -279,7 +253,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(ambientDuringQueue, Is.False);
                 Assert.That(item.Queued, Is.EqualTo(1));
                 Assert.That(Publish(item), Has.Count.EqualTo(rebind ? 0 : 1));
-                Assert.That(NodeManagerGenerationRegistry.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
+                Assert.That(master.Generations.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
             });
         }
 
@@ -306,7 +280,7 @@ namespace Opc.Ua.Server.Tests
                 EventNotifier = EventNotifiers.SubscribeToEvents
             };
             await source.AddRootNotifierPublicAsync(root).ConfigureAwait(false);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(source);
+            NodeManagerGeneration generation = master.Generations.GetOrCreate(source);
             var authorizing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseAuthorization = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Mock.Get(monitored.NodeManager).Setup(manager => manager.ValidateEventRolePermissionsAsync(
@@ -365,7 +339,7 @@ namespace Opc.Ua.Server.Tests
                 this, 1, CreateFilter(SelectA(), 500), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(source.Object);
+            NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
             IEventMonitoredItem? escaped = null;
             bool ambient = false;
             source.Setup(manager => manager.ConditionRefreshAsync(
@@ -423,7 +397,7 @@ namespace Opc.Ua.Server.Tests
             var item = new CountingMonitoredItem(this, 1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(source.Object);
+            NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
             IEventMonitoredItem? escaped = null;
             source.Setup(manager => manager.ConditionRefreshAsync(
                     It.IsAny<OperationContext>(), It.IsAny<IList<IEventMonitoredItem>>(),
@@ -497,7 +471,7 @@ namespace Opc.Ua.Server.Tests
                         callbacks++;
                         if (retire)
                         {
-                            NodeManagerGenerationRegistry.GetOrCreate(manager.Object).Gate.Retire();
+                            master.Generations.GetOrCreate(manager.Object).Gate.Retire();
                         }
                         items.Single(target => target.Id == item.Id).QueueEvent(CreateEvent(EventSeverity.High));
                         items.Single(target => target.Id == item.Id).QueueEvent(
@@ -521,8 +495,8 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(concrete!.Queued, Is.EqualTo(2));
                 Assert.That(Publish(concrete), Has.Count.EqualTo(2));
             }
-            Assert.That(NodeManagerGenerationRegistry.GetOrCreate(owner.Object).Gate.ActiveCount, Is.Zero);
-            Assert.That(NodeManagerGenerationRegistry.GetOrCreate(foreign.Object).Gate.ActiveCount, Is.Zero);
+            Assert.That(master.Generations.GetOrCreate(owner.Object).Gate.ActiveCount, Is.Zero);
+            Assert.That(master.Generations.GetOrCreate(foreign.Object).Gate.ActiveCount, Is.Zero);
         }
 
         /// <summary>
@@ -574,7 +548,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(attempted, Is.True);
                 Assert.That(item.Queued, Is.EqualTo(1));
                 Assert.That(Publish(item), Has.Count.EqualTo(1));
-                Assert.That(NodeManagerGenerationRegistry.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
+                Assert.That(master.Generations.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
             });
         }
 
@@ -589,7 +563,7 @@ namespace Opc.Ua.Server.Tests
             EventFilter filter = CreateFilter(SelectA(), null);
             MonitoredItem reference = CreateItem(3, filter, null);
             reference.QueueEvent(snapshot);
-            EventFieldList fields = Publish(reference)[0];
+            QueuedEvent fields = Publish(reference)[0];
             var source = new Mock<IAsyncNodeManager>();
             var unrelatedSource = new Mock<IAsyncNodeManager>();
             var parent = new CountingMonitoredItem(this, 1, filter, source.Object);
@@ -612,8 +586,8 @@ namespace Opc.Ua.Server.Tests
                 m_server, source.Object, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
             using (admission)
             {
-                NodeManagerGenerationRegistry.GetOrCreate(source.Object).Gate.Retire();
-                NodeManagerGenerationRegistry.GetOrCreate(unrelatedSource.Object).Gate.Retire();
+                master.Generations.GetOrCreate(source.Object).Gate.Retire();
+                master.Generations.GetOrCreate(unrelatedSource.Object).Gate.Retire();
 
                 parent.QueueSharedEvent(snapshot, parent.GetSharedEventFilterKey()!,
                     new MonitoredItem.SharedEventEvaluation(), admission?.Generation);
@@ -638,7 +612,7 @@ namespace Opc.Ua.Server.Tests
             EventFilter filter = CreateFilter(SelectA(), null);
             MonitoredItem reference = CreateItem(2, filter, null);
             reference.QueueEvent(snapshot);
-            EventFieldList fields = Publish(reference)[0];
+            QueuedEvent fields = Publish(reference)[0];
             var source = new Mock<IAsyncNodeManager>();
             var item = new CountingMonitoredItem(this, 1, filter, source.Object);
             m_disposables.Add(item);
@@ -658,7 +632,7 @@ namespace Opc.Ua.Server.Tests
                     m_server, source.Object, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
                 using (admission)
                 {
-                    NodeManagerGenerationRegistry.GetOrCreate(source.Object).Gate.Retire();
+                    master.Generations.GetOrCreate(source.Object).Gate.Retire();
                     item.QueueSharedEvent(snapshot, item.GetSharedEventFilterKey()!,
                         new MonitoredItem.SharedEventEvaluation(), admission?.Generation);
                 }
@@ -829,8 +803,8 @@ namespace Opc.Ua.Server.Tests
             item.QueueSharedEvent(snapshot, otherKey, evaluation);
             alone.QueueEvent(snapshot);
 
-            List<EventFieldList> expected = Publish(alone);
-            List<EventFieldList> actual = Publish(item);
+            List<QueuedEvent> expected = Publish(alone);
+            List<QueuedEvent> actual = Publish(item);
             Assert.That(actual, Has.Count.EqualTo(1));
             Assert.That(actual[0].EventFields.ToArray(), Is.EqualTo(expected[0].EventFields.ToArray()));
             Assert.That(actual[0].EventFields.Count, Is.EqualTo(SelectA().Length));
@@ -870,22 +844,22 @@ namespace Opc.Ua.Server.Tests
             Assert.That(keys[0].Representative, Is.SameAs(keys[0]), "the first held key stays its own");
         }
 
-        private static string? Message(EventFieldList fields)
+        private static string? Message(QueuedEvent fields)
         {
             // Message is the third select clause of SelectA and SelectB.
             return fields.EventFields[2].TryGetValue(out LocalizedText text) ? text.Text : null;
         }
 
-        private static List<EventFieldList> Publish(MonitoredItem item)
+        private static List<QueuedEvent> Publish(MonitoredItem item)
         {
-            var notifications = new Queue<EventFieldList>();
+            var notifications = new Queue<QueuedEvent>();
             _ = item.Publish(new OperationContext(item), notifications, 100);
             return [.. notifications];
         }
 
-        private static List<EventFieldList> Publish(MonitoredItem item, DiagnosticsMasks diagnosticsMask)
+        private static List<QueuedEvent> Publish(MonitoredItem item, DiagnosticsMasks diagnosticsMask)
         {
-            var notifications = new Queue<EventFieldList>();
+            var notifications = new Queue<QueuedEvent>();
             using var context = new OperationContext(
                 new RequestHeader { ReturnDiagnostics = (uint)diagnosticsMask },
                 null,
@@ -938,7 +912,67 @@ namespace Opc.Ua.Server.Tests
             Assert.That(firstResult.DiagnosticInfo, Is.SameAs(firstDiagnostics), "the first notification is unchanged");
         }
 
-        private static StatusResult ResultOf(EventFieldList fields, int index)
+        /// <summary>
+        /// Items with equal filters that receive a sealed snapshot through a real event
+        /// manager share one admission stamp, whether the items are queued on one thread or
+        /// in ranges on several threads; items whose fields are copied per item (StatusResult
+        /// fields) get a stamp of their own.
+        /// </summary>
+        [Test]
+        public async Task ItemsWithEqualFiltersShareTheAdmissionStampOfASealedSnapshotAsync(
+            [Values(false, true)] bool splitEvents)
+        {
+            using var events = new EventManager(m_server, 100, 100);
+            Mock.Get(m_server).SetupGet(value => value.EventManager).Returns(events);
+            MonitoredNode2 monitoredNode = CreateMonitoredNode(true, splitEvents);
+            var plain = new List<MonitoredItem>();
+            var withResult = new List<MonitoredItem>();
+            for (uint ii = 1; ii <= 4; ii++)
+            {
+                MonitoredItem item = CreateItem(ii, CreateFilter(SelectA(), null), null);
+                monitoredNode.Add((IEventMonitoredItem)item);
+                plain.Add(item);
+                MonitoredItem copied = CreateItem(ii + 10, CreateFilter([.. SelectA(), Field("Result")], null), null);
+                monitoredNode.Add((IEventMonitoredItem)copied);
+                withResult.Add(copied);
+            }
+
+            BaseEventState e = CreateEventState(EventSeverity.High);
+            e.AddChild(new PropertyState(e)
+            {
+                NodeId = new NodeId("Result", 1),
+                BrowseName = QualifiedName.From("Result"),
+                DisplayName = new LocalizedText("Result"),
+                TypeDefinitionId = VariableTypeIds.PropertyType,
+                DataType = DataTypeIds.StatusResult,
+                ValueRank = ValueRanks.Scalar,
+                WrappedValue = Variant.FromStructure(new StatusResult(new ServiceResult(StatusCodes.BadUserAccessDenied)))
+            });
+
+            // a NodeState is cloned by the notifier, and the clone is sealed with the identity of the event.
+            await monitoredNode.OnReportEventAsync(m_systemContext, monitoredNode.Node, e).ConfigureAwait(false);
+            await monitoredNode.DisposeAsync().ConfigureAwait(false);
+
+            List<QueuedEvent> shared = [.. plain.Select(item => Publish(item).Single())];
+            object? stamp = shared[0].AdmissionStamp;
+            Assert.That(stamp, Is.Not.Null);
+            Assert.That(shared.Select(fields => fields.AdmissionStamp), Is.All.SameAs(stamp));
+
+            List<QueuedEvent> copies = [.. withResult.Select(item => Publish(item).Single())];
+            for (int ii = 0; ii < copies.Count; ii++)
+            {
+                Assert.That(copies[ii].AdmissionStamp, Is.Not.Null.And.Not.SameAs(stamp));
+                for (int jj = 0; jj < ii; jj++)
+                {
+                    Assert.That(
+                        copies[ii].AdmissionStamp,
+                        Is.Not.SameAs(copies[jj].AdmissionStamp),
+                        "every copy has a stamp of its own");
+                }
+            }
+        }
+
+        private static StatusResult ResultOf(QueuedEvent fields, int index)
         {
             StatusResult result;
             Assert.That(fields.EventFields[index].TryGetStructure(out result!), Is.True);

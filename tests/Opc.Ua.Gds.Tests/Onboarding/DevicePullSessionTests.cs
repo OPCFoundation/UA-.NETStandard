@@ -1,26 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
- * OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 #if NET10_0_OR_GREATER
 using System;
@@ -65,7 +44,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var requestId = new NodeId("request", 1);
             var profile = new PullDcaCertificateProfile(new NodeId("group", 1),
                 global::Opc.Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType);
-            var trust = new TrustListDataType();
+            var trust = new TrustListDataType { SpecifiedLists = (uint)TrustListMasks.All };
             var localIdentity = new Mock<IPullDcaIdentityProvider>(MockBehavior.Strict);
             localIdentity.Setup(value => value.ActivateAsync(identity, It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
@@ -76,7 +55,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var security = new Mock<IProvisionableDeviceSecurity>(MockBehavior.Strict);
             var installation = security.Setup(value => value.InstallFromPullAsync(context.ManagedSession, "urn:registrar",
                     It.Is<ProvisionableDeviceCredentials>(credentials =>
-                        credentials.Certificate == certificate && credentials.TrustList == trust),
+                        credentials.Certificate == certificate && credentials.TrustList.IsEqual(trust)),
                     It.IsAny<CancellationToken>()));
             var expectedFailure = new InvalidOperationException("Device installation failed.");
             if (failInstallation)
@@ -387,6 +366,17 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             }
 
             /// <inheritdoc/>
+            public ValueTask<ArrayOf<ManagerDescription>> GetManagersOnInstalledChannelAsync(
+                PullDcaSigningBinding? binding,
+                ByteString installedCertificate,
+                CancellationToken ct)
+            {
+                Assert.That(binding, Is.Null);
+                Assert.That(installedCertificate, Is.EqualTo(m_certificate));
+                return GetManagersAsync(ct);
+            }
+
+            /// <inheritdoc/>
             public ValueTask<NodeId> RegisterAsync(PullDcaManagedApplication application, CancellationToken ct)
             {
                 throw new AssertionException("Managed application registration was not requested.");
@@ -402,6 +392,22 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(csr, Is.EqualTo(m_csr));
                 Starts++;
                 return new ValueTask<NodeId>(m_requestId);
+            }
+
+            /// <inheritdoc/>
+            public ValueTask<NodeId> StartNewKeyPairAsync(
+                NodeId applicationId, PullDcaCertificateProfile profile, CancellationToken ct)
+            {
+                ct.ThrowIfCancellationRequested();
+                throw new AssertionException("A new key pair was not requested by this signing fixture.");
+            }
+
+            /// <inheritdoc/>
+            public ValueTask<(ByteString Certificate, ByteString PrivateKeyPfx, ArrayOf<ByteString> Issuers)>
+                FinishNewKeyPairAsync(NodeId applicationId, NodeId requestId, CancellationToken ct)
+            {
+                ct.ThrowIfCancellationRequested();
+                throw new AssertionException("A new key pair was not requested by this signing fixture.");
             }
 
             /// <inheritdoc/>

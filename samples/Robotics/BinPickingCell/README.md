@@ -1,10 +1,6 @@
 <!--
-Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
-
-OPC Foundation MIT License 1.00
-
-The complete license agreement can be found here:
-http://opcfoundation.org/License/MIT/1.00/
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
 -->
 
 # Bin Picking Cell
@@ -48,7 +44,7 @@ appears in the cell's address space.
 Prerequisites: .NET 10 SDK.
 
 ```powershell
-dotnet run --project samples\Robotics\BinPickingCell\BinPickingCell.csproj -- --insecure
+dotnet run --project samples\Robotics\BinPickingCell\BinPickingCell.csproj --framework net10.0 -- --insecure
 ```
 
 The server listens on `opc.tcp://localhost:62855/BinPickingCell` by

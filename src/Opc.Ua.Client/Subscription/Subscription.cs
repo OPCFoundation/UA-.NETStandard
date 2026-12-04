@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -46,7 +20,7 @@ namespace Opc.Ua.Client.Subscriptions
     /// state management of the subscription on the server using the
     /// subscription and monitored item service set provided as context.
     /// </summary>
-    internal abstract class Subscription : MessageProcessor, IManagedSubscription,
+    internal abstract partial class Subscription : MessageProcessor, IManagedSubscription,
         IMonitoredItemManagerContext
     {
         /// <inheritdoc/>
@@ -950,6 +924,9 @@ namespace Opc.Ua.Client.Subscriptions
         protected override bool HandlesNotificationMessages => MessageHandler != null;
 
         /// <inheritdoc/>
+        protected override bool IsShuttingDown => m_cts.IsCancellationRequested;
+
+        /// <inheritdoc/>
         protected override async ValueTask OnNotificationMessageAsync(
             NotificationMessage message, PublishState publishStateMask,
             IReadOnlyList<string> stringTable, CancellationToken ct)
@@ -960,7 +937,7 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 SubscriptionNotificationMessage projected = NotificationMessageDispatch.Create(
                     message, handle, [.. stringTable],
-                    data => m_monitoredItems.CreateNotification(data, handle),
+                    data => CreateTrackedDataChanges(data, handle),
                     events => m_monitoredItems.CreateNotification(events, handle),
                     republished: (publishStateMask & PublishState.Republish) != 0);
                 for (int i = 0; i < message.NotificationData.Count; i++)
@@ -1016,6 +993,7 @@ namespace Opc.Ua.Client.Subscriptions
                 var acknowledgement = new AcknowledgementHandle(
                     GetAcknowledgementScope(MessageGeneration), sequenceNumber);
                 changes = m_monitoredItems.CreateNotification(notification, acknowledgement, pooled);
+                m_valueRefresh?.Observe(changes.Span);
                 await m_handler.OnDataChangeNotificationAsync(this, sequenceNumber,
                     publishTime, changes,
                     publishStateMask, stringTable).ConfigureAwait(false);
@@ -1058,25 +1036,13 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
-        /// Walk a dispatched <see cref="DataChangeNotification"/> after the
-        /// handler returns and release pooled payload instances back to
-        /// their activators. Items that do not implement
-        /// <see cref="IPooledEncodeable"/> are skipped silently — this
-        /// allows the walk to be safe before source-gen learns to emit
-        /// the interface for tagged types, and serves as the universal
-        /// dispatch path for any future pooled payload variant.
+        /// Release a dispatched <see cref="DataChangeNotification"/> back to
+        /// its activator after the handler returns. Its
+        /// <see cref="MonitoredItemNotification"/> entries are values held by
+        /// the notification's array and need no release of their own.
         /// </summary>
         private static void ReuseDataChangeNotification(DataChangeNotification notification)
         {
-            ReadOnlySpan<MonitoredItemNotification> items =
-                notification.MonitoredItems.Span;
-            for (int i = 0; i < items.Length; i++)
-            {
-                if (items[i] is IPooledEncodeable item)
-                {
-                    item.Reuse();
-                }
-            }
             if (notification is IPooledEncodeable container)
             {
                 container.Reuse();
@@ -1084,18 +1050,11 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
-        /// Event-side companion to <see cref="ReuseDataChangeNotification"/>.
+        /// Event-side companion to <see cref="ReuseDataChangeNotification"/>. Its
+        /// <see cref="EventFieldList"/> entries are values held by the list's array.
         /// </summary>
         private static void ReuseEventNotificationList(EventNotificationList notification)
         {
-            ReadOnlySpan<EventFieldList> events = notification.Events.Span;
-            for (int i = 0; i < events.Length; i++)
-            {
-                if (events[i] is IPooledEncodeable evt)
-                {
-                    evt.Reuse();
-                }
-            }
             if (notification is IPooledEncodeable container)
             {
                 container.Reuse();
@@ -1275,7 +1234,8 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
-        private async ValueTask<bool> ApplyStateChangesAsync(int consecutiveApplyFailures, CancellationToken ct)
+        private async ValueTask<bool> ApplyStateChangesAsync(int consecutiveApplyFailures, bool deferRetries,
+            CancellationToken ct)
         {
             await m_stateLock.WaitAsync(ct).ConfigureAwait(false);
             SubscriptionOptions options = Options;
@@ -1303,7 +1263,7 @@ namespace Opc.Ua.Client.Subscriptions
                         await ModifyAsync(options, ct).ConfigureAwait(false);
                     }
 
-                    bool modified = await m_monitoredItems.ApplyChangesAsync(false, false, ct)
+                    bool modified = await m_monitoredItems.ApplyChangesAsync(false, false, ct, deferRetries)
                         .ConfigureAwait(false);
                     if (modified)
                     {
@@ -1346,6 +1306,24 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// Waits for the retry backoff to elapse or for the state manager to be
+        /// signalled, whichever happens first. A consumed signal is restored by
+        /// the caller, which signals the state manager after every backoff.
+        /// </summary>
+        /// <returns><c>true</c> when the state manager was signalled.</returns>
+        private async Task<bool> WaitForBackoffOrChangeAsync(TimeSpan backoff, CancellationToken ct)
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task changed = m_stateControl.WaitAsync(cts.Token);
+            Task elapsed = TimeProvider.Delay(backoff, cts.Token);
+            await Task.WhenAny(changed, elapsed).ConfigureAwait(false);
+            // Withdraw the losing wait so it cannot consume a later signal.
+            cts.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return changed.Status == TaskStatus.RanToCompletion;
+        }
+
+        /// <summary>
         /// Controls the state changes of the subscriptions and the contained monitored
         /// items.
         /// </summary>
@@ -1355,16 +1333,23 @@ namespace Opc.Ua.Client.Subscriptions
         {
             OnSubscriptionStateChanged(SubscriptionState.Opened);
             int consecutiveApplyFailures = 0;
+            // While set, a new change cut the retry backoff short: the next pass
+            // applies only fresh work, and work that already failed waits for
+            // retryDue, so a stream of new changes cannot spend its retry budget.
+            bool deferRetries = false;
+            long retryDue = 0;
             try
             {
                 while (!ct.IsCancellationRequested)
                 {
                     await m_stateControl.WaitAsync(ct).ConfigureAwait(false);
                     bool applyFailed = false;
+                    bool deferThisPass = deferRetries;
                     await AckQueue.RunWithSessionAvailableAsync(
-                        async token => applyFailed = await ApplyStateChangesAsync(consecutiveApplyFailures, token)
-                            .ConfigureAwait(false),
+                        async token => applyFailed = await ApplyStateChangesAsync(consecutiveApplyFailures,
+                            deferThisPass, token).ConfigureAwait(false),
                         ct).ConfigureAwait(false);
+                    deferRetries = false;
 
                     // A per-item change can fail transiently (e.g. a bad status
                     // in a CreateMonitoredItems response while the server is
@@ -1386,15 +1371,46 @@ namespace Opc.Ua.Client.Subscriptions
                         // the apply with a bounded, escalating backoff so the
                         // subscription self-heals instead of silently delivering
                         // no notifications.
-                        consecutiveApplyFailures++;
-                        int backoffMs = Math.Min(
-                            kBaseApplyRetryBackoffMs << Math.Min(consecutiveApplyFailures - 1, 5),
-                            kMaxApplyRetryBackoffMs);
+                        TimeSpan backoff;
+                        if (deferThisPass && !applyFailed)
+                        {
+                            // Only fresh work ran: keep the deadline of the
+                            // retries it skipped.
+                            // GetElapsedTime scales in floating point, so a
+                            // long-expired deadline cannot overflow.
+                            backoff = TimeProvider.GetElapsedTime(TimeProvider.GetTimestamp(), retryDue);
+                            if (backoff < TimeSpan.Zero)
+                            {
+                                backoff = TimeSpan.Zero;
+                            }
+                        }
+                        else
+                        {
+                            consecutiveApplyFailures++;
+                            backoff = TimeSpan.FromMilliseconds(Math.Min(
+                                kBaseApplyRetryBackoffMs << Math.Min(consecutiveApplyFailures - 1, 5),
+                                kMaxApplyRetryBackoffMs));
+                            retryDue = TimeProvider.GetTimestamp() +
+                                (long)(backoff.TotalSeconds * TimeProvider.TimestampFrequency);
+                        }
                         try
                         {
-                            await TimeProvider
-                                .Delay(TimeSpan.FromMilliseconds(backoffMs), ct)
-                                .ConfigureAwait(false);
+                            if (applyFailed)
+                            {
+                                await TimeProvider.Delay(backoff, ct).ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                // Only per-item work is left (e.g. an item the
+                                // server rejected transiently, or one added after
+                                // the pass took its snapshot). A new change must
+                                // not queue behind that item's backoff: wake as
+                                // soon as the state manager is signalled again,
+                                // and apply only the new work until the backoff
+                                // ends.
+                                deferRetries = await WaitForBackoffOrChangeAsync(backoff, ct)
+                                    .ConfigureAwait(false) && TimeProvider.GetTimestamp() < retryDue;
+                            }
                         }
                         catch (OperationCanceledException)
                         {

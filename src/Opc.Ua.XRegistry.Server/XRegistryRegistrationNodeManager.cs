@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -300,7 +274,7 @@ namespace Opc.Ua.XRegistry.Server
             registry.CreateGroup?.OnCallAsync = OnCreateGroupAsync;
             registry.GetOrCreateGroup?.OnCallAsync = OnGetOrCreateGroupAsync;
 
-            await AddPredefinedNodeAsync(SystemContext, registry, cancellationToken)
+            await AddPredefinedNodeAsync(registry, cancellationToken)
                 .ConfigureAwait(false);
             m_registry = registry;
         }
@@ -465,7 +439,7 @@ namespace Opc.Ua.XRegistry.Server
                     true,
                     m_registry.NodeId);
             }
-            await AddPredefinedNodeAsync(SystemContext, group, cancellationToken).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(group, cancellationToken).ConfigureAwait(false);
             m_groups[groupId] = group;
 
             group.CreateResource?.OnCallAsync = OnCreateResourceAsync;
@@ -774,12 +748,12 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     group.AddChild(logical);
                     AddResourceNotifier(group, logical);
-                    await AddPredefinedNodeAsync(SystemContext, logical).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(logical).ConfigureAwait(false);
                     m_logicalResources.Add(identity, logical);
                 }
                 logical.Versions!.AddChild(resource);
                 AddResourceNotifier(logical, resource);
-                await AddPredefinedNodeAsync(SystemContext, resource).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(resource).ConfigureAwait(false);
                 published = true;
                 return resource;
             }
@@ -1987,7 +1961,7 @@ namespace Opc.Ua.XRegistry.Server
                 Value = new Variant(ByteString.From(document))
             };
 
-            await AddPredefinedNodeAsync(SystemContext, node).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(node).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -3512,7 +3486,7 @@ namespace Opc.Ua.XRegistry.Server
             attribute.UserAccessLevel = AccessLevels.CurrentRead;
             labels.AddChild(attribute);
             m_dynamicAttributes.Add(attribute.NodeId, attribute);
-            await AddPredefinedNodeAsync(SystemContext, attribute).ConfigureAwait(false);
+            await AddPredefinedNodeAsync(attribute).ConfigureAwait(false);
             return true;
         }
 

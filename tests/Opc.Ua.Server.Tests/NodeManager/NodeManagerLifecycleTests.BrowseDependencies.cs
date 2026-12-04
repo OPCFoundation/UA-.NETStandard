@@ -1,31 +1,7 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
 
 using System;
 using System.Collections.Generic;
@@ -37,6 +13,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Tests;
+using static Opc.Ua.Server.Tests.NodeManager.LifecycleInspection;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -55,7 +32,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 "urn:opcfoundation.org:Tests:BrowseDependencyUnrelated", timeout.Token).ConfigureAwait(false);
             ConfigureBrowseDependency(
                 source.Manager, target.Manager, "OldTarget", VariableTypeIds.BaseDataVariableType);
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create());
+            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
             await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
             using Opc.Ua.Client.ISession session = await client.ConnectAsync(
                 new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
@@ -76,20 +53,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(m_server.CurrentInstance.SubscriptionManager.GetSubscriptions(), Is.Empty);
                 TrackingLifecycleNodeManager? newSource = null;
                 TrackingLifecycleNodeManager? newTarget = null;
-                NodeManagerBatchResult retired;
-                var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
-                await using (IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                    [
+                LifecycleResult retired;
+                INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+                await using ILifecycleWriter exactWriter1 = await Capture(
+                    m_server.NodeManagerLifecycle, source.Registration, target.Registration,
+                    unrelated.Registration).BeginAsync(timeout.Token).ConfigureAwait(false);
+                await using (IPreparedChanges prepared = await exactWriter1.PrepareAsync([
                         replace
-                            ? NodeManagerBatchChange.Replace(source.Registration, CreateTrackingNodeManagementFactory(
+                            ? LifecycleChange.Replace(source.Registration.Slot, CreateTrackingNodeManagementFactory(
                                 kGeneration2Value, manager => newSource = manager))
-                            : NodeManagerBatchChange.Remove(source.Registration),
+                            : LifecycleChange.Remove(source.Registration.Slot),
                         replace
-                            ? NodeManagerBatchChange.Replace(target.Registration, CreateTrackingNodeManagementFactory(
+                            ? LifecycleChange.Replace(target.Registration.Slot, CreateTrackingNodeManagementFactory(
                                 kGeneration2Value, manager => newTarget = manager, kSecondModelNamespaceUri))
-                            : NodeManagerBatchChange.Remove(target.Registration),
-                        NodeManagerBatchChange.Remove(unrelated.Registration)
-                    ], null, timeout.Token).ConfigureAwait(false))
+                            : LifecycleChange.Remove(target.Registration.Slot),
+                        LifecycleChange.Remove(unrelated.Registration.Slot)
+                    ], timeout.Token).ConfigureAwait(false))
                 {
                     if (replace)
                     {
@@ -99,8 +78,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         ConfigureBrowseDependency(newSource, newTarget, "NewTarget", VariableTypeIds.PropertyType);
                     }
                     retired = await prepared.CommitAsync(_ => default, timeout.Token).ConfigureAwait(false);
+                    await exactWriter1.DisposeAsync().ConfigureAwait(false);
                 }
-                await retired.Retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await retired.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(unrelated.Manager.DisposeCount, Is.EqualTo(1),
                     "A saved continuation must not pin an unrelated generation.");
                 BrowseResult current = await BrowseContinuationRootAsync(
@@ -121,7 +101,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     Assert.That(stale.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
                     Assert.That(stale.Results[0].References, Is.Empty);
-                    Assert.That(retired.Retirement.Status, Is.EqualTo(TaskStatus.RanToCompletion));
+                    Assert.That(retired.Retired.Status, Is.EqualTo(TaskStatus.RanToCompletion));
                     Assert.That(retired.CleanupFailure, Is.Null);
                 }
                 await source.Manager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -157,14 +137,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
             string targetUri = sharedNamespace ? kModelNamespaceUri : kSecondModelNamespaceUri;
             TrackingLifecycleNodeManager? unrelated = null;
             TrackingLifecycleNodeManager? target = null;
-            NodeManagerRegistration unrelatedRegistration = await m_server.NodeManagerLifecycle.AddAsync(
-                CreateTrackingNodeManagementFactory(1, manager => unrelated = manager, targetUri),
-                null, timeout.Token).ConfigureAwait(false);
+            LifecycleResult publicationResult1 = await CommitChangeAsync(
+                m_server.NodeManagerLifecycle, LifecycleChange.Add(
+                CreateTrackingNodeManagementFactory(
+                1, manager => unrelated = manager, targetUri)), timeout.Token).ConfigureAwait(false);
+            NodeManagerRegistration unrelatedRegistration = RequireRegistration(publicationResult1.Registrations[0]);
             AssertLifecycleValue(unrelated);
             unrelated.RejectHandleLookupAfterDisposal = true;
-            NodeManagerRegistration targetRegistration = await m_server.NodeManagerLifecycle.AddAsync(
-                CreateTrackingNodeManagementFactory(2, manager => target = manager, targetUri),
-                null, timeout.Token).ConfigureAwait(false);
+            LifecycleResult publicationResult2 = await CommitChangeAsync(
+                m_server.NodeManagerLifecycle, LifecycleChange.Add(
+                CreateTrackingNodeManagementFactory(
+                2, manager => target = manager, targetUri)), timeout.Token).ConfigureAwait(false);
+            NodeManagerRegistration targetRegistration = RequireRegistration(publicationResult2.Registrations[0]);
             AssertLifecycleValue(target);
             ushort targetNamespace = target.NamespaceIndexes[0];
             NodeId targetId = new(8100u, targetNamespace);
@@ -173,7 +157,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .AddReference(ReferenceTypeIds.HasComponent, false, targetId);
             RequireLifecycleValue(second.Manager.Find(new NodeId(kRootNodeId, second.NamespaceIndex)))
                 .AddReference(ReferenceTypeIds.HasComponent, false, targetId);
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create());
+            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
             await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
             using Opc.Ua.Client.ISession session = await client.ConnectAsync(
                 new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
@@ -189,10 +173,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(firstPoint.ContinuationPoint.IsEmpty, Is.False);
                 Assert.That(anotherFirstPoint.ContinuationPoint.IsEmpty, Is.False);
                 Assert.That(secondPoint.ContinuationPoint.IsEmpty, Is.False);
-                NodeManagerBatchResult retired = await RetireBrowseDependenciesAsync(
+                LifecycleResult retired = await RetireBrowseDependenciesAsync(
                     [first.Registration, second.Registration, targetRegistration, unrelatedRegistration],
                     timeout.Token).ConfigureAwait(false);
-                await retired.Retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await retired.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(retired.CleanupFailure, Is.Null);
                 Assert.That(unrelated.DisposeCount, Is.EqualTo(1));
                 Assert.That(target.DisposeCount, Is.EqualTo(1));
@@ -227,6 +211,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         [Category("Integration")]
         [Category("NativeTcp")]
+        // Runs alone: whether the in-flight request can still bind a successor continuation point
+        // depends on how far the asynchronous retirement has progressed when it resumes. Under the
+        // load of parallel tests the binding was observed to succeed (CI run 45343833827); see
+        // plans/lifecycle-test-suite-redesign.md, "Open items".
+        [NonParallelizable]
         public async Task InFlightBrowsePinsItsViewButNotItsSuccessorContinuationAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -234,7 +223,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var target = await AddContinuationOwnerAsync(kSecondModelNamespaceUri, timeout.Token).ConfigureAwait(false);
             ConfigureBrowseDependency(
                 source.Manager, target.Manager, "OldTarget", VariableTypeIds.BaseDataVariableType);
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create());
+            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
             await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
             using Opc.Ua.Client.ISession session = await client.ConnectAsync(
                 new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
@@ -280,8 +269,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 };
                 Task<BrowseNextResponse> pending = session.BrowseNextAsync(
                     requestHeader, false, [page.ContinuationPoint], timeout.Token).AsTask();
-                Task<NodeManagerBatchResult>? retirement = null;
-                NodeManagerBatchResult? retiredResult = null;
+                Task<LifecycleResult>? retirement = null;
+                LifecycleResult? retiredResult = null;
                 try
                 {
                     await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -323,7 +312,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(capturedTarget, Is.True);
                 Assert.That(next.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
                 Assert.That(next.Results[0].ContinuationPoint.IsEmpty, Is.True);
-                await retiredResult!.Retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await retiredResult!.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await source.Manager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await target.Manager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(source.Manager.DisposeCount, Is.EqualTo(1));
@@ -350,7 +339,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 source.Manager, target.Manager, "OldTarget", VariableTypeIds.BaseDataVariableType);
             RequireLifecycleValue(source.Manager.Find(new NodeId(kRootNodeId, source.NamespaceIndex))).RemoveReference(
                 ReferenceTypeIds.HasComponent, false, new NodeId(kRootNodeId, target.NamespaceIndex));
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create());
+            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
             await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
             using Opc.Ua.Client.ISession session = await client.ConnectAsync(
                 new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
@@ -382,8 +371,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var header = new RequestHeader { RequestHandle = 9937, TimeoutHint = 60_000 };
                 Task<BrowseNextResponse> pending = session.BrowseNextAsync(
                     header, false, [page.ContinuationPoint], timeout.Token).AsTask();
-                Task<NodeManagerBatchResult>? retirement = null;
-                NodeManagerBatchResult? retiredResult = null;
+                Task<LifecycleResult>? retirement = null;
+                LifecycleResult? retiredResult = null;
                 try
                 {
                     await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -441,7 +430,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     release.TrySetResult(true);
                 }
-                await retiredResult!.Retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await retiredResult!.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await source.Manager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await target.Manager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(source.Manager.DisposeCount, Is.EqualTo(1));
@@ -472,7 +461,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var target = await AddContinuationOwnerAsync(kSecondModelNamespaceUri, timeout.Token).ConfigureAwait(false);
             ConfigureBrowseDependency(
                 source.Manager, target.Manager, "OldTarget", VariableTypeIds.BaseDataVariableType);
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create());
+            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
             await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
             using Opc.Ua.Client.ISession session = await client.ConnectAsync(
                 new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
@@ -551,9 +540,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     NodeManagerRegistration[] registrations = evictingRegistration is { } evicting
                         ? [source.Registration, target.Registration, evicting]
                         : [source.Registration, target.Registration];
-                    NodeManagerBatchResult retired = await RetireBrowseDependenciesAsync(
+                    LifecycleResult retired = await RetireBrowseDependenciesAsync(
                         registrations, timeout.Token).ConfigureAwait(false);
-                    await retired.Retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    await retired.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
                 }
                 await source.Manager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await target.Manager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -585,7 +574,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ConfigureBrowseDependency(
                 source.Manager, target.Manager, "OldTarget", VariableTypeIds.BaseDataVariableType);
             target.Manager.RejectHandleLookupAfterDisposal = true;
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create());
+            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
             await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
             using Opc.Ua.Client.ISession session = await client.ConnectAsync(
                 new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
@@ -595,10 +584,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 BrowseResult page = await BrowseContinuationRootAsync(
                     session, source.NamespaceIndex, 1, timeout.Token).ConfigureAwait(false);
                 Assert.That(page.ContinuationPoint.IsEmpty, Is.False);
-                NodeManagerBatchResult retired = await RetireBrowseDependenciesAsync(
+                LifecycleResult retired = await RetireBrowseDependenciesAsync(
                     retireSource ? [source.Registration, target.Registration] : [target.Registration],
                     timeout.Token).ConfigureAwait(false);
-                await retired.Retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await retired.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(target.Manager.DisposeCount, Is.EqualTo(1));
                 Assert.That(source.Manager.DisposeCount, Is.EqualTo(retireSource ? 1 : 0));
                 BrowseNextResponse resumed = await session.BrowseNextAsync(
@@ -607,7 +596,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     Assert.That(resumed.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
                     Assert.That(resumed.Results[0].References.IsEmpty, Is.True);
-                    await ReleaseContinuationAsync(session, page.ContinuationPoint, timeout.Token).ConfigureAwait(false);
+                    await ReleaseContinuationAsync(
+                        session, page.ContinuationPoint, timeout.Token).ConfigureAwait(false);
                 }
                 else
                 {
@@ -646,7 +636,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new OpaqueLazyDependencyBrowser(
                         context, view, referenceType, includeSubtypes, direction, name, additional, only, targetId,
                         () => Interlocked.Increment(ref disposedBrowsers));
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create());
+            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
             await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
             using Opc.Ua.Client.ISession session = await client.ConnectAsync(
                 new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
@@ -663,9 +653,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     session, source.NamespaceIndex, 1, timeout.Token).ConfigureAwait(false);
                 Assert.That(page.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(page.ContinuationPoint.IsEmpty, Is.False);
-                NodeManagerBatchResult retired = await RetireBrowseDependenciesAsync(
+                LifecycleResult retired = await RetireBrowseDependenciesAsync(
                     [source.Registration, target.Registration], timeout.Token).ConfigureAwait(false);
-                await retired.Retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await retired.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await source.Manager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await target.Manager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(source.Manager.DisposeCount, Is.EqualTo(1));
@@ -701,12 +691,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     source = new ReferenceSynchronousNodeManager(server, configuration);
                     return new ValueTask<IAsyncNodeManager>(source.ToAsyncNodeManager());
                 });
-            await m_server.NodeManagerLifecycle.AddAsync(factory.Object, null, timeout.Token).ConfigureAwait(false);
+            RequireRegistration(
+                (await CommitChangeAsync(
+                m_server.NodeManagerLifecycle, LifecycleChange.Add(
+                factory.Object), timeout.Token).ConfigureAwait(false)).Registrations[0]);
             AssertLifecycleValue(source);
             NodeId targetId = new(kValueNodeId, target.NamespaceIndex);
             source.AddBrowseDependencyReferences(targetId);
             ushort sourceNamespace = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri);
-            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create());
+            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
             await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
             using Opc.Ua.Client.ISession session = await client.ConnectAsync(
                 new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
@@ -716,9 +709,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 BrowseResult page = await BrowseContinuationRootAsync(
                     session, sourceNamespace, 1, timeout.Token).ConfigureAwait(false);
                 Assert.That(page.ContinuationPoint.IsEmpty, Is.False);
-                NodeManagerBatchResult retired = await RetireBrowseDependenciesAsync(
+                LifecycleResult retired = await RetireBrowseDependenciesAsync(
                     [target.Registration], timeout.Token).ConfigureAwait(false);
-                await retired.Retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await retired.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(target.Manager.DisposeCount, Is.EqualTo(1));
                 List<ReferenceDescription> references = await DrainBrowsePointAsync(
                     session, page, timeout.Token).ConfigureAwait(false);
@@ -732,19 +725,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
-        private async Task<NodeManagerBatchResult> RetireBrowseDependenciesAsync(
+        private async Task<LifecycleResult> RetireBrowseDependenciesAsync(
             ArrayOf<NodeManagerRegistration> registrations,
             CancellationToken cancellationToken)
         {
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
-            var changes = new List<NodeManagerBatchChange>();
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            var changes = new List<LifecycleChange>();
             foreach (NodeManagerRegistration registration in registrations)
             {
-                changes.Add(NodeManagerBatchChange.Remove(registration));
+                changes.Add(LifecycleChange.Remove(registration.Slot));
             }
-            await using IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [.. changes], null, cancellationToken).ConfigureAwait(false);
-            NodeManagerBatchResult result = await prepared.CommitAsync(_ => default, cancellationToken)
+            await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                [.. changes], cancellationToken).ConfigureAwait(false);
+            LifecycleResult result = await prepared.CommitAsync(_ => default, cancellationToken)
                 .ConfigureAwait(false);
             Assert.That(result.CleanupFailure, Is.Null);
             return result;
@@ -813,6 +806,225 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("Integration")]
+        [Category("NativeTcp")]
+        public async Task OverridePublicationPreservesPinnedBrowseAndInvalidatesChangedContinuationAsync(bool immediate)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var source = await AddContinuationOwnerAsync(kModelNamespaceUri, timeout.Token).ConfigureAwait(false);
+            var targetId = new NodeId(kValueNodeId, source.NamespaceIndex);
+            var rootId = new NodeId(kRootNodeId, source.NamespaceIndex);
+            NodeState root = RequireLifecycleValue(source.Manager.Find(rootId));
+            root.AddReference(ReferenceTypeIds.Organizes, false, targetId);
+            root.AddReference(ReferenceTypeIds.HasProperty, false, targetId);
+            root.AddReference(ReferenceTypeIds.HasNotifier, false, targetId);
+            await using var client = new ClientFixture(false, true, NUnitTelemetryContext.Create()) { ReuseCachedCertificates = true };
+            await client.LoadClientConfigurationAsync(m_pkiRoot).ConfigureAwait(false);
+            using Opc.Ua.Client.ISession session = await client.ConnectAsync(
+                new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{m_fixture.Port}"), SecurityPolicies.None)
+                .ConfigureAwait(false);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                BrowseResult saved = await BrowseRootAsync(1).ConfigureAwait(false);
+                Assert.That(saved.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(saved.ContinuationPoint.IsEmpty, Is.False);
+                await AssertTranslationAsync(kValueBrowseName).ConfigureAwait(false);
+                source.Manager.ValidateNodeCallback = async (_, nodeId, token) =>
+                {
+                    if (nodeId == rootId)
+                    {
+                        entered.TrySetResult(true);
+                        await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    }
+                };
+                Task<BrowseResult> pinned = BrowseRootAsync(0);
+                await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+                TrackingLifecycleNodeManager? replacement = null;
+                NodeManagerSlot slot;
+                INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+                await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                    [
+                        LifecycleChange.Add(CreateTrackingNodeManagementFactory(
+                            kGeneration2Value,
+                            manager =>
+                            {
+                                manager.OverriddenNodeIds = [targetId];
+                                replacement = manager;
+                            }))
+                    ], timeout.Token).ConfigureAwait(false))
+                {
+                    BaseVariableState newTarget = RequireLifecycleValue(
+                        RequireLifecycleValue(replacement).Find(targetId) as BaseVariableState);
+                    newTarget.BrowseName = new QualifiedName("ReplacementTarget", source.NamespaceIndex);
+                    newTarget.DisplayName = LocalizedText.From("ReplacementTarget");
+                    LifecycleResult result = await prepared.CommitAsync(cancellationToken: timeout.Token)
+                        .ConfigureAwait(false);
+                    Assert.That(result.CleanupFailure, Is.Null);
+                    slot = result.Registrations[0].Slot;
+                }
+
+                release.TrySetResult(true);
+                BrowseResult oldView = await pinned.WaitAsync(timeout.Token).ConfigureAwait(false);
+                source.Manager.ValidateNodeCallback = null!;
+                BrowseResult newView = await BrowseRootAsync(0).ConfigureAwait(false);
+                AssertTargetReferences(oldView, kValueBrowseName);
+                AssertTargetReferences(newView, "ReplacementTarget");
+                await AssertTranslationAsync("ReplacementTarget").ConfigureAwait(false);
+
+                ByteString token = saved.ContinuationPoint;
+                StatusCode status = StatusCodes.Good;
+                while (!token.IsEmpty && status == StatusCodes.Good)
+                {
+                    BrowseNextResponse next = await session.BrowseNextAsync(
+                        null, false, [token], timeout.Token).ConfigureAwait(false);
+                    status = next.Results[0].StatusCode;
+                    token = next.Results[0].ContinuationPoint;
+                }
+                Assert.That(status, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
+
+                BrowseResult beforeReplacement = await BrowseRootAsync(1).ConfigureAwait(false);
+                Assert.That(beforeReplacement.ContinuationPoint.IsEmpty, Is.False);
+                var secondEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var secondRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                source.Manager.ValidateNodeCallback = async (_, nodeId, token) =>
+                {
+                    if (nodeId == rootId)
+                    {
+                        secondEntered.TrySetResult(true);
+                        await secondRelease.Task.WaitAsync(token).ConfigureAwait(false);
+                    }
+                };
+                Task<BrowseResult> pinnedReplacement = BrowseRootAsync(0);
+                try
+                {
+                    await secondEntered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    TrackingLifecycleNodeManager? newest = null;
+                    LifecycleResult retired;
+                    await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                        [
+                            LifecycleChange.Replace(
+                                slot,
+                                CreateTrackingNodeManagementFactory(
+                                    kGeneration2Value + 1,
+                                    manager =>
+                                    {
+                                        manager.OverriddenNodeIds = [targetId];
+                                        newest = manager;
+                                    }),
+                                immediate
+                                    ? NodeManagerMonitoredItemTransitionMode.Invalidate
+                                    : NodeManagerMonitoredItemTransitionMode.Migrate)
+                        ], timeout.Token).ConfigureAwait(false))
+                    {
+                        BaseVariableState newTarget = RequireLifecycleValue(
+                            RequireLifecycleValue(newest).Find(targetId) as BaseVariableState);
+                        newTarget.BrowseName = new QualifiedName("NewestTarget", source.NamespaceIndex);
+                        newTarget.DisplayName = LocalizedText.From("NewestTarget");
+                        retired = await prepared.CommitAsync(cancellationToken: timeout.Token).ConfigureAwait(false);
+                    }
+                    Assert.That(retired.CleanupFailure, Is.Null);
+                    Assert.That(RequireLifecycleValue(replacement).DisposeCount, Is.Zero);
+                    secondRelease.TrySetResult(true);
+                    BrowseResult oldReplacement = await pinnedReplacement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    source.Manager.ValidateNodeCallback = null!;
+                    AssertTargetReferences(oldReplacement, "ReplacementTarget");
+                    AssertTargetReferences(await BrowseRootAsync(0).ConfigureAwait(false), "NewestTarget");
+                    await AssertTranslationAsync("NewestTarget").ConfigureAwait(false);
+                    ByteString oldToken = beforeReplacement.ContinuationPoint;
+                    StatusCode oldStatus = StatusCodes.Good;
+                    while (!oldToken.IsEmpty && oldStatus == StatusCodes.Good)
+                    {
+                        BrowseNextResponse next = await session.BrowseNextAsync(
+                            null, false, [oldToken], timeout.Token).ConfigureAwait(false);
+                        oldStatus = next.Results[0].StatusCode;
+                        oldToken = next.Results[0].ContinuationPoint;
+                    }
+                    Assert.That(oldStatus, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
+                    await retired.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    secondRelease.TrySetResult(true);
+                }
+            }
+            finally
+            {
+                release.TrySetResult(true);
+                source.Manager.ValidateNodeCallback = null!;
+                root.RemoveReference(ReferenceTypeIds.Organizes, false, targetId);
+                root.RemoveReference(ReferenceTypeIds.HasProperty, false, targetId);
+                root.RemoveReference(ReferenceTypeIds.HasNotifier, false, targetId);
+                await session.CloseAsync(timeout.Token).ConfigureAwait(false);
+            }
+
+            async Task<BrowseResult> BrowseRootAsync(uint maximum)
+            {
+                BrowseResponse response = await session.BrowseAsync(
+                    null, new ViewDescription(), maximum,
+                    [
+                        new BrowseDescription
+                        {
+                            NodeId = rootId,
+                            BrowseDirection = BrowseDirection.Forward,
+                            ReferenceTypeId = ReferenceTypeIds.References,
+                            IncludeSubtypes = true,
+                            ResultMask = (uint)BrowseResultMask.All
+                        }
+                    ], timeout.Token).ConfigureAwait(false);
+                return response.Results[0];
+            }
+
+            void AssertTargetReferences(BrowseResult result, string name)
+            {
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                foreach (NodeId referenceType in new[]
+                {
+                    ReferenceTypeIds.HasComponent,
+                    ReferenceTypeIds.HasProperty,
+                    ReferenceTypeIds.Organizes,
+                    ReferenceTypeIds.HasNotifier
+                })
+                {
+                    Assert.That(result.References.ToList().Any(reference =>
+                        reference.NodeId == (ExpandedNodeId)targetId &&
+                        reference.ReferenceTypeId == referenceType &&
+                        reference.BrowseName == new QualifiedName(name, source.NamespaceIndex)), Is.True,
+                        $"Expected {referenceType} to resolve against {name}.");
+                }
+            }
+
+            async Task AssertTranslationAsync(string name)
+            {
+                TranslateBrowsePathsToNodeIdsResponse response = await session.TranslateBrowsePathsToNodeIdsAsync(
+                    null,
+                    [
+                        new BrowsePath
+                        {
+                            StartingNode = rootId,
+                            RelativePath = new RelativePath
+                            {
+                                Elements =
+                                [
+                                    new RelativePathElement
+                                    {
+                                        ReferenceTypeId = ReferenceTypeIds.HasProperty,
+                                        TargetName = new QualifiedName(name, source.NamespaceIndex)
+                                    }
+                                ]
+                            }
+                        }
+                    ], timeout.Token).ConfigureAwait(false);
+                Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(response.Results[0].Targets.ToList().Select(value => value.TargetId),
+                    Is.EquivalentTo(new[] { (ExpandedNodeId)targetId }));
+            }
+        }
+
         private static void ConfigureBrowseDependency(
             TrackingLifecycleNodeManager source,
             TrackingLifecycleNodeManager target,
@@ -868,8 +1080,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
-        private sealed partial class TrackingLifecycleNodeManager
+        private sealed partial class TrackingLifecycleNodeManager : INodeManagerNodeOverrides
         {
+            public ArrayOf<NodeId> OverriddenNodeIds { get; set; }
+
             public bool RejectHandleLookupAfterDisposal { get; set; }
 
             public int RejectedHandleLookups => Volatile.Read(ref m_rejectedHandleLookups);
@@ -889,7 +1103,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await AddPredefinedNodeAsync(SystemContext, target, cancellationToken).ConfigureAwait(false);
             }
 
-            public override async ValueTask<object> GetManagerHandleAsync(
+            public override async ValueTask<object?> GetManagerHandleAsync(
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
             {

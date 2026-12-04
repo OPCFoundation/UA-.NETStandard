@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
@@ -33,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Threading.Tasks.Sources;
@@ -282,6 +257,12 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             closing.Dispose();
             await Assert.CatchAsync(async () => await abandoned.ConfigureAwait(false));
 
+            // the client does not wait for the server to process the close: the response
+            // is dropped only once the listener has closed its side of the channel
+            Assert.That(await WaitForAsync(() => loopback.Logs.Any(l =>
+                l.EventId == CoreEventIds.TcpTransportListener + 4))
+                .ConfigureAwait(false), Is.True, "The server did not close the channel.");
+
             source.SetResult(Respond(CreateReadRequest(1)));
 
             Assert.That(await WaitForAsync(() => loopback.Logs.Any(l =>
@@ -292,6 +273,91 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             IServiceResponse response = await other.SendRequestAsync(CreateReadRequest(2), CancellationToken.None)
                 .ConfigureAwait(false);
             Assert.That(response.ResponseHeader.RequestHandle, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// The client reuses the operation of a finished request for later requests, also of
+        /// one whose wait was cancelled: the response that arrives late for the cancelled
+        /// request, after its operation was reused, completes none of the requests sent
+        /// after it.
+        /// </summary>
+        [Test]
+        [CancelAfter(30000)]
+        public async Task LateResponseOfACancelledRequestCompletesNoLaterRequestAsync()
+        {
+            var processing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var late = new ManualResetValueTaskSource<IServiceResponse>();
+            var callback = new ScriptedCallback(request =>
+            {
+                if (request.RequestHeader.RequestHandle != 1)
+                {
+                    return new ValueTask<IServiceResponse>(Respond(request));
+                }
+                processing.TrySetResult(true);
+                return late.Task;
+            });
+            await using Loopback loopback = await Loopback.StartAsync(callback).ConfigureAwait(false);
+            using UaSCUaBinaryTransportChannel client = await loopback.ConnectAsync().ConfigureAwait(false);
+
+            using (var cancellation = new CancellationTokenSource())
+            {
+                Task<IServiceResponse> cancelled = client
+                    .SendRequestAsync(CreateReadRequest(1), cancellation.Token).AsTask();
+                await processing.Task.ConfigureAwait(false);
+                cancellation.Cancel();
+                ServiceResultException? interrupted = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await cancelled.ConfigureAwait(false));
+                Assert.That(interrupted!.StatusCode, Is.EqualTo(StatusCodes.BadRequestInterrupted));
+            }
+
+            for (uint handle = 2; handle < 12; handle++)
+            {
+                IServiceResponse response = await client.SendRequestAsync(
+                    CreateReadRequest(handle), CancellationToken.None).ConfigureAwait(false);
+                Assert.That(response.ResponseHeader.RequestHandle, Is.EqualTo(handle));
+            }
+            // an operation returns once its write completion was reported too, which may
+            // follow the response
+            Assert.That(await WaitForAsync(() => PooledOperationCount(client) > 0).ConfigureAwait(false),
+                Is.True, "Finished operations are kept for reuse.");
+
+            // the late response arrives while a later request waits on a reused operation;
+            // the channel finds no pending request for it (the id check of the reused
+            // operation itself is covered by PooledWriteOperationTests)
+            var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var held = new ManualResetValueTaskSource<IServiceResponse>();
+            callback.Script = request =>
+            {
+                if (request.RequestHeader.RequestHandle != 20)
+                {
+                    return new ValueTask<IServiceResponse>(Respond(request));
+                }
+                waiting.TrySetResult(true);
+                return held.Task;
+            };
+            Task<IServiceResponse> next = client
+                .SendRequestAsync(CreateReadRequest(20), CancellationToken.None).AsTask();
+            await waiting.Task.ConfigureAwait(false);
+            late.SetResult(Respond(CreateReadRequest(1)));
+            IServiceResponse other = await client.SendRequestAsync(CreateReadRequest(21), CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.That(other.ResponseHeader.RequestHandle, Is.EqualTo(21));
+            Assert.That(next.IsCompleted, Is.False, "The late response completed a later request.");
+
+            held.SetResult(Respond(CreateReadRequest(20)));
+            IServiceResponse own = await next.ConfigureAwait(false);
+            Assert.That(own.ResponseHeader.RequestHandle, Is.EqualTo(20));
+        }
+
+        /// <summary>
+        /// Counts the operations the client channel keeps for reuse.
+        /// </summary>
+        private static int PooledOperationCount(UaSCUaBinaryTransportChannel client)
+        {
+            const BindingFlags kPrivate = BindingFlags.Instance | BindingFlags.NonPublic;
+            object channel = typeof(UaSCUaBinaryTransportChannel).GetField("m_channel", kPrivate)!.GetValue(client)!;
+            var pool = (Array)typeof(UaSCUaBinaryClientChannel).GetField("m_operationPool", kPrivate)!.GetValue(channel)!;
+            return pool.Cast<object?>().Count(operation => operation != null);
         }
 
         public enum FailureKind
@@ -565,13 +631,22 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             public int RequestCount => Volatile.Read(ref m_requestCount);
 
+            /// <summary>
+            /// The script that answers the requests from now on.
+            /// </summary>
+            public Func<IServiceRequest, ValueTask<IServiceResponse>> Script
+            {
+                get => Volatile.Read(ref m_script);
+                set => Volatile.Write(ref m_script, value);
+            }
+
             public ValueTask<IServiceResponse> ProcessRequestAsync(
                 SecureChannelContext secureChannelContext,
                 IServiceRequest request,
                 CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref m_requestCount);
-                return m_script(request);
+                return Script(request);
             }
 
             public bool TryGetSecureChannelIdForAuthenticationToken(NodeId authenticationToken, out uint channelId)
@@ -597,7 +672,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             {
             }
 
-            private readonly Func<IServiceRequest, ValueTask<IServiceResponse>> m_script;
+            private Func<IServiceRequest, ValueTask<IServiceResponse>> m_script;
             private int m_requestCount;
         }
     }

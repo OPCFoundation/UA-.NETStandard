@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
@@ -42,12 +16,17 @@ namespace Opc.Ua.Server
     /// <param name="Transport">The endpoint's transport profile when captured.</param>
     /// <param name="Restrictions">The node's own access restrictions when captured.</param>
     /// <param name="SecureChannelId">The subscriber's accepted secure channel identity.</param>
+    /// <param name="NodePermissionVersion">
+    /// The node instance's <see cref="NodeState.PermissionVersion"/> when captured, which moves when the
+    /// node is removed from the address space.
+    /// </param>
     internal readonly record struct MonitoredReadInputs(
         EndpointDescription? Endpoint,
         MessageSecurityMode? SecurityMode,
         string? Transport,
         AccessRestrictionType? Restrictions,
-        string? SecureChannelId)
+        string? SecureChannelId,
+        long NodePermissionVersion)
     {
         /// <summary>
         /// Captures the current inputs of the subscriber's session and the node.
@@ -57,7 +36,7 @@ namespace Opc.Ua.Server
             EndpointDescription? endpoint = MonitoredReadAuthorization.GetEndpoint(session);
             return new MonitoredReadInputs(
                 endpoint, endpoint?.SecurityMode, endpoint?.TransportProfileUri, node.AccessRestrictions,
-                session?.SecureChannelId);
+                session?.SecureChannelId, node.PermissionVersion);
         }
 
         /// <summary>
@@ -71,7 +50,8 @@ namespace Opc.Ua.Server
                 SecurityMode == current?.SecurityMode &&
                 Transport == current?.TransportProfileUri &&
                 Restrictions == node.AccessRestrictions &&
-                SecureChannelId == session?.SecureChannelId;
+                SecureChannelId == session?.SecureChannelId &&
+                NodePermissionVersion == node.PermissionVersion;
         }
 
         /// <summary>
@@ -83,7 +63,8 @@ namespace Opc.Ua.Server
                 SecurityMode == other.SecurityMode &&
                 Transport == other.Transport &&
                 Restrictions == other.Restrictions &&
-                SecureChannelId == other.SecureChannelId;
+                SecureChannelId == other.SecureChannelId &&
+                NodePermissionVersion == other.NodePermissionVersion;
         }
     }
 
@@ -117,7 +98,7 @@ namespace Opc.Ua.Server
             NodeState node,
             uint attributeId,
             long defaultsGeneration,
-            NamespaceMetadataState? defaults,
+            NamespaceMetadataNode? defaults,
             in MonitoredReadInputs inputs,
             ServiceResult result)
         {
@@ -154,7 +135,9 @@ namespace Opc.Ua.Server
                 AsyncCustomNodeManager custom => attributeId != Attributes.Value ||
                     node is not BaseVariableState variable ||
                     !custom.HasValueReadAuthorization(variable),
+#pragma warning disable CS0618, UA0031 // Legacy CustomNodeManager2 owners keep their read verdict.
                 AsyncNodeManagerAdapter { SyncNodeManager: CustomNodeManager2 } => true,
+#pragma warning restore CS0618, UA0031
                 _ => false
             };
         }
@@ -202,7 +185,7 @@ namespace Opc.Ua.Server
             // Namespace defaults behind read callbacks or access levels are not keyed by any
             // version, so a verdict is only kept while the defaults are static.
             long defaultsGeneration = NamespaceDefaultPermissionReader.Generation;
-            NamespaceMetadataState? defaults = null;
+            NamespaceMetadataNode? defaults = null;
             bool cacheable = CanCache(manager, node, attributeId) &&
                 NamespaceDefaultPermissionReader.TryGetStaticDefaults(
                     server, node.NodeId.NamespaceIndex, out defaults);
@@ -230,7 +213,7 @@ namespace Opc.Ua.Server
             return m_defaultsGeneration == NamespaceDefaultPermissionReader.Generation &&
                 m_inputs.Matches(inputs) &&
                 NamespaceDefaultPermissionReader.TryGetStaticDefaults(
-                    server, namespaceIndex, out NamespaceMetadataState? current) &&
+                    server, namespaceIndex, out NamespaceMetadataNode? current) &&
                 ReferenceEquals(current, m_defaults);
         }
 
@@ -247,7 +230,7 @@ namespace Opc.Ua.Server
         private readonly long m_defaultsGeneration;
 
         /// <summary>The namespace metadata instance, if present.</summary>
-        private readonly NamespaceMetadataState? m_defaults;
+        private readonly NamespaceMetadataNode? m_defaults;
 
         /// <summary>The accepted channel and restriction inputs.</summary>
         private readonly MonitoredReadInputs m_inputs;

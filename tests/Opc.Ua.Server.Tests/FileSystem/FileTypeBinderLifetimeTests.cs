@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
@@ -256,7 +230,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Assert.That(commit.IsCompleted, Is.False);
                 ServiceResultException? blocked = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                     await harness.Binding.OpenAsync(harness.OtherSession.Object.Id, 3).ConfigureAwait(false));
-                Assert.That(blocked!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(blocked!.StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
                 Assert.That(published.IsNull, Is.True);
             }
             finally
@@ -296,7 +270,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             Assert.That(overflow.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
             harness.Context.SessionId = harness.OtherSession.Object.Id;
             (ServiceResult foreign, _) = await harness.CallAsync("GetPosition", [id]).ConfigureAwait(false);
-            Assert.That(foreign.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(foreign.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             harness.Context.SessionId = harness.Session.Object.Id;
             (_, List<Variant> output) = await harness.CallAsync("GetPosition", [id]).ConfigureAwait(false);
             Assert.That(output[0].TryGetValue(out ulong position), Is.True);

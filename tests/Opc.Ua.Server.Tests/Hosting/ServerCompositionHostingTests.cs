@@ -1,31 +1,7 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
 
 using System;
 using System.Collections.Concurrent;
@@ -1519,6 +1495,13 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(fixture.Server.CurrentInstance.SessionManager, Is.SameAs(sessionManager));
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(
                 It.IsAny<Uri>(), It.IsAny<int>()), Times.Never);
+            // A tick before the server accepts connections dials nothing and only re-arms the timer, and
+            // accepting can complete just after StartAsync returns (seen on linux net11.0 CI).
+            for (int attempt = 0; attempt < 200 && !fixture.Server.IsAcceptingConnections; attempt++)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(25)).ConfigureAwait(false);
+            }
+            Assert.That(fixture.Server.IsAcceptingConnections, Is.True);
             clock.Advance(TimeSpan.FromSeconds(2));
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(enabled, 3210), Times.Once);
             fixture.Transport.Listener.Verify(listener => listener.CreateReverseConnection(

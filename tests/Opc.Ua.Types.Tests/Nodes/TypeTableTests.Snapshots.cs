@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Runtime.CompilerServices;
@@ -425,6 +399,74 @@ namespace Opc.Ua.Types.Tests.Nodes
         }
 
         /// <summary>
+        /// Removes the captured registration after a reserved publication commits or aborts.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CapturedTypeRemovalWaitsForPublicationDecision(bool publish)
+        {
+            long registration = m_typeTable.GetRegistrationVersion(s_childTypeId);
+            TypeTable staged = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            staged.AddSubtype(new NodeId(6000), s_rootTypeId);
+            TypeTable merged = m_typeTable.PrepareAdditiveMerge(staged, source, revision);
+            TypeTable immutable = m_typeTable.CaptureImmutableSnapshot();
+
+            using (TypeTable.Publication publication = m_typeTable.BeginPublication(source, revision))
+            {
+                Assert.That(m_typeTable.TryRemoveRegistration(s_childTypeId, registration), Is.False);
+                Assert.That(m_typeTable.IsKnown(s_childTypeId), Is.True);
+                if (publish)
+                {
+                    publication.Complete(merged);
+                }
+            }
+
+            Assert.That(m_typeTable.TryRemoveRegistration(s_childTypeId, registration), Is.True);
+            Assert.That(m_typeTable.IsKnown(s_childTypeId), Is.False);
+            Assert.That(immutable.IsKnown(s_childTypeId), Is.True);
+        }
+
+        /// <summary>
+        /// Keeps a later registration when an earlier removal is retried.
+        /// </summary>
+        [Test]
+        public void CapturedTypeRemovalPreservesLaterRegistration()
+        {
+            long original = m_typeTable.GetRegistrationVersion(s_childTypeId);
+            m_typeTable.AddSubtype(s_childTypeId, s_rootTypeId);
+            long replacement = m_typeTable.GetRegistrationVersion(s_childTypeId);
+
+            Assert.That(replacement, Is.Not.EqualTo(original));
+            Assert.That(m_typeTable.TryRemoveRegistration(s_childTypeId, original), Is.True);
+            Assert.That(m_typeTable.IsKnown(s_childTypeId), Is.True);
+            Assert.That(m_typeTable.TryRemoveRegistration(s_childTypeId, replacement), Is.True);
+            Assert.That(m_typeTable.IsKnown(s_childTypeId), Is.False);
+        }
+
+        /// <summary>
+        /// Keeps a candidate's same-identifier registration when an earlier removal is retried.
+        /// </summary>
+        [Test]
+        public void CapturedTypeRemovalPreservesPublishedCandidateRegistration()
+        {
+            long original = m_typeTable.GetRegistrationVersion(s_childTypeId);
+            TypeTable staged = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            staged.AddSubtype(s_childTypeId, s_rootTypeId);
+            long replacement = staged.GetRegistrationVersion(s_childTypeId);
+            TypeTable merged = m_typeTable.PrepareAdditiveMerge(staged, source, revision);
+
+            using (TypeTable.Publication publication = m_typeTable.BeginPublication(source, revision))
+            {
+                Assert.That(m_typeTable.TryRemoveRegistration(s_childTypeId, original), Is.False);
+                publication.Complete(merged);
+            }
+
+            Assert.That(m_typeTable.GetRegistrationVersion(s_childTypeId), Is.EqualTo(replacement));
+            Assert.That(m_typeTable.TryRemoveRegistration(s_childTypeId, original), Is.True);
+            Assert.That(m_typeTable.IsKnown(s_childTypeId), Is.True);
+        }
+
+        /// <summary>
         /// Verifies that publication allows idempotent encoding registration.
         /// </summary>
         [Test]
@@ -698,6 +740,150 @@ namespace Opc.Ua.Types.Tests.Nodes
                 node.ReferenceTable.Add(ReferenceTypeIds.HasEncoding, false, encoding);
                 candidate.Add(node);
             }
+        }
+
+        /// <summary>
+        /// Verifies that a rebased merge adds the candidate's registrations onto a newer serving image.
+        /// </summary>
+        [Test]
+        public void RebasedMergeAddsCandidateRegistrationsOntoNewerServingTypes()
+        {
+            TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            var serving = new NodeId(5000);
+            var candidate = new NodeId(6000);
+            proposed.AddSubtype(candidate, s_rootTypeId);
+            m_typeTable.AddSubtype(serving, s_rootTypeId);
+
+            Assert.Throws<OptimisticPublicationConflictException>(() =>
+                m_typeTable.PrepareAdditiveMerge(proposed, source, revision));
+            TypeTable merged = m_typeTable.PrepareAdditiveMerge(
+                proposed, source, revision, rebase: true, out long mergedRevision);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(merged.IsTypeOf(candidate, s_rootTypeId), Is.True);
+                Assert.That(merged.IsTypeOf(serving, s_rootTypeId), Is.True);
+                Assert.That(merged.IsTypeOf(s_grandchildTypeId, s_rootTypeId), Is.True);
+                Assert.That(mergedRevision, Is.Not.EqualTo(revision));
+                Assert.That(m_typeTable.IsCurrentSnapshot(source, mergedRevision), Is.True);
+                Assert.That(m_typeTable.IsKnown(candidate), Is.False);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a rebased merge does not bring back types removed after the capture.
+        /// </summary>
+        [Test]
+        public void RebasedMergeDoesNotRestoreTypesRemovedAfterCapture()
+        {
+            TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            var candidate = new NodeId(6000);
+            proposed.AddSubtype(candidate, s_rootTypeId);
+            m_typeTable.Remove(s_grandchildTypeId);
+
+            TypeTable merged = m_typeTable.PrepareAdditiveMerge(proposed, source, revision, rebase: true, out _);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(merged.IsKnown(s_grandchildTypeId), Is.False);
+                Assert.That(merged.IsKnown(candidate), Is.True);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a re-registered type keeps the candidate's registration version after a rebase, so the
+        /// retirement of the replaced registration does not remove it.
+        /// </summary>
+        [Test]
+        public void RebasedMergeKeepsCandidateRegistrationVersionOfReregisteredType()
+        {
+            TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            long replaced = m_typeTable.GetRegistrationVersion(s_grandchildTypeId);
+            proposed.AddSubtype(s_grandchildTypeId, s_childTypeId);
+            m_typeTable.AddSubtype(new NodeId(5000), s_rootTypeId);
+
+            TypeTable merged = m_typeTable.PrepareAdditiveMerge(proposed, source, revision, rebase: true, out _);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(merged.GetRegistrationVersion(s_grandchildTypeId),
+                    Is.EqualTo(proposed.GetRegistrationVersion(s_grandchildTypeId)));
+                Assert.That(merged.GetRegistrationVersion(s_grandchildTypeId), Is.Not.EqualTo(replaced));
+                Assert.That(merged.IsTypeOf(s_grandchildTypeId, s_childTypeId), Is.True);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a type the candidate removed and re-added privately keeps its captured serving version, so
+        /// an unrelated publication does not make the batch stale.
+        /// </summary>
+        [Test]
+        public void RebasedMergeAcceptsTypeRemovedAndReaddedByCandidate()
+        {
+            TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            proposed.Remove(s_grandchildTypeId);
+            proposed.AddSubtype(s_grandchildTypeId, s_childTypeId);
+            m_typeTable.AddSubtype(new NodeId(5000), s_rootTypeId);
+
+            TypeTable merged = m_typeTable.PrepareAdditiveMerge(proposed, source, revision, rebase: true, out _);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(merged.IsTypeOf(s_grandchildTypeId, s_childTypeId), Is.True);
+                Assert.That(merged.GetRegistrationVersion(s_grandchildTypeId),
+                    Is.EqualTo(proposed.GetRegistrationVersion(s_grandchildTypeId)));
+                Assert.That(merged.IsKnown(new NodeId(5000)), Is.True);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a rebased merge rejects a type that another publication registered, replaced or removed
+        /// after the capture, and a supertype that disappeared.
+        /// </summary>
+        /// <param name="change">The serving change made after the capture.</param>
+        [TestCase("SameNewType")]
+        [TestCase("ReregisteredType")]
+        [TestCase("RemovedType")]
+        [TestCase("RemovedSupertype")]
+        [TestCase("RemovedSupertypeOfReregisteredType")]
+        [TestCase("SameNewEncodingForDifferentTypes")]
+        public void RebasedMergeRejectsOverlappingTypeChanges(string change)
+        {
+            TypeTable proposed = m_typeTable.CaptureSnapshot(out TypeTable source, out long revision);
+            var added = new NodeId(6000);
+            switch (change)
+            {
+                case "SameNewType":
+                    proposed.AddSubtype(added, s_rootTypeId);
+                    m_typeTable.AddSubtype(added, s_rootTypeId);
+                    break;
+                case "ReregisteredType":
+                    proposed.AddSubtype(s_grandchildTypeId, s_childTypeId);
+                    m_typeTable.AddSubtype(s_grandchildTypeId, s_childTypeId);
+                    break;
+                case "RemovedType":
+                    proposed.AddSubtype(s_grandchildTypeId, s_childTypeId);
+                    m_typeTable.Remove(s_grandchildTypeId);
+                    break;
+                case "SameNewEncodingForDifferentTypes":
+                    // Both assign a previously unused encoding to different, otherwise unchanged types.
+                    Assert.That(proposed.AddEncoding(s_childTypeId, new ExpandedNodeId(7001)), Is.True);
+                    Assert.That(m_typeTable.AddEncoding(s_grandchildTypeId, new ExpandedNodeId(7001)), Is.True);
+                    break;
+                case "RemovedSupertypeOfReregisteredType":
+                    // The surviving child keeps its deleted parent pointer; its re-registration must still conflict.
+                    proposed.AddSubtype(s_grandchildTypeId, s_childTypeId);
+                    m_typeTable.Remove(s_childTypeId);
+                    break;
+                default:
+                    proposed.AddSubtype(added, s_childTypeId);
+                    m_typeTable.Remove(s_grandchildTypeId);
+                    m_typeTable.Remove(s_childTypeId);
+                    break;
+            }
+
+            Assert.Throws<OptimisticPublicationConflictException>(() =>
+                m_typeTable.PrepareAdditiveMerge(proposed, source, revision, rebase: true, out _));
         }
     }
 }

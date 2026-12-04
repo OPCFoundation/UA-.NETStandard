@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -231,6 +205,66 @@ namespace Opc.Ua.Client.Tests
                 null,
                 false,
                 ByteString.From([1, 2, 3])).ConfigureAwait(false));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task BatchBrowsePreservesUncertainStatusAndDiagnosticsAsync(bool browseNext)
+        {
+            BrowseResult[] results =
+            [
+                new BrowseResult { StatusCode = StatusCodes.Good },
+                new BrowseResult
+                {
+                    StatusCode = StatusCodes.UncertainNotAllNodesAvailable,
+                    ContinuationPoint = ByteString.From([1]),
+                    References = [new ReferenceDescription { BrowseName = QualifiedName.From("Available") }]
+                },
+                new BrowseResult { StatusCode = StatusCodes.BadNodeIdUnknown }
+            ];
+            DiagnosticInfo[] diagnostics =
+            [
+                new DiagnosticInfo(),
+                new DiagnosticInfo { AdditionalInfo = "incomplete" },
+                new DiagnosticInfo { AdditionalInfo = "unknown node" }
+            ];
+            using ISession session = CreateSession(
+                browseResponseFactory: _ => new BrowseResponse
+                {
+                    ResponseHeader = new ResponseHeader(),
+                    Results = results,
+                    DiagnosticInfos = diagnostics
+                },
+                browseNextResponseFactory: _ => new BrowseNextResponse
+                {
+                    ResponseHeader = new ResponseHeader(),
+                    Results = results,
+                    DiagnosticInfos = diagnostics
+                });
+
+            ArrayOf<ByteString> continuationPoints;
+            ArrayOf<ArrayOf<ReferenceDescription>> references;
+            ArrayOf<ServiceResult> errors;
+            if (browseNext)
+            {
+                (_, continuationPoints, references, errors) = await session.BrowseNextAsync(
+                    null, [ByteString.From([1]), ByteString.From([2]), ByteString.From([3])], false)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                (_, continuationPoints, references, errors) = await session.BrowseAsync(
+                    null, null, [new NodeId(1), new NodeId(2), new NodeId(3)], 0,
+                    BrowseDirection.Forward, ReferenceTypeIds.Organizes, false, 0).ConfigureAwait(false);
+            }
+
+            Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(errors[1].StatusCode, Is.EqualTo(StatusCodes.UncertainNotAllNodesAvailable));
+            Assert.That(errors[1].AdditionalInfo, Is.EqualTo("incomplete"));
+            Assert.That(errors[2].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            Assert.That(errors[2].AdditionalInfo, Is.EqualTo("unknown node"));
+            Assert.That(continuationPoints[1], Is.EqualTo(ByteString.From([1])));
+            Assert.That(references[1][0].BrowseName, Is.EqualTo(QualifiedName.From("Available")));
         }
 
         [Test]

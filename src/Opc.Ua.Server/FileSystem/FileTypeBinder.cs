@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -489,7 +463,10 @@ namespace Opc.Ua.Server.FileSystem
                     {
                         if (!await m_handles.CloseAsync(session, handle).ConfigureAwait(false))
                         {
-                            throw Error(StatusCodes.BadInvalidArgument, "Unknown file handle.");
+                            ServiceResult validation = m_handles.Validate(session, handle);
+                            throw ServiceResult.IsBad(validation)
+                                ? new ServiceResultException(validation)
+                                : Error(StatusCodes.BadInvalidArgument, "Unknown file handle.");
                         }
                         UpdateOpenCount();
                         return;
@@ -528,7 +505,7 @@ namespace Opc.Ua.Server.FileSystem
                     Task handleDisposal = m_handles.DisposeAsync().AsTask();
                     _ = CompleteDisposalAsync(completion, handleDisposal, lifetimeCancellation);
                 }
-                if (await Task.WhenAny(cleanup, Task.Delay(m_closeTimeout)).ConfigureAwait(false) == cleanup)
+                if (await FileHandle.CompletesWithinAsync(cleanup, m_closeTimeout).ConfigureAwait(false))
                 {
                     await cleanup.ConfigureAwait(false);
                 }
@@ -711,15 +688,18 @@ namespace Opc.Ua.Server.FileSystem
                 {
                     throw Error(StatusCodes.BadInvalidState, "The file is being committed.");
                 }
-                if (m_handles.GetStream(session, handle, 0) == null)
+                // Unknown or closed: Bad_InvalidArgument; another Session's:
+                // Bad_UserAccessDenied; wrong mode: Bad_InvalidState.
+                ServiceResult validation = m_handles.Validate(session, handle, mode);
+                if (ServiceResult.IsBad(validation))
                 {
-                    throw Error(StatusCodes.BadInvalidArgument, "Unknown or foreign file handle.");
+                    throw new ServiceResultException(validation);
                 }
                 FileHandle.Operation? operation =
                     await m_handles.AcquireAsync(session, handle, mode, ct).ConfigureAwait(false);
                 if (operation == null)
                 {
-                    throw Error(StatusCodes.BadInvalidState, "The file was not opened for this operation.");
+                    throw Error(StatusCodes.BadInvalidArgument, "The file handle was closed.");
                 }
                 return operation;
             }

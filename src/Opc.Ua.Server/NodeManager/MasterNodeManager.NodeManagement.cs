@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -63,7 +37,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // find source node.
-            (object? sourceHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(sourceId, cancellationToken)
+            (object? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
                 .ConfigureAwait(false);
             if (sourceHandle == null)
             {
@@ -94,7 +68,7 @@ namespace Opc.Ua.Server
                 var sourceId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
 
                 // find source node.
-                (object? sourceHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(sourceId, cancellationToken)
+                (object? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
                 .ConfigureAwait(false);
 
                 if (sourceHandle == null)
@@ -178,52 +152,80 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Dispatches AddNodes under address-space mutation admission.
         /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is null.</exception>
         private async ValueTask<(ArrayOf<AddNodesResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
             AddNodesCoreAsync(
                 OperationContext context,
                 ArrayOf<AddNodesItem> nodesToAdd,
                 CancellationToken cancellationToken)
         {
-            bool isLifecycleDecision = m_currentLifecycleDecision.Value is { IsCompleted: false };
-            if (isLifecycleDecision &&
+            if (context is null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+            if (IsDecisionReservingAddressSpace(context.PublicationDecision) &&
                 TryCreatePreRoutingAddNodesResponse(context, nodesToAdd, out var decisionResponse))
             {
                 return decisionResponse;
             }
-            ThrowIfNodeManagementFromDecision(isLifecycleDecision);
-            bool mutationAdmissionHeld = false;
-            bool invalidatePermissionCache = false;
+            ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
+            NodeManagerCallbackPermit? permit = GetExplicitCallbackPermit(context);
             if (HasActiveCallbackPermit(
-                    CaptureLifecycleCallbackPermit(),
-                    NodeManagerAdmissionCapability.AddressSpaceMutation))
+                    permit,
+                    NodeManagerAdmissionCapability.AddressSpaceMutation) ||
+                HasActiveCallbackPermit(
+                    permit,
+                    NodeManagerAdmissionCapability.ServerLifecycle))
             {
-                await AcquireDynamicMutationAdmissionAsync(cancellationToken).ConfigureAwait(false);
+                using INodeManagerBatchAdmission mutationAdmission =
+                    await AcquireDynamicMutationAdmissionAsync(permit, cancellationToken).ConfigureAwait(false);
+                return await DispatchAdmittedAddNodesAsync(
+                    context, nodesToAdd, mutationAdmission, cancellationToken).ConfigureAwait(false);
             }
-            else
+            while (true)
             {
-                while (true)
+                await m_dynamicMutationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                Task? decisionWindow = Volatile.Read(ref m_lifecycleDecisionWindow)?.Completion.Task;
+                if (decisionWindow is null)
                 {
-                    await m_dynamicMutationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-                    Task? decisionWindow = Volatile.Read(ref m_lifecycleDecisionCompletion)?.Task;
-                    if (decisionWindow is null)
-                    {
-                        mutationAdmissionHeld = true;
-                        break;
-                    }
-                    try
-                    {
-                        if (TryCreatePreRoutingAddNodesResponse(context, nodesToAdd, out var preRoutingResponse))
-                        {
-                            return preRoutingResponse;
-                        }
-                    }
-                    finally
-                    {
-                        m_dynamicMutationSemaphore.Release();
-                    }
-                    await decisionWindow.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    using INodeManagerBatchAdmission mutationAdmission =
+                        new BatchAdmission(m_dynamicMutationSemaphore, null);
+                    return await DispatchAdmittedAddNodesAsync(
+                        context, nodesToAdd, mutationAdmission, cancellationToken).ConfigureAwait(false);
                 }
+                try
+                {
+                    if (TryCreatePreRoutingAddNodesResponse(
+                        context, nodesToAdd,
+                        out (ArrayOf<AddNodesResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) preRoutingResponse))
+                    {
+                        return preRoutingResponse;
+                    }
+                }
+                finally
+                {
+                    m_dynamicMutationSemaphore.Release();
+                }
+                await decisionWindow.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Dispatches AddNodes while its caller retains address-space mutation admission.
+        /// </summary>
+        /// <param name="context">The operation context.</param>
+        /// <param name="nodesToAdd">The nodes to add.</param>
+        /// <param name="mutationAdmission">The admission owned by the awaiting caller.</param>
+        /// <param name="cancellationToken">The token used to cancel the operation.</param>
+        /// <returns>The per-node results and diagnostic information.</returns>
+        private async ValueTask<(ArrayOf<AddNodesResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
+            DispatchAdmittedAddNodesAsync(
+                OperationContext context,
+                ArrayOf<AddNodesItem> nodesToAdd,
+                INodeManagerBatchAdmission mutationAdmission,
+                CancellationToken cancellationToken)
+        {
+            bool invalidatePermissionCache = false;
             try
             {
                 using OperationContext.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
@@ -231,11 +233,6 @@ namespace Opc.Ua.Server
                 var results = new AddNodesResult[nodesToAdd.Count];
                 var diagnosticInfos = new DiagnosticInfo[nodesToAdd.Count];
                 bool anyDiagnostics = false;
-                invalidatePermissionCache = nodesToAdd.Count > 0;
-                if (invalidatePermissionCache)
-                {
-                    NodeState.InvalidateRolePermissionsCache();
-                }
 
                 for (int ii = 0; ii < nodesToAdd.Count; ii++)
                 {
@@ -245,15 +242,37 @@ namespace Opc.Ua.Server
                     try
                     {
                         (result, addedNodeId) = await DispatchAddNodeAsync(
-                            context, item, cancellationToken).ConfigureAwait(false);
+                            context, item, mutationAdmission, cancellationToken).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
+                        // the owner may have added part of the node before it was cancelled.
+                        NodeState.InvalidateAddressSpaceVersion();
+                        invalidatePermissionCache |= RequiresServerWideInvalidation(item);
                         throw;
                     }
                     catch (Exception exception)
                     {
+                        NodeState.InvalidateAddressSpaceVersion();
+                        invalidatePermissionCache |= RequiresServerWideInvalidation(item);
                         result = CreateNodeManagementError(exception);
+                    }
+
+                    // a type or a node that may define namespace defaults changes cached verdicts
+                    // (see RequiresServerWideInvalidation); any other added node is a new instance,
+                    // which only event verdicts may have checked while its NodeId was unknown, and
+                    // a rejected item changed nothing.
+                    if (ServiceResult.IsGood(result))
+                    {
+                        NodeState.InvalidateAddressSpaceVersion();
+                        invalidatePermissionCache |= RequiresServerWideInvalidation(item);
+                    }
+
+                    // retire them before the next item can suspend the request.
+                    if (invalidatePermissionCache)
+                    {
+                        NodeState.InvalidateRolePermissionsCache();
+                        invalidatePermissionCache = false;
                     }
 
                     results[ii] = new AddNodesResult
@@ -280,12 +299,8 @@ namespace Opc.Ua.Server
             {
                 if (invalidatePermissionCache)
                 {
-                    // Retire verdicts resolved while the address-space mutation was in progress.
+                    // Also retires verdicts resolved while the item was being added.
                     NodeState.InvalidateRolePermissionsCache();
-                }
-                if (mutationAdmissionHeld)
-                {
-                    m_dynamicMutationSemaphore.Release();
                 }
             }
         }
@@ -297,7 +312,14 @@ namespace Opc.Ua.Server
                 ArrayOf<DeleteNodesItem> nodesToDelete,
                 CancellationToken cancellationToken = default)
         {
-            bool mutationAdmissionHeld = await AcquireDynamicMutationAdmissionAsync(cancellationToken)
+            if (context is null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+            ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
+            using INodeManagerBatchAdmission mutationAdmission = await AcquireDynamicMutationAdmissionAsync(
+                    GetExplicitCallbackPermit(context),
+                    cancellationToken)
                 .ConfigureAwait(false);
             bool invalidatePermissionCache = false;
             try
@@ -307,28 +329,39 @@ namespace Opc.Ua.Server
                 var results = new StatusCode[nodesToDelete.Count];
                 var diagnosticInfos = new DiagnosticInfo[nodesToDelete.Count];
                 bool anyDiagnostics = false;
-                invalidatePermissionCache = nodesToDelete.Count > 0;
-                if (invalidatePermissionCache)
-                {
-                    NodeState.InvalidateRolePermissionsCache();
-                }
-
                 for (int ii = 0; ii < nodesToDelete.Count; ii++)
                 {
                     DeleteNodesItem item = nodesToDelete[ii];
                     ServiceResult result;
                     try
                     {
-                        result = await DispatchDeleteNodeAsync(
-                            context, item, cancellationToken).ConfigureAwait(false);
+                        bool invalidateAll;
+                        (result, invalidateAll) = await DispatchDeleteNodeAsync(
+                            context, item, mutationAdmission, cancellationToken).ConfigureAwait(false);
+                        invalidatePermissionCache |= invalidateAll;
+                        if (ServiceResult.IsGood(result))
+                        {
+                            // an event type NodeId may have resolved to the removed node.
+                            NodeState.InvalidateAddressSpaceVersion();
+                        }
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
+                        // the owner may have removed part of the subtree before it was cancelled.
+                        invalidatePermissionCache = true;
                         throw;
                     }
                     catch (Exception exception)
                     {
+                        invalidatePermissionCache = true;
                         result = CreateNodeManagementError(exception);
+                    }
+
+                    // retire them before the next item can suspend the request.
+                    if (invalidatePermissionCache)
+                    {
+                        NodeState.InvalidateRolePermissionsCache();
+                        invalidatePermissionCache = false;
                     }
 
                     results[ii] = result.StatusCode;
@@ -351,12 +384,8 @@ namespace Opc.Ua.Server
             {
                 if (invalidatePermissionCache)
                 {
-                    // Retire verdicts resolved while the address-space mutation was in progress.
+                    // Also retires verdicts resolved while the node was being deleted.
                     NodeState.InvalidateRolePermissionsCache();
-                }
-                if (mutationAdmissionHeld)
-                {
-                    m_dynamicMutationSemaphore.Release();
                 }
             }
         }
@@ -368,6 +397,11 @@ namespace Opc.Ua.Server
                 ArrayOf<AddReferencesItem> referencesToAdd,
                 CancellationToken cancellationToken = default)
         {
+            if (context is null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+            ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
             await WaitForLifecycleDecisionAsync(cancellationToken).ConfigureAwait(false);
             using OperationContext.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
 
@@ -418,6 +452,11 @@ namespace Opc.Ua.Server
                 ArrayOf<DeleteReferencesItem> referencesToDelete,
                 CancellationToken cancellationToken = default)
         {
+            if (context is null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+            ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
             await WaitForLifecycleDecisionAsync(cancellationToken).ConfigureAwait(false);
             using OperationContext.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
 
@@ -552,6 +591,7 @@ namespace Opc.Ua.Server
         private async ValueTask<(ServiceResult result, NodeId addedNodeId)> DispatchAddNodeAsync(
             OperationContext context,
             AddNodesItem item,
+            INodeManagerBatchAdmission admission,
             CancellationToken cancellationToken)
         {
             StatusCode preRoutingStatus = GetPreRoutingAddNodeStatus(item);
@@ -695,31 +735,52 @@ namespace Opc.Ua.Server
 
             try
             {
-                await using var callbackPermit = new NodeManagerCallbackPermit(
-                    m_lifecycleCallbackPermit,
-                    NodeManagerAdmissionCapability.AddressSpaceMutation).ConfigureAwait(false);
-                return await nodeManagement.AddNodeAsync(context, item, cancellationToken)
-                    .ConfigureAwait(false);
+                var permit = new NodeManagerCallbackPermit(GetAdmissionCapabilities(admission),
+                    GetExplicitCallbackPermit(context), m_nodeManagementHostId);
+                using var callbackContext = new OperationContext(context, permit);
+                try
+                {
+                    return await nodeManagement.AddNodeAsync(callbackContext, item, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    await permit.DisposeAsync().ConfigureAwait(false);
+                }
             }
             catch (ServiceResultException ex)
             {
+                // the owner may have added part of the node, such as a type, before it threw.
+                NodeState.InvalidateAddressSpaceVersion();
+                if (RequiresServerWideInvalidation(item))
+                {
+                    NodeState.InvalidateRolePermissionsCache();
+                }
                 return (new ServiceResult(ex), NodeId.Null);
             }
         }
 
-        private async ValueTask<ServiceResult> DispatchDeleteNodeAsync(
+        /// <summary>
+        /// Deletes one node through its owner.
+        /// </summary>
+        /// <returns>
+        /// The result, and whether every cached permission verdict of the server must be retired
+        /// because the deletion can change verdicts that are not kept for the deleted instances.
+        /// </returns>
+        private async ValueTask<(ServiceResult Result, bool InvalidateAll)> DispatchDeleteNodeAsync(
             OperationContext context,
             DeleteNodesItem item,
+            INodeManagerBatchAdmission admission,
             CancellationToken cancellationToken)
         {
             if (item == null)
             {
-                return new ServiceResult(StatusCodes.BadNothingToDo);
+                return (new ServiceResult(StatusCodes.BadNothingToDo), false);
             }
 
             if (item.NodeId.IsNull)
             {
-                return new ServiceResult(StatusCodes.BadNodeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadNodeIdInvalid), false);
             }
 
             (object? handle, IAsyncNodeManager? owner) =
@@ -727,12 +788,12 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             if (handle == null || owner == null)
             {
-                return new ServiceResult(StatusCodes.BadNodeIdUnknown);
+                return (new ServiceResult(StatusCodes.BadNodeIdUnknown), false);
             }
 
             if (!owner.AllowNodeManagement)
             {
-                return new ServiceResult(StatusCodes.BadUserAccessDenied);
+                return (new ServiceResult(StatusCodes.BadUserAccessDenied), false);
             }
 
             ServiceResult permissionResult = await ValidatePermissionsAsync(
@@ -745,21 +806,126 @@ namespace Opc.Ua.Server
                 cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(permissionResult))
             {
-                return permissionResult;
+                return (permissionResult, false);
             }
 
+            NodeState? node = handle switch
+            {
+                NodeHandle nodeHandle => nodeHandle.Node,
+                NodeState state => state,
+                _ => null
+            };
+            ServiceResult result;
             try
             {
-                await using var callbackPermit = new NodeManagerCallbackPermit(
-                    m_lifecycleCallbackPermit,
-                    NodeManagerAdmissionCapability.AddressSpaceMutation).ConfigureAwait(false);
-                return await owner.DeleteNodeAsync(context, item, cancellationToken)
-                    .ConfigureAwait(false);
+                var permit = new NodeManagerCallbackPermit(GetAdmissionCapabilities(admission),
+                    GetExplicitCallbackPermit(context), m_nodeManagementHostId);
+                using var callbackContext = new OperationContext(context, permit);
+                try
+                {
+                    result = await owner.DeleteNodeAsync(callbackContext, item, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    await permit.DisposeAsync().ConfigureAwait(false);
+                }
             }
             catch (ServiceResultException ex)
             {
-                return new ServiceResult(ex);
+                // the owner may have removed part of the subtree before it failed.
+                return (new ServiceResult(ex), true);
             }
+
+            if (ServiceResult.IsBad(result))
+            {
+                return (result, false);
+            }
+
+            // Verdicts are kept per source instance, so the deletion retires the verdicts of the
+            // deleted instance (marking it deleted does the same for the managers that do so for
+            // every node of the subtree) and leaves the verdicts of all other nodes cached.
+            node?.InvalidatePermissionVerdicts();
+            return (result, RequiresServerWideInvalidation(owner, node));
+        }
+
+        /// <summary>
+        /// Whether a node deletion can change a cached permission verdict that the deleted
+        /// instance's <see cref="NodeState.PermissionVersion"/> does not cover.
+        /// </summary>
+        /// <remarks>
+        /// That is the case when the deleted instance is unknown, when the owner does not mark
+        /// every removed node of the subtree deleted, when a type is deleted (event verdicts are
+        /// keyed on the event type's NodeId, not its instance) and when the node may define
+        /// namespace defaults, which the verdicts of every node of the namespace depend on.
+        /// </remarks>
+        private static bool RequiresServerWideInvalidation(IAsyncNodeManager owner, NodeState? node)
+        {
+            if (node == null || node is BaseTypeState || MayDefineNamespaceDefaults(node))
+            {
+                return true;
+            }
+#pragma warning disable CS0618, UA0031 // Legacy CustomNodeManager2 owners mark their removed nodes deleted.
+            return owner is not AsyncCustomNodeManager &&
+                owner is not AsyncNodeManagerAdapter { SyncNodeManager: CustomNodeManager2 };
+#pragma warning restore CS0618, UA0031
+        }
+
+        /// <summary>
+        /// Whether adding a node must retire every cached permission verdict of the server
+        /// rather than none.
+        /// </summary>
+        /// <remarks>
+        /// An added instance is new, so no verdict was cached for it, except for two cases. A
+        /// node that may define namespace defaults changes the verdicts of every node of the
+        /// namespace. A type node can resolve a NodeId that a verdict was cached for while it was
+        /// unknown: event verdicts check the event type's NodeId, and an unknown NodeId passes
+        /// the role check, so a Good verdict would otherwise survive the type's restrictions.
+        /// </remarks>
+        private static bool RequiresServerWideInvalidation(AddNodesItem? item)
+        {
+            if (item == null)
+            {
+                return false;
+            }
+            return MayDefineNamespaceDefaults(item) ||
+                item.NodeClass is NodeClass.ObjectType or NodeClass.VariableType or
+                    NodeClass.DataType or NodeClass.ReferenceType;
+        }
+
+        /// <summary>
+        /// Whether an added node may define the default permissions of a namespace: a namespace
+        /// metadata object, one of its default permission properties or any node added below
+        /// <c>Server/Namespaces</c>.
+        /// </summary>
+        private static bool MayDefineNamespaceDefaults(AddNodesItem? item)
+        {
+            if (item == null)
+            {
+                return false;
+            }
+            return item.TypeDefinition == ObjectTypeIds.NamespaceMetadataType ||
+                item.ParentNodeId == ObjectIds.Server_Namespaces ||
+                IsDefaultPermissionProperty(item.BrowseName);
+        }
+
+        /// <summary>
+        /// Whether a deleted node may define the default permissions of a namespace.
+        /// </summary>
+        private static bool MayDefineNamespaceDefaults(NodeState node)
+        {
+            return node is NamespaceMetadataState ||
+                IsDefaultPermissionProperty(node.BrowseName) ||
+                (node is BaseInstanceState { Parent: { } parent } &&
+                    (parent is NamespaceMetadataState || parent.NodeId == ObjectIds.Server_Namespaces));
+        }
+
+        private static bool IsDefaultPermissionProperty(QualifiedName browseName)
+        {
+            return browseName.NamespaceIndex == 0 &&
+                (browseName.Name == BrowseNames.DefaultRolePermissions ||
+                    browseName.Name == BrowseNames.DefaultUserRolePermissions ||
+                    browseName.Name == BrowseNames.DefaultAccessRestrictions);
         }
 
         private async ValueTask<ServiceResult> DispatchAddReferenceAsync(
@@ -825,13 +991,13 @@ namespace Opc.Ua.Server
 
             IAsyncNodeManager? targetOwner = null;
             NodeMetadata? targetMetadata = null;
+            object? targetHandle = null;
 
             if (TryGetExplicitLocalTargetNodeId(
                 item.TargetServerUri,
                 item.TargetNodeId,
                 out NodeId targetNodeId))
             {
-                object? targetHandle;
                 (targetHandle, targetOwner) = await m_serviceDispatch.GetManagerHandleAsync(
                     context,
                     targetNodeId,
@@ -877,6 +1043,58 @@ namespace Opc.Ua.Server
                 (targetMetadata == null || targetMetadata.NodeClass == NodeClass.Unspecified))
             {
                 return new ServiceResult(StatusCodes.BadTargetNodeIdInvalid);
+            }
+
+            // The data-model checks read the References the mutation changes, so concurrent
+            // requests must not both pass a check (e.g. two HasTypeDefinition targets).
+            await m_addReferenceSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await AddCheckedReferenceAsync(
+                    context,
+                    item,
+                    sourceOwner,
+                    sourceHandle,
+                    sourceMetadata,
+                    localTarget ? targetOwner : null,
+                    targetHandle,
+                    targetMetadata,
+                    targetNodeId,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                m_addReferenceSemaphore.Release();
+            }
+        }
+
+        /// <summary>
+        /// Validates the data-model constraints of a reference and adds it with its mirrored
+        /// inverse. Must be called with <c>m_addReferenceSemaphore</c> held.
+        /// </summary>
+        private async ValueTask<ServiceResult> AddCheckedReferenceAsync(
+            OperationContext context,
+            AddReferencesItem item,
+            IAsyncNodeManager sourceOwner,
+            object sourceHandle,
+            NodeMetadata? sourceMetadata,
+            IAsyncNodeManager? targetOwner,
+            object? targetHandle,
+            NodeMetadata? targetMetadata,
+            NodeId targetNodeId,
+            CancellationToken cancellationToken)
+        {
+            bool localTarget = targetOwner != null;
+            ServiceResult constraintResult = ValidateAddReferenceConstraints(
+                item,
+                sourceMetadata?.NodeClass ?? NodeClass.Unspecified,
+                GetNodeState(sourceHandle),
+                localTarget ? targetNodeId : NodeId.Null,
+                localTarget ? targetMetadata!.NodeClass : NodeClass.Unspecified,
+                GetNodeState(targetHandle));
+            if (ServiceResult.IsBad(constraintResult))
+            {
+                return constraintResult;
             }
 
             ServiceResult sourceResult;
@@ -1289,7 +1507,8 @@ namespace Opc.Ua.Server
 
                 if (!defaults.HasDefaultAccessRestrictions &&
                     !defaults.HasDefaultRolePermissions &&
-                    !defaults.HasDefaultUserRolePermissions)
+                    !defaults.HasDefaultUserRolePermissions &&
+                    MasterNodeManager.GetNamespaceDefaultRolePermissions(Server).IsEmpty)
                 {
                     return StatusCodes.Good;
                 }
@@ -1352,6 +1571,286 @@ namespace Opc.Ua.Server
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Checks the data-model rules of OPC UA Part 3 a new Reference must not
+        /// break: Bad_NodeClassInvalid when the TargetNodeClass of the request does
+        /// not match the local TargetNode and Bad_ReferenceNotAllowed for a data-model
+        /// violation (Part 4 5.8.4).
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The rules are evaluated on the forward direction of the Reference, so a
+        /// request with IsForward=false is checked with SourceNode and TargetNode
+        /// swapped. The rules are:
+        /// </para>
+        /// <list type="bullet">
+        /// <item>HasSubtype only between two types of the same NodeClass. The server
+        /// TypeTree is not updated by AddReferences, so subtype queries keep the type
+        /// hierarchy that was loaded.</item>
+        /// <item>HasTypeDefinition only from an Object to an ObjectType or from a
+        /// Variable to a VariableType, never to an abstract type or an Interface
+        /// (Part 3 4.10.2), and only when the Node has no other TypeDefinition
+        /// (Part 3 5.5.1 and 5.6.2).</item>
+        /// <item>HasModellingRule only from an Object, Variable or Method to an Object,
+        /// and only when the Node has no other ModellingRule.</item>
+        /// <item>A Property is never the SourceNode of a hierarchical Reference (Part 3
+        /// 5.6.3) and the NodeClass constraints of Organizes, HasComponent and
+        /// HasProperty (Part 3 7.6 - 7.9) apply to their subtypes as well.</item>
+        /// </list>
+        /// <para>
+        /// Rules that need the existing References of a Node are only evaluated when
+        /// its NodeManager exposes it as a <see cref="NodeState"/>; rules that need the
+        /// NodeClass of a remote TargetNode use the TargetNodeClass of the request.
+        /// </para>
+        /// </remarks>
+        private ServiceResult ValidateAddReferenceConstraints(
+            AddReferencesItem item,
+            NodeClass sourceNodeClass,
+            NodeState? sourceNode,
+            NodeId localTargetNodeId,
+            NodeClass localTargetNodeClass,
+            NodeState? targetNode)
+        {
+            NodeClass targetNodeClass = localTargetNodeClass;
+            if (item.TargetNodeClass != NodeClass.Unspecified)
+            {
+                if (targetNodeClass == NodeClass.Unspecified)
+                {
+                    targetNodeClass = item.TargetNodeClass;
+                }
+                else if (item.TargetNodeClass != targetNodeClass)
+                {
+                    return new ServiceResult(StatusCodes.BadNodeClassInvalid);
+                }
+            }
+
+            bool isForward = item.IsForward;
+            NodeClass fromNodeClass = isForward ? sourceNodeClass : targetNodeClass;
+            NodeClass toNodeClass = isForward ? targetNodeClass : sourceNodeClass;
+            NodeState? fromNode = isForward ? sourceNode : targetNode;
+            NodeState? toNode = isForward ? targetNode : sourceNode;
+            NodeId toNodeId = isForward ? localTargetNodeId : item.SourceNodeId;
+            NodeId referenceTypeId = item.ReferenceTypeId;
+            TypeTable types = Server.TypeTree;
+
+            if (types.IsTypeOf(referenceTypeId, ReferenceTypeIds.HasSubtype))
+            {
+                return fromNodeClass == toNodeClass &&
+                    fromNodeClass is NodeClass.ObjectType or
+                        NodeClass.VariableType or
+                        NodeClass.DataType or
+                        NodeClass.ReferenceType
+                    ? ServiceResult.Good
+                    : new ServiceResult(StatusCodes.BadReferenceNotAllowed);
+            }
+
+            if (types.IsTypeOf(referenceTypeId, ReferenceTypeIds.HasTypeDefinition))
+            {
+                bool allowed = fromNodeClass switch
+                {
+                    NodeClass.Object => toNodeClass is NodeClass.Unspecified or NodeClass.ObjectType,
+                    NodeClass.Variable => toNodeClass is NodeClass.Unspecified or NodeClass.VariableType,
+                    NodeClass.Unspecified =>
+                        toNodeClass is NodeClass.Unspecified or NodeClass.ObjectType or NodeClass.VariableType,
+                    _ => false
+                };
+                if (!allowed ||
+                    types.IsTypeOf(toNodeId, ObjectTypeIds.BaseInterfaceType) ||
+                    toNode is BaseTypeState { IsAbstract: true } ||
+                    HasOtherForwardTarget(fromNode, ReferenceTypeIds.HasTypeDefinition, toNodeId))
+                {
+                    return new ServiceResult(StatusCodes.BadReferenceNotAllowed);
+                }
+                return ServiceResult.Good;
+            }
+
+            if (types.IsTypeOf(referenceTypeId, ReferenceTypeIds.HasModellingRule))
+            {
+                if (fromNodeClass is not (NodeClass.Unspecified or
+                        NodeClass.Object or
+                        NodeClass.Variable or
+                        NodeClass.Method) ||
+                    toNodeClass is not (NodeClass.Unspecified or NodeClass.Object) ||
+                    HasOtherForwardTarget(fromNode, ReferenceTypeIds.HasModellingRule, toNodeId))
+                {
+                    return new ServiceResult(StatusCodes.BadReferenceNotAllowed);
+                }
+                return ServiceResult.Good;
+            }
+
+            if (!types.IsTypeOf(referenceTypeId, ReferenceTypeIds.HierarchicalReferences))
+            {
+                return ServiceResult.Good;
+            }
+
+            if (IsProperty(fromNode))
+            {
+                return new ServiceResult(StatusCodes.BadReferenceNotAllowed);
+            }
+
+            NodeId constrainedReferenceTypeId;
+            if (types.IsTypeOf(referenceTypeId, ReferenceTypeIds.HasProperty))
+            {
+                constrainedReferenceTypeId = ReferenceTypeIds.HasProperty;
+            }
+            else if (types.IsTypeOf(referenceTypeId, ReferenceTypeIds.HasComponent))
+            {
+                constrainedReferenceTypeId = ReferenceTypeIds.HasComponent;
+            }
+            else if (types.IsTypeOf(referenceTypeId, ReferenceTypeIds.Organizes))
+            {
+                constrainedReferenceTypeId = ReferenceTypeIds.Organizes;
+            }
+            else
+            {
+                return ServiceResult.Good;
+            }
+
+            if (fromNodeClass != NodeClass.Unspecified &&
+                !IsReferenceAllowedForNodeClasses(constrainedReferenceTypeId, fromNodeClass, toNodeClass))
+            {
+                return new ServiceResult(StatusCodes.BadReferenceNotAllowed);
+            }
+
+            // HasProperty makes the TargetNode a Property, which must not already be the
+            // SourceNode of a hierarchical Reference (Part 3 5.6.3).
+            if (constrainedReferenceTypeId == ReferenceTypeIds.HasProperty &&
+                HasForwardHierarchicalReference(toNode))
+            {
+                return new ServiceResult(StatusCodes.BadReferenceNotAllowed);
+            }
+
+            return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Returns true when the node is the SourceNode of a hierarchical Reference: it has
+        /// a child, or a forward hierarchical Reference added through AddReferences.
+        /// </summary>
+        private bool HasForwardHierarchicalReference(NodeState? node)
+        {
+            if (node == null)
+            {
+                return false;
+            }
+
+            var children = new List<BaseInstanceState>();
+            node.GetChildren(Server.DefaultSystemContext, children);
+            if (children.Count > 0)
+            {
+                return true;
+            }
+
+            var references = new List<IReference>();
+            node.GetReferences(Server.DefaultSystemContext, references);
+            foreach (IReference reference in references)
+            {
+                if (!reference.IsInverse &&
+                    Server.TypeTree.IsTypeOf(reference.ReferenceTypeId, ReferenceTypeIds.HierarchicalReferences))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Returns the in-memory node behind a NodeManager handle, if any.
+        /// </summary>
+        private static NodeState? GetNodeState(object? handle)
+        {
+            return handle is NodeHandle { Node: { } node } ? node : null;
+        }
+
+        /// <summary>
+        /// Returns true when the node already has a forward Reference of the given
+        /// ReferenceType (or a subtype) to a node other than <paramref name="targetId"/>.
+        /// HasTypeDefinition and HasModellingRule of an instance are intrinsic, so the
+        /// TypeDefinitionId and ModellingRuleId are checked as well.
+        /// </summary>
+        private bool HasOtherForwardTarget(NodeState? node, NodeId referenceTypeId, NodeId targetId)
+        {
+            if (node == null)
+            {
+                return false;
+            }
+
+            if (node is BaseInstanceState instance)
+            {
+                NodeId intrinsicTargetId = referenceTypeId == ReferenceTypeIds.HasTypeDefinition
+                    ? instance.TypeDefinitionId
+                    : instance.ModellingRuleId;
+                if (!intrinsicTargetId.IsNull && intrinsicTargetId != targetId)
+                {
+                    return true;
+                }
+            }
+
+            var references = new List<IReference>();
+            node.GetReferences(Server.DefaultSystemContext, references);
+            foreach (IReference reference in references)
+            {
+                if (reference.IsInverse ||
+                    !Server.TypeTree.IsTypeOf(reference.ReferenceTypeId, referenceTypeId))
+                {
+                    continue;
+                }
+
+                NodeId existingTargetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
+                if (existingTargetId.IsNull || existingTargetId != targetId)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Returns true when the node is a Property: a Variable of PropertyType or one
+        /// referenced by HasProperty (Part 3 5.6.3).
+        /// </summary>
+        private bool IsProperty(NodeState? node)
+        {
+            if (node is not BaseVariableState variable)
+            {
+                return false;
+            }
+
+            if (variable is PropertyState ||
+                Server.TypeTree.IsTypeOf(variable.TypeDefinitionId, VariableTypeIds.PropertyType) ||
+                (variable.Parent != null &&
+                    Server.TypeTree.IsTypeOf(variable.ReferenceTypeId, ReferenceTypeIds.HasProperty)))
+            {
+                return true;
+            }
+
+            var references = new List<IReference>();
+            variable.GetReferences(Server.DefaultSystemContext, references);
+            foreach (IReference reference in references)
+            {
+                if (reference.IsInverse &&
+                    Server.TypeTree.IsTypeOf(reference.ReferenceTypeId, ReferenceTypeIds.HasProperty))
+                {
+                    return true;
+                }
+
+                // a type definition added through AddReferences is stored as a reference
+                // rather than in TypeDefinitionId.
+                if (!reference.IsInverse &&
+                    Server.TypeTree.IsTypeOf(reference.ReferenceTypeId, ReferenceTypeIds.HasTypeDefinition) &&
+                    Server.TypeTree.IsTypeOf(
+                        ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris),
+                        VariableTypeIds.PropertyType))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

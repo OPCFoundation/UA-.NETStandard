@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -439,6 +413,50 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The server deletes a subscription on its own (expiry, abandonment) with a
+        /// server-initiated context, which is not the owner's: the subscription is
+        /// removed and the owner's diagnostics are updated (RT-7).
+        /// </summary>
+        [Test]
+        public async Task ServerInitiatedDeletionRemovesASessionOwnedSubscriptionAsync()
+        {
+            using SubscriptionManager manager = CreateManager(new ServerConfiguration());
+            TestSession owner = CreateSession();
+            Subscription subscription = await CreateSubscriptionAsync(manager, owner).ConfigureAwait(false);
+            owner.Diagnostics.CurrentMonitoredItemsCount = 4;
+            SetMonitoredItemCount(subscription, 3);
+            using OperationContext context = OperationContext.CreateServerInitiated();
+
+            StatusCode result = await manager.DeleteSubscriptionAsync(context, subscription.Id).ConfigureAwait(false);
+
+            Assert.That(result, Is.EqualTo(StatusCodes.Good));
+            Assert.That(manager.GetSubscriptions(), Is.Empty);
+            Assert.That(owner.Diagnostics.CurrentSubscriptionsCount, Is.Zero);
+            Assert.That(owner.Diagnostics.CurrentMonitoredItemsCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A request of another session cannot delete a subscription it does not own;
+        /// the subscription and the owner's diagnostics stay as they are.
+        /// </summary>
+        [Test]
+        public async Task DeletionByAnotherSessionIsRejectedAndKeepsTheSubscriptionAsync()
+        {
+            using SubscriptionManager manager = CreateManager(new ServerConfiguration());
+            TestSession owner = CreateSession("urn:client:a");
+            TestSession other = CreateSession("urn:client:b");
+            Subscription subscription = await CreateSubscriptionAsync(manager, owner).ConfigureAwait(false);
+            using var context = new OperationContext(other.Mock.Object, DiagnosticsMasks.None);
+
+            ServiceResultException? exception = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await manager.DeleteSubscriptionAsync(context, subscription.Id).ConfigureAwait(false));
+
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCodes.BadSubscriptionIdInvalid));
+            Assert.That(manager.GetSubscriptions(), Has.Count.EqualTo(1));
+            Assert.That(owner.Diagnostics.CurrentSubscriptionsCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
         /// A transfer counts as same-client or alternate-client by the ApplicationUri
         /// of the two sessions and moves the monitored item count to the new session (M2-4).
         /// </summary>
@@ -465,6 +483,55 @@ namespace Opc.Ua.Server.Tests
             Assert.That(source.Diagnostics.CurrentMonitoredItemsCount, Is.Zero);
             Assert.That(destination.Diagnostics.CurrentSubscriptionsCount, Is.EqualTo(1));
             Assert.That(destination.Diagnostics.CurrentMonitoredItemsCount, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// A session that never publishes collects a Good_SubscriptionTransferred status
+        /// message for every subscription transferred away from it. A create, transfer and
+        /// delete loop used to grow that queue without bound (audit finding #41); it now
+        /// keeps the newest messages up to the server's subscription limit.
+        /// </summary>
+        [Test]
+        public async Task StatusMessagesOfASessionThatDoesNotPublishAreBoundedAsync()
+        {
+            var configuration = new ServerConfiguration { MaxSubscriptionCount = 20 };
+            using SubscriptionManager manager = CreateManager(configuration);
+            TestSession source = CreateSession("urn:client:a");
+            TestSession destination = CreateSession("urn:client:a");
+            using var destinationContext = new OperationContext(destination.Mock.Object, DiagnosticsMasks.None);
+
+            const int cycles = 100;
+            uint lastSubscriptionId = 0;
+            for (int ii = 0; ii < cycles; ii++)
+            {
+                Subscription subscription = await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
+                TransferSubscriptionsResponse response = await manager.TransferSubscriptionsAsync(
+                    destinationContext,
+                    [subscription.Id],
+                    sendInitialValues: false).ConfigureAwait(false);
+                Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(
+                    await manager.DeleteSubscriptionAsync(destinationContext, subscription.Id).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+                lastSubscriptionId = subscription.Id;
+            }
+
+            System.Collections.IDictionary statusMessages =
+                GetPrivateField<System.Collections.IDictionary>(manager, "m_statusMessages");
+            var sourceQueue = (System.Collections.ICollection)statusMessages[source.Id]!;
+            int bound = Math.Max(configuration.MaxSubscriptionCount, SubscriptionManager.kMinStatusMessagesPerSession);
+            Assert.That(sourceQueue, Has.Count.EqualTo(bound),
+                "the status queue of a session that does not publish keeps only the newest messages");
+
+            // the newest message is still delivered.
+            object? newest = null;
+            foreach (object message in sourceQueue)
+            {
+                newest = message;
+            }
+            Assert.That(
+                (uint)newest!.GetType().GetField("SubscriptionId")!.GetValue(newest)!,
+                Is.EqualTo(lastSubscriptionId));
         }
 
         /// <summary>

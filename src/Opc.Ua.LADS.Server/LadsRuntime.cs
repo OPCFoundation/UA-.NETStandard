@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -431,13 +405,9 @@ namespace Opc.Ua.LADS.Server
         /// Removes the references an instance subtree keeps to instance declarations of its types.
         /// </summary>
         /// <remarks>
-        /// The generated instance factories omit references to optional declarations they do not
-        /// create, but the generated child factories still copy the non-child references of a
-        /// type, such as the <c>HasAddIn</c> and identification references of the Machinery
-        /// building blocks, into every instance. The NodeId rebase redirects those that target an
-        /// instantiated child, but the ones that target an optional child the instance never
-        /// created still point at the declaration, so clients would browse from the instance into
-        /// the type.
+        /// Generated instance factories retain declaration references so optional-child creation
+        /// can rebase them when the child is added. Before LADS publishes an assembled subtree,
+        /// this method removes references that still target instance declarations.
         /// </remarks>
         /// <param name="root">The root of the instance subtree.</param>
         internal void RemoveDeclarationReferences(NodeState root)

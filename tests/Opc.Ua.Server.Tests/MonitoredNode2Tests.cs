@@ -1,35 +1,10 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -121,14 +96,15 @@ namespace Opc.Ua.Server.Tests
                 {
                     await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                     Assert.That(sample.IsCompleted, Is.False);
-                    NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                    NodeManagerGeneration generation =
+                        NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager.Object);
                     if (retire)
                     {
                         generation.Gate.Retire();
                     }
                     if (rebind)
                     {
-                        NodeManagerGeneration replacement = NodeManagerGenerationRegistry.CreateReplacement(
+                        NodeManagerGeneration replacement = generation.Registry!.CreateReplacement(
                             generation, new Mock<IAsyncNodeManager>().Object);
                         ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
                     }
@@ -279,11 +255,213 @@ namespace Opc.Ua.Server.Tests
             monitored.Dispose();
             monitored.Dispose();
 
-            configuration.VerifyAdd(value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>(), Times.Once);
+            // adding and removing items never subscribes the node itself: the defaults are
+            // observed through one server-wide counter.
+            configuration.VerifyAdd(
+                value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>(), Times.Never);
             configuration.VerifyRemove(
-                value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>(), Times.Once);
+                value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>(), Times.Never);
             Assert.That(node.OnStateChangedAsync, Is.Null);
             Assert.That(node.OnReportEventAsync, Is.Null);
+        }
+
+#if NET
+        /// <summary>
+        /// Adding and removing an item allocates the same, however many monitored nodes the
+        /// server has. A subscription per node to the server-wide default permission event
+        /// copied an invocation list as long as all monitored nodes on every first add and
+        /// last remove.
+        /// </summary>
+        [Test]
+        public void AddAndRemoveItemAllocationIsIndependentOfMonitoredNodeCount()
+        {
+            const int kRounds = 200;
+            EventHandler? handlers = null;
+            var configuration = new Mock<IConfigurationNodeManager>();
+            configuration.SetupAdd(value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>())
+                .Callback<EventHandler>(handler => handlers += handler);
+            configuration.SetupRemove(value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>())
+                .Callback<EventHandler>(handler => handlers -= handler);
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+            IAsyncNodeManager nodeManager = Mock.Of<IAsyncNodeManager>();
+            IDataChangeMonitoredItem2 probe = CreateDataChangeMonitoredItemMock(uint.MaxValue, Attributes.Value).Object;
+            var monitoredNodes = new List<MonitoredNode2>();
+            try
+            {
+                long MeasurePerPair()
+                {
+                    var target = new MonitoredNode2(
+                        nodeManager, server.Object, new BaseObjectState(null) { NodeId = new NodeId(0u, 2) });
+                    monitoredNodes.Add(target);
+                    // warm up the dictionaries and the mock interception.
+                    target.Add(probe);
+                    target.Remove(probe);
+                    configuration.Invocations.Clear();
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    for (int ii = 0; ii < kRounds; ii++)
+                    {
+                        target.Add(probe);
+                        target.Remove(probe);
+                    }
+                    long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / kRounds;
+                    configuration.Invocations.Clear();
+                    return bytes;
+                }
+
+                void AddMonitoredNodes(int count)
+                {
+                    for (int ii = 0; ii < count; ii++)
+                    {
+                        var node = new MonitoredNode2(
+                            nodeManager,
+                            server.Object,
+                            new BaseObjectState(null) { NodeId = new NodeId((uint)monitoredNodes.Count + 1, 3) });
+                        node.Add(CreateDataChangeMonitoredItemMock((uint)monitoredNodes.Count + 1, Attributes.Value).Object);
+                        monitoredNodes.Add(node);
+                    }
+                    configuration.Invocations.Clear();
+                }
+
+                AddMonitoredNodes(10);
+                long small = MeasurePerPair();
+                AddMonitoredNodes(5000);
+                long large = MeasurePerPair();
+                TestContext.Out.WriteLine(
+                    $"add+remove: {small} B at 10 monitored nodes, {large} B at 5,010 monitored nodes");
+                Assert.That(large - small, Is.LessThan(1024),
+                    "Adding and removing an item must not allocate in proportion to the monitored nodes.");
+            }
+            finally
+            {
+                foreach (MonitoredNode2 monitored in monitoredNodes)
+                {
+                    monitored.Dispose();
+                }
+            }
+        }
+#endif
+
+        [Test]
+        public async Task DefaultPermissionsVersionReturnsOnlyAfterTheHandlerIsAttachedAsync()
+        {
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            EventHandler? handlers = null;
+            var configuration = new Mock<IConfigurationNodeManager>();
+            configuration.SetupAdd(value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>())
+                .Callback<EventHandler>(handler =>
+                {
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(10));
+                    handlers += handler;
+                });
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+            DefaultPermissionsVersion? firstCache = null;
+            DefaultPermissionsVersion? secondCache = null;
+            try
+            {
+                Task<DefaultPermissionsVersion?> first = Task.Run(
+                    () => DefaultPermissionsVersion.Get(server.Object, ref firstCache));
+                Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
+                Task<long> second = Task.Run(
+                    () => DefaultPermissionsVersion.Get(server.Object, ref secondCache)!.Value);
+
+                // a stamp taken while the handler is not attached could miss a notification.
+                Task completed = await Task.WhenAny(second, Task.Delay(200)).ConfigureAwait(false);
+                Assert.That(completed, Is.Not.SameAs(second),
+                    "A concurrent caller must wait until the handler is attached.");
+
+                release.Set();
+                long stamp = await second.ConfigureAwait(false);
+                handlers!.Invoke(configuration.Object, EventArgs.Empty);
+                DefaultPermissionsVersion? version = await first.ConfigureAwait(false);
+                Assert.That(version!.Value, Is.Not.EqualTo(stamp));
+                configuration.VerifyAdd(
+                    value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>(), Times.Once);
+            }
+            finally
+            {
+                release.Set();
+            }
+        }
+
+        [Test]
+        public async Task MonitoredNodesShareOneDefaultPermissionsSubscriptionAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var configuration = new Mock<IConfigurationNodeManager>();
+                server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+                int calls = 0;
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.Setup(value => value.ValidateRolePermissionsAsync(
+                        It.IsAny<OperationContext>(), It.IsAny<NodeId>(), PermissionType.Read,
+                        It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        Interlocked.Increment(ref calls);
+                        return new ValueTask<ServiceResult>(ServiceResult.Good);
+                    });
+                var monitoredNodes = new List<(MonitoredNode2 Monitored, BaseDataVariableState Node)>();
+                try
+                {
+                    for (uint ii = 1; ii <= 3; ii++)
+                    {
+                        var node = new BaseDataVariableState(null)
+                        {
+                            NodeId = new NodeId(ii, 1),
+                            DataType = DataTypeIds.Int32,
+                            Value = 42,
+                            AccessLevel = AccessLevels.CurrentRead,
+                            UserAccessLevel = AccessLevels.CurrentRead
+                        };
+                        var monitored = new MonitoredNode2(nodeManager.Object, server.Object, node);
+                        monitoredNodes.Add((monitored, node));
+                        monitored.Add(CreateDataChangeMonitoredItemMockWithSession(
+                            ii, Attributes.Value, new NodeId(2, 1)).Object);
+                    }
+
+                    async Task ChangeAllAsync()
+                    {
+                        foreach ((MonitoredNode2 monitored, BaseDataVariableState node) in monitoredNodes)
+                        {
+                            await monitored.OnMonitoredNodeChangedAsync(
+                                server.Object.DefaultSystemContext, node, NodeStateChangeMasks.Value)
+                                .ConfigureAwait(false);
+                            await monitored.WaitForPendingNotificationsAsync(CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
+                    }
+
+                    await ChangeAllAsync().ConfigureAwait(false);
+                    int validated = Volatile.Read(ref calls);
+                    Assert.That(validated, Is.EqualTo(3));
+
+                    // cached verdicts are reused while the defaults are unchanged.
+                    await ChangeAllAsync().ConfigureAwait(false);
+                    Assert.That(Volatile.Read(ref calls), Is.EqualTo(validated));
+
+                    // one notification invalidates the verdicts of every node.
+                    configuration.Raise(value => value.DefaultPermissionsChanged += null, EventArgs.Empty);
+                    await ChangeAllAsync().ConfigureAwait(false);
+                    Assert.That(Volatile.Read(ref calls), Is.EqualTo(validated + 3));
+                }
+                finally
+                {
+                    foreach ((MonitoredNode2 monitored, _) in monitoredNodes)
+                    {
+                        await monitored.DisposeAsync().ConfigureAwait(false);
+                    }
+                }
+
+                configuration.VerifyAdd(
+                    value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>(), Times.Once);
+                configuration.VerifyRemove(
+                    value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>(), Times.Never);
+            }
         }
 
         [TestCase(false)]
@@ -560,6 +738,123 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// Event items added to or removed from the public dictionary directly take effect on the
+        /// next event, also after an earlier event has cached the items.
+        /// </summary>
+        [Test]
+        public async Task EventItemsChangedThroughPublicDictionaryTakeEffectAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.Setup(value => value.ValidateEventRolePermissionsAsync(
+                        It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                    .Returns(() => new ValueTask<ServiceResult>(ServiceResult.Good));
+
+                var node = new BaseObjectState(null) { NodeId = ObjectIds.Server };
+                Mock<IEventMonitoredItem> removed = CreateEventMonitoredItemMock(1);
+                Mock<IEventMonitoredItem> added = CreateEventMonitoredItemMock(2);
+                await using var monitored = new MonitoredNode2(nodeManager.Object, server.Object, node);
+                monitored.Add(removed.Object);
+
+                await ReportBaseEventAsync(monitored, server.Object, node).ConfigureAwait(false);
+                Assert.That(CachedEventItems(monitored), Is.Not.Null);
+
+                Assert.That(monitored.EventMonitoredItems.TryAdd(added.Object.Id, added.Object), Is.True);
+                Assert.That(monitored.EventMonitoredItems.TryRemove(removed.Object.Id, out _), Is.True);
+
+                await ReportBaseEventAsync(monitored, server.Object, node).ConfigureAwait(false);
+
+                removed.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Once);
+                added.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Once);
+            }
+        }
+
+        /// <summary>
+        /// Exposing the event dictionary drops the cached array, so it does not keep removed
+        /// items alive, and later events do not cache the items again.
+        /// </summary>
+        [Test]
+        public async Task ExposingEventDictionaryReleasesCachedItemsAsync()
+        {
+            var node = new BaseObjectState(null) { NodeId = ObjectIds.Server };
+            await using var monitored = new MonitoredNode2(
+                Mock.Of<IAsyncNodeManager>(), new Mock<IServerInternal>().Object, node);
+            monitored.Add(CreateEventMonitoredItemMock(1).Object);
+            IEventMonitoredItem[] shared = monitored.GetEventItems();
+            Assert.That(monitored.GetEventItems(), Is.SameAs(shared));
+            Assert.That(CachedEventItems(monitored), Is.Not.Null);
+
+            _ = monitored.EventMonitoredItems;
+            Assert.That(CachedEventItems(monitored), Is.Null);
+
+            IEventMonitoredItem[] copy = monitored.GetEventItems();
+            Assert.That(copy, Is.Not.SameAs(shared));
+            Assert.That(copy, Has.Length.EqualTo(1));
+            Assert.That(copy[0].Id, Is.EqualTo(1u));
+            Assert.That(CachedEventItems(monitored), Is.Null);
+        }
+
+        /// <summary>
+        /// An event item rebuild waiting on the lock while the dictionary is exposed does not
+        /// publish the cache, so an item removed through the dictionary is not delivered to later.
+        /// </summary>
+        [Test]
+        public async Task EventRebuildDuringExposureDoesNotPublishCacheAsync()
+        {
+            var node = new BaseObjectState(null) { NodeId = ObjectIds.Server };
+            await using var monitored = new MonitoredNode2(
+                Mock.Of<IAsyncNodeManager>(), new Mock<IServerInternal>().Object, node);
+            Mock<IEventMonitoredItem> removed = CreateEventMonitoredItemMock(1);
+            monitored.Add(removed.Object);
+            var rebindLock = (Lock)typeof(MonitoredNode2)
+                .GetField("m_rebindLock", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .GetValue(monitored)!;
+
+            var rebuild = new Thread(() => monitored.GetEventItems()) { IsBackground = true };
+            lock (rebindLock)
+            {
+                rebuild.Start();
+
+                // The rebuild lock is the only thing the thread can wait on, so once it waits
+                // it has passed the check for an exposed dictionary.
+                Assert.That(
+                    SpinWait.SpinUntil(
+                        () => (rebuild.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                        TimeSpan.FromSeconds(30)),
+                    Is.True);
+                _ = monitored.EventMonitoredItems;
+            }
+            Assert.That(rebuild.Join(TimeSpan.FromSeconds(30)), Is.True);
+
+            Assert.That(CachedEventItems(monitored), Is.Null);
+            Assert.That(monitored.EventMonitoredItems.TryRemove(removed.Object.Id, out _), Is.True);
+            Assert.That(monitored.GetEventItems(), Is.Empty);
+        }
+
+        private static async Task ReportBaseEventAsync(
+            MonitoredNode2 monitored,
+            IServerInternal server,
+            NodeState node)
+        {
+            var report = new BaseEventState(null);
+            report.EventType = new PropertyState<NodeId>.Implementation<VariantBuilder>(report)
+            {
+                Value = ObjectTypeIds.BaseEventType
+            };
+            await monitored.OnReportEventAsync(server.DefaultSystemContext, node, report).ConfigureAwait(false);
+            await monitored.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        private static IEventMonitoredItem[]? CachedEventItems(MonitoredNode2 monitored)
+        {
+            return (IEventMonitoredItem[]?)typeof(MonitoredNode2)
+                .GetField("m_eventItems", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .GetValue(monitored);
+        }
+
+        /// <summary>
         /// An event denied to every item by the restrictions starts no source lookup, which
         /// nothing would await.
         /// </summary>
@@ -663,6 +958,281 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// N6: an event source removed while its role check is suspended moves only the source's
+        /// own version, not the notifier's context. The verdict computed for the removed instance
+        /// must not deliver the event; the current source is looked up and validated again.
+        /// </summary>
+        [Test]
+        public async Task EventSourceDeletedDuringPermissionValidationIsValidatedAgainAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                NodeId sourceNodeId = new("event-source", 1);
+                var source = new BaseObjectState(null) { NodeId = sourceNodeId };
+                var replacement = new BaseObjectState(null) { NodeId = sourceNodeId };
+                int lookups = 0;
+                Mock.Get(server.Object.NodeManager)
+                    .Setup(value => value.FindNodeInAddressSpaceAsync(sourceNodeId, It.IsAny<CancellationToken>()))
+                    .Returns(() => new ValueTask<NodeState?>(
+                        Interlocked.Increment(ref lookups) == 1 ? source : replacement));
+                var permissionEntered = new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                var releasePermission = new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                int validations = 0;
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.Setup(value => value.ValidateEventRolePermissionsAsync(
+                        It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                    .Returns(async () =>
+                    {
+                        if (Interlocked.Increment(ref validations) > 1)
+                        {
+                            // the replacement source denies ReceiveEvents.
+                            return new ServiceResult(StatusCodes.BadUserAccessDenied);
+                        }
+                        permissionEntered.TrySetResult(true);
+                        await releasePermission.Task.ConfigureAwait(false);
+                        return ServiceResult.Good;
+                    });
+
+                var notifier = new BaseObjectState(null) { NodeId = ObjectIds.Server };
+                Mock<IEventMonitoredItem> item = CreateEventMonitoredItemMock(1);
+                await using var monitored = new MonitoredNode2(nodeManager.Object, server.Object, notifier);
+                monitored.Add(item.Object);
+
+                var notification = new BaseEventState(null);
+                notification.EventType = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                {
+                    Value = ObjectTypeIds.BaseEventType
+                };
+                notification.SourceNode = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                {
+                    Value = sourceNodeId
+                };
+
+                try
+                {
+                    await monitored.OnReportEventAsync(
+                        server.Object.DefaultSystemContext, notifier, notification).ConfigureAwait(false);
+                    await permissionEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    source.UpdateChangeMasks(NodeStateChangeMasks.Deleted);
+                }
+                finally
+                {
+                    releasePermission.TrySetResult(true);
+                }
+
+                await monitored.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+
+                item.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Never);
+                Assert.That(validations, Is.EqualTo(2));
+                Assert.That(lookups, Is.EqualTo(2));
+            }
+        }
+
+        /// <summary>
+        /// N6: the items of one delivery share the source lookup. When the source resolved for an
+        /// earlier item is removed before a later item validates, the later item must not keep the
+        /// removed instance: it would capture its settled version and miss the removal of the
+        /// replacement that its role check resolves.
+        /// </summary>
+        [Test]
+        public async Task EventSourceRemovedBetweenItemsIsLookedUpAgainAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                NodeId sourceNodeId = new("event-source", 1);
+                BaseObjectState[] instances =
+                [
+                    new BaseObjectState(null) { NodeId = sourceNodeId },
+                    new BaseObjectState(null) { NodeId = sourceNodeId },
+                    new BaseObjectState(null) { NodeId = sourceNodeId }
+                ];
+                int lookups = 0;
+                Mock.Get(server.Object.NodeManager)
+                    .Setup(value => value.FindNodeInAddressSpaceAsync(sourceNodeId, It.IsAny<CancellationToken>()))
+                    .Returns(() => new ValueTask<NodeState?>(
+                        instances[Math.Min(Interlocked.Increment(ref lookups), instances.Length) - 1]));
+
+                Mock<IEventMonitoredItem> first = CreateEventMonitoredItemMock(1);
+                Mock<IEventMonitoredItem> second = CreateEventMonitoredItemMock(2);
+                // the source the first item was delivered for is removed before the second validates.
+                first.Setup(value => value.QueueEvent(It.IsAny<IFilterTarget>()))
+                    .Callback(() => instances[0].UpdateChangeMasks(NodeStateChangeMasks.Deleted));
+                int secondValidations = 0;
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.Setup(value => value.ValidateEventRolePermissionsAsync(
+                        It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                    .Returns((IEventMonitoredItem item, IFilterTarget _, CancellationToken _) =>
+                    {
+                        if (item.Id == 1)
+                        {
+                            return new ValueTask<ServiceResult>(ServiceResult.Good);
+                        }
+                        if (Interlocked.Increment(ref secondValidations) == 1)
+                        {
+                            // the replacement is removed while the role check runs; the instance
+                            // after it denies ReceiveEvents.
+                            instances[1].UpdateChangeMasks(NodeStateChangeMasks.Deleted);
+                            return new ValueTask<ServiceResult>(ServiceResult.Good);
+                        }
+                        return new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadUserAccessDenied));
+                    });
+
+                var notifier = new BaseObjectState(null) { NodeId = ObjectIds.Server };
+                await using var monitored = new MonitoredNode2(nodeManager.Object, server.Object, notifier);
+                monitored.Add(first.Object);
+                monitored.Add(second.Object);
+
+                var notification = new BaseEventState(null);
+                notification.EventType = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                {
+                    Value = ObjectTypeIds.BaseEventType
+                };
+                notification.SourceNode = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                {
+                    Value = sourceNodeId
+                };
+
+                await monitored.OnReportEventAsync(
+                    server.Object.DefaultSystemContext, notifier, notification).ConfigureAwait(false);
+                await monitored.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+
+                first.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Once);
+                second.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Never);
+                Assert.That(secondValidations, Is.EqualTo(2));
+                Assert.That(lookups, Is.EqualTo(3));
+            }
+        }
+
+        /// <summary>
+        /// N6: an event verdict checks the event type's NodeId, which can resolve to a node of
+        /// any class and passes while it is unknown. Adding or removing any node therefore
+        /// retires cached event verdicts, while an unchanged address space keeps them.
+        /// </summary>
+        [Test]
+        public async Task AddressSpaceChangeRetiresCachedEventVerdictsAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                NodeId sourceNodeId = new("event-source", 1);
+                var source = new BaseObjectState(null) { NodeId = sourceNodeId };
+                Mock.Get(server.Object.NodeManager)
+                    .Setup(value => value.FindNodeInAddressSpaceAsync(sourceNodeId, It.IsAny<CancellationToken>()))
+                    .Returns(() => new ValueTask<NodeState?>(source));
+                int validations = 0;
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.Setup(value => value.ValidateEventRolePermissionsAsync(
+                        It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        Interlocked.Increment(ref validations);
+                        return new ValueTask<ServiceResult>(ServiceResult.Good);
+                    });
+
+                var notifier = new BaseObjectState(null) { NodeId = ObjectIds.Server };
+                Mock<IEventMonitoredItem> item = CreateEventMonitoredItemMock(1);
+                await using var monitored = new MonitoredNode2(nodeManager.Object, server.Object, notifier);
+                monitored.Add(item.Object);
+
+                async Task ReportAsync()
+                {
+                    var notification = new BaseEventState(null);
+                    notification.EventType = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                    {
+                        Value = new NodeId("not-yet-defined-event-type", 1)
+                    };
+                    notification.SourceNode = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                    {
+                        Value = sourceNodeId
+                    };
+                    await monitored.OnReportEventAsync(
+                        server.Object.DefaultSystemContext, notifier, notification).ConfigureAwait(false);
+                    await monitored.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+
+                await ReportAsync().ConfigureAwait(false);
+                await ReportAsync().ConfigureAwait(false);
+                int cachedValidations = validations;
+                NodeState.InvalidateAddressSpaceVersion();
+                await ReportAsync().ConfigureAwait(false);
+
+                Assert.That(cachedValidations, Is.EqualTo(1), "an unchanged address space keeps the verdict");
+                Assert.That(validations, Is.EqualTo(2), "an address space change retires the verdict");
+                item.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Exactly(3));
+            }
+        }
+
+        /// <summary>
+        /// N6: a source removed between its lookup and the snapshot of its version would leave a
+        /// settled version that looks current. The lookup sees the address space change, resolves
+        /// again, and binds the verdict to the instance that owns the NodeId.
+        /// </summary>
+        [Test]
+        public async Task EventSourceRemovedDuringLookupIsResolvedAgainAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                NodeId sourceNodeId = new("event-source", 1);
+                var source = new BaseObjectState(null) { NodeId = sourceNodeId };
+                var replacement = new BaseObjectState(null) { NodeId = sourceNodeId };
+                int lookups = 0;
+                Mock.Get(server.Object.NodeManager)
+                    .Setup(value => value.FindNodeInAddressSpaceAsync(sourceNodeId, It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        if (Interlocked.Increment(ref lookups) == 1)
+                        {
+                            // the instance found first is removed before the lookup completes.
+                            source.UpdateChangeMasks(NodeStateChangeMasks.Deleted);
+                            return new ValueTask<NodeState?>(source);
+                        }
+                        return new ValueTask<NodeState?>(replacement);
+                    });
+                int validations = 0;
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.Setup(value => value.ValidateEventRolePermissionsAsync(
+                        It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        Interlocked.Increment(ref validations);
+                        return new ValueTask<ServiceResult>(ServiceResult.Good);
+                    });
+
+                var notifier = new BaseObjectState(null) { NodeId = ObjectIds.Server };
+                Mock<IEventMonitoredItem> item = CreateEventMonitoredItemMock(1);
+                await using var monitored = new MonitoredNode2(nodeManager.Object, server.Object, notifier);
+                monitored.Add(item.Object);
+
+                for (int ii = 0; ii < 2; ii++)
+                {
+                    var notification = new BaseEventState(null);
+                    notification.EventType = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                    {
+                        Value = ObjectTypeIds.BaseEventType
+                    };
+                    notification.SourceNode = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
+                    {
+                        Value = sourceNodeId
+                    };
+                    await monitored.OnReportEventAsync(
+                        server.Object.DefaultSystemContext, notifier, notification).ConfigureAwait(false);
+                    await monitored.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+
+                // the first event resolved twice and cached its verdict for the replacement, so
+                // the second event, which resolves the replacement once, reuses it.
+                Assert.That(lookups, Is.EqualTo(3));
+                Assert.That(validations, Is.EqualTo(1));
+                item.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Exactly(2));
+            }
+        }
+
+        /// <summary>
         /// A notifier restriction tightened during permission validation must be applied before event delivery.
         /// </summary>
         [Test]
@@ -730,7 +1300,40 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task CachedEventPermissionHonorsRestrictionsAndInvalidationOnNativeSessionAsync()
         {
-            var fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
+            const string namespaceUri = "urn:opcfoundation:server:tests:native-event-permission";
+            int validations = 0;
+            var notifier = new BaseObjectState(null)
+            {
+                AccessRestrictions = AccessRestrictionType.None
+            };
+            var nodeManager = new Mock<IAsyncNodeManager>();
+            nodeManager.SetupGet(value => value.NamespaceUris).Returns([namespaceUri]);
+            nodeManager.Setup(value => value.GetManagerHandleAsync(
+                    It.Is<NodeId>(id => id == notifier.NodeId), It.IsAny<CancellationToken>()))
+                .Returns<NodeId, CancellationToken>((id, _) => new ValueTask<object?>(new NodeHandle(id, notifier)));
+            nodeManager.Setup(value => value.ValidateEventRolePermissionsAsync(
+                    It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    Interlocked.Increment(ref validations);
+                    return new ValueTask<ServiceResult>(ServiceResult.Good);
+                });
+            var factory = new Mock<IAsyncNodeManagerFactory>();
+            factory.SetupGet(value => value.NamespacesUris).Returns([namespaceUri]);
+            factory.Setup(value => value.CreateAsync(
+                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((IServerInternal instance, ApplicationConfiguration _, CancellationToken _) =>
+                {
+                    notifier.NodeId = new NodeId(
+                        "NativeEventPermissionSource", instance.NamespaceUris.GetIndexOrAppend(namespaceUri));
+                    return new ValueTask<IAsyncNodeManager>(nodeManager.Object);
+                });
+            var fixture = new ServerFixture<StandardServer>(telemetry =>
+            {
+                var instance = new ReferenceServer(telemetry);
+                instance.AddNodeManager(factory.Object);
+                return instance;
+            });
             StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
             try
             {
@@ -739,24 +1342,10 @@ namespace Opc.Ua.Server.Tests
                 ISession? session = server.CurrentInstance.SessionManager.GetSession(requestHeader.AuthenticationToken);
                 Assert.That(session, Is.InstanceOf<global::Opc.Ua.Server.Session>());
 
-                int validations = 0;
-                var nodeManager = new Mock<IAsyncNodeManager>();
-                nodeManager.Setup(value => value.ValidateEventRolePermissionsAsync(
-                        It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
-                    .Returns(() =>
-                    {
-                        Interlocked.Increment(ref validations);
-                        return new ValueTask<ServiceResult>(ServiceResult.Good);
-                    });
                 var item = new Mock<IEventMonitoredItem>();
                 item.Setup(value => value.Id).Returns(1);
                 item.Setup(value => value.Session).Returns(session);
 
-                var notifier = new BaseObjectState(null)
-                {
-                    NodeId = ObjectIds.Server,
-                    AccessRestrictions = AccessRestrictionType.None
-                };
                 await using var monitored = new MonitoredNode2(nodeManager.Object, server.CurrentInstance, notifier);
                 monitored.Add(item.Object);
 
@@ -767,7 +1356,7 @@ namespace Opc.Ua.Server.Tests
                 };
                 notification.SourceNode = new PropertyState<NodeId>.Implementation<VariantBuilder>(notification)
                 {
-                    Value = ObjectIds.Server
+                    Value = notifier.NodeId
                 };
 
                 async Task ReportAsync()
@@ -988,6 +1577,74 @@ namespace Opc.Ua.Server.Tests
                     PermissionType.Read,
                     It.IsAny<CancellationToken>()),
                 Times.Exactly(2));
+        }
+
+        /// <summary>
+        /// N6: marking the monitored node deleted retires its cached data change permission,
+        /// while the deletion of an unrelated node leaves it cached.
+        /// </summary>
+        [TestCase(true, 2)]
+        [TestCase(false, 1)]
+        public async Task OnMonitoredNodeChangedNodeDeletionRetiresOnlyItsOwnCachedPermissionAsync(
+            bool deleteMonitoredNode, int expectedValidations)
+        {
+            var nodeId = new NodeId("testNode", 1);
+            var node = new BaseDataVariableState(null)
+            {
+                NodeId = nodeId,
+                BrowseName = new QualifiedName("testNode", 1),
+                DataType = DataTypeIds.Int32
+            };
+            var unrelated = new BaseDataVariableState(null)
+            {
+                NodeId = new NodeId("unrelatedNode", 1),
+                BrowseName = new QualifiedName("unrelatedNode", 1),
+                DataType = DataTypeIds.Int32
+            };
+
+            var nodeManagerMock = new Mock<IAsyncNodeManager>();
+            nodeManagerMock
+                .Setup(m => m.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<NodeId>(),
+                    It.IsAny<PermissionType>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
+
+            var serverMock = new Mock<IServerInternal>();
+            serverMock.Setup(s => s.Auditing).Returns(false);
+
+            Mock<IDataChangeMonitoredItem2> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
+
+            var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
+            monitoredNode.Add(monitoredItemMock.Object);
+
+            ISystemContext context = new Mock<ISystemContext>().Object;
+            await monitoredNode.OnMonitoredNodeChangedAsync(context, node, NodeStateChangeMasks.Value).ConfigureAwait(false);
+
+            // the delivery channel validates and queues the first value asynchronously: wait
+            // until it was delivered, so its verdict is cached before the deletion.
+            for (int ii = 0; ii < 3000 && !HasQueuedValue(monitoredItemMock); ii++)
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+            Assert.That(HasQueuedValue(monitoredItemMock), Is.True, "the first value was not delivered");
+
+            // the node manager marks every node it removes deleted.
+            (deleteMonitoredNode ? node : unrelated).UpdateChangeMasks(NodeStateChangeMasks.Deleted);
+
+            await monitoredNode.OnMonitoredNodeChangedAsync(context, node, NodeStateChangeMasks.Value).ConfigureAwait(false);
+
+            // Asynchronous disposal is the delivery barrier.
+            await monitoredNode.DisposeAsync().ConfigureAwait(false);
+
+            nodeManagerMock.Verify(
+                m => m.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(),
+                    nodeId,
+                    PermissionType.Read,
+                    It.IsAny<CancellationToken>()),
+                Times.Exactly(expectedValidations));
         }
 
         /// <summary>
@@ -2124,7 +2781,7 @@ namespace Opc.Ua.Server.Tests
                 await using var monitored = new MonitoredNode2(
                     nodeManager.Object, server.Object, node, enableMultipleEventConsumers: true);
                 monitored.Add(firstItem.Object);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(nodeManager.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(nodeManager.Object);
 
                 try
                 {
@@ -2540,6 +3197,18 @@ namespace Opc.Ua.Server.Tests
             eventItemMock.Setup(m => m.Session).Returns(sessionMock.Object);
 
             return eventItemMock;
+        }
+
+        private static bool HasQueuedValue(Mock<IDataChangeMonitoredItem2> monitoredItemMock)
+        {
+            foreach (IInvocation invocation in monitoredItemMock.Invocations)
+            {
+                if (invocation.Method.Name.StartsWith("Queue", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static Mock<IDataChangeMonitoredItem2> CreateDataChangeMonitoredItemMock(
@@ -3177,7 +3846,7 @@ namespace Opc.Ua.Server.Tests
 
                 await ((IDynamicNodeManagerHost)master).FinalizeRetiredGenerationNotificationsAsync(
                     manager.Object, CancellationToken.None).ConfigureAwait(false);
-                NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(manager.Object);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(manager.Object);
                 Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
                 Assert.That(MasterNodeManager.TryCaptureItemEmission(
                     server.Object, manager.Object, generation.Reference, out var rejected), Is.False);

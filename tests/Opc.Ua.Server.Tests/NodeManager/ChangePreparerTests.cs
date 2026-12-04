@@ -1,36 +1,14 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
+// TODO: Remove the legacy cases when the synchronous API is removed.
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 
@@ -41,6 +19,62 @@ namespace Opc.Ua.Server.Tests.NodeManager
     [Parallelizable(ParallelScope.All)]
     public sealed class ChangePreparerTests
     {
+        /// <summary>
+        /// A custom facade resolves candidate metadata only after its exact staging claim is accepted.
+        /// </summary>
+        /// <remarks>
+        /// MasterNodeManager uses this lookup to capture a private candidate's external references and to
+        /// skip removing serving namespace registrations and references during private rollback. A manager
+        /// bound to the serving server has no staging server, so rollback still cleans its live entries.
+        /// </remarks>
+        [Test]
+        public async Task GetServerResolvesSynchronousCandidateThroughCustomFacadeAsync()
+        {
+            Mock<IServerInternal> server = CreateServer();
+            await using ChangePreparer.StagingServer staging = new ChangePreparer(server.Object).CreateServer();
+            await using var alternateAdapter = new AsyncNodeManagerAdapter(
+                new SynchronousManager(staging, kStagedNamespaceUri));
+            await using var serving = new SynchronousManager(server.Object, kBaseNamespaceUri);
+            INodeManager candidate = alternateAdapter.SyncNodeManager;
+            IAsyncNodeManager adapter = candidate.ToAsyncNodeManager();
+            var candidateFacade = new Mock<IAsyncNodeManager>();
+            candidateFacade.SetupGet(value => value.SyncNodeManager).Returns(candidate);
+            var servingFacade = new Mock<IAsyncNodeManager>();
+            servingFacade.SetupGet(value => value.SyncNodeManager).Returns(serving);
+            Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.Null,
+                "Sharing a synchronous resource does not claim another logical facade's staging metadata.");
+            staging.Attach(candidateFacade.Object);
+            await using ChangePreparer.StagingServer rejected = new ChangePreparer(server.Object).CreateServer();
+            Assert.That(() => rejected.Attach(candidateFacade.Object),
+                Throws.TypeOf<NodeManagerAlreadyRegisteredException>());
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(adapter, Is.InstanceOf<AsyncNodeManagerAdapter>());
+                Assert.That(ChangePreparer.GetServer(adapter), Is.SameAs(staging));
+                Assert.That(alternateAdapter, Is.Not.SameAs(adapter));
+                Assert.That(ChangePreparer.GetServer(alternateAdapter), Is.SameAs(staging));
+                Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.SameAs(staging));
+                Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.Not.SameAs(rejected));
+                Assert.That(staging.IsStaging, Is.True);
+                Assert.That(staging.IsDetached, Is.False);
+                Assert.That(staging.NamespaceUris.GetIndex(kStagedNamespaceUri), Is.GreaterThanOrEqualTo(0));
+                Assert.That(server.Object.NamespaceUris.GetIndex(kStagedNamespaceUri), Is.EqualTo(-1));
+                Assert.That(ChangePreparer.GetServer(serving.ToAsyncNodeManager()), Is.Null);
+                Assert.That(ChangePreparer.GetServer(servingFacade.Object), Is.Null);
+            });
+
+            ChangePreparer.Bind(candidateFacade.Object);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(staging.IsStaging, Is.False);
+                Assert.That(ChangePreparer.GetServer(adapter), Is.SameAs(staging));
+                Assert.That(ChangePreparer.GetServer(alternateAdapter), Is.SameAs(staging));
+                Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.SameAs(staging));
+            });
+        }
+
         /// <summary>
         /// Capturing empty metadata preserves the standard namespace and default encodeable types.
         /// </summary>
@@ -191,6 +225,215 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Is.True);
                 Assert.That(boundType, Is.SameAs(rangeType));
             });
+        }
+
+        /// <summary>
+        /// Cleanup for an earlier target does not discard a same-identifier replacement's staged contribution.
+        /// </summary>
+        [Test]
+        public void StagedReferenceCapturePreservesReplacementTargetIdentity()
+        {
+            Mock<IServerInternal> server = CreateServer();
+            ChangePreparer.StagingServer candidate = new ChangePreparer(server.Object).CreateServer();
+            using var owner = new ServingNodeManager(candidate);
+            var oldTarget = new BaseObjectState(null)
+            {
+                NodeId = new NodeId("target", owner.NamespaceIndex)
+            };
+            var replacement = new BaseObjectState(null)
+            {
+                NodeId = oldTarget.NodeId
+            };
+            var references = new Dictionary<NodeId, IList<IReference>>();
+            var reference = new LocalReference(
+                ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, oldTarget.NodeId);
+            candidate.TrackExternalReferences(references);
+            Assert.That(candidate.TryStageExternalReference(owner, oldTarget, reference), Is.True);
+            candidate.CaptureExternalReferences(references);
+            Assert.That(candidate.TryStageExternalReference(owner, replacement, reference), Is.True);
+            Assert.That(candidate.TryStageRootNotifierReference(replacement), Is.True);
+            Assert.That(references[ObjectIds.Server], Has.Count.EqualTo(1));
+            Assert.That(references[ObjectIds.Server][0], Is.InstanceOf<OwnedExternalReference>());
+            var captured = (OwnedExternalReference)references[ObjectIds.Server][0];
+            Assert.That(captured.TargetNode, Is.SameAs(replacement));
+            Assert.That(captured.Target, Is.Null);
+
+            var oldRemoval = new LocalReference(
+                ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, oldTarget.NodeId, oldTarget);
+            candidate.DiscardNodeReferences(oldTarget);
+            Assert.That(references[ObjectIds.Server], Has.Count.EqualTo(1));
+            var oldCleanup = new List<LocalReference> { oldRemoval };
+            candidate.ExcludePreparedReferences(oldCleanup);
+            Assert.That(oldCleanup, Has.Count.EqualTo(1));
+            candidate.DiscardCapturedReferences(oldCleanup);
+            var roots = new Dictionary<NodeId, IList<IReference>>();
+            candidate.AppendRootNotifierReferences(roots);
+            Assert.That(roots[ObjectIds.Server], Has.Count.EqualTo(1));
+
+            var replacementRemoval = new LocalReference(
+                ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, replacement.NodeId, replacement);
+            var replacementCleanup = new List<LocalReference> { replacementRemoval };
+            candidate.ExcludePreparedReferences(replacementCleanup);
+            Assert.That(replacementCleanup, Is.Empty);
+            candidate.DiscardCapturedReferences([replacementRemoval]);
+            replacementCleanup.Add(replacementRemoval);
+            candidate.ExcludePreparedReferences(replacementCleanup);
+            Assert.That(replacementCleanup, Has.Count.EqualTo(1));
+            roots.Clear();
+            candidate.AppendRootNotifierReferences(roots);
+            Assert.That(roots.ContainsKey(ObjectIds.Server), Is.False);
+        }
+
+        /// <summary>
+        /// A staged root survives cleanup for an older node with the same identifier.
+        /// </summary>
+        [Test]
+        public void StagedRootNotifierPreservesReplacementBeforeCapture()
+        {
+            Mock<IServerInternal> server = CreateServer();
+            ChangePreparer.StagingServer candidate = new ChangePreparer(server.Object).CreateServer();
+            var oldTarget = new BaseObjectState(null) { NodeId = new NodeId("root", 1) };
+            var replacement = new BaseObjectState(null) { NodeId = oldTarget.NodeId };
+            Assert.That(candidate.TryStageRootNotifierReference(replacement), Is.True);
+            var oldRemoval = new LocalReference(
+                ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, oldTarget.NodeId, oldTarget);
+
+            candidate.DiscardCapturedReferences([oldRemoval]);
+            candidate.UnstageRootNotifierReference(oldTarget);
+
+            var references = new Dictionary<NodeId, IList<IReference>>();
+            candidate.AppendRootNotifierReferences(references);
+            Assert.That(references[ObjectIds.Server], Has.Count.EqualTo(1));
+            Assert.That(
+                ((OwnedExternalReference)references[ObjectIds.Server][0]).TargetNode,
+                Is.SameAs(replacement));
+            Assert.That(candidate.GetWithdrawnRootNotifierReferences(), Is.Empty);
+
+            candidate.UnstageRootNotifierReference(replacement);
+            references.Clear();
+            candidate.AppendRootNotifierReferences(references);
+            Assert.That(references.ContainsKey(ObjectIds.Server), Is.False);
+            Assert.That(candidate.GetWithdrawnRootNotifierReferences(), Is.EquivalentTo(new[] { replacement.NodeId }));
+        }
+
+        /// <summary>
+        /// Pruning a late stale addition restores the currently indexed target's identity.
+        /// </summary>
+        [Test]
+        public void StagedReferencePruningRestoresCurrentTargetIdentity()
+        {
+            Mock<IServerInternal> server = CreateServer();
+            ChangePreparer.StagingServer candidate = new ChangePreparer(server.Object).CreateServer();
+            using var owner = new ServingNodeManager(candidate);
+            var oldTarget = new BaseObjectState(null)
+            {
+                NodeId = new NodeId("target", owner.NamespaceIndex)
+            };
+            var replacement = new BaseObjectState(null) { NodeId = oldTarget.NodeId };
+            owner.Index(replacement);
+            var references = new Dictionary<NodeId, IList<IReference>>();
+            var reference = new LocalReference(
+                ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, oldTarget.NodeId);
+            candidate.TrackExternalReferences(references);
+            Assert.That(candidate.TryStageExternalReference(owner, replacement, reference), Is.True);
+            candidate.CaptureExternalReferences(references);
+            Assert.That(candidate.TryStageExternalReference(owner, oldTarget, reference), Is.True);
+            Assert.That(
+                ((OwnedExternalReference)references[ObjectIds.Server][0]).TargetNode,
+                Is.SameAs(oldTarget));
+
+            candidate.PruneStagedExternalReferences();
+
+            Assert.That(references[ObjectIds.Server], Has.Count.EqualTo(1));
+            Assert.That(
+                ((OwnedExternalReference)references[ObjectIds.Server][0]).TargetNode,
+                Is.SameAs(replacement));
+            var staleCleanup = new List<LocalReference>
+            {
+                new(ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, oldTarget.NodeId, oldTarget)
+            };
+            var replacementCleanup = new List<LocalReference>
+            {
+                new(ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, replacement.NodeId, replacement)
+            };
+            candidate.ExcludePreparedReferences(staleCleanup);
+            candidate.ExcludePreparedReferences(replacementCleanup);
+            Assert.That(staleCleanup, Has.Count.EqualTo(1));
+            Assert.That(replacementCleanup, Is.Empty);
+        }
+
+        /// <summary>
+        /// Contributions without target identity retain their existing cleanup behavior.
+        /// </summary>
+        [Test]
+        public void StagedReferenceCapturePreservesUnknownTargetCleanup()
+        {
+            Mock<IServerInternal> server = CreateServer();
+            ChangePreparer.StagingServer candidate = new ChangePreparer(server.Object).CreateServer();
+            var target = new BaseObjectState(null) { NodeId = new NodeId("target", 1) };
+            var references = new Dictionary<NodeId, IList<IReference>>
+            {
+                [ObjectIds.Server] =
+                [
+                    new NodeStateReference(ReferenceTypeIds.HasNotifier, false, target.NodeId)
+                ]
+            };
+            candidate.CaptureExternalReferences(references);
+            var removal = new LocalReference(
+                ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, target.NodeId, target);
+            var cleanup = new List<LocalReference> { removal };
+            candidate.ExcludePreparedReferences(cleanup);
+            Assert.That(cleanup, Is.Empty);
+            candidate.DiscardCapturedReferences([removal]);
+            cleanup.Add(removal);
+            candidate.ExcludePreparedReferences(cleanup);
+            Assert.That(cleanup, Has.Count.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Detached candidates release target references after their ownership cleanup completes.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DetachedReferenceMetadataIsReleasedAfterCleanupAsync(bool published)
+        {
+            Mock<IServerInternal> server = CreateServer();
+            ChangePreparer.StagingServer candidate = new ChangePreparer(server.Object).CreateServer();
+            var target = new BaseObjectState(null) { NodeId = new NodeId("root", 1) };
+            Assert.That(candidate.TryStageRootNotifierReference(target), Is.True);
+            var references = new Dictionary<NodeId, IList<IReference>>();
+            candidate.AppendRootNotifierReferences(references);
+            candidate.CaptureExternalReferences(references);
+            if (published)
+            {
+                candidate.Bind();
+                var pendingRoots = new Dictionary<NodeId, IList<IReference>>();
+                candidate.AppendRootNotifierReferences(pendingRoots);
+                Assert.That(pendingRoots, Is.Empty);
+            }
+            var removal = new LocalReference(
+                ObjectIds.Server, ReferenceTypeIds.HasNotifier, false, target.NodeId, target);
+            var cleanup = new List<LocalReference> { removal };
+            candidate.ExcludePreparedReferences(cleanup);
+            Assert.That(cleanup, Is.Empty);
+            Assert.Throws<InvalidOperationException>(candidate.ReleaseCapturedReferences);
+
+            candidate.Detach();
+            await candidate.DisposeAsync().ConfigureAwait(false);
+            if (published)
+            {
+                cleanup.Add(removal);
+                candidate.ExcludePreparedReferences(cleanup);
+                Assert.That(cleanup, Is.Empty);
+                candidate.ReleaseCapturedReferences();
+            }
+
+            cleanup.Add(removal);
+            candidate.ExcludePreparedReferences(cleanup);
+            Assert.That(cleanup, Has.Count.EqualTo(1));
+            references.Clear();
+            candidate.AppendRootNotifierReferences(references);
+            Assert.That(references, Is.Empty);
         }
 
         /// <summary>
@@ -453,6 +696,32 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Creates isolated serving metadata and context without starting a server.
         /// </summary>
+        /// <summary>
+        /// A factory-created node manager keeps the staging server in its request contexts after
+        /// publication, so the facade must forward the serving server's authorization policy.
+        /// </summary>
+        [Test]
+        public async Task StagingServerForwardsTheServingAuthorizationPolicyAsync()
+        {
+            Mock<IServerInternal> server = CreateServer();
+            var policy = new Mock<IServerAuthorizationPolicy>();
+            policy.Setup(value => value.Authorize(It.IsAny<ISystemContext>(), It.IsAny<ServerAuthorizationRequest>()))
+                .Returns(new ServiceResult(StatusCodes.BadUserAccessDenied));
+            server.As<IServerAuthorizationPolicyProvider>()
+                .SetupGet(value => value.AuthorizationPolicy)
+                .Returns(policy.Object);
+            await using ChangePreparer.StagingServer staging = new ChangePreparer(server.Object).CreateServer();
+            var context = new ServerSystemContext(staging);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ServerAuthorizationPolicy.Resolve(context), Is.SameAs(policy.Object));
+                Assert.That(
+                    RoleAuthorizationGate.Check(context, ServerAuthorizationDecision.AliasManagement).StatusCode,
+                    Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            });
+        }
+
         private static Mock<IServerInternal> CreateServer()
         {
             var server = new Mock<IServerInternal>();
@@ -474,6 +743,43 @@ namespace Opc.Ua.Server.Tests.NodeManager
             server.SetupGet(value => value.DefaultSystemContext)
                 .Returns(() => new ServerSystemContext(server.Object));
             return server;
+        }
+
+        /// <summary>
+        /// A serving resource that records disposal attempts.
+        /// </summary>
+        private sealed class ServingNodeManager : AsyncCustomNodeManager
+        {
+            /// <summary>
+            /// Creates a resource owned by the serving server.
+            /// </summary>
+            public ServingNodeManager(IServerInternal server)
+                : base(server, NullLogger.Instance, kBaseNamespaceUri)
+            {
+            }
+
+            /// <summary>
+            /// Gets the number of disposal attempts.
+            /// </summary>
+            public int DisposeCount { get; private set; }
+
+            /// <summary>
+            /// Indexes a target for staged reference ownership.
+            /// </summary>
+            internal void Index(NodeState target)
+            {
+                PredefinedNodes[target.NodeId] = target;
+            }
+
+            /// <inheritdoc/>
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                {
+                    DisposeCount++;
+                }
+                base.Dispose(disposing);
+            }
         }
 
         /// <summary>The namespace already present in serving metadata.</summary>
@@ -513,5 +819,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>The serving registration added after candidate detachment.</summary>
         private static readonly ExpandedNodeId s_postDetachRegistrationId =
             new(99004, "urn:opcfoundation.org:Tests:ChangePreparer:Encodeables");
+
+        /// <summary>
+        /// A synchronous NodeManager bound to the server it is constructed with.
+        /// </summary>
+        private sealed class SynchronousManager : CustomNodeManager2
+        {
+            /// <summary>
+            /// Creates the NodeManager for one namespace.
+            /// </summary>
+            public SynchronousManager(IServerInternal server, string namespaceUri)
+                : base(server, NullLogger.Instance, namespaceUri)
+            {
+            }
+        }
     }
 }

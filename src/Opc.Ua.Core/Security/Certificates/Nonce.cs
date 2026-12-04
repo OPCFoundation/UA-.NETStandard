@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -194,6 +168,23 @@ namespace Opc.Ua
         public static Nonce CreateNonce(int length)
         {
             return new Nonce { Data = CreateRandomNonceData(length) };
+        }
+
+        /// <summary>
+        /// Generates a Nonce of a given length, optionally without widening it
+        /// to the process wide minimum.
+        /// </summary>
+        /// <param name="length">The length of the nonce data.</param>
+        /// <param name="enforceMinimumLength">
+        /// Whether to widen the request to the minimum set with the obsolete
+        /// <see cref="SetMinNonceValue"/>. A caller that owns a configured
+        /// length, such as a server applying its
+        /// <c>SecurityConfiguration.NonceLength</c>, passes <see langword="false"/>.
+        /// </param>
+        /// <returns>The nonce.</returns>
+        public static Nonce CreateNonce(int length, bool enforceMinimumLength)
+        {
+            return new Nonce { Data = CreateRandomNonceData(length, enforceMinimumLength) };
         }
 
         /// <summary>
@@ -462,6 +453,14 @@ namespace Opc.Ua
         /// <summary>
         /// Sets the minimum nonce value to be used as default
         /// </summary>
+        /// <remarks>
+        /// The value is process wide, so two applications in one process
+        /// overwrite each other. A server takes the length of its session nonces
+        /// from its own <c>SecurityConfiguration.NonceLength</c> and no longer
+        /// calls this.
+        /// </remarks>
+        [Obsolete("The minimum is process wide. Configure SecurityConfiguration.NonceLength per " +
+            "application instead; a server applies it per instance.")]
         public static void SetMinNonceValue(uint nonceLength)
         {
             s_minNonceLength = nonceLength;

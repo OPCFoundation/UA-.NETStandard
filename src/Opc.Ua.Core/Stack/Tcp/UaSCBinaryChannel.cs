@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -628,6 +602,13 @@ namespace Opc.Ua.Bindings
                     if (m_partialRequestId != requestId && m_partialMessageChunks != null)
                     {
                         m_logger.UaSCChannelLog4(m_partialRequestId);
+                        // The abandoned message started the channel's assembly deadline. A
+                        // channel without a session keeps it, so a peer cannot restart the
+                        // deadline by abandoning a message for a new request id.
+                        if (m_abandonedPartialMessageStartedAt == 0)
+                        {
+                            m_abandonedPartialMessageStartedAt = m_partialMessageStartedAt;
+                        }
                         m_partialMessageChunks.Release(BufferManager, "SaveIntermediateChunk");
                         m_partialMessageChunks = null;
                         ReleasePartialMessageReservation();
@@ -686,7 +667,10 @@ namespace Opc.Ua.Bindings
                                 m_partialMessageChunks = isFinal
                                     ? Interlocked.Exchange(ref m_spareMessageChunks, null) ?? new BufferCollection(1)
                                     : [];
-                                m_partialMessageStartedAt = TimeProvider.GetTimestamp();
+                                m_partialMessageStartedAt =
+                                    !isFinal && !hasSession && m_abandonedPartialMessageStartedAt != 0
+                                        ? m_abandonedPartialMessageStartedAt
+                                        : TimeProvider.GetTimestamp();
                                 m_partialMessageOwner = owner;
                             }
                             m_partialRequestId = requestId;
@@ -772,6 +756,19 @@ namespace Opc.Ua.Bindings
                 {
                     return m_partialMessageChunks != null;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Whether chunks of the message with the request id are already waiting
+        /// for the rest of it. A chunk with another request id starts a new message
+        /// and abandons the saved one.
+        /// </summary>
+        protected bool HasPartialMessageFor(uint requestId)
+        {
+            lock (m_partialMessageLock)
+            {
+                return m_partialMessageChunks != null && m_partialRequestId == requestId;
             }
         }
 
@@ -874,6 +871,9 @@ namespace Opc.Ua.Bindings
             {
                 savedChunks = m_partialMessageChunks ?? [];
                 m_partialMessageChunks = null;
+                // A completed message ends the history of abandoned ones: the next
+                // message starts its own assembly deadline.
+                m_abandonedPartialMessageStartedAt = 0;
                 ReleasePartialMessageReservation();
                 leases = DetachIsolationLeases();
             }
@@ -1007,7 +1007,59 @@ namespace Opc.Ua.Bindings
         }
 
         /// <inheritdoc/>
-        public virtual bool ChannelFull => Volatile.Read(ref m_activeWriteRequests) > 100;
+        /// <remarks>
+        /// Full at more than 100 queued writes, or once the queued writes and the batch
+        /// the writer is sending retain more than <see cref="WriteQueueByteLimit"/>
+        /// bytes of buffers: counting messages alone let a peer that stops reading pin
+        /// 100 maximum-size responses per channel.
+        /// </remarks>
+        public virtual bool ChannelFull =>
+            Volatile.Read(ref m_activeWriteRequests) > 100 ||
+            Volatile.Read(ref m_queuedWriteBytes) > WriteQueueByteLimit;
+
+        /// <summary>
+        /// The buffer bytes the queued writes may retain before the channel is full:
+        /// four of the largest messages the channel exchanges, and at least four send
+        /// buffers.
+        /// </summary>
+        internal long WriteQueueByteLimit
+        {
+            get
+            {
+                long largest = Math.Max(MaxRequestMessageSize, MaxResponseMessageSize);
+                if (largest <= 0)
+                {
+                    largest = TcpMessageLimits.DefaultMaxMessageSize;
+                }
+                return 4L * Math.Max(largest, SendBufferSize);
+            }
+        }
+
+        /// <summary>
+        /// The buffer bytes retained by queued writes and by the batch the writer is
+        /// sending, as a snapshot.
+        /// </summary>
+        internal long QueuedWriteBytes => Volatile.Read(ref m_queuedWriteBytes);
+
+        /// <summary>
+        /// How long the writer has been waiting for the transport to accept a send,
+        /// or zero when it is not waiting.
+        /// </summary>
+        /// <remarks>
+        /// A peer that stops reading (a TCP window of zero) keeps a send waiting
+        /// indefinitely, and with it every queued response. The listener closes a
+        /// channel whose send waited longer than the channel lifetime, also when a
+        /// Session keeps the channel active otherwise.
+        /// </remarks>
+        internal TimeSpan GetWriteStallTime()
+        {
+            if (Volatile.Read(ref m_sendWaiting) == 0)
+            {
+                return TimeSpan.Zero;
+            }
+            TimeSpan elapsed = TimeProvider.GetElapsedTime(Volatile.Read(ref m_sendWaitStarted));
+            return elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero;
+        }
 
         /// <summary>
         /// Whether the receive loop stops reading while the write queue is full.
@@ -1061,7 +1113,8 @@ namespace Opc.Ua.Bindings
         /// Whether a receive loop paused by a full write queue may read again.
         /// </summary>
         private bool HasWriteCapacityToResume =>
-            !ChannelFull && Volatile.Read(ref m_activeWriteRequests) <= kResumeWriteCount;
+            !ChannelFull && Volatile.Read(ref m_activeWriteRequests) <= kResumeWriteCount &&
+            Volatile.Read(ref m_queuedWriteBytes) <= WriteQueueByteLimit / 2;
 
         /// <summary>
         /// The queued-write count a paused receive loop resumes at (half the full mark).
@@ -1090,6 +1143,60 @@ namespace Opc.Ua.Bindings
         /// Indicates that admission cleanup must preserve the channel until outstanding writes finish.
         /// </summary>
         internal bool HasPendingWrites => Volatile.Read(ref m_activeWriteRequests) != 0;
+
+        /// <summary>
+        /// How long writes have been outstanding without the queue running empty,
+        /// or zero when no write is outstanding.
+        /// </summary>
+        /// <remarks>
+        /// Unlike <see cref="GetWriteStallTime"/>, which restarts with every batch the
+        /// transport takes, this keeps growing while a peer reads slowly enough that a
+        /// response is always queued or in the socket.
+        /// </remarks>
+        internal TimeSpan GetPendingWriteAge()
+        {
+            long since;
+            lock (m_writeBacklogLock)
+            {
+                if (m_activeWriteRequests == 0)
+                {
+                    return TimeSpan.Zero;
+                }
+                since = m_writesPendingSince;
+            }
+            TimeSpan elapsed = TimeProvider.GetElapsedTime(since);
+            return elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero;
+        }
+
+        /// <summary>
+        /// Counts a write that <see cref="HandleWriteComplete"/> will complete.
+        /// </summary>
+        private void NoteWriteQueued()
+        {
+            // The count and the start of the backlog change together: writes
+            // complete on other threads, several at a time when the transport
+            // fails, and a write queued while the last ones complete must not
+            // inherit the start of the backlog that just ended.
+            lock (m_writeBacklogLock)
+            {
+                if (m_activeWriteRequests == 0)
+                {
+                    m_writesPendingSince = TimeProvider.GetTimestamp();
+                }
+                Interlocked.Increment(ref m_activeWriteRequests);
+            }
+        }
+
+        /// <summary>
+        /// Completes a write counted by <see cref="NoteWriteQueued"/>.
+        /// </summary>
+        private void NoteWriteCompleted()
+        {
+            lock (m_writeBacklogLock)
+            {
+                Interlocked.Decrement(ref m_activeWriteRequests);
+            }
+        }
 
         /// <summary>
         /// Dispatches a complete UASC <c>MessageChunk</c> pulled from the
@@ -1365,62 +1472,87 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Receives and dispatches chunks while the transport remains current, reporting receive and dispatch failures.
         /// </summary>
+        /// <remarks>
+        /// The requests that the received responses complete continue once the loop waits:
+        /// every wait of the loop that goes pending runs them on the loop's thread (see
+        /// <see cref="ResponseContinuationDeferral"/>).
+        /// </remarks>
         private async Task RunReceiveLoopAsync(IUaSCByteTransport transport, CancellationToken ct)
         {
-            while (!ct.IsCancellationRequested && ReferenceEquals(Transport, transport))
+            try
             {
-                ArraySegment<byte> chunk;
-                try
+                while (!ct.IsCancellationRequested && ReferenceEquals(Transport, transport))
                 {
-                    // backpressure: do not read more requests while their responses
-                    // cannot be written; the peer's sends block in TCP flow control.
-                    await WaitForWriteCapacityAsync(ct).ConfigureAwait(false);
-                    chunk = await transport.ReceiveChunkAsync(ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (ServiceResultException sre)
-                {
-                    OnTransportError(transport, sre.Result, ct);
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    OnTransportError(transport, ServiceResult.Create(
-                        ex,
-                        StatusCodes.BadTcpInternalError,
-                        ex.Message), ct);
-                    return;
-                }
+                    ArraySegment<byte> chunk;
+                    try
+                    {
+                        // backpressure: do not read more requests while their responses
+                        // cannot be written; the peer's sends block in TCP flow control.
+                        await ResponseContinuationDeferral.AwaitAndComplete(WaitForWriteCapacityAsync(ct));
+                        chunk = await ResponseContinuationDeferral.AwaitAndComplete(transport.ReceiveChunkAsync(ct));
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (ServiceResultException sre)
+                    {
+                        OnTransportError(transport, sre.Result, ct);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        OnTransportError(transport, ServiceResult.Create(
+                            ex,
+                            StatusCodes.BadTcpInternalError,
+                            ex.Message), ct);
+                        return;
+                    }
 
-                if (ct.IsCancellationRequested || !ReferenceEquals(Transport, transport))
-                {
-                    BufferManager.ReturnBuffer(chunk.Array, nameof(RunReceiveLoopAsync));
-                    return;
-                }
+                    if (ct.IsCancellationRequested || !ReferenceEquals(Transport, transport))
+                    {
+                        BufferManager.ReturnBuffer(chunk.Array, nameof(RunReceiveLoopAsync));
+                        return;
+                    }
 
-                try
-                {
-                    await OnChunkReceivedAsync(chunk, ct).ConfigureAwait(false);
+                    try
+                    {
+                        // the responses in the chunk defer the continuations of their requests
+                        ValueTask dispatch;
+                        ResponseContinuationDeferral.Enter();
+                        try
+                        {
+                            dispatch = OnChunkReceivedAsync(chunk, ct);
+                        }
+                        finally
+                        {
+                            ResponseContinuationDeferral.Exit();
+                        }
+                        await ResponseContinuationDeferral.AwaitAndComplete(dispatch);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Dispatching a chunk must never end the loop silently. The
+                        // task this runs on is fire-and-forget, so an escaping
+                        // exception would otherwise stop the channel receiving with no
+                        // report at all, and the peer would simply time out.
+                        OnTransportError(transport, ServiceResult.Create(
+                            ex,
+                            StatusCodes.BadTcpInternalError,
+                            "An error occurred dispatching a received message."), ct);
+                        return;
+                    }
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    // Dispatching a chunk must never end the loop silently. The
-                    // task this runs on is fire-and-forget, so an escaping
-                    // exception would otherwise stop the channel receiving with no
-                    // report at all, and the peer would simply time out.
-                    OnTransportError(transport, ServiceResult.Create(
-                        ex,
-                        StatusCodes.BadTcpInternalError,
-                        "An error occurred dispatching a received message."), ct);
-                    return;
-                }
+            }
+            finally
+            {
+                // A completion deferred by the last chunk goes to the pool. The loop ends
+                // on the thread that dispatched that chunk, which holds the completion.
+                ResponseContinuationDeferral.CompletePending(inline: false);
             }
         }
 
@@ -1440,7 +1572,7 @@ namespace Opc.Ua.Bindings
                     StatusCodes.BadConnectionClosed,
                     "The transport was closed by the remote application.");
 
-            Interlocked.Increment(ref m_activeWriteRequests);
+            NoteWriteQueued();
             var chunk = new ArraySegment<byte>(buffer.GetArray(), buffer.Offset, buffer.Count);
 
             // Queued rather than started inline. The write completes by calling
@@ -1458,9 +1590,15 @@ namespace Opc.Ua.Bindings
         /// asynchronously and reports its result via
         /// <see cref="HandleWriteComplete"/>.
         /// </summary>
+        /// <remarks>
+        /// The write takes the buffers over. A collection with a single buffer is
+        /// written as that buffer: the collection is cleared and recycled before this
+        /// method returns, and <see cref="HandleWriteComplete"/> reports the write with
+        /// no buffers. Do not use the collection after the call.
+        /// </remarks>
         protected void BeginWriteMessage(BufferCollection buffers, object? state)
         {
-            Interlocked.Increment(ref m_activeWriteRequests);
+            NoteWriteQueued();
 
             IUaSCByteTransport? transport = m_transport;
             if (transport == null)
@@ -1479,7 +1617,48 @@ namespace Opc.Ua.Bindings
 
             // Queued rather than started inline, for the reason given in
             // BeginWriteMessage(ArraySegment{byte}, object).
-            QueueWrite(new PendingWrite(transport, buffers, state));
+            QueueWrite(CreateSealedWrite(transport, buffers, state));
+        }
+
+        /// <summary>
+        /// Creates the write of a sealed message. A message in one chunk, which most are,
+        /// is written as that chunk, and its collection is recycled for the chunks of a
+        /// later message.
+        /// </summary>
+        /// <param name="transport">The transport.</param>
+        /// <param name="buffers">The chunks. The write takes them over: the caller
+        /// must not use the collection afterwards.</param>
+        /// <param name="state">The state reported with the completed write.</param>
+        private static PendingWrite CreateSealedWrite(
+            IUaSCByteTransport transport,
+            BufferCollection buffers,
+            object? state)
+        {
+            if (buffers.Count == 1 && buffers[0].Array != null)
+            {
+                var write = new PendingWrite(transport, buffers[0], state);
+                BufferCollection.Recycle(buffers);
+                return write;
+            }
+            return new PendingWrite(transport, buffers, state);
+        }
+
+        /// <summary>
+        /// Queues a message like <see cref="BeginWriteMessage(BufferCollection, object)"/> but
+        /// leaves starting the writer to a caller that holds the gate: it starts the writer
+        /// with <see cref="StartWriterInline"/> after it released the gate.
+        /// </summary>
+        /// <returns>True if the caller must start the writer.</returns>
+        private protected bool BeginWriteMessageDeferred(BufferCollection buffers, object? state)
+        {
+            IUaSCByteTransport? transport = m_transport;
+            if (transport == null)
+            {
+                BeginWriteMessage(buffers, state);
+                return false;
+            }
+            NoteWriteQueued();
+            return TryQueueWrite(CreateSealedWrite(transport, buffers, state));
         }
 
         /// <summary>
@@ -1500,17 +1679,33 @@ namespace Opc.Ua.Bindings
         /// </remarks>
         private void QueueWrite(PendingWrite write)
         {
+            if (TryQueueWrite(write))
+            {
+                ScheduleWriter();
+            }
+        }
+
+        /// <summary>
+        /// Queues a write like <see cref="QueueWrite"/> but leaves starting the writer to the
+        /// caller.
+        /// </summary>
+        /// <returns>True if the writer is not running and the caller must start it, with
+        /// <see cref="StartWriterInline"/> once it holds neither the gate nor
+        /// <see cref="SendOrder"/>, or with <see cref="ScheduleWriter"/>.</returns>
+        private bool TryQueueWrite(PendingWrite write)
+        {
+            long retained = write.RetainedBytes;
             lock (m_writeQueueLock)
             {
                 m_writeQueue.Enqueue(write);
+                Volatile.Write(ref m_queuedWriteBytes, m_queuedWriteBytes + retained);
                 if (m_writerRunning)
                 {
-                    return;
+                    return false;
                 }
                 m_writerRunning = true;
+                return true;
             }
-
-            ScheduleWriter();
         }
 
         /// <summary>
@@ -1543,42 +1738,129 @@ namespace Opc.Ua.Bindings
                 return false;
             }
 
-            Interlocked.Increment(ref m_activeWriteRequests);
+            NoteWriteQueued();
             var write = new PendingWrite(transport, in message, state);
+            long retained = write.RetainedBytes;
 
+            long queued;
+            bool startWriter;
             lock (m_writeQueueLock)
             {
                 m_unsealedWriteQueue.Enqueue(write);
-                if (m_writerRunning)
-                {
-                    return true;
-                }
+                queued = m_queuedWriteBytes + retained;
+                Volatile.Write(ref m_queuedWriteBytes, queued);
+                startWriter = !m_writerRunning;
                 m_writerRunning = true;
             }
 
-            ScheduleWriter();
+            if (startWriter)
+            {
+                ScheduleWriter();
+            }
+            if (AppliesReceiveBackpressure && queued > kWriteQueueHardLimitFactor * WriteQueueByteLimit)
+            {
+                ReportWriteQueueOverflow(transport, queued);
+            }
             return true;
+        }
+
+        /// <summary>
+        /// How many times <see cref="WriteQueueByteLimit"/> the queued responses of a server
+        /// channel may retain before the channel is faulted.
+        /// </summary>
+        /// <remarks>
+        /// Pausing the receive loop stops new requests, but handlers of requests read
+        /// before the pause (held Publish requests, slow reads) still queue their responses.
+        /// A peer that pipelines such requests and stops reading would otherwise grow the
+        /// queue with every response that completes.
+        /// </remarks>
+        private const long kWriteQueueHardLimitFactor = 4;
+
+        /// <summary>
+        /// Faults the channel once its queued responses exceed the hard limit. The fault
+        /// takes the gate, so it runs on the pool, as a failed write is reported.
+        /// </summary>
+        private void ReportWriteQueueOverflow(IUaSCByteTransport transport, long queued)
+        {
+            if (ReferenceEquals(Interlocked.Exchange(ref m_writeQueueOverflowTransport, transport), transport))
+            {
+                return;
+            }
+            m_logger.UaSCChannelWriteQueueOverflow(ChannelId, queued, WriteQueueByteLimit);
+            var failure = ServiceResult.Create(
+                StatusCodes.BadTcpNotEnoughResources,
+                "The peer does not read the responses queued for it.");
+            ReportTransportErrorOnPool(transport, failure);
+        }
+
+        /// <summary>
+        /// Starts the writer that <see cref="TryQueueWrite"/> left to the caller on the
+        /// calling thread. The caller must hold neither the gate (the write completes
+        /// through <see cref="HandleWriteComplete"/>, which enters it) nor
+        /// <see cref="SendOrder"/>.
+        /// </summary>
+        /// <remarks>
+        /// A work item queued for the writer wakes a pool worker even when the issuing
+        /// thread runs the item itself as it returns to the pool. That woken worker finds no
+        /// work, and since .NET 11 a worker spins much longer before it blocks again
+        /// (UnfairSemaphoreSpinLimit 70 to 1024), which cost 40 to 70 % more CPU per
+        /// request. A caller that holds nothing sends on its own thread before it awaits the
+        /// response, which is where the queued item ran as well.
+        /// </remarks>
+        private protected void StartWriterInline()
+        {
+            // the pool item did not flow the execution context either
+            if (ExecutionContext.IsFlowSuppressed())
+            {
+                _ = RunWritesAsync();
+                return;
+            }
+            using (ExecutionContext.SuppressFlow())
+            {
+                _ = RunWritesAsync();
+            }
         }
 
         /// <summary>
         /// Starts the writer on the thread pool.
         /// </summary>
-        private void ScheduleWriter()
+        private protected void ScheduleWriter()
         {
             // The execution context is not needed by the write and is not flowed.
             // The write goes to the local queue of the issuing thread, which picks
             // it up as soon as it returns to the pool (typically to await the
             // response), like the task continuation this replaces did.
 #if NETCOREAPP3_0_OR_GREATER
-            ThreadPool.UnsafeQueueUserWorkItem(s_runWrites, this, preferLocal: true);
+            // the channel's own work item: queueing a delegate with a state allocates a
+            // work item for every batch.
+            WriterWorkItem workItem = m_writerWorkItem ??= new WriterWorkItem(this);
+            ThreadPool.UnsafeQueueUserWorkItem(workItem, preferLocal: true);
 #else
             ThreadPool.UnsafeQueueUserWorkItem(s_runWrites, this);
 #endif
         }
 
 #if NETCOREAPP3_0_OR_GREATER
-        private static readonly Action<UaSCUaBinaryChannel> s_runWrites =
-            static channel => _ = channel.RunWritesAsync();
+        /// <summary>
+        /// Starts the writer of a channel; one per channel, queued again for every batch.
+        /// </summary>
+        /// <remarks>
+        /// At most one is queued at a time, since the writer is started only when it is
+        /// not running.
+        /// </remarks>
+        private sealed class WriterWorkItem(UaSCUaBinaryChannel channel) : IThreadPoolWorkItem
+        {
+            /// <inheritdoc/>
+            public void Execute()
+            {
+                _ = channel.RunWritesAsync();
+            }
+        }
+
+        /// <summary>
+        /// The work item that starts the writer, created when it is first queued.
+        /// </summary>
+        private WriterWorkItem? m_writerWorkItem;
 #else
         private static readonly WaitCallback s_runWrites =
             static state => _ = ((UaSCUaBinaryChannel)state!).RunWritesAsync();
@@ -1593,18 +1875,41 @@ namespace Opc.Ua.Bindings
             while (true)
             {
                 bool numbered;
+                bool idle;
+                long sentBytes;
                 lock (m_writeQueueLock)
                 {
-                    if (m_writeQueue.Count == 0 && m_unsealedWriteQueue.Count == 0)
+                    // the batch sent last no longer retains its buffers
+                    sentBytes = m_writerBatchBytes;
+                    if (sentBytes != 0)
                     {
-                        m_writerRunning = false;
-                        return;
+                        m_writerBatchBytes = 0;
+                        Volatile.Write(ref m_queuedWriteBytes, m_queuedWriteBytes - sentBytes);
                     }
 
-                    // Writes numbered by their producers go out without the send
-                    // order lock: each was queued under it, after the writes numbered
-                    // before it. A client channel only queues such writes.
-                    numbered = m_writeQueue.Count > 0 && TakeWriteBatch(batch, includeUnsealed: false);
+                    idle = m_writeQueue.Count == 0 && m_unsealedWriteQueue.Count == 0;
+                    if (idle)
+                    {
+                        m_writerRunning = false;
+                        numbered = false;
+                    }
+                    else
+                    {
+                        // Writes numbered by their producers go out without the send
+                        // order lock: each was queued under it, after the writes numbered
+                        // before it. A client channel only queues such writes.
+                        numbered = m_writeQueue.Count > 0 && TakeWriteBatch(batch, includeUnsealed: false);
+                    }
+                }
+
+                if (sentBytes != 0)
+                {
+                    // a receive loop paused on the bytes may resume
+                    SignalWriteCapacity();
+                }
+                if (idle)
+                {
+                    return;
                 }
 
                 if (numbered)
@@ -1660,6 +1965,10 @@ namespace Opc.Ua.Bindings
                     _ = pending.Exception;
                     continue;
                 }
+                // the transport did not take the batch right away: the peer may have
+                // stopped reading, which the listener detects from how long this waits
+                Volatile.Write(ref m_sendWaitStarted, TimeProvider.GetTimestamp());
+                Volatile.Write(ref m_sendWaiting, 1);
                 try
                 {
                     await pending.ConfigureAwait(false);
@@ -1668,6 +1977,7 @@ namespace Opc.Ua.Bindings
                 {
                     // Observed only, as above; the write reported its own result.
                 }
+                Volatile.Write(ref m_sendWaiting, 0);
 
                 // The await resumed on whichever thread completed the write. The
                 // next write must start on the pool, not on that thread, which may
@@ -1730,6 +2040,13 @@ namespace Opc.Ua.Bindings
                 }
             }
 
+            // the batch keeps its bytes counted until it is sent (RunWritesAsync)
+            long retained = 0;
+            for (int ii = 0; ii < batch.Count; ii++)
+            {
+                retained += batch[ii].RetainedBytes;
+            }
+            m_writerBatchBytes = retained;
             return true;
         }
 
@@ -1783,7 +2100,7 @@ namespace Opc.Ua.Bindings
                     {
                         // returns the chunks to the pool when it fails.
                         BufferCollection sealedChunks = SealSymmetricMessage(message, token);
-                        write = new PendingWrite(write.Transport, sealedChunks, write.State);
+                        write = CreateSealedWrite(write.Transport, sealedChunks, write.State);
                     }
                     catch (Exception ex)
                     {
@@ -1881,7 +2198,19 @@ namespace Opc.Ua.Bindings
             }
 
             m_sequenceFailure = null;
-            IUaSCByteTransport transport = m_sequenceBrokenTransport!;
+            ReportTransportErrorOnPool(m_sequenceBrokenTransport!, failure);
+        }
+
+        /// <summary>
+        /// Reports a transport error on the thread pool.
+        /// </summary>
+        /// <remarks>
+        /// A method of its own: a lambda that captures the locals of its caller makes the
+        /// compiler allocate the closure on every call of that caller, also when it
+        /// reports nothing. The writer checks for a failure after every batch.
+        /// </remarks>
+        private void ReportTransportErrorOnPool(IUaSCByteTransport transport, ServiceResult failure)
+        {
             _ = Task.Run(() => OnTransportError(transport, failure, CancellationToken.None));
         }
 
@@ -1963,6 +2292,33 @@ namespace Opc.Ua.Bindings
             /// Whether the message still has to be sealed.
             /// </summary>
             public bool IsUnsealed => (m_kind & kUnsealed) != 0;
+
+            /// <summary>
+            /// The bytes of the buffers the write retains until it is sent: the length of
+            /// each array, which is what stays allocated, not the bytes in use.
+            /// </summary>
+            public long RetainedBytes
+            {
+                get
+                {
+                    if (m_kind == kChunk)
+                    {
+                        return ((byte[]?)m_payload)?.Length ?? 0;
+                    }
+                    var buffers = (BufferCollection?)m_payload;
+                    if (buffers == null)
+                    {
+                        return 0;
+                    }
+                    long retained = 0;
+                    for (int ii = 0; ii < buffers.Count; ii++)
+                    {
+                        ArraySegment<byte> buffer = buffers[ii];
+                        retained += buffer.Array?.Length ?? buffer.Count;
+                    }
+                    return retained;
+                }
+            }
 
             /// <summary>
             /// The message still to seal, if any.
@@ -2327,6 +2683,10 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Called after a write operation completes.
         /// </summary>
+        /// <remarks>
+        /// <paramref name="buffers"/> is null for a write of a single buffer, which
+        /// includes every message sent in one chunk; that buffer was already returned.
+        /// </remarks>
         protected virtual void HandleWriteComplete(
             BufferCollection? buffers,
             object? state,
@@ -2337,7 +2697,7 @@ namespace Opc.Ua.Bindings
             UpdateLastActiveTime();
 
             buffers?.Release(BufferManager, "WriteOperation");
-            Interlocked.Decrement(ref m_activeWriteRequests);
+            NoteWriteCompleted();
             SignalWriteCapacity();
         }
 
@@ -2706,14 +3066,162 @@ namespace Opc.Ua.Bindings
             }
 
             /// <summary>
+            /// Creates an operation that its channel reuses for later requests once
+            /// <see cref="TryRelease"/> released both of its holds. Use
+            /// <see cref="TryRenew"/> to start each use.
+            /// </summary>
+            internal WriteOperation(ILogger logger, TimeProvider timeProvider)
+                : base(null, null, logger, timeProvider, long.MaxValue)
+            {
+                IsPooled = true;
+            }
+
+            /// <summary>
             /// The request id associated with the operation.
             /// </summary>
-            public uint RequestId { get; set; }
+            /// <remarks>
+            /// The operation's use id: a pooled operation changes it for each use, and to 0,
+            /// which is never a request id, while it is in the pool.
+            /// </remarks>
+            public uint RequestId
+            {
+                get => UseId;
+                set => UseId = value;
+            }
 
             /// <summary>
             /// The body of the request or response associated with the operation.
             /// </summary>
             public IEncodeable? MessageBody { get; set; }
+
+            /// <summary>
+            /// Whether the channel reuses the operation once it is released.
+            /// </summary>
+            /// <remarks>
+            /// A channel looks up a pending operation by its request id and may complete
+            /// it after the operation's request has ended (a response or timeout that races
+            /// a cancelled wait). A pooled operation may serve another request by then, so
+            /// those completions name the request id they are for: see
+            /// <see cref="TryFault"/>, <see cref="TryCompleteResponse"/> and
+            /// <see cref="TimeOutIfExpired(uint, long)"/>.
+            /// </remarks>
+            internal bool IsPooled { get; }
+
+            /// <summary>
+            /// Starts a use of a pooled operation for a request; both holds are taken.
+            /// </summary>
+            /// <returns><see langword="false"/> when the operation cannot be reused.</returns>
+            internal bool TryRenew(uint requestId, long timeoutDeadline)
+            {
+                // the operation is not shared while it is renewed: the request is not sent yet
+                if (!TryRenewUse(requestId, timeoutDeadline))
+                {
+                    return false;
+                }
+                MessageBody = null;
+                Volatile.Write(ref m_holds, kWaitHold | kWriteHold);
+                return true;
+            }
+
+            /// <summary>
+            /// Releases the hold of the waiter (<see cref="kWaitHold"/>), once it has read
+            /// the result, or of the write (<see cref="kWriteHold"/>), once its completion
+            /// was reported. Releasing a hold again does nothing.
+            /// </summary>
+            /// <returns><see langword="true"/> when this released the last hold of a pooled
+            /// operation: it no longer serves its request and may go back to the pool.</returns>
+            /// <remarks>
+            /// A write whose completion is never reported keeps its hold, and the operation is
+            /// left to the garbage collector.
+            /// </remarks>
+            internal bool TryRelease(int hold)
+            {
+                if (!IsPooled)
+                {
+                    return false;
+                }
+                while (true)
+                {
+                    int holds = Volatile.Read(ref m_holds);
+                    if ((holds & hold) == 0)
+                    {
+                        return false;
+                    }
+                    if (Interlocked.CompareExchange(ref m_holds, holds & ~hold, holds) == holds)
+                    {
+                        if (holds != hold)
+                        {
+                            return false;
+                        }
+                        // a completion that looked the operation up for its last request
+                        // finds another request id from here on, and so no longer stores
+                        // a response.
+                        EndUse();
+                        MessageBody = null;
+                        return true;
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Faults the operation if it still serves the request.
+            /// </summary>
+            internal bool TryFault(uint requestId, bool doNotBlock, ServiceResult error)
+            {
+                if (!IsPooled)
+                {
+                    return Fault(doNotBlock, error);
+                }
+                // a pooled operation has no callback, which would run under the lock
+                return TryFaultUse(requestId, doNotBlock, error);
+            }
+
+            /// <summary>
+            /// Completes the operation with its response if it still serves the request.
+            /// </summary>
+            internal bool TryCompleteResponse(uint requestId, IEncodeable response)
+            {
+                if (!IsPooled)
+                {
+                    MessageBody = response;
+                    return Complete(true, 0);
+                }
+                return TryCompleteUse(
+                    requestId,
+                    0,
+                    response,
+                    static (operation, body) => ((WriteOperation)operation).MessageBody = body);
+            }
+
+            /// <summary>
+            /// Times the operation out like <see cref="ChannelAsyncOperation{T}.TimeOutIfExpired"/>
+            /// if it still serves the request.
+            /// </summary>
+            /// <returns><see langword="true"/> if the deadline has passed or the operation
+            /// no longer serves the request.</returns>
+            internal bool TimeOutIfExpired(uint requestId, long now)
+            {
+                if (!IsPooled)
+                {
+                    return TimeOutIfExpired(now);
+                }
+                return TimeOutUseIfExpired(requestId, now);
+            }
+
+            /// <summary>
+            /// The hold of the request's waiter.
+            /// </summary>
+            internal const int kWaitHold = 1;
+
+            /// <summary>
+            /// The hold of the request's write.
+            /// </summary>
+            internal const int kWriteHold = 2;
+
+            /// <summary>
+            /// The holds not released yet, while the operation serves a request.
+            /// </summary>
+            private int m_holds;
         }
 
         /// <summary>
@@ -2789,6 +3297,41 @@ namespace Opc.Ua.Bindings
         private bool m_writerRunning;
 
         /// <summary>
+        /// The buffer bytes retained by the queued writes and the batch being sent;
+        /// written under <see cref="m_writeQueueLock"/>, read without it.
+        /// </summary>
+        private long m_queuedWriteBytes;
+
+        /// <summary>
+        /// The share of <see cref="m_queuedWriteBytes"/> of the batch the writer took
+        /// last; returned when the writer comes back for the next batch. Used under
+        /// <see cref="m_writeQueueLock"/>.
+        /// </summary>
+        private long m_writerBatchBytes;
+
+        /// <summary>
+        /// When the writer started waiting for a send, while <see cref="m_sendWaiting"/>
+        /// is 1 (see <see cref="GetWriteStallTime"/>).
+        /// </summary>
+        private long m_sendWaitStarted;
+        private int m_sendWaiting;
+
+        /// <summary>
+        /// When <see cref="m_activeWriteRequests"/> last left zero
+        /// (see <see cref="GetPendingWriteAge"/>).
+        /// </summary>
+        private long m_writesPendingSince;
+
+        // Guards the transitions of m_activeWriteRequests together with
+        // m_writesPendingSince. Other readers of the count do not take it.
+        private readonly object m_writeBacklogLock = new();
+
+        /// <summary>
+        /// The transport on which the queued responses exceeded the hard limit, faulted once.
+        /// </summary>
+        private IUaSCByteTransport? m_writeQueueOverflowTransport;
+
+        /// <summary>
         /// The transport on which a message failed after taking sequence numbers;
         /// nothing more is numbered for it. Changed under <see cref="SendOrder"/>.
         /// </summary>
@@ -2827,6 +3370,12 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private BufferCollection? m_spareMessageChunks;
         private long m_partialMessageStartedAt;
+
+        /// <summary>
+        /// When the first message the peer abandoned for a new request id started, or
+        /// zero. Unfinished messages on a channel without a session keep this deadline.
+        /// </summary>
+        private long m_abandonedPartialMessageStartedAt;
         private long m_partialMessageReservedBytes;
         private readonly ChunkReassemblyBudget? m_chunkReassemblyBudget;
         private ResourceIsolationOwner? m_partialMessageOwner;
@@ -3175,5 +3724,14 @@ namespace Opc.Ua.Bindings
             Exception exception,
             uint channelId,
             uint requestId);
+
+        [LoggerMessage(EventId = CoreEventIds.UaSCBinaryChannel + 19, Level = LogLevel.Warning,
+            Message = "ChannelId {ChannelId}: {QueuedBytes} bytes of responses are queued for a peer that " +
+                "does not read them (limit {LimitBytes} bytes); the channel is closed.")]
+        public static partial void UaSCChannelWriteQueueOverflow(
+            this ILogger logger,
+            uint channelId,
+            long queuedBytes,
+            long limitBytes);
     }
 }

@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -591,6 +565,7 @@ namespace Opc.Ua
                 }
 
                 // create the type info.
+                TrackStagedRegistration(node.NodeId);
                 m_revision++;
                 if (!m_nodes.TryGetValue(node.NodeId, out TypeInfo? typeInfo))
                 {
@@ -609,6 +584,7 @@ namespace Opc.Ua
                 typeInfo.NodeId = node.NodeId;
                 typeInfo.SuperType = superTypeInfo;
                 typeInfo.Deleted = false;
+                typeInfo.RegistrationVersion = Interlocked.Increment(ref s_nextRegistrationVersion);
 
                 // add to supertype.
                 superTypeInfo?.AddSubType(typeInfo);
@@ -719,6 +695,7 @@ namespace Opc.Ua
                 }
                 EnsureMutable();
                 EnsureWritableGraph();
+                TrackStagedRegistration(dataTypeId);
                 typeInfo = m_nodes[dataTypeId];
                 if (typeInfo.Encodings == null)
                 {
@@ -777,6 +754,7 @@ namespace Opc.Ua
                 }
 
                 // create the type info.
+                TrackStagedRegistration(subTypeId);
                 m_revision++;
                 if (!m_nodes.TryGetValue(subTypeId, out TypeInfo? typeInfo))
                 {
@@ -794,6 +772,7 @@ namespace Opc.Ua
                 typeInfo.NodeId = subTypeId;
                 typeInfo.SuperType = superTypeInfo;
                 typeInfo.Deleted = false;
+                typeInfo.RegistrationVersion = Interlocked.Increment(ref s_nextRegistrationVersion);
 
                 // add to supertype.
                 superTypeInfo?.AddSubType(typeInfo);
@@ -839,37 +818,83 @@ namespace Opc.Ua
             {
                 // remove type.
 
-                if (!m_nodes.TryGetValue(localId, out TypeInfo? typeInfo))
+                if (!m_nodes.ContainsKey(localId))
                 {
                     return;
                 }
 
                 EnsureMutable();
-                EnsureWritableGraph();
-                typeInfo = m_nodes[localId];
-                m_revision++;
-                m_nodes.Remove(localId);
+                RemoveRegistration(localId);
+            }
+        }
 
-                // setting the flag to deleted ensures references from subtypes are not broken.
-                typeInfo.Deleted = true;
+        /// <summary>
+        /// Gets the version of a type registration, or zero when it is absent.
+        /// </summary>
+        internal long GetRegistrationVersion(NodeId typeId)
+        {
+            if (typeId.IsNull)
+            {
+                return 0;
+            }
+            lock (m_lock)
+            {
+                return m_nodes.TryGetValue(typeId, out TypeInfo? typeInfo)
+                    ? typeInfo.RegistrationVersion
+                    : 0;
+            }
+        }
 
-                // remove from subtype list.
-                typeInfo.SuperType?.RemoveSubType(localId);
-
-                // remove encodings.
-                if (typeInfo.Encodings != null)
+        /// <summary>
+        /// Removes a captured registration unless publication currently reserves it.
+        /// A later registration with the same identifier is left unchanged.
+        /// </summary>
+        /// <returns>False only when the captured registration is reserved by a publication.</returns>
+        internal bool TryRemoveRegistration(NodeId typeId, long registrationVersion)
+        {
+            if (typeId.IsNull || registrationVersion == 0)
+            {
+                return true;
+            }
+            lock (m_lock)
+            {
+                if (!m_nodes.TryGetValue(typeId, out TypeInfo? typeInfo) ||
+                    typeInfo.RegistrationVersion != registrationVersion)
                 {
-                    for (int ii = 0; ii < typeInfo.Encodings.Length; ii++)
-                    {
-                        m_encodings.Remove(typeInfo.Encodings[ii]);
-                    }
+                    return true;
                 }
-
-                // remove reference type.
-                if (!typeInfo.BrowseName.IsNull)
+                if (m_publicationPending)
                 {
-                    m_referenceTypes.Remove(typeInfo.BrowseName);
+                    return false;
                 }
+                RemoveRegistration(typeId);
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Removes a registration while the storage lock is held.
+        /// </summary>
+        private void RemoveRegistration(NodeId typeId)
+        {
+            // Keeps the captured serving version when a candidate removes and later re-adds a type.
+            TrackStagedRegistration(typeId);
+            EnsureWritableGraph();
+            TypeInfo typeInfo = m_nodes[typeId];
+            m_revision++;
+            m_nodes.Remove(typeId);
+            typeInfo.Deleted = true;
+            typeInfo.SuperType?.RemoveSubType(typeId);
+            if (typeInfo.Encodings != null)
+            {
+                for (int ii = 0; ii < typeInfo.Encodings.Length; ii++)
+                {
+                    m_encodings.Remove(typeInfo.Encodings[ii]);
+                }
+            }
+            if (!typeInfo.BrowseName.IsNull)
+            {
+                m_referenceTypes.Remove(typeInfo.BrowseName);
             }
         }
 
@@ -879,6 +904,9 @@ namespace Opc.Ua
         private class TypeInfo
         {
             public bool Deleted;
+
+            /// <summary>The identity of the most recent registration of this type.</summary>
+            public long RegistrationVersion;
             public NodeId NodeId = NodeId.Null;
             public QualifiedName BrowseName = QualifiedName.Null;
             public TypeInfo? SuperType;
@@ -955,6 +983,8 @@ namespace Opc.Ua
             }
         }
 
+        /// <summary>The process-wide sequence for type registration identities.</summary>
+        private static long s_nextRegistrationVersion;
         private Lock m_lock => m_storage.Gate;
         private readonly NamespaceTable m_namespaceUris;
         private SortedDictionary<QualifiedName, TypeInfo> m_referenceTypes => m_storage.References;

@@ -1,36 +1,11 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -143,6 +118,12 @@ namespace Opc.Ua
         {
             if (disposing)
             {
+                // return the units reserved but not used.
+                if (m_recoveries != null && m_encodeablesLeft > 0)
+                {
+                    m_recoveries!.ReleaseEncodeables(m_encodeablesLeft);
+                    m_encodeablesLeft = 0;
+                }
                 m_reader?.Dispose();
                 m_reader = null!;
             }
@@ -196,6 +177,26 @@ namespace Opc.Ua
             m_nestingLevel = nestingLevel;
             m_bodyEnd = bodyEnd;
             m_recoveries = recoveries;
+
+            // the decoders of the bodies of one message share their count, from
+            // which this decoder has reserved nothing yet.
+            if (recoveries != null)
+            {
+                m_encodeablesLeft = 0;
+            }
+        }
+
+        /// <summary>
+        /// Checks the depth before decoding a NodeState child. Root nodes have depth
+        /// zero, and the node hierarchy does not consume the quota for encoded values.
+        /// </summary>
+        internal ChildNodeScope EnterChildNode()
+        {
+            uint childDepth = m_nodeDepth + 1;
+            CheckNestingLevel(childDepth);
+            EncodingLimits.EnsureSufficientStack();
+            m_nodeDepth = childDepth;
+            return new ChildNodeScope(this);
         }
 
         /// <summary>
@@ -347,6 +348,131 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Decodes a message in one buffer with a decoder the thread keeps for the
+        /// messages it decodes, one at a time: the channels decode every message they
+        /// receive in a single chunk this way.
+        /// </summary>
+        /// <remarks>
+        /// The decoder is lent to the message only while it is decoded and never
+        /// observed in two states by the code that holds it: <see cref="Context"/> and
+        /// the buffer change between two messages, while no code holds the decoder.
+        /// Once the message is decoded the decoder reads from an empty buffer, so a
+        /// reference kept beyond the message reads nothing, and debug builds assert that
+        /// a lent decoder is only used on the thread that it is lent to. A message
+        /// decoded while the thread's decoder is lent, or after decoding failed, gets a
+        /// decoder of its own.
+        /// </remarks>
+        /// <typeparam name="T">The type of the message.</typeparam>
+        /// <param name="buffer">The buffer that holds the message.</param>
+        /// <param name="context">The message context.</param>
+        internal static T DecodeMessageWithThreadDecoder<T>(
+            ArraySegment<byte> buffer,
+            IServiceMessageContext context)
+            where T : IEncodeable
+        {
+            BinaryDecoder? decoder = t_messageDecoder;
+            if (decoder == null)
+            {
+                decoder = new BinaryDecoder(buffer, context);
+            }
+            else
+            {
+                t_messageDecoder = null;
+                decoder.BeginMessage(buffer, context);
+            }
+
+            T message;
+            try
+            {
+                message = decoder.DecodeMessage<T>();
+            }
+            catch
+            {
+                // a decoder that failed is dropped: it may be left in any state.
+                decoder.Dispose();
+                throw;
+            }
+
+            decoder.EndMessage();
+            t_messageDecoder = decoder;
+            return message;
+        }
+
+        /// <summary>
+        /// Lends the decoder of the thread to a message in a buffer.
+        /// </summary>
+        private void BeginMessage(ArraySegment<byte> buffer, IServiceMessageContext context)
+        {
+            if (!ReferenceEquals(Context, context))
+            {
+                Context = context ?? throw new ArgumentNullException(nameof(context));
+                m_logger = null;
+            }
+            if (buffer.Array == null)
+            {
+                throw new ArgumentNullException(nameof(buffer));
+            }
+
+            m_buffer = new ReadOnlyMemory<byte>(buffer.Array, buffer.Offset, buffer.Count);
+#if DEBUG
+            m_lentToThread = Environment.CurrentManagedThreadId;
+#endif
+        }
+
+        /// <summary>
+        /// Returns the units the decoder reserved, drops the reader over the buffer if
+        /// the base stream was exposed, and resets the state of the decoder to that of a
+        /// new decoder over an empty buffer.
+        /// </summary>
+        private void EndMessage()
+        {
+            if (m_recoveries != null && m_encodeablesLeft > 0)
+            {
+                m_recoveries.ReleaseEncodeables(m_encodeablesLeft);
+            }
+            m_reader?.Dispose();
+            m_reader = null!;
+            m_buffer = default;
+            // the logger is only used on error paths; a thread keeps no logger of a
+            // channel that may be gone. The context stays until the next message.
+            m_logger = null;
+            m_namespaceMappings = null;
+            m_serverMappings = null;
+            m_bufferPosition = 0;
+            m_synchronizedStreamPosition = 0;
+            m_nestingLevel = 0;
+            m_nodeDepth = 0;
+            m_bodyEnd = -1;
+            m_recoveries = null;
+            m_encodeablesLeft = kEncodeableAllowance;
+            m_preallocatedBytes = 0;
+            m_baseStreamExposed = false;
+#if DEBUG
+            m_lentToThread = 0;
+#endif
+        }
+
+        /// <summary>
+        /// Asserts that a decoder lent to a message is used on the thread it was lent
+        /// on: a reference kept beyond the message would read a later message.
+        /// </summary>
+        [Conditional("DEBUG")]
+        private void AssertUsedByMessageThread()
+        {
+#if DEBUG
+            Debug.Assert(
+                m_lentToThread == 0 || m_lentToThread == Environment.CurrentManagedThreadId,
+                "A decoder lent to a message is used outside that message.");
+#endif
+        }
+
+        [ThreadStatic]
+        private static BinaryDecoder? t_messageDecoder;
+#if DEBUG
+        private int m_lentToThread;
+#endif
+
+        /// <summary>
         /// Loads a string table from a binary stream.
         /// </summary>
         public bool LoadStringTable(StringTable stringTable)
@@ -378,7 +504,7 @@ namespace Opc.Ua
         public EncodingType EncodingType => EncodingType.Binary;
 
         /// <inheritdoc/>
-        public IServiceMessageContext Context { get; }
+        public IServiceMessageContext Context { get; private set; }
 
         /// <inheritdoc/>
         public void PushNamespace(string namespaceUri)
@@ -942,7 +1068,7 @@ namespace Opc.Ua
             // DataValue is constructed once instead of via a chain of
             // intermediate "With..." struct copies.
             Variant wrappedValue = Variant.Null;
-            StatusCode statusCode = StatusCodes.Good;
+            uint statusCode = 0;
             DateTimeUtc sourceTimestamp = DateTimeUtc.MinValue;
             DateTimeUtc serverTimestamp = DateTimeUtc.MinValue;
             ushort sourcePicoseconds = 0;
@@ -955,7 +1081,7 @@ namespace Opc.Ua
 
             if ((encodingByte & (byte)DataValueEncodingBits.StatusCode) != 0)
             {
-                statusCode = ReadStatusCode(null);
+                statusCode = SafeReadUInt32();
             }
 
             // Picoseconds without their timestamp are read and ignored, and
@@ -989,7 +1115,7 @@ namespace Opc.Ua
                 }
             }
 
-            return new DataValue(
+            return DataValue.FromStored(
                 wrappedValue,
                 statusCode,
                 sourceTimestamp,
@@ -1087,7 +1213,7 @@ namespace Opc.Ua
                         // up to MaxDecoderRecoveries times and logged once, so a
                         // message cannot flood the log with its own content.
                         if (typeId.NamespaceIndex == 0 ||
-                            !(m_recoveries ??= new DecoderRecoveries()).TryReserve(Context.MaxDecoderRecoveries))
+                            !ShareEncodeableCount().TryReserve(Context.MaxDecoderRecoveries))
                         {
                             if (e is ServiceResultException)
                             {
@@ -1101,7 +1227,7 @@ namespace Opc.Ua
                                 extension.TypeId);
                         }
 
-                        if (m_recoveries.TryLogFailure())
+                        if (m_recoveries!.TryLogFailure())
                         {
                             Logger.CouldNotDecodeKnownTypeXml(activator.XmlName, e.Message);
                         }
@@ -1163,7 +1289,7 @@ namespace Opc.Ua
                     m_serverMappings,
                     m_nestingLevel,
                     body.Length,
-                    m_recoveries ??= new DecoderRecoveries());
+                    ShareEncodeableCount());
                 return bodyDecoder.ReadBinaryExtensionObject(typeId, extension, activator, length);
             }
 
@@ -1180,7 +1306,7 @@ namespace Opc.Ua
         {
             // the eager path enforces the limit when it starts on the body, and a body
             // without nested structures would never reach another check.
-            CheckNestingLevel();
+            CheckNestingLevel(m_nestingLevel);
 
             // never rent a length the input cannot satisfy.
             CheckRemainingBytes(length, nameof(ReadExtensionObject));
@@ -1192,6 +1318,10 @@ namespace Opc.Ua
                     Context.MaxMessageSize,
                     length);
             }
+            // the deferred body counts its encodeables with this message, and
+            // this decoder counts the body itself as the eager path does.
+            CountEncodeable();
+            DecoderRecoveries shared = ShareEncodeableCount();
             byte[] buffer = DeferredExtensionObjectBody.Rent(length);
             try
             {
@@ -1211,7 +1341,7 @@ namespace Opc.Ua
                     activator,
                     Context,
                     m_nestingLevel + 1,
-                    m_recoveries ??= new DecoderRecoveries()));
+                    shared));
         }
 
         /// <summary>
@@ -1241,6 +1371,7 @@ namespace Opc.Ua
                 string errorMessage = string.Empty;
                 Exception? exception = null;
                 uint nestingLevel = m_nestingLevel;
+                CountEncodeable();
 
                 // Publish the extent of this body for the duration of the call.
                 // A type whose last field has no self-describing length - the
@@ -1299,7 +1430,7 @@ namespace Opc.Ua
                     // reset stream to return ExtensionObject if configured to do so!
                     // decoding failure of a known type in ns=0 is always a decoding error.
                     if (typeId.NamespaceIndex == 0 ||
-                        !(m_recoveries ??= new DecoderRecoveries()).TryReserve(Context.MaxDecoderRecoveries))
+                        !ShareEncodeableCount().TryReserve(Context.MaxDecoderRecoveries))
                     {
                         throw exception
                             ?? ServiceResultException.Create(
@@ -1310,7 +1441,7 @@ namespace Opc.Ua
                                 extension.TypeId);
                     }
 
-                    if (m_recoveries.TryLogFailure())
+                    if (m_recoveries!.TryLogFailure())
                     {
                         // log the error only once to avoid flooding the log.
                         Logger.DecodeEncodeableRecovered(
@@ -1393,6 +1524,7 @@ namespace Opc.Ua
                     encodeableTypeId,
                     typeof(T).Name);
             }
+            CountEncodeable();
             CheckAndIncrementNestingLevel();
             try
             {
@@ -1408,6 +1540,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public T ReadEncodeable<T>(string? fieldName) where T : IEncodeable, new()
         {
+            CountEncodeable();
             CheckAndIncrementNestingLevel();
             var encodeable = new T();
             try
@@ -2849,6 +2982,7 @@ namespace Opc.Ua
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private ReadOnlySpan<byte> SafeReadSpan(int length, string? functionName)
         {
+            AssertUsedByMessageThread();
             SynchronizeBufferPosition();
 
             int available = m_bufferPosition <= m_buffer.Length
@@ -2876,6 +3010,7 @@ namespace Opc.Ua
             string dataTypeName,
             string? functionName)
         {
+            AssertUsedByMessageThread();
             SynchronizeBufferPosition();
 
             if (m_bufferPosition > m_buffer.Length || length > m_buffer.Length - m_bufferPosition)
@@ -3236,12 +3371,153 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Counts one decoded encodeable against the limit of the message: the
+        /// larger of <see cref="IServiceMessageContext.MaxMessageSize"/> and the
+        /// input length, plus <see cref="kEncodeableAllowance"/>. A structure can
+        /// encode to zero bytes, so neither the remaining input nor the nesting
+        /// level bounds how many of them one message decodes. The decoders of
+        /// the bodies of one message share their count, see
+        /// <see cref="DecoderRecoveries"/>.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void CountEncodeable()
+        {
+            if (--m_encodeablesLeft < 0)
+            {
+                CountEncodeableSlow();
+            }
+        }
+
+        /// <summary>
+        /// Continues the count beyond the allowance, or beyond the units a decoder
+        /// that shares its count reserved: reserves <see cref="kEncodeableReservation"/>
+        /// further units from the shared count. Dispose returns the units a decoder
+        /// reserved but did not use.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private void CountEncodeableSlow()
+        {
+            if (m_recoveries == null)
+            {
+                // the allowance is used up: the shared count continues it, and
+                // knows the limit of the message as its input grows.
+                ShareEncodeableCount();
+                return;
+            }
+            DecoderRecoveries shared = m_recoveries!;
+            int limit = GetEncodeableLimit();
+            if (shared.TryCountEncodeables(kEncodeableReservation, limit))
+            {
+                m_encodeablesLeft += kEncodeableReservation;
+                return;
+            }
+            if (shared.TryCountEncodeables(1, limit))
+            {
+                m_encodeablesLeft++;
+                return;
+            }
+
+            // a later count fails again.
+            m_encodeablesLeft++;
+            ThrowEncodeableLimitExceeded(limit);
+        }
+
+        /// <summary>
+        /// Moves the count of this decoder to the shared count before a decoder
+        /// of a body of this message counts there too, and raises the shared
+        /// limit to the limit of this decoder, which grows with the input read
+        /// from a stream. Later counts of this decoder reserve units from the
+        /// shared count.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private DecoderRecoveries ShareEncodeableCount()
+        {
+            int limit = GetEncodeableLimit();
+            DecoderRecoveries? shared = m_recoveries;
+            if (shared == null)
+            {
+                // the allowance is a constant, so what is left of it tells the count.
+                shared = new DecoderRecoveries();
+                shared.RaiseEncodeableLimit(limit);
+                if (!shared.TryCountEncodeables(kEncodeableAllowance - m_encodeablesLeft, limit))
+                {
+                    ThrowEncodeableLimitExceeded(limit);
+                }
+                m_encodeablesLeft = 0;
+                m_recoveries = shared;
+            }
+            else
+            {
+                shared.RaiseEncodeableLimit(limit);
+
+                // the units this decoder reserved ahead go back, so that the
+                // decoder it hands off to can count up to the limit.
+                if (m_encodeablesLeft > 0)
+                {
+                    shared.ReleaseEncodeables(m_encodeablesLeft);
+                    m_encodeablesLeft = 0;
+                }
+            }
+            return shared;
+        }
+
+        /// <summary>
+        /// Throws when a message decodes more encodeables than its limit.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private static void ThrowEncodeableLimitExceeded(int limit)
+        {
+            throw ServiceResultException.Create(
+                StatusCodes.BadEncodingLimitsExceeded,
+                "The message decodes more than {0} encodeables.",
+                limit);
+        }
+
+        /// <summary>
+        /// The most encodeables this decoder may decode.
+        /// </summary>
+        private int GetEncodeableLimit()
+        {
+            return GetEncodeableLimit(Context, GetInputLength());
+        }
+
+        /// <summary>
+        /// The most encodeables a message of <paramref name="inputLength"/> bytes
+        /// may decode.
+        /// </summary>
+        internal static int GetEncodeableLimit(IServiceMessageContext context, long inputLength)
+        {
+            int maxMessageSize = context.MaxMessageSize;
+            long limit = maxMessageSize > 0 ? maxMessageSize : DefaultEncodingLimits.MaxMessageSize;
+            return (int)Math.Min(Math.Max(limit, inputLength) + kEncodeableAllowance, int.MaxValue);
+        }
+
+        /// <summary>
+        /// The length of the input, or the number of bytes read so far when the
+        /// input is a forward-only stream.
+        /// </summary>
+        private long GetInputLength()
+        {
+            if (m_hasBuffer)
+            {
+                return m_buffer.Length;
+            }
+            Stream? stream = m_reader?.BaseStream;
+            if (stream == null)
+            {
+                return 0;
+            }
+            return stream.CanSeek ? stream.Length : stream.Position;
+        }
+
+        /// <summary>
         /// Test and increment the nesting level.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
         private void CheckAndIncrementNestingLevel()
         {
-            CheckNestingLevel();
+            CheckNestingLevel(m_nestingLevel);
             EncodingLimits.EnsureSufficientStack();
             m_nestingLevel++;
         }
@@ -3250,14 +3526,28 @@ namespace Opc.Ua
         /// Test the nesting level.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private void CheckNestingLevel()
+        private void CheckNestingLevel(uint nestingLevel)
         {
-            if (m_nestingLevel > Context.MaxEncodingNestingLevels)
+            if (nestingLevel > Context.MaxEncodingNestingLevels)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadEncodingLimitsExceeded,
                     "Maximum nesting level of {0} was exceeded",
                     Context.MaxEncodingNestingLevels);
+            }
+        }
+
+        /// <summary>
+        /// Restores the parent node's depth when decoding its child finishes.
+        /// </summary>
+        internal readonly ref struct ChildNodeScope(BinaryDecoder decoder)
+        {
+            /// <summary>
+            /// Leaves the child node even when decoding fails.
+            /// </summary>
+            public void Dispose()
+            {
+                decoder.m_nodeDepth--;
             }
         }
 
@@ -3314,17 +3604,35 @@ namespace Opc.Ua
         private BinaryReader m_reader;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
-        private readonly ReadOnlyMemory<byte> m_buffer;
+        private ReadOnlyMemory<byte> m_buffer;
         private int m_bufferPosition;
         private long m_synchronizedStreamPosition;
         private uint m_nestingLevel;
+        private uint m_nodeDepth;
 
         // The end position of the ExtensionObject body being decoded, or -1
         // when none is. See TryReadRemainingBodyBytes.
         private int m_bodyEnd = -1;
 
-        // Shared with the decoders of the bodies of the same response.
+        // Shared with the decoders of the bodies of the same response, and set
+        // once this decoder counts its encodeables there.
         private DecoderRecoveries? m_recoveries;
+
+        // The encodeables this decoder may decode before it checks again: what is
+        // left of the allowance, which every message may decode, or of the units
+        // reserved from the count in m_recoveries once that is set. See
+        // CountEncodeable.
+        private int m_encodeablesLeft = kEncodeableAllowance;
+
+        /// <summary>
+        /// The encodeables a message may decode beyond the larger of its maximum
+        /// size and its input length, enough for an array of the default
+        /// maximum length of empty structures.
+        /// </summary>
+        internal const int kEncodeableAllowance = 1 << 17;
+
+        // The units a decoder that shares its count reserves at once.
+        private const int kEncodeableReservation = 64;
 
         // The most bytes allocated up front for an array read element by
         // element, see ReadArrayElements. Below the large object heap limit.

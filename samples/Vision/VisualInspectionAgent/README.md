@@ -1,10 +1,6 @@
 <!--
-Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
-
-OPC Foundation MIT License 1.00
-
-The complete license agreement can be found here:
-http://opcfoundation.org/License/MIT/1.00/
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
 -->
 
 # Visual Inspection Agent
@@ -39,13 +35,13 @@ flowchart TD
 Start the cell first:
 
 ```powershell
-dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj -- --insecure
+dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- --insecure
 ```
 
 Then run the agent:
 
 ```powershell
-dotnet run --project samples\Vision\VisualInspectionAgent\VisualInspectionAgent.csproj -- --server opc.tcp://localhost:62865/VisualInspectionCell --insecure --mode scripted --cycles 3
+dotnet run --project samples\Vision\VisualInspectionAgent\VisualInspectionAgent.csproj --framework net10.0 -- --server opc.tcp://localhost:62865/VisualInspectionCell --insecure --mode scripted --cycles 3
 ```
 
 ## Options

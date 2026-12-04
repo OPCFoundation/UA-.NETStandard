@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -106,13 +80,18 @@ namespace Opc.Ua
                     return false;
                 }
 
-                lock (m_childrenLock)
+                BaseInstanceState[]? children = null;
+                if (Volatile.Read(ref m_childrenLock) is { } childrenLock)
                 {
-                    if (!ArrayEqualityComparer<BaseInstanceState>.Default.Equals(
-                        m_children?.ToArray(), node.m_children?.ToArray()))
+                    lock (childrenLock)
                     {
-                        return false;
+                        children = m_children?.ToArray();
                     }
+                }
+                if (!ArrayEqualityComparer<BaseInstanceState>.Default.Equals(
+                    children, node.m_children?.ToArray()))
+                {
+                    return false;
                 }
                 return true;
             }
@@ -204,13 +183,10 @@ namespace Opc.Ua
                 target.AddReferences(references);
             }
 
-            List<BaseInstanceState>? children;
-            lock (m_childrenLock)
-            {
-                children = m_children != null ? [.. m_children] : null;
-            }
+            List<BaseInstanceState>? children = CopyChildrenList();
             if (children != null)
             {
+                target.GetOrCreateChildrenLock();
                 target.m_children = new List<BaseInstanceState>(children.Count);
                 for (int ii = 0; ii < children.Count; ii++)
                 {
@@ -240,15 +216,11 @@ namespace Opc.Ua
         /// </summary>
         protected object CloneChildren(NodeState clone)
         {
-            List<BaseInstanceState>? children;
-
-            lock (m_childrenLock)
-            {
-                children = m_children != null ? [.. m_children] : null;
-            }
+            List<BaseInstanceState>? children = CopyChildrenList();
 
             if (children != null)
             {
+                clone.GetOrCreateChildrenLock();
                 clone.m_children = new List<BaseInstanceState>(children.Count);
 
                 for (int ii = 0; ii < children.Count; ii++)
@@ -303,7 +275,7 @@ namespace Opc.Ua
         /// <param name="initializationString">The initialization string that is used to initializes the node.</param>
         public virtual void Initialize(ISystemContext context, string initializationString)
         {
-            if (initializationString.StartsWith('<'))
+            if (initializationString.StartsWith('<', StringComparison.Ordinal))
             {
                 using var reader = new StringReader(initializationString);
                 LoadFromXml(context, reader);
@@ -460,7 +432,14 @@ namespace Opc.Ua
         public NodeStateChangeMasks ChangeMasks
         {
             get => m_changeMasks;
-            protected set => m_changeMasks = value;
+            protected set
+            {
+                if ((value & NodeStateChangeMasks.Deleted) != 0)
+                {
+                    InvalidatePermissionVerdicts();
+                }
+                m_changeMasks = value;
+            }
         }
 
         /// <summary>
@@ -943,6 +922,9 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="context">The context for the system being accessed.</param>
         /// <param name="istrm">The stream to read.</param>
+        /// <exception cref="ServiceResultException">
+        /// The child hierarchy exceeds the binary decoder's nesting limit.
+        /// </exception>
         public void LoadAsBinary(ISystemContext context, Stream istrm)
         {
             IServiceMessageContext messageContext = context.AsMessageContext();
@@ -1367,6 +1349,7 @@ namespace Opc.Ua
         /// </remarks>
         protected BaseInstanceState? UpdateChild(ISystemContext context, BinaryDecoder decoder)
         {
+            using var childScope = decoder.EnterChildNode();
             var attributesToLoad = (AttributesToSave)decoder.ReadUInt32(null);
             AttributesToSave encodedAttributes = attributesToLoad;
             string? symbolicName = null;
@@ -3304,6 +3287,10 @@ namespace Opc.Ua
         /// </summary>
         public void UpdateChangeMasks(NodeStateChangeMasks changeMasks)
         {
+            if ((changeMasks & NodeStateChangeMasks.Deleted) != 0)
+            {
+                InvalidatePermissionVerdicts();
+            }
             m_changeMasks |= changeMasks;
         }
 
@@ -3321,12 +3308,19 @@ namespace Opc.Ua
         {
             if (includeChildren)
             {
-                var children = new List<BaseInstanceState>();
-                GetChildren(context, children);
-
-                for (int ii = 0; ii < children.Count; ii++)
+                List<BaseInstanceState> children = RentClearChildren();
+                try
                 {
-                    children[ii].ClearChangeMasks(context, true);
+                    GetChildren(context, children);
+
+                    for (int ii = 0; ii < children.Count; ii++)
+                    {
+                        children[ii].ClearChangeMasks(context, true);
+                    }
+                }
+                finally
+                {
+                    ReturnClearChildren(children);
                 }
             }
 
@@ -3446,12 +3440,67 @@ namespace Opc.Ua
             if (m_writeOperationExecutor is { } executor &&
                 Volatile.Read(ref m_asynchronousChangeMaskNotifications) != 0)
             {
-                return executor.ExecuteNotificationsAsync(
-                    ct => ClearChangeMasksCoreAsync(context, includeChildren, ct),
-                    cancellationToken);
+                return ClearChangeMasksThroughExecutorAsync(executor, context, includeChildren, cancellationToken);
             }
 
             return ClearChangeMasksCoreAsync(context, includeChildren, cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs the change-mask clear through the bound executor. A separate method, so the closure
+        /// over the arguments is only allocated when an executor is bound, not on every clear.
+        /// </summary>
+        private ValueTask ClearChangeMasksThroughExecutorAsync(
+            NodeWriteOperationExecutor executor,
+            ISystemContext context,
+            bool includeChildren,
+            CancellationToken cancellationToken)
+        {
+            return executor.ExecuteNotificationsAsync(
+                ct => ClearChangeMasksCoreAsync(context, includeChildren, ct),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Largest child list kept for reuse; a node with more children allocates its own,
+        /// so a thread does not hold on to a large array.
+        /// </summary>
+        private const int kMaxCachedClearChildren = 64;
+
+        /// <summary>
+        /// One child list per thread for <see cref="ClearChangeMasks"/> and
+        /// <see cref="ClearChangeMasksAsync"/>, which run for every written node.
+        /// </summary>
+        [ThreadStatic]
+        private static List<BaseInstanceState>? t_clearChildren;
+
+        /// <summary>
+        /// Takes the thread's child list, or a new one when it is in use by an outer
+        /// (nested) clear on this thread. The caller owns the list until it returns it.
+        /// </summary>
+        private static List<BaseInstanceState> RentClearChildren()
+        {
+            List<BaseInstanceState>? children = t_clearChildren;
+            if (children == null)
+            {
+                return new List<BaseInstanceState>();
+            }
+            t_clearChildren = null;
+            return children;
+        }
+
+        /// <summary>
+        /// Clears a list taken by <see cref="RentClearChildren"/> and keeps it for the
+        /// current thread, unless it grew too large.
+        /// </summary>
+        private static void ReturnClearChildren(List<BaseInstanceState> children)
+        {
+            if (children.Capacity > kMaxCachedClearChildren)
+            {
+                return;
+            }
+            children.Clear();
+            t_clearChildren = children;
         }
 
         /// <summary>
@@ -3467,14 +3516,23 @@ namespace Opc.Ua
         {
             if (includeChildren)
             {
-                var children = new List<BaseInstanceState>();
-                GetChildren(context, children);
-
-                for (int ii = 0; ii < children.Count; ii++)
+                List<BaseInstanceState> children = RentClearChildren();
+                try
                 {
-                    await children[ii]
-                        .ClearChangeMasksAsync(context, true, cancellationToken)
-                        .ConfigureAwait(false);
+                    GetChildren(context, children);
+
+                    for (int ii = 0; ii < children.Count; ii++)
+                    {
+                        await children[ii]
+                            .ClearChangeMasksAsync(context, true, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    // may run on another thread than the rent after an await; the list is
+                    // owned by this call until here, so it can go to whichever thread it is on.
+                    ReturnClearChildren(children);
                 }
             }
 
@@ -3943,7 +4001,15 @@ namespace Opc.Ua
             IEnumerable<IReference>? additionalReferences,
             bool internalOnly)
         {
-            NodeBrowser? browser = OnCreateBrowser?.Invoke(
+            bool guarded = context is INodeStateSnapshotBrowserGuard { RequiresSnapshotSafeBrowser: true };
+            NodeStateCreateBrowserEventHandler? createBrowser = OnCreateBrowser;
+            NodeStatePopulateBrowserEventHandler? populateBrowser = guarded ? OnPopulateBrowser : null;
+            if (guarded && (createBrowser is not null || populateBrowser is not null))
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported);
+            }
+
+            NodeBrowser? browser = createBrowser?.Invoke(
                 context,
                 this,
                 view,
@@ -3975,7 +4041,7 @@ namespace Opc.Ua
                 {
                     PopulateBrowser(context, browser);
 
-                    OnPopulateBrowser?.Invoke(context, this, browser);
+                    (guarded ? populateBrowser : OnPopulateBrowser)?.Invoke(context, this, browser);
                 }
 
                 newBrowser = null;
@@ -4009,9 +4075,16 @@ namespace Opc.Ua
 
             lock (GetOrCreateBrowseLock())
             {
+                bool guarded = context is INodeStateSnapshotBrowserGuard { RequiresSnapshotSafeBrowser: true };
+                NodeStatePopulateBrowserEventHandler? populateBrowser = guarded ? OnPopulateBrowser : null;
+                if (guarded && populateBrowser is not null)
+                {
+                    throw new ServiceResultException(StatusCodes.BadNotSupported);
+                }
+
                 PopulateBrowser(context, browser);
 
-                OnPopulateBrowser?.Invoke(context, this, browser);
+                (guarded ? populateBrowser : OnPopulateBrowser)?.Invoke(context, this, browser);
             }
         }
 
@@ -4303,7 +4376,22 @@ namespace Opc.Ua
             lock (m_referencesLock)
             {
                 // add any arbitrary references.
-                if (m_references is { } table)
+                if (context is INodeStateReferenceView view &&
+                    view.TryGetReferences(this, out ArrayOf<IReference> capturedReferences))
+                {
+                    foreach (IReference reference in capturedReferences)
+                    {
+                        if (referenceTypeId.IsNull
+                            ? (reference.IsInverse
+                                ? browserBrowseDirection != BrowseDirection.Forward
+                                : browserBrowseDirection != BrowseDirection.Inverse)
+                            : browser.IsRequired(reference.ReferenceTypeId, reference.IsInverse))
+                        {
+                            referencesToAdd.Add(reference);
+                        }
+                    }
+                }
+                else if (m_references is { } table)
                 {
                     if (referenceTypeId.IsNull)
                     {
@@ -4921,10 +5009,23 @@ namespace Opc.Ua
         {
             if (attributeId == Attributes.Value && m_writeOperationExecutor is { } executor)
             {
-                return executor.ExecuteSynchronously(
-                    () => WriteAttributeCore(context, attributeId, indexRange, value));
+                return WriteValueThroughExecutor(executor, context, indexRange, value);
             }
             return WriteAttributeCore(context, attributeId, indexRange, value);
+        }
+
+        /// <summary>
+        /// Runs a synchronous Value write through the bound executor. A separate method, so the
+        /// closure over the arguments is only allocated when an executor is bound, not on every write.
+        /// </summary>
+        private ServiceResult WriteValueThroughExecutor(
+            NodeWriteOperationExecutor executor,
+            ISystemContext context,
+            NumericRange indexRange,
+            DataValue value)
+        {
+            return executor.ExecuteSynchronously(
+                () => WriteAttributeCore(context, Attributes.Value, indexRange, value));
         }
 
         /// <summary>
@@ -5157,8 +5258,24 @@ namespace Opc.Ua
                 return WriteAttributeCoreAsync(context, attributeId, indexRange, value, cancellationToken);
             }
 
+            return WriteValueThroughExecutorAsync(executor, context, indexRange, value, cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs an asynchronous Value write through the bound executor. A separate method, so the
+        /// closure over the arguments is only allocated when an executor is bound: the compiler
+        /// creates the closure at the entry of the method whose parameters it captures, which
+        /// would charge every unbound write for it.
+        /// </summary>
+        private ValueTask<ServiceResult> WriteValueThroughExecutorAsync(
+            NodeWriteOperationExecutor executor,
+            ISystemContext context,
+            NumericRange indexRange,
+            DataValue value,
+            CancellationToken cancellationToken)
+        {
             return executor.ExecuteAsynchronouslyAsync(
-                ct => WriteAttributeCoreAsync(context, attributeId, indexRange, value, ct),
+                ct => WriteAttributeCoreAsync(context, Attributes.Value, indexRange, value, ct),
                 cancellationToken);
         }
 
@@ -5649,7 +5766,12 @@ namespace Opc.Ua
                 return child;
             }
 
-            lock (m_childrenLock)
+            if (Volatile.Read(ref m_childrenLock) is not { } childrenLock)
+            {
+                return null;
+            }
+
+            lock (childrenLock)
             {
                 if (m_children == null)
                 {
@@ -5749,11 +5871,21 @@ namespace Opc.Ua
         /// <remarks>
         /// Returns <c>false</c> for an ordinary child so that importing a node
         /// does not evict an application-authored child which happens to share
-        /// its browse name.
+        /// its browse name. A slot which cannot hold the replacement directly,
+        /// because it is not of the slot's generated class, materializes a new
+        /// typed child copied from the replacement; that typed child is returned
+        /// through <paramref name="adopted"/> and represents the replacement
+        /// from then on. A previously held child is detached first, so it is
+        /// never overwritten in place and is reported through
+        /// <paramref name="replaced"/>.
         /// </remarks>
         /// <param name="context">The system context.</param>
         /// <param name="replacement">The replacement child.</param>
         /// <param name="replaced">The displaced explicitly defined child.</param>
+        /// <param name="adopted">
+        /// The child the slot holds afterwards: the replacement itself, or the
+        /// typed child copied from it.
+        /// </param>
         /// <param name="explicitSlotFound">
         /// Whether the browse name maps to an explicitly defined child slot.
         /// </param>
@@ -5764,9 +5896,11 @@ namespace Opc.Ua
             ISystemContext context,
             BaseInstanceState replacement,
             out BaseInstanceState? replaced,
+            out BaseInstanceState? adopted,
             out bool explicitSlotFound)
         {
             replaced = null;
+            adopted = null;
             explicitSlotFound = false;
 
             BaseInstanceState? existing = FindChild(
@@ -5789,28 +5923,59 @@ namespace Opc.Ua
                 }
             }
 
+            BaseInstanceState? detached = null;
+            if (existing is not null && !ReferenceEquals(existing, replacement))
+            {
+                // A slot which cannot adopt the replacement directly would copy
+                // it onto the held child, or ignore it. Empty the slot so it
+                // materializes a fresh typed child and the held child survives
+                // unchanged for the caller.
+                RemoveChild(existing);
+                if (FindChild(
+                    context,
+                    replacement.BrowseName,
+                    createOrReplace: false,
+                    replacement: null) is null)
+                {
+                    detached = existing;
+                }
+            }
+
             // A state which declares the child adopts the replacement into its
-            // slot; the base implementation appends it to the ordinary child
-            // collection instead.
-            BaseInstanceState? adopted = FindChild(
+            // slot, or materializes a typed child copied from it; the base
+            // implementation appends it to the ordinary child collection.
+            BaseInstanceState? slotChild = FindChild(
                 context,
                 replacement.BrowseName,
                 createOrReplace: true,
                 replacement);
-            if (!ReferenceEquals(adopted, replacement))
+            if (slotChild is null ||
+                ContainsBaseChildReference(slotChild) ||
+                (!ReferenceEquals(slotChild, replacement) &&
+                    (ReferenceEquals(slotChild, existing) ||
+                        slotChild.BrowseName != replacement.BrowseName)))
             {
-                return false;
-            }
-            if (ContainsBaseChildReference(replacement))
-            {
-                // There was no slot. Undo the append so the caller can attach
-                // the child the ordinary way.
-                RemoveChild(replacement);
+                // Either there was no slot, or the slot kept its child without
+                // taking anything over from the replacement.
+                if (slotChild is not null && ContainsBaseChildReference(slotChild))
+                {
+                    // Undo the append so the caller can attach the child the
+                    // ordinary way.
+                    RemoveChild(slotChild);
+                }
+                if (detached is not null)
+                {
+                    // Restore the held child into its slot.
+                    FindChild(context, detached.BrowseName, createOrReplace: true, detached);
+                }
                 return false;
             }
 
             explicitSlotFound = true;
-            if (existing is not null && !ReferenceEquals(existing, replacement))
+            adopted = slotChild;
+            if (existing is not null &&
+                !ReferenceEquals(existing, replacement) &&
+                !ReferenceEquals(existing, slotChild))
             {
                 existing.Parent = null;
                 replaced = existing;
@@ -5820,7 +5985,12 @@ namespace Opc.Ua
 
         private bool ContainsBaseChildReference(BaseInstanceState child)
         {
-            lock (m_childrenLock)
+            if (Volatile.Read(ref m_childrenLock) is not { } childrenLock)
+            {
+                return false;
+            }
+
+            lock (childrenLock)
             {
                 if (m_children is null)
                 {
@@ -5876,7 +6046,7 @@ namespace Opc.Ua
                 }
             }
 
-            lock (m_childrenLock)
+            lock (GetOrCreateChildrenLock())
             {
                 (m_children ??= []).Add(child);
                 m_changeMasks |= NodeStateChangeMasks.Children;
@@ -5937,7 +6107,7 @@ namespace Opc.Ua
         /// </summary>
         public virtual void RemoveChild(BaseInstanceState child)
         {
-            lock (m_childrenLock)
+            lock (GetOrCreateChildrenLock())
             {
                 if (m_children != null)
                 {
@@ -6328,6 +6498,19 @@ namespace Opc.Ua
             bool isInverse,
             ExpandedNodeId targetId)
         {
+            return AddReferenceIfMissing(referenceTypeId, isInverse, targetId, out _);
+        }
+
+        /// <summary>
+        /// Reports whether storage changed before invoking the reference observer.
+        /// </summary>
+        internal bool AddReferenceIfMissing(
+            NodeId referenceTypeId,
+            bool isInverse,
+            ExpandedNodeId targetId,
+            out bool added)
+        {
+            added = false;
             if (referenceTypeId.IsNull)
             {
                 throw new ArgumentNullException(nameof(referenceTypeId));
@@ -6350,6 +6533,7 @@ namespace Opc.Ua
                 }
 
                 references.Add(reference, null);
+                added = true;
             }
 
             m_changeMasks |= NodeStateChangeMasks.References;
@@ -6507,7 +6691,12 @@ namespace Opc.Ua
         /// </remarks>
         public virtual void GetChildren(ISystemContext context, IList<BaseInstanceState> children)
         {
-            lock (m_childrenLock)
+            if (Volatile.Read(ref m_childrenLock) is not { } childrenLock)
+            {
+                return;
+            }
+
+            lock (childrenLock)
             {
                 if (m_children != null)
                 {
@@ -6538,7 +6727,15 @@ namespace Opc.Ua
         {
             lock (m_referencesLock)
             {
-                if (m_references is { } table)
+                if (context is INodeStateReferenceView view &&
+                    view.TryGetReferences(this, out ArrayOf<IReference> capturedReferences))
+                {
+                    foreach (IReference reference in capturedReferences)
+                    {
+                        references.Add(reference);
+                    }
+                }
+                else if (m_references is { } table)
                 {
                     foreach (IReference reference in table.Keys)
                     {
@@ -6563,7 +6760,18 @@ namespace Opc.Ua
         {
             lock (m_referencesLock)
             {
-                if (m_references is { } table)
+                if (context is INodeStateReferenceView view &&
+                    view.TryGetReferences(this, out ArrayOf<IReference> capturedReferences))
+                {
+                    foreach (IReference reference in capturedReferences)
+                    {
+                        if (reference.IsInverse == isInverse && reference.ReferenceTypeId == referenceTypeId)
+                        {
+                            references.Add(reference);
+                        }
+                    }
+                }
+                else if (m_references is { } table)
                 {
                     foreach (IReference reference in table.Keys)
                     {
@@ -6624,34 +6832,12 @@ namespace Opc.Ua
             BaseInstanceState? found = null;
             bool adopted = false;
 
-            lock (m_childrenLock)
+            // without a children lock there are no children to find or replace.
+            if (Volatile.Read(ref m_childrenLock) is { } childrenLock)
             {
-                if (m_children != null)
+                lock (childrenLock)
                 {
-                    BaseInstanceState? child = m_children.Count >= kChildNameIndexThreshold
-                        ? FindIndexedChild(m_children, browseName)
-                        : FindFirstChild(m_children, browseName);
-
-                    if (child != null)
-                    {
-                        if (createOrReplace && replacement != null)
-                        {
-                            for (int ii = 0; ii < m_children.Count; ii++)
-                            {
-                                if (ReferenceEquals(m_children[ii], child))
-                                {
-                                    m_children[ii] = child = replacement;
-                                    break;
-                                }
-                            }
-
-                            m_changeMasks |= NodeStateChangeMasks.Children;
-                            adopted = true;
-                            s_childNameIndexes.Remove(m_children);
-                        }
-
-                        found = child;
-                    }
+                    found = FindOrReplaceChild(browseName, createOrReplace, replacement, out adopted);
                 }
             }
 
@@ -6683,6 +6869,45 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Finds the child with the browse name and replaces it when asked.
+        /// Must be called while holding the children lock.
+        /// </summary>
+        private BaseInstanceState? FindOrReplaceChild(
+            QualifiedName browseName,
+            bool createOrReplace,
+            BaseInstanceState? replacement,
+            out bool adopted)
+        {
+            adopted = false;
+            if (m_children == null)
+            {
+                return null;
+            }
+
+            BaseInstanceState? child = m_children.Count >= kChildNameIndexThreshold
+                ? FindIndexedChild(m_children, browseName)
+                : FindFirstChild(m_children, browseName);
+
+            if (child != null && createOrReplace && replacement != null)
+            {
+                for (int ii = 0; ii < m_children.Count; ii++)
+                {
+                    if (ReferenceEquals(m_children[ii], child))
+                    {
+                        m_children[ii] = child = replacement;
+                        break;
+                    }
+                }
+
+                m_changeMasks |= NodeStateChangeMasks.Children;
+                adopted = true;
+                s_childNameIndexes.Remove(m_children);
+            }
+
+            return child;
+        }
+
+        /// <summary>
         /// Returns the first child in <paramref name="children"/> with the browse name.
         /// </summary>
         private static BaseInstanceState? FindFirstChild(
@@ -6703,7 +6928,7 @@ namespace Opc.Ua
         /// <summary>
         /// Returns the first child with the browse name using the browse name index of
         /// the children list, building the index when it is missing or out of date.
-        /// Must be called while holding <see cref="m_childrenLock"/>.
+        /// Must be called while holding the children lock.
         /// </summary>
         private BaseInstanceState? FindIndexedChild(
             List<BaseInstanceState> children,
@@ -6760,7 +6985,10 @@ namespace Opc.Ua
                 return;
             }
 
-            lock (parent.m_childrenLock)
+            // always under the parent's lock, even if it has no children yet: a rename that
+            // skipped the lock could interleave with a concurrent AddChild of this node and
+            // an index build, which would then keep the previous name.
+            lock (parent.GetOrCreateChildrenLock())
             {
                 m_browseName = browseName;
 
@@ -6776,7 +7004,9 @@ namespace Opc.Ua
         /// </summary>
         internal void InvalidateChildNameIndex()
         {
-            lock (m_childrenLock)
+            // like the rename, never skip the lock: an index built concurrently with a
+            // lock-free check could otherwise keep the re-parented child.
+            lock (GetOrCreateChildrenLock())
             {
                 if (m_children != null)
                 {
@@ -6943,6 +7173,40 @@ namespace Opc.Ua
             return Interlocked.CompareExchange(ref m_browseLock, candidate, null) ?? candidate;
         }
 
+        /// <summary>
+        /// Gets the existing children lock or publishes a fresh one. Every path that
+        /// assigns or fills <see cref="m_children"/> calls this first.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private Lock GetOrCreateChildrenLock()
+        {
+            Lock? existing = Volatile.Read(ref m_childrenLock);
+            if (existing is not null)
+            {
+                return existing;
+            }
+
+            var candidate = new Lock();
+            return Interlocked.CompareExchange(ref m_childrenLock, candidate, null) ?? candidate;
+        }
+
+        /// <summary>
+        /// Copies the children list under the children lock, or returns null when the
+        /// node has no children.
+        /// </summary>
+        private List<BaseInstanceState>? CopyChildrenList()
+        {
+            if (Volatile.Read(ref m_childrenLock) is not { } childrenLock)
+            {
+                return null;
+            }
+
+            lock (childrenLock)
+            {
+                return m_children != null ? [.. m_children] : null;
+            }
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private NodeStateDesignMetadata GetOrCreateDesignMetadata()
         {
@@ -7012,15 +7276,17 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Changes when role-permission attributes change or address-space membership may
-        /// replace the node resolved for a NodeId.
+        /// Changes when role-permission attributes change, or when node management changes
+        /// verdicts that no node instance's <see cref="PermissionVersion"/> covers.
         /// Cached permission verdicts use this version without retaining every resolved node.
         /// </summary>
-        internal static long RolePermissionsVersion => Interlocked.Read(ref s_rolePermissionsVersion);
+        internal static long RolePermissionsVersion => IntPtr.Size == 8
+            ? Volatile.Read(ref s_rolePermissionsVersion)
+            : Interlocked.Read(ref s_rolePermissionsVersion);
 
         /// <summary>
-        /// Advances the permission cache version around node-management operations that can
-        /// replace the node resolved for a NodeId.
+        /// Retires every cached permission verdict of the process, for node-management operations
+        /// whose effect on verdicts is not limited to the instances they remove.
         /// </summary>
         internal static void InvalidateRolePermissionsCache()
         {
@@ -7028,6 +7294,72 @@ namespace Opc.Ua
         }
 
         private static long s_rolePermissionsVersion;
+
+        /// <summary>
+        /// Changes whenever node management adds or removes a node of the address space, and
+        /// whenever a node is marked deleted.
+        /// </summary>
+        /// <remarks>
+        /// Event permission verdicts check the event type's NodeId, which can resolve to a
+        /// node of any class and passes the role check while it is unknown. They keep no
+        /// instance of it, so they use this version: adding or removing any node retires them.
+        /// Verdicts of data-change and sampled items are kept per instance and ignore it.
+        /// </remarks>
+        internal static long AddressSpaceVersion => IntPtr.Size == 8
+            ? Volatile.Read(ref s_addressSpaceVersion)
+            : Interlocked.Read(ref s_addressSpaceVersion);
+
+        /// <summary>
+        /// Advances <see cref="AddressSpaceVersion"/> after node management changed which
+        /// node a NodeId resolves to.
+        /// </summary>
+        internal static void InvalidateAddressSpaceVersion()
+        {
+            Interlocked.Increment(ref s_addressSpaceVersion);
+        }
+
+        private static long s_addressSpaceVersion;
+
+        /// <summary>
+        /// Changes when this node instance leaves the address space, so that a permission
+        /// verdict cached for it is computed again although no role-permission attribute changed.
+        /// </summary>
+        /// <remarks>
+        /// A permission check resolves the NodeId of the checked node, so once the node is
+        /// removed the check no longer sees the instance a cached verdict was computed for.
+        /// Verdicts are kept per instance, so moving this version, rather than
+        /// <see cref="RolePermissionsVersion"/>, retires only the verdicts of this node: the
+        /// verdicts of every other node stay cached across node management.
+        /// </remarks>
+        internal long PermissionVersion
+        {
+            get
+            {
+                NodeStateSecurityData? data = Volatile.Read(ref m_securityData);
+                if (data is null)
+                {
+                    return 0;
+                }
+                return IntPtr.Size == 8
+                    ? Volatile.Read(ref data.PermissionVersion)
+                    : Interlocked.Read(ref data.PermissionVersion);
+            }
+        }
+
+        /// <summary>
+        /// Retires every permission verdict cached for this node instance (see
+        /// <see cref="PermissionVersion"/>). Marking the node deleted calls it.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="AddressSpaceVersion"/> moves first: a reader that sees the moved
+        /// <see cref="PermissionVersion"/> then also sees the moved address space version, so
+        /// it can tell that the instance it looked up may have been removed meanwhile.
+        /// </remarks>
+        internal void InvalidatePermissionVerdicts()
+        {
+            InvalidateAddressSpaceVersion();
+            Interlocked.Increment(ref GetOrCreateSecurityData().PermissionVersion);
+        }
 
         private void SetAccessRestrictions(AccessRestrictionType? value)
         {
@@ -7096,7 +7428,17 @@ namespace Opc.Ua
         private Lock? m_notifiersLock;
 
         private readonly Lock m_referencesLock = new();
-        private readonly Lock m_childrenLock = new();
+
+        /// <summary>
+        /// Lazily published; see <see cref="GetOrCreateChildrenLock"/>. Leaf nodes never
+        /// add a child, so most nodes of a large address space never allocate it.
+        /// </summary>
+        /// <remarks>
+        /// Invariant: <see cref="m_children"/> is only ever assigned a list after this lock
+        /// was published. A reader that finds no lock may therefore treat the node as
+        /// having no children without taking any lock.
+        /// </remarks>
+        private Lock? m_childrenLock;
 
         /// <summary>Lazily published; see <see cref="GetOrCreateBrowseLock"/>.</summary>
         private Lock? m_browseLock;
@@ -7120,6 +7462,7 @@ namespace Opc.Ua
             public ArrayOf<RolePermissionType> RolePermissions;
             public ArrayOf<RolePermissionType> UserRolePermissions;
             public AccessRestrictionType? AccessRestrictions;
+            public long PermissionVersion;
         }
 
         private sealed class NodeStateDesignMetadata

@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.IO;
@@ -2024,25 +1998,6 @@ namespace Opc.Ua.Server.Tests
                 .ConfigureAwait(false);
         }
 
-        // NOTE: A test that drives UpdateCertificate + ApplyChanges through a
-        // full, completed rotation (i.e. awaiting DrainPendingApplyChangesAsync)
-        // is intentionally NOT included. ScheduleDeferredApplyChanges calls
-        // CertificateManager.UpdateAsync, which notifies every registered
-        // ITransportListener; TcpTransportListener.CertificateUpdate then
-        // calls CertificateManager.AcquireApplicationCertificateBySecurityPolicy,
-        // which AddRef()s a CertificateEntry that is never released. That is
-        // a genuine, pre-existing resource leak several layers below
-        // ConfigurationNodeManager (in Opc.Ua.Core's TcpTransportListener /
-        // CertificateManager), reproducible deterministically as soon as a
-        // real ApplyChanges rotation completes against a running TCP
-        // listener. It trips the assembly-wide
-        // Opc.Ua.Server.Tests.LeakDetectionSetup certificate-leak assertion.
-        // Fixing it is out of scope for this test-only change (it lives
-        // outside ConfigurationNodeManager.cs entirely). ApplyChanges' own
-        // request-building/staging logic (lines up to the deferred
-        // scheduling call) is still covered by the tests below and by
-        // UpdateCertificate's own success/failure staging tests.
-
         [Test]
         public async Task ApplyChangesWithNoPendingUpdatesReturnsBadNothingToDoAsync()
         {
@@ -2089,17 +2044,17 @@ namespace Opc.Ua.Server.Tests
                 .ConfigureAwait(false);
             await m_configManager.DrainPendingApplyChangesAsync()
                 .ConfigureAwait(false);
+            using var cancellation = new CancellationTokenSource();
+            await cancellation.CancelAsync().ConfigureAwait(false);
+            await m_configManager.DrainPendingApplyChangesAsync(cancellation.Token).ConfigureAwait(false);
         }
 
         [Test]
         public async Task DrainPendingApplyChangesAsyncPropagatesCompletedFailureAsync()
         {
-            FieldInfo pendingApplyChangesTaskField = typeof(ConfigurationNodeManager).GetField(
-                "m_pendingApplyChangesTask",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_pendingApplyChangesTask not found.");
             var failure = new InvalidOperationException("Deferred apply failed.");
-            pendingApplyChangesTaskField.SetValue(m_configManager, Task.FromException(failure));
+            var pending = Task.FromException(failure);
+            m_configManager.PushConfiguration.ApplyChanges.PendingApplyChangesTask = pending;
 
             try
             {
@@ -2107,10 +2062,17 @@ namespace Opc.Ua.Server.Tests
                     async () => await m_configManager.DrainPendingApplyChangesAsync().ConfigureAwait(false));
 
                 Assert.That(actual, Is.SameAs(failure));
+                using var cancellation = new CancellationTokenSource();
+                await cancellation.CancelAsync().ConfigureAwait(false);
+                Task repeated = m_configManager.DrainPendingApplyChangesAsync(cancellation.Token);
+                Assert.That(repeated, Is.SameAs(pending));
+                InvalidOperationException? repeatedFailure = await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await repeated.ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(repeatedFailure, Is.SameAs(failure));
             }
             finally
             {
-                pendingApplyChangesTaskField.SetValue(m_configManager, Task.CompletedTask);
+                m_configManager.PushConfiguration.ApplyChanges.PendingApplyChangesTask = Task.CompletedTask;
             }
         }
 
@@ -2120,7 +2082,7 @@ namespace Opc.Ua.Server.Tests
             using var issuerCertificates = new CertificateCollection();
 
             await Assert.ThrowsAsync<ArgumentNullException>(async () =>
-                await ConfigurationNodeManager.ValidatePushCertificateAndIssuerChainAsync(
+                await ServerCertificatePush.ValidatePushCertificateAndIssuerChainAsync(
                         null!,
                         issuerCertificates,
                         m_fixture.Config.SecurityConfiguration,
@@ -2136,7 +2098,7 @@ namespace Opc.Ua.Server.Tests
                 .CreateForRSA();
 
             await Assert.ThrowsAsync<ArgumentNullException>(async () =>
-                await ConfigurationNodeManager.ValidatePushCertificateAndIssuerChainAsync(
+                await ServerCertificatePush.ValidatePushCertificateAndIssuerChainAsync(
                         certificate,
                         null!,
                         m_fixture.Config.SecurityConfiguration,
@@ -2153,7 +2115,7 @@ namespace Opc.Ua.Server.Tests
             using var issuerCertificates = new CertificateCollection();
 
             await Assert.ThrowsAsync<ArgumentNullException>(async () =>
-                await ConfigurationNodeManager.ValidatePushCertificateAndIssuerChainAsync(
+                await ServerCertificatePush.ValidatePushCertificateAndIssuerChainAsync(
                         certificate,
                         issuerCertificates,
                         null!,
@@ -2170,7 +2132,7 @@ namespace Opc.Ua.Server.Tests
             using var issuerCertificates = new CertificateCollection();
 
             await Assert.ThrowsAsync<ArgumentNullException>(async () =>
-                await ConfigurationNodeManager.ValidatePushCertificateAndIssuerChainAsync(
+                await ServerCertificatePush.ValidatePushCertificateAndIssuerChainAsync(
                         certificate,
                         issuerCertificates,
                         m_fixture.Config.SecurityConfiguration,
@@ -2208,9 +2170,9 @@ namespace Opc.Ua.Server.Tests
             // CreateNamespaceMetadataStateAsync does not itself register a brand
             // new namespace URI in that table.
             string namespaceUri = m_server.CurrentInstance.NamespaceUris.GetString(1)!;
-            NamespaceMetadataState created = await m_configManager
+            NamespaceMetadataState created = (await m_configManager
                 .CreateNamespaceMetadataStateAsync(namespaceUri!)
-                .ConfigureAwait(false);
+                .ConfigureAwait(false))!;
             Assert.That(created, Is.Not.Null);
 
             ushort namespaceIndex = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(namespaceUri);
@@ -2231,9 +2193,9 @@ namespace Opc.Ua.Server.Tests
         public async Task GetNamespaceMetadataStateCachedReturnsSameInstanceAsync()
         {
             const string namespaceUri = "http://test.org/UA/CachedLookupTest";
-            NamespaceMetadataState created = await m_configManager
+            NamespaceMetadataState created = (await m_configManager
                 .CreateNamespaceMetadataStateAsync(namespaceUri)
-                .ConfigureAwait(false);
+                .ConfigureAwait(false))!;
 
             NamespaceMetadataState first = (await m_configManager
                 .GetNamespaceMetadataStateAsync(namespaceUri)
@@ -2494,21 +2456,15 @@ namespace Opc.Ua.Server.Tests
             ConfigurationNodeManager manager,
             IPushConfigurationTransactionCoordinator coordinator)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_coordinator", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_coordinator not found.");
-            var previous = (IPushConfigurationTransactionCoordinator)field.GetValue(manager)!;
-            field.SetValue(manager, coordinator);
+            IPushConfigurationTransactionCoordinator previous = manager.PushConfiguration.Coordinator;
+            manager.PushConfiguration.Coordinator = coordinator;
             return previous;
         }
 
         private static IPushConfigurationTransactionCoordinator GetCoordinatorField(
             ConfigurationNodeManager manager)
         {
-            FieldInfo field = typeof(ConfigurationNodeManager).GetField(
-                "m_coordinator", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_coordinator not found.");
-            return (IPushConfigurationTransactionCoordinator)field.GetValue(manager)!;
+            return manager.PushConfiguration.Coordinator;
         }
 
         [Test]
@@ -2870,31 +2826,16 @@ namespace Opc.Ua.Server.Tests
             Certificate addCertificateWithKey,
             Certificate removedCertificateBackup)
         {
-            Type managerType = typeof(ConfigurationNodeManager);
-            FieldInfo groupsField = managerType.GetField(
-                "m_certificateGroups",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_certificateGroups not found.");
-            var groups = (System.Collections.IList)groupsField.GetValue(manager)!;
-            object certificateGroup = groups[0]!;
+            ServerCertificateGroup certificateGroup = manager.PushConfiguration.CertificateGroups[0];
 
-            MethodInfo method = managerType.GetMethod(
-                "ApplyCertificateSlotChangeAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method ApplyCertificateSlotChangeAsync not found.");
-
-            var task = (Task)method.Invoke(
-                manager,
-                [
-                    certificateGroup,
-                    existingCertIdentifier,
-                    removeThumbprint,
-                    addCertificateWithKey,
-                    null,
-                    CancellationToken.None,
-                    removedCertificateBackup
-                ])!;
-            await task.ConfigureAwait(false);
+            await manager.CertificatePush.ApplyCertificateSlotChangeAsync(
+                certificateGroup,
+                existingCertIdentifier,
+                removeThumbprint,
+                addCertificateWithKey,
+                null,
+                CancellationToken.None,
+                removedCertificateBackup).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2912,22 +2853,14 @@ namespace Opc.Ua.Server.Tests
             CertificateIdentifier existingCertIdentifier,
             CertificateCollection addIssuerChain)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "ApplyCertificateSlotChangeAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method ApplyCertificateSlotChangeAsync not found.");
-
-            return (Task<ArrayOf<string>>)method.Invoke(
-                manager,
-                [
-                    certificateGroup,
-                    existingCertIdentifier,
-                    null,
-                    null,
-                    addIssuerChain,
-                    CancellationToken.None,
-                    null
-                ])!;
+            return manager.CertificatePush.ApplyCertificateSlotChangeAsync(
+                (ServerCertificateGroup)certificateGroup,
+                existingCertIdentifier,
+                null,
+                null,
+                addIssuerChain,
+                CancellationToken.None,
+                null);
         }
 
         /// <summary>
@@ -2942,13 +2875,10 @@ namespace Opc.Ua.Server.Tests
             object certificateGroup,
             ArrayOf<string> thumbprints)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "RemoveIssuerCertificatesAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method RemoveIssuerCertificatesAsync not found.");
-
-            var task = (Task)method.Invoke(manager, [certificateGroup, thumbprints, CancellationToken.None])!;
-            await task.ConfigureAwait(false);
+            await manager.CertificatePush.RemoveIssuerCertificatesAsync(
+                (ServerCertificateGroup)certificateGroup,
+                thumbprints,
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         [Test]
@@ -2962,13 +2892,7 @@ namespace Opc.Ua.Server.Tests
             // issuer that also happened to be part of the submitted
             // chain), so a later rollback/self-compensation removes only
             // the issuers it actually introduced.
-            Type managerType = typeof(ConfigurationNodeManager);
-            FieldInfo groupsField = managerType.GetField(
-                "m_certificateGroups",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_certificateGroups not found.");
-            var groups = (System.Collections.IList)groupsField.GetValue(m_configManager)!;
-            object certificateGroup = groups[0]!;
+            object certificateGroup = m_configManager.PushConfiguration.CertificateGroups[0];
             PropertyInfo appCertificatesProperty = certificateGroup.GetType().GetProperty("ApplicationCertificates")
                 ?? throw new InvalidOperationException("Property ApplicationCertificates not found.");
             var applicationCertificates = (ArrayOf<CertificateIdentifier>)appCertificatesProperty
@@ -3077,22 +3001,14 @@ namespace Opc.Ua.Server.Tests
             CertificateCollection addIssuerChain,
             Certificate removedCertificateBackup)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "ApplyCertificateSlotChangeAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method ApplyCertificateSlotChangeAsync not found.");
-
-            return (Task<ArrayOf<string>>)method.Invoke(
-                manager,
-                [
-                    certificateGroup,
-                    existingCertIdentifier,
-                    removeThumbprint,
-                    addCertificateWithKey,
-                    addIssuerChain,
-                    CancellationToken.None,
-                    removedCertificateBackup
-                ])!;
+            return manager.CertificatePush.ApplyCertificateSlotChangeAsync(
+                (ServerCertificateGroup)certificateGroup,
+                existingCertIdentifier,
+                removeThumbprint,
+                addCertificateWithKey,
+                addIssuerChain,
+                CancellationToken.None,
+                removedCertificateBackup);
         }
 
         [TestCase(false, false)]
@@ -3215,13 +3131,7 @@ namespace Opc.Ua.Server.Tests
                 // isolated issuer store below so the fixture's real
                 // trusted-issuer store is never touched, and restored in
                 // the inner finally.
-                Type managerType = typeof(ConfigurationNodeManager);
-                FieldInfo groupsField = managerType.GetField(
-                    "m_certificateGroups",
-                    BindingFlags.NonPublic | BindingFlags.Instance)
-                    ?? throw new InvalidOperationException("Field m_certificateGroups not found.");
-                var groups = (System.Collections.IList)groupsField.GetValue(m_configManager)!;
-                object certificateGroup = groups[0]!;
+                object certificateGroup = m_configManager.PushConfiguration.CertificateGroups[0];
                 PropertyInfo issuerStoreProperty = certificateGroup.GetType().GetProperty("IssuerStore")
                     ?? throw new InvalidOperationException("Property IssuerStore not found.");
                 object originalIssuerStore = issuerStoreProperty.GetValue(certificateGroup)!;
@@ -3399,12 +3309,8 @@ namespace Opc.Ua.Server.Tests
                 // PushManagement request in the same transaction that
                 // fails after this UpdateCertificate has already
                 // committed.
-                FieldInfo coordinatorField = typeof(ConfigurationNodeManager).GetField(
-                    "m_coordinator",
-                    BindingFlags.NonPublic | BindingFlags.Instance)
-                    ?? throw new InvalidOperationException("Field m_coordinator not found.");
-                var coordinator = (IPushConfigurationTransactionCoordinator)coordinatorField
-                    .GetValue(m_configManager)!;
+                IPushConfigurationTransactionCoordinator coordinator =
+                    m_configManager.PushConfiguration.Coordinator;
                 coordinator.Stage(NodeId.Null, new PushConfigurationOperation
                 {
                     CommitAsync = _ => throw new InvalidOperationException("Induced failure for test.")
@@ -3460,6 +3366,113 @@ namespace Opc.Ua.Server.Tests
                 await cleanupStore.DeleteAsync(issuerCa.Thumbprint).ConfigureAwait(false);
                 await RemoveTrustedCertificateAsync(issuerCa.Thumbprint).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// A rotation can be retained during its apply callback, but not by work captured after that callback ends.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CertificateRotationCollectorExpiresAfterApplyAsync(bool escaped)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            IServerInternal serverInternal = m_server.CurrentInstance;
+            var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
+            using var manager = new ConfigurationNodeManager(
+                serverInternal, m_fixture.Config, serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                timeProvider: null, coordinator, pendingKeyStore: null);
+            var sessionId = new NodeId(Guid.NewGuid(), 1);
+            ISystemContext context = CreateAdminContextForSession(sessionId);
+            var certificateType = new NodeId(Guid.NewGuid(), 1);
+            using Certificate certificate = CertificateBuilder
+                .Create("CN=ScopedRotation " + Guid.NewGuid().ToString("N")[..8])
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var captured = new TaskCompletionSource<Task<long>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            coordinator.Stage(sessionId, new PushConfigurationOperation
+            {
+                AffectedCertificateType = certificateType,
+                CommitAsync = async _ =>
+                {
+                    Task<long> worker = Task.Run(async () =>
+                    {
+                        started.TrySetResult(true);
+                        await release.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                        long before = Certificate.InstancesCreated;
+                        InvokeRegisterPendingRotation(manager, certificateType, certificate);
+                        return Certificate.InstancesCreated - before;
+                    });
+                    captured.TrySetResult(worker);
+                    await started.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    if (!escaped)
+                    {
+                        release.TrySetResult(true);
+                        await worker.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    }
+                }
+            });
+            try
+            {
+                ServiceResult result = await InvokeApplyChangesAsync(manager, context).ConfigureAwait(false);
+                Assert.That(ServiceResult.IsGood(result), Is.True);
+                await manager.DrainPendingApplyChangesAsync(timeout.Token).ConfigureAwait(false);
+                release.TrySetResult(true);
+                Task<long> worker = await captured.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                long allocated = await worker.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(allocated, Is.EqualTo(escaped ? 0 : 1));
+            }
+            finally
+            {
+                release.TrySetResult(true);
+                if (captured.Task.Status == TaskStatus.RanToCompletion)
+                {
+                    Task<long> worker = await captured.Task.ConfigureAwait(false);
+                    await worker.WaitAsync(timeout.Token).ConfigureAwait(false);
+                }
+                await manager.DrainPendingApplyChangesAsync(timeout.Token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// A coordinator failure releases provisional certificate handles and preserves the original outcome.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ApplyChangesCoordinatorFailureReleasesProvisionalRotationsAsync(bool cancellation)
+        {
+            long outstanding = Certificate.InstancesLeaked;
+            IServerInternal serverInternal = m_server.CurrentInstance;
+            var coordinator = new Mock<IPushConfigurationTransactionCoordinator>();
+            using (var manager = new ConfigurationNodeManager(
+                serverInternal, m_fixture.Config, serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                timeProvider: null, coordinator.Object, pendingKeyStore: null))
+            using (Certificate certificate = CertificateBuilder
+                .Create("CN=FailedRotation " + Guid.NewGuid().ToString("N")[..8])
+                .SetRSAKeySize(2048)
+                .CreateForRSA())
+            {
+                var sessionId = new NodeId(Guid.NewGuid(), 1);
+                var certificateType = new NodeId(Guid.NewGuid(), 1);
+                ISystemContext context = CreateAdminContextForSession(sessionId);
+                Exception failure = cancellation
+                    ? new OperationCanceledException("Apply coordinator canceled.")
+                    : new InvalidOperationException("Apply coordinator failed.");
+                coordinator.Setup(value => value.ApplyChangesAsync(
+                    sessionId, It.IsAny<PushConfigurationApplyEffects>(), It.IsAny<CancellationToken>()))
+                    .Callback(() => InvokeRegisterPendingRotation(manager, certificateType, certificate))
+                    .Returns(new ValueTask<ServiceResult>(Task.FromException<ServiceResult>(failure)));
+
+                Exception? actual = await Assert.CatchAsync<Exception>(
+                    async () => await InvokeApplyChangesAsync(manager, context).ConfigureAwait(false))
+                    .ConfigureAwait(false);
+                Assert.That(actual, Is.SameAs(failure));
+                coordinator.Verify(value => value.ApplyChangesAsync(
+                    sessionId, It.IsAny<PushConfigurationApplyEffects>(), It.IsAny<CancellationToken>()), Times.Once);
+                await manager.DrainPendingApplyChangesAsync().ConfigureAwait(false);
+            }
+            Assert.That(Certificate.InstancesLeaked, Is.EqualTo(outstanding));
         }
 
         [Test]
@@ -3528,11 +3541,7 @@ namespace Opc.Ua.Server.Tests
                 }
             });
 
-            FieldInfo pendingApplyChangesTaskField = typeof(ConfigurationNodeManager).GetField(
-                "m_pendingApplyChangesTask",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_pendingApplyChangesTask not found.");
-            var beforeTask = (Task)pendingApplyChangesTaskField.GetValue(manager)!;
+            Task beforeTask = manager.PushConfiguration.ApplyChanges.PendingApplyChangesTask;
 
             // CA2025: rotatedCertificate is only read (its RawData copied)
             // synchronously inside CommitAsync before the pause below, so
@@ -3554,7 +3563,7 @@ namespace Opc.Ua.Server.Tests
             ServiceResult firstResult = await firstApply.ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(firstResult), Is.True, "the first, legitimate commit must still succeed");
 
-            var afterTask = (Task)pendingApplyChangesTaskField.GetValue(manager)!;
+            Task afterTask = manager.PushConfiguration.ApplyChanges.PendingApplyChangesTask;
             Assert.That(
                 ReferenceEquals(beforeTask, afterTask),
                 Is.False,
@@ -3575,22 +3584,13 @@ namespace Opc.Ua.Server.Tests
             ConfigurationNodeManager manager,
             ISystemContext context)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "ApplyChangesAsync",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method ApplyChangesAsync not found.");
-
-            var valueTask = (ValueTask<ServiceResult>)method.Invoke(
-                manager,
-                [
-                    context,
-                    null,
-                    NodeId.Null,
-                    ArrayOf<Variant>.Empty,
-                    new System.Collections.Generic.List<Variant>(),
-                    CancellationToken.None
-                ])!;
-            return await valueTask.ConfigureAwait(false);
+            return await manager.PushConfiguration.ApplyChanges.ApplyChangesAsync(
+                context,
+                null!,
+                NodeId.Null,
+                ArrayOf<Variant>.Empty,
+                [],
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -3605,11 +3605,7 @@ namespace Opc.Ua.Server.Tests
             NodeId certificateType,
             Certificate oldCertificateWithKey)
         {
-            MethodInfo method = typeof(ConfigurationNodeManager).GetMethod(
-                "RegisterPendingRotation",
-                BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Method RegisterPendingRotation not found.");
-            method.Invoke(manager, [certificateType, oldCertificateWithKey]);
+            manager.CertificatePush.RegisterPendingRotation(certificateType, oldCertificateWithKey);
         }
 
         [Test]
@@ -4098,7 +4094,10 @@ namespace Opc.Ua.Server.Tests
             Assert.That(result.CertificateRequest.Length, Is.GreaterThan(0));
         }
 
-        private static SessionSystemContext CreateAdminContext()
+        /// <summary>
+        /// Creates an administrative request using the running server's metadata.
+        /// </summary>
+        private ServerSystemContext CreateAdminContext()
         {
             return CreateContext(
                 UserTokenType.UserName,
@@ -4106,12 +4105,18 @@ namespace Opc.Ua.Server.Tests
                 ObjectIds.WellKnownRole_SecurityAdmin);
         }
 
-        private static SessionSystemContext CreateAnonymousContext()
+        /// <summary>
+        /// Creates an anonymous request using the running server's metadata.
+        /// </summary>
+        private ServerSystemContext CreateAnonymousContext()
         {
             return CreateContext(UserTokenType.Anonymous, MessageSecurityMode.SignAndEncrypt);
         }
 
-        private static SessionSystemContext CreateContext(
+        /// <summary>
+        /// Creates a request with the selected identity and the server's real audit type tables.
+        /// </summary>
+        private ServerSystemContext CreateContext(
             UserTokenType tokenType,
             MessageSecurityMode securityMode,
             params NodeId[] grantedRoles)
@@ -4128,11 +4133,7 @@ namespace Opc.Ua.Server.Tests
                 RequestType.Call,
                 RequestLifetime.None,
                 identity.Object);
-            return new SessionSystemContext(operationContext, s_telemetry)
-            {
-                NamespaceUris = new NamespaceTable(),
-                ServerUris = new StringTable()
-            };
+            return new ServerSystemContext(m_server.CurrentInstance, operationContext);
         }
 
         /// <summary>
@@ -4141,7 +4142,7 @@ namespace Opc.Ua.Server.Tests
         /// always resolves to <see cref="NodeId.Null"/>) so cross-Session
         /// PushManagement transaction ownership can be exercised.
         /// </summary>
-        private static SessionSystemContext CreateAdminContextForSession(NodeId sessionId)
+        private ServerSystemContext CreateAdminContextForSession(NodeId sessionId)
         {
             var identity = new Mock<IUserIdentity>();
             identity.Setup(i => i.TokenType).Returns(UserTokenType.UserName);
@@ -4161,11 +4162,7 @@ namespace Opc.Ua.Server.Tests
                 RequestType.Call,
                 RequestLifetime.None,
                 session.Object);
-            return new SessionSystemContext(operationContext, s_telemetry)
-            {
-                NamespaceUris = new NamespaceTable(),
-                ServerUris = new StringTable()
-            };
+            return new ServerSystemContext(m_server.CurrentInstance, operationContext);
         }
     }
 }

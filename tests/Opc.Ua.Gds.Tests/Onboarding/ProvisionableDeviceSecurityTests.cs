@@ -1,26 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
- * OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR
- * OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
- * ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Buffers.Binary;
@@ -1475,7 +1454,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             }
             if (legacyVersion)
             {
-                checkpoint = checkpoint.AsSpan(0, checkpoint.Length - 1).ToArray();
+                checkpoint = checkpoint.AsSpan(0, checkpoint.Length - 17).ToArray();
                 BinaryPrimitives.WriteUInt32LittleEndian(checkpoint, 1);
                 await m_secrets.SetAsync(
                     captured ?? throw new AssertionException("Installation did not publish its checkpoint."),
@@ -2241,6 +2220,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(provider.GetRequiredService<IProvisionableDeviceSecurity>(),
                 Is.SameAs(provider.GetRequiredService<ProvisionableDeviceSecurity>()));
             Assert.That(provider.GetRequiredService<IProvisionableDeviceRegistrarConfiguration>(),
+                Is.SameAs(provider.GetRequiredService<ProvisionableDeviceSecurity>()));
+            Assert.That(provider.GetRequiredService<IProvisionableDevicePullInstallation>(),
+                Is.SameAs(provider.GetRequiredService<ProvisionableDeviceSecurity>()));
+            Assert.That(provider.GetRequiredService<IProvisionableDevicePullInstallationRecovery>(),
                 Is.SameAs(provider.GetRequiredService<ProvisionableDeviceSecurity>()));
             Assert.That(provider.GetRequiredService<IPushConfigurationAuthorization>(),
                 Is.SameAs(provider.GetRequiredService<ProvisionableDeviceSecurity>()));

@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -70,8 +44,8 @@ namespace Opc.Ua.Security.Pkcs11
     /// destructors behind (from itself or from the crypto library it pulls in).
     /// A worker thread that exits after the unload then calls into unmapped
     /// code and the process crashes. Holding one extra loader reference keeps
-    /// the image mapped; <c>C_Initialize</c> and <c>C_Finalize</c> still run
-    /// per library exactly as before.
+    /// the image mapped; the shared library lifetime still balances
+    /// <c>C_Initialize</c> and <c>C_Finalize</c>.
     /// </remarks>
     internal sealed class DefaultPkcs11LibraryLoader : IPkcs11LibraryLoader
     {
@@ -99,8 +73,16 @@ namespace Opc.Ua.Security.Pkcs11
                 factories,
                 modulePath,
                 AppType.MultiThreaded);
-            Pin(modulePath);
-            return library;
+            try
+            {
+                Pin(modulePath);
+                return library;
+            }
+            catch
+            {
+                library.Dispose();
+                throw;
+            }
         }
 
         /// <summary>
@@ -133,6 +115,6 @@ namespace Opc.Ua.Security.Pkcs11
 
         private readonly Func<string, bool> m_tryPin;
         private readonly Lock m_pinLock = new();
-        private readonly HashSet<string> m_pinned = new(StringComparer.Ordinal);
+        private readonly HashSet<string> m_pinned = new(Pkcs11ModulePath.Comparer);
     }
 }

@@ -15,6 +15,7 @@ function Test-PreviewPackageId {
             'OPCFoundation.NetStandard.Opc.Ua.Mcp.Positioning',
             'OPCFoundation.NetStandard.Opc.Ua.Mcp.WotCon',
             'OPCFoundation.NetStandard.Opc.Ua.Mcp.XRegistry',
+            'OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo',
             'OPCFoundation.NetStandard.Opc.Ua.OpenUsd.Connector',
             'OPCFoundation.NetStandard.Opc.Ua.OpenUsd.Connector.Viewer')
 }

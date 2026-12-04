@@ -1,31 +1,7 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
 
 using System;
 using System.Collections.Generic;
@@ -37,6 +13,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Schema;
@@ -44,6 +21,7 @@ using Opc.Ua.Server.AliasNames;
 using Opc.Ua.Server.RuntimeNodeSet;
 using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Server.Tests.RuntimeNodeSet;
+using static Opc.Ua.Server.Tests.NodeManager.LifecycleInspection;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -77,25 +55,29 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         })));
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             NodeManagerRegistration? registration = null;
-            await using (IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Add(factory.Object)]).ConfigureAwait(false))
+            await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(factory.Object)]).ConfigureAwait(false))
             {
                 Assert.That(registry.Stores, Does.Not.Contain(store));
                 if (publish)
                 {
-                    NodeManagerBatchResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
+                    LifecycleResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
                     Assert.That(result.CleanupFailure, Is.Null);
-                    registration = result.Registrations[0];
+                    registration = Registration(result.Registrations[0]);
                     Assert.That(registry.Stores.Contains(store), Is.EqualTo(register));
                 }
             }
             if (registration is not null)
             {
-                await using IPreparedNodeManagerBatch removal = await lifecycle.PrepareAsync(
-                    [NodeManagerBatchChange.Remove(registration)]).ConfigureAwait(false);
-                NodeManagerBatchResult result = await removal.CommitAsync(_ => default).ConfigureAwait(false);
+                await using ILifecycleWriter exactWriter1 = await Capture(
+                    m_server.NodeManagerLifecycle, registration).BeginAsync(
+                    CancellationToken.None).ConfigureAwait(false);
+                await using IPreparedChanges removal = await exactWriter1.PrepareAsync(
+                    [LifecycleChange.Remove(registration.Slot)]).ConfigureAwait(false);
+                LifecycleResult result = await removal.CommitAsync(_ => default).ConfigureAwait(false);
+                await exactWriter1.DisposeAsync().ConfigureAwait(false);
                 Assert.That(result.CleanupFailure, Is.Null);
-                await result.Retirement.ConfigureAwait(false);
+                await result.Retired.ConfigureAwait(false);
             }
             Assert.That(registry.Stores, Does.Not.Contain(store));
         }
@@ -132,14 +114,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             IAliasNameStore[] originalStores = registry.Stores.ToArray();
             var managers = new List<AliasNameNodeManager>();
-            NodeManagerRegistration current = await lifecycle.AddAsync(CreateFactory(originalStore), ct)
-                .ConfigureAwait(false);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(current.NodeManager);
+            LifecycleResult publicationResult1 = await CommitChangeAsync(
+                lifecycle, LifecycleChange.Add(CreateFactory(originalStore)), ct).ConfigureAwait(false);
+            NodeManagerRegistration current = RequireRegistration(publicationResult1.Registrations[0]);
+            NodeManagerGeneration generation = Generations.GetOrCreate(current.NodeManager);
             Assert.That(generation.Gate.TryEnter(out int stripe), Is.True);
-            NodeManagerBatchResult? publication = null;
+            LifecycleResult? publication = null;
             try
             {
-                Assert.That(NodeManagerGenerationRegistry.TryGet(managers[0], out NodeManagerGeneration? original),
+                Assert.That(Generations.TryGet(managers[0], out NodeManagerGeneration? original),
                     Is.True);
                 Assert.That(original, Is.SameAs(generation));
                 ChangePreparer.StagingServer? claim = ChangePreparer.GetServer(current.NodeManager);
@@ -148,23 +131,26 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(ChangePreparer.GetServer(new AsyncNodeManagerAdapter(managers[0].SyncNodeManager)),
                     Is.SameAs(claim));
                 Assert.That(registry.GetStoreForCategory(category), Is.SameAs(originalStore));
-                await using (IPreparedNodeManagerBatch replacement = await lifecycle.PrepareAsync(
-                    [NodeManagerBatchChange.Replace(current, CreateFactory(replacementStore))], ct)
+                await using ILifecycleWriter exactWriter2 = await Capture(
+                    m_server.NodeManagerLifecycle, current).BeginAsync(ct).ConfigureAwait(false);
+                await using (IPreparedChanges replacement = await exactWriter2.PrepareAsync(
+                    [LifecycleChange.Replace(current.Slot, CreateFactory(replacementStore))], ct)
                     .ConfigureAwait(false))
                 {
                     Assert.That(registry.GetStoreForCategory(category), Is.SameAs(originalStore));
                     if (publish)
                     {
                         publication = await replacement.CommitAsync(_ => default, ct).ConfigureAwait(false);
-                        current = replacement.Registrations[0];
-                        Assert.That(NodeManagerGenerationRegistry.GetOrCreate(current.NodeManager).Slot,
+                        await exactWriter2.DisposeAsync().ConfigureAwait(false);
+                        current = Registration(replacement.Registrations[0]);
+                        Assert.That(Generations.GetOrCreate(current.NodeManager).Slot,
                             Is.SameAs(generation.Slot));
                         Assert.That(generation.Slot.Id, Is.EqualTo(current.Id));
-                        Assert.That(NodeManagerGenerationRegistry.TryGet(managers[1], out NodeManagerGeneration? next),
+                        Assert.That(Generations.TryGet(managers[1], out NodeManagerGeneration? next),
                             Is.True);
                         Assert.That(next, Is.SameAs(generation.Slot.Current));
                         Assert.That(publication.CleanupFailure, Is.Null);
-                        Assert.That(publication.Retirement.IsCompleted, Is.False);
+                        Assert.That(publication.Retired.IsCompleted, Is.False);
                         Assert.That(registry.GetStoreForCategory(category), Is.SameAs(replacementStore));
                     }
                 }
@@ -172,7 +158,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 stripe = -1;
                 if (publication is not null)
                 {
-                    await publication.Retirement.WaitAsync(ct).ConfigureAwait(false);
+                    await publication.Retired.WaitAsync(ct).ConfigureAwait(false);
                     Mock.Get(managers[0]).Verify(manager => manager.DisposeAsync(), Times.Once);
                 }
                 Assert.That(registry.GetStoreForCategory(category),
@@ -189,7 +175,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 if (publication is not null)
                 {
-                    await publication.Retirement.WaitAsync(cleanup.Token).ConfigureAwait(false);
+                    await publication.Retired.WaitAsync(cleanup.Token).ConfigureAwait(false);
                 }
                 await RemoveAndRetireAsync(lifecycle, current, cleanup.Token).ConfigureAwait(false);
             }
@@ -213,21 +199,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
                                 NamespaceUri = uri,
                                 MaterializeAliasNodes = false,
                                 RefreshAliasNodesOnChange = false
-                            }) { CallBase = true };
+                            })
+                        { CallBase = true };
                         manager.As<INodeManagerReloadParticipant>().Setup(owner => owner.PrepareReloadAsync(
                             It.IsAny<IAsyncNodeManager>(), It.IsAny<CancellationToken>()))
                             .Returns(new ValueTask<ArrayOf<LocalReference>>([]));
                         managers.Add(manager.Object);
                         if (adapted)
                         {
-                            var adapter = new Mock<AsyncNodeManagerAdapter>(manager.Object.SyncNodeManager)
-                            {
-                                CallBase = true
-                            };
-                            adapter.As<INodeManagerReloadParticipant>().Setup(owner => owner.PrepareReloadAsync(
-                                It.IsAny<IAsyncNodeManager>(), It.IsAny<CancellationToken>()))
-                                .Returns(new ValueTask<ArrayOf<LocalReference>>([]));
-                            return new ValueTask<IAsyncNodeManager>(adapter.Object);
+                            return new ValueTask<IAsyncNodeManager>(
+                                new AsyncNodeManagerAdapter(manager.Object.SyncNodeManager));
                         }
                         return new ValueTask<IAsyncNodeManager>(manager.Object);
                     });
@@ -241,6 +222,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <param name="register">Whether readiness registers the store with the server.</param>
         [TestCase(false)]
         [TestCase(true)]
+        [NoFixtureServer]
         public async Task InitialAliasFactoryRegistersAtReadinessAsync(bool register)
         {
             using var store = new InMemoryAliasNameStore([]);
@@ -264,11 +246,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 UriScheme = Utils.UriSchemeOpcTcp,
                 SecurityNone = true,
+                ReuseCachedCertificates = true,
                 AutoAccept = true
             };
             try
             {
-                LifecycleTestServer server = await fixture.StartAsync(Path.Combine(m_pkiRoot, "initial-alias"))
+                LifecycleTestServer server = await fixture.StartAsync(
+                    Path.Combine(m_pkiRoot, "initial-alias"))
                     .ConfigureAwait(false);
                 IAliasNameStoreRegistry registry =
                     ((IAliasNameStoreRegistryProvider)server.CurrentInstance).AliasNameStoreRegistry;
@@ -290,15 +274,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             long revision = lifecycle.Revision;
             int namespaceCount = m_server.CurrentInstance.NamespaceUris.Count;
-            await using (IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Add(new RuntimeNodeSetNodeManagerFactory(
+            await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(new RuntimeNodeSetNodeManagerFactory(
                     CreateOptions(kModelNamespaceUri, kFirstRegistrationValue)))]).ConfigureAwait(false))
             {
                 Assert.That(lifecycle.Revision, Is.EqualTo(revision));
                 Assert.That(m_server.CurrentInstance.NamespaceUris.Count, Is.EqualTo(namespaceCount));
                 if (publish)
                 {
-                    NodeManagerBatchResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
+                    LifecycleResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
                     Assert.That(result.CleanupFailure, Is.Null);
                     Assert.That(result.Revision, Is.EqualTo(revision + 1));
                 }
@@ -341,10 +325,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(server.NamespaceUris.Count, Is.EqualTo(namespaceCount));
                     return candidate;
                 });
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             int namespaceIndex;
-            await using (IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Add(factory.Object)], null).ConfigureAwait(false))
+            await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(factory.Object)]).ConfigureAwait(false))
             {
                 IAsyncNodeManager manager = RequireLifecycleValue(candidate);
                 Assert.That(manager.NamespaceUris, Does.Not.Contain(discoveredUri));
@@ -354,7 +338,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(server.NamespaceUris.Count, Is.EqualTo(namespaceCount));
                 if (publish)
                 {
-                    NodeManagerBatchResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
+                    LifecycleResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
                     Assert.That(result.CleanupFailure, Is.Null);
                 }
             }
@@ -402,11 +386,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IAsyncNodeManager>(manager.Object));
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             int discoveredIndex;
             int removedIndex;
-            await using (IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Add(factory.Object)], null).ConfigureAwait(false))
+            await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(factory.Object)]).ConfigureAwait(false))
             {
                 NamespaceTable staged = ChangePreparer.GetServer(manager.Object)!.NamespaceUris;
                 discoveredIndex = staged.GetIndex(discoveredUri);
@@ -417,7 +401,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(server.NamespaceUris.Count, Is.EqualTo(namespaceCount));
                 if (publish)
                 {
-                    NodeManagerBatchResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
+                    LifecycleResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
                     Assert.That(result.CleanupFailure, Is.Null);
                 }
             }
@@ -472,10 +456,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             failingFactory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new IOException("Later factory failed."));
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
-            await Assert.ThatAsync(() => lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Add(factory.Object), NodeManagerBatchChange.Add(failingFactory.Object)],
-                null).AsTask(), Throws.TypeOf<IOException>()).ConfigureAwait(false);
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            await Assert.ThatAsync(
+                () => lifecycle.PrepareAsync(
+                [LifecycleChange.Add(
+                factory.Object), LifecycleChange.Add(
+                failingFactory.Object)]).AsTask(), Throws.TypeOf<IOException>()).ConfigureAwait(false);
             Assert.That(host.RoutingRevision, Is.SameAs(initial));
             Assert.That(server.NamespaceUris.Count, Is.EqualTo(namespaceCount));
             Assert.That(GetBranchRegistrations(lifecycle).IsEmpty, Is.True);
@@ -493,6 +479,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var first = new ChangePreparer(m_server.CurrentInstance);
             var second = new ChangePreparer(m_server.CurrentInstance);
             Mock<IAsyncNodeManager> manager = CreateLifecycleNodeManager(kModelNamespaceUri);
+            manager.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(manager.Object));
             IAsyncNodeManager resource = manager.Object;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
@@ -537,10 +524,177 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A raw binding created by a private factory follows its facade through publication or abort.
+        /// </summary>
+        /// <param name="publish">Whether the candidate is published instead of abandoned.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PrivateForwardedRawBindingFollowsCandidateLifetimeAsync(bool publish)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            const string uri = kModelNamespaceUri + ":PrivateForwardedBinding";
+            Mock<IAsyncNodeManager> facade = CreateLifecycleNodeManager(uri);
+            var factory = new Mock<IAsyncNodeManagerFactory>();
+            TestableAsyncCustomNodeManager? resource = null;
+            MonitoredNode2? monitored = null;
+            IServerInternal? staged = null;
+            bool admittedDuringFactory = true;
+            factory.Setup(value => value.CreateAsync(
+                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((
+                    IServerInternal candidateServer,
+                    ApplicationConfiguration configuration,
+                    CancellationToken _) =>
+                {
+                    staged = candidateServer;
+                    var owner = new TestableAsyncCustomNodeManager(
+                        candidateServer, configuration, false, NullLogger.Instance, uri);
+                    resource = owner;
+                    facade.SetupGet(value => value.SyncNodeManager).Returns(owner.SyncNodeManager);
+                    var root = new BaseObjectState(null)
+                    {
+                        NodeId = new NodeId("private-forwarded-root", owner.NamespaceIndex)
+                    };
+                    monitored = new MonitoredNode2(owner, candidateServer, root);
+                    admittedDuringFactory = MasterNodeManager.TryCaptureItemEmission(
+                        candidateServer, owner, monitored.Generation, out var admission);
+                    admission?.Dispose();
+                    return new ValueTask<IAsyncNodeManager>(facade.Object);
+                });
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            NodeManagerRegistration? registration = null;
+            try
+            {
+                await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                    [LifecycleChange.Add(factory.Object)], timeout.Token).ConfigureAwait(false))
+                {
+                    MonitoredNode2 source = RequireLifecycleValue(monitored);
+                    TestableAsyncCustomNodeManager owner = RequireLifecycleValue(resource);
+                    IServerInternal candidateServer = RequireLifecycleValue(staged);
+                    NodeManagerGeneration candidate =
+                        NodeManagerGenerationRegistry.Of(candidateServer).GetOrCreate(facade.Object);
+                    Assert.That(RequireLifecycleValue(source.Generation)
+                        .TryGetGeneration(out NodeManagerGeneration? bound), Is.True);
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(admittedDuringFactory, Is.False);
+                        Assert.That(bound!.NodeManager, Is.SameAs(owner));
+                        Assert.That(bound, Is.Not.SameAs(candidate));
+                        Assert.That(candidate.NodeManager, Is.SameAs(facade.Object));
+                        Assert.That(bound!.Gate, Is.SameAs(candidate.Gate));
+                        Assert.That(candidate.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
+                    });
+                    bool beforePublication = MasterNodeManager.TryCaptureItemEmission(
+                        candidateServer, owner, source.Generation, out var before);
+                    before?.Dispose();
+                    Assert.That(beforePublication, Is.False);
+
+                    if (publish)
+                    {
+                        LifecycleResult result = await prepared.CommitAsync(_ => default, timeout.Token)
+                            .ConfigureAwait(false);
+                        Assert.That(result.CleanupFailure, Is.Null);
+                        registration = RequireRegistration(result.Registrations[0]);
+                        Assert.That(candidate.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
+                        bool afterPublication = MasterNodeManager.TryCaptureItemEmission(
+                            candidateServer, owner, source.Generation, out var after);
+                        try
+                        {
+                            Assert.That(afterPublication, Is.True);
+                            Assert.That(after?.Generation, Is.SameAs(candidate));
+                            Assert.That(after?.Generation.Gate, Is.SameAs(candidate.Gate));
+                        }
+                        finally
+                        {
+                            after?.Dispose();
+                        }
+
+                        bool eventAdmitted = MasterNodeManager.TryCaptureSourceEmission(
+                            candidateServer, owner, out var eventAdmission, source.Generation);
+                        using MasterNodeManager.SourceEmissionOrigin? origin = eventAdmission?.TransferToOrigin();
+                        Assert.That(eventAdmitted, Is.True);
+                        Assert.That(origin, Is.Not.Null);
+                        bool childAdmitted = MasterNodeManager.TryCaptureSourceEmission(
+                            candidateServer, owner, out var child, source.Generation,
+                            context: origin!.CreateContext(owner.SystemContext));
+                        using (child)
+                        {
+                            Assert.That(childAdmitted, Is.True);
+                            Assert.That(child?.Generation, Is.SameAs(candidate));
+                        }
+
+                        // Another facade can identify the same raw manager without owning this route.
+                        Mock<IAsyncNodeManager> otherFacade = CreateLifecycleNodeManager(uri);
+                        otherFacade.SetupGet(value => value.SyncNodeManager).Returns(owner.SyncNodeManager);
+                        var otherGeneration = new NodeManagerGeneration(
+                            new NodeManagerSlot(), 1, otherFacade.Object, NodeManagerGenerationState.Prepared);
+                        NodeManagerGeneration otherSource = otherGeneration.CreateForwardedSourceView(owner);
+                        bool wrongFacadeAdmitted = MasterNodeManager.TryCaptureSourceEmission(
+                            candidateServer, owner, out var wrongFacade, otherSource.Reference,
+                            context: origin!.CreateContext(owner.SystemContext));
+                        wrongFacade?.Dispose();
+                        Assert.That(wrongFacadeAdmitted, Is.False);
+                        GC.KeepAlive(otherSource);
+                        GC.KeepAlive(otherGeneration);
+                    }
+                }
+
+                if (registration is not null)
+                {
+                    await RemoveAndRetireAsync(lifecycle, registration, timeout.Token).ConfigureAwait(false);
+                    registration = null;
+                }
+
+                MonitoredNode2 detachedSource = RequireLifecycleValue(monitored);
+                bool admittedAfterCleanup = MasterNodeManager.TryCaptureItemEmission(
+                    RequireLifecycleValue(staged), RequireLifecycleValue(resource),
+                    detachedSource.Generation, out var afterCleanup);
+                afterCleanup?.Dispose();
+                Assert.That(admittedAfterCleanup, Is.False);
+                if (!publish)
+                {
+                    Assert.That(RequireLifecycleValue(detachedSource.Generation)
+                        .TryGetGeneration(out NodeManagerGeneration? bound), Is.True);
+                    Assert.That(bound!.Gate.TryEnter(out int _), Is.False);
+                }
+                facade.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
+            }
+            finally
+            {
+                try
+                {
+                    if (registration is not null)
+                    {
+                        await RemoveAndRetireAsync(lifecycle, registration, timeout.Token).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    try
+                    {
+                        if (monitored is not null)
+                        {
+                            await monitored.DisposeAsync().ConfigureAwait(false);
+                        }
+                    }
+                    finally
+                    {
+                        if (resource is not null)
+                        {
+                            await resource.DisposeAsync().ConfigureAwait(false);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
         /// A factory cannot restore a retired owner while an admitted operation still prevents its reclamation.
         /// </summary>
         /// <param name="synchronous">Whether a fresh adapter returns the same synchronous resource identity.</param>
-        /// <param name="roundtrip">Whether a fresh adapter wraps the retiring asynchronous resource's sync facade.</param>
+        /// <param name="roundtrip">
+        /// Whether a fresh adapter wraps the retiring asynchronous resource's sync facade.
+        /// </param>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
@@ -556,43 +710,43 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     if (synchronous)
                     {
-                        var adapter = new Mock<AsyncNodeManagerAdapter>(
-                            new ReferenceSynchronousNodeManager(server, configuration)) { CallBase = true };
-                        adapter.As<INodeManagerReloadParticipant>().Setup(value => value.PrepareReloadAsync(
-                            It.IsAny<IAsyncNodeManager>(), It.IsAny<CancellationToken>()))
-                            .Returns(new ValueTask<ArrayOf<LocalReference>>([]));
-                        return new ValueTask<IAsyncNodeManager>(adapter.Object);
+                        return new ValueTask<IAsyncNodeManager>(new AsyncNodeManagerAdapter(
+                            new ReferenceSynchronousNodeManager(server, configuration)));
                     }
                     tracked = new TrackingLifecycleNodeManager(
                         server, configuration, m_logger, kModelNamespaceUri, kFirstRegistrationValue);
                     return new ValueTask<IAsyncNodeManager>(tracked);
                 });
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
-            NodeManagerRegistration original = await lifecycle.AddAsync(factory.Object, timeout.Token)
-                .ConfigureAwait(false);
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.GetOrCreate(original.NodeManager);
+            LifecycleResult publicationResult2 = await CommitChangeAsync(
+                lifecycle, LifecycleChange.Add(factory.Object), timeout.Token).ConfigureAwait(false);
+            NodeManagerRegistration original = RequireRegistration(publicationResult2.Registrations[0]);
+            NodeManagerGeneration generation = Generations.GetOrCreate(original.NodeManager);
             ChangePreparer.StagingServer? originalClaim = ChangePreparer.GetServer(original.NodeManager);
             Assert.That(originalClaim, Is.Not.Null);
             Assert.That(generation.Gate.TryEnter(out int stripe), Is.True);
             NodeManagerRegistration current = original;
-            NodeManagerBatchResult? publication = null;
+            LifecycleResult? publication = null;
             try
             {
-                await using (IPreparedNodeManagerBatch replacement = await lifecycle.PrepareAsync(
-                    [NodeManagerBatchChange.Replace(original, new RuntimeNodeSetNodeManagerFactory(
+                await using ILifecycleWriter exactWriter3 = await Capture(
+                    m_server.NodeManagerLifecycle, original).BeginAsync(timeout.Token).ConfigureAwait(false);
+                await using (IPreparedChanges replacement = await exactWriter3.PrepareAsync(
+                    [LifecycleChange.Replace(original.Slot, new RuntimeNodeSetNodeManagerFactory(
                         CreateOptions(kModelNamespaceUri, kSecondRegistrationValue)))], timeout.Token)
                     .ConfigureAwait(false))
                 {
                     publication = await replacement.CommitAsync(_ => default, timeout.Token).ConfigureAwait(false);
-                    current = replacement.Registrations[0];
+                    await exactWriter3.DisposeAsync().ConfigureAwait(false);
+                    current = Registration(replacement.Registrations[0]);
                 }
                 Assert.That(publication.CleanupFailure, Is.Null);
-                Assert.That(publication.Retirement.IsCompleted, Is.False);
+                Assert.That(publication.Retired.IsCompleted, Is.False);
                 Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
                 Task drain = generation.Gate.WaitForDrainAsync();
                 Assert.That(drain.IsCompleted, Is.False);
                 NodeManagerGeneration replacementGeneration =
-                    NodeManagerGenerationRegistry.GetOrCreate(current.NodeManager);
+                    Generations.GetOrCreate(current.NodeManager);
                 Assert.That(replacementGeneration.Slot, Is.SameAs(generation.Slot));
                 var host = (IDynamicNodeManagerBatchHost)m_server.CurrentInstance.NodeManager;
                 NodeManagerRoutingTable.RoutingSnapshot view = host.RoutingRevision;
@@ -605,20 +759,26 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(reused);
 
-                await Assert.ThatAsync(() => lifecycle.PrepareAsync(
-                    [NodeManagerBatchChange.Replace(current, reuseFactory.Object)], timeout.Token).AsTask(),
+                await Assert.ThatAsync(async () =>
+                {
+                    await using ILifecycleWriter writer = await LifecycleInspection.Capture(
+                        lifecycle, current).BeginAsync(timeout.Token).ConfigureAwait(false);
+                    await using IPreparedChanges prepared = await writer.PrepareAsync(
+                        [LifecycleChange.Replace(
+                        current.Slot, reuseFactory.Object)], timeout.Token).ConfigureAwait(false);
+                },
                     Throws.TypeOf<NodeManagerAlreadyRegisteredException>()).ConfigureAwait(false);
 
                 reuseFactory.Verify(value => value.CreateAsync(
                     It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
                     Times.Once);
-                Assert.That(NodeManagerGenerationRegistry.TryGet(reused, out NodeManagerGeneration? retained), Is.True);
+                Assert.That(Generations.TryGet(reused, out NodeManagerGeneration? retained), Is.True);
                 Assert.That(retained, Is.SameAs(generation));
                 Assert.That(ChangePreparer.GetServer(reused), Is.SameAs(originalClaim));
                 Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
                 Assert.That(generation.Gate.WaitForDrainAsync(), Is.SameAs(drain));
                 Assert.That(drain.IsCompleted, Is.False);
-                Assert.That(publication.Retirement.IsCompleted, Is.False);
+                Assert.That(publication.Retired.IsCompleted, Is.False);
                 Assert.That(host.RoutingRevision, Is.SameAs(view));
                 Assert.That(lifecycle.Revision, Is.EqualTo(revision));
                 Assert.That(lifecycle.Registrations.Find(value => value.Id == current.Id), Is.SameAs(current));
@@ -634,7 +794,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 generation.Gate.Exit(stripe);
                 if (publication is not null)
                 {
-                    await publication.Retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    await publication.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
                 }
                 await RemoveAndRetireAsync(lifecycle, current, timeout.Token).ConfigureAwait(false);
             }
@@ -651,6 +811,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// Rejects unsupported factories before creating or owning initial candidates.
         /// </summary>
         [Test]
+        [NoFixtureServer]
         public async Task InitialPublicationRejectsUnsupportedFactoryBeforeCandidateEffectsAsync()
         {
             var candidate = new Mock<IAsyncNodeManagerFactory>(MockBehavior.Strict);
@@ -667,12 +828,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 UriScheme = Utils.UriSchemeOpcTcp,
                 SecurityNone = true,
+                ReuseCachedCertificates = true,
                 AutoAccept = true
             };
             try
             {
+                string pki = Path.Combine(m_pkiRoot, "foreign-factory");
                 ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                    await fixture.StartAsync(Path.Combine(m_pkiRoot, "foreign-factory")).ConfigureAwait(false))
+                    await fixture.StartAsync(pki).ConfigureAwait(false))
                     .ConfigureAwait(false);
                 Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
                 Assert.That(failure.InnerException, Is.TypeOf<NotSupportedException>());
@@ -690,6 +853,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        [NoFixtureServer]
         public async Task PreparedBatchFactoryOwnershipEndsWithServerLifetimeAsync()
         {
             IEncodeableFactory factory = EncodeableFactory.Create();
@@ -698,6 +862,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 UriScheme = Utils.UriSchemeOpcTcp,
                 SecurityNone = true,
+                ReuseCachedCertificates = true,
                 AutoAccept = true
             };
             string pki = Path.Combine(m_pkiRoot, "factory-lifetime");
@@ -716,11 +881,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 LifecycleTestServer second = await fixture.StartAsync(pki).ConfigureAwait(false);
                 Assert.That(second.CurrentInstance.Factory, Is.SameAs(factory));
                 Assert.That(second.CurrentInstance.Factory.TryGetEncodeableType(alias, out _), Is.True);
-                var lifecycle = (INodeManagerBatchLifecycle)second.NodeManagerLifecycle;
-                await using IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                    [NodeManagerBatchChange.Add(new RuntimeNodeSetNodeManagerFactory(
-                        CreateBatchComplexTypeOptions(false)))], null).ConfigureAwait(false);
-                NodeManagerBatchResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
+                INodeManagerLifecycle lifecycle = second.NodeManagerLifecycle;
+                await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                    [LifecycleChange.Add(new RuntimeNodeSetNodeManagerFactory(
+                        CreateBatchComplexTypeOptions(false)))]).ConfigureAwait(false);
+                LifecycleResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
                 Assert.That(result.CleanupFailure, Is.Null);
             }
             finally
@@ -732,19 +897,24 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public async Task PreparedBatchAliasIsPrivateWhenComplexTypeLoadingIsDisabledAsync()
         {
-            NodeManagerRegistration current = await m_server.NodeManagerLifecycle.AddRuntimeNodeSetAsync(
-                CreateBatchComplexTypeOptions(false), null).ConfigureAwait(false);
+            LifecycleResult publicationResult3 = await CommitChangeAsync(
+                m_server.NodeManagerLifecycle, LifecycleChange.Add(
+                new RuntimeNodeSetNodeManagerFactory(
+                CreateBatchComplexTypeOptions(false))), CancellationToken.None).ConfigureAwait(false);
+            NodeManagerRegistration current = RequireRegistration(publicationResult3.Registrations[0]);
             m_server.LoadComplexTypes = false;
             ExpandedNodeId alias = new(kBatchAliasId, RuntimeNodeSetTestServer.NamespaceUri);
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
-            await using (IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Replace(current,
-                    new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(true)))],
-                null)
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            await using ILifecycleWriter exactWriter4 = await Capture(
+                m_server.NodeManagerLifecycle, current).BeginAsync(CancellationToken.None).ConfigureAwait(false);
+            await using (IPreparedChanges prepared = await exactWriter4.PrepareAsync(
+                [LifecycleChange.Replace(
+                current.Slot, new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(true)))])
                 .ConfigureAwait(false))
             {
                 Assert.That(m_server.CurrentInstance.Factory.TryGetEncodeableType(alias, out _), Is.False);
                 await prepared.CommitAsync(_ => default).ConfigureAwait(false);
+                await exactWriter4.DisposeAsync().ConfigureAwait(false);
             }
             Assert.That(m_server.CurrentInstance.Factory.TryGetEncodeableType(alias, out _), Is.True);
         }
@@ -756,13 +926,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             failed.Setup(factory => factory.CreateAsync(It.IsAny<IServerInternal>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new IOException("Later candidate preparation failed."));
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
-            await Assert.ThatAsync(() => lifecycle.PrepareAsync(
-                [
-                    NodeManagerBatchChange.Add(
-                        new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(false))),
-                    NodeManagerBatchChange.Add(failed.Object)
-                ], null).AsTask(), Throws.TypeOf<IOException>()).ConfigureAwait(false);
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            await Assert.ThatAsync(() => lifecycle.PrepareAsync([
+                    LifecycleChange.Add(new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(false))),
+                    LifecycleChange.Add(failed.Object)
+                ]).AsTask(), Throws.TypeOf<IOException>()).ConfigureAwait(false);
             Assert.That(m_server.CurrentInstance.Factory.TryGetEncodeableType(
                 new ExpandedNodeId(RuntimeNodeSetTestServer.TestPointDataType, RuntimeNodeSetTestServer.NamespaceUri),
                 out _), Is.False);
@@ -781,13 +949,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var holder = new ServerDataTypeDefinitionResolver();
             holder.SetResolver(original);
             m_server.ComplexTypeResolverHolder = holder;
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             ExpandedNodeId structure = new(RuntimeNodeSetTestServer.TestPointDataType,
                 RuntimeNodeSetTestServer.NamespaceUri);
-            await using (IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Add(
-                    new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(false)))],
-                null)
+            await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(false)))])
                 .ConfigureAwait(false))
             {
                 Assert.That(holder.TryResolve(marker, out _), Is.True);
@@ -801,14 +967,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(holder.TryResolve(structure, out _), Is.EqualTo(publish));
         }
 
+        /// <summary>
+        /// An encodeable registration made after preparation under a key the batch does not register is not an
+        /// input of the batch: the commit merges the batch's registrations onto it and keeps it.
+        /// </summary>
         [Test]
-        public async Task PreparedBatchRejectsChangedFactoryBeforeDecisionAsync()
+        public async Task PreparedBatchRebasesOntoUnrelatedFactoryChangeAsync()
         {
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
-            await using IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Add(
-                    new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(false)))],
-                null)
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(false)))])
                 .ConfigureAwait(false);
             IEncodeableFactory factory = m_server.CurrentInstance.Factory;
             Assert.That(factory.TryGetEncodeableType(DataTypeIds.Range, out IEncodeableType? type), Is.True);
@@ -816,15 +984,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ExpandedNodeId alias = new(8305, "urn:opcfoundation.org:Tests:ConcurrentFactory");
             factory.Builder.AddEncodeableType(alias, type).Commit();
             int decisions = 0;
-            await Assert.ThatAsync(() => prepared.CommitAsync(_ =>
+            await prepared.CommitAsync(_ =>
             {
                 decisions++;
                 return default;
-            }).AsTask(), Throws.TypeOf<InvalidOperationException>()).ConfigureAwait(false);
-            Assert.That(decisions, Is.Zero);
+            }).ConfigureAwait(false);
+            Assert.That(decisions, Is.EqualTo(1));
             Assert.That(factory.TryGetEncodeableType(alias, out IEncodeableType? retained), Is.True);
             Assert.That(retained, Is.SameAs(type));
-            Assert.That(prepared.IsCommitted, Is.False);
+            Assert.That(prepared.IsCommitted, Is.True);
         }
 
         [TestCase(false)]
@@ -832,20 +1000,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task PreparedBatchDoesNotLoseFactoryWritesDuringDecisionAsync(bool rejectDecision)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             IEncodeableFactory factory = m_server.CurrentInstance.Factory;
             Assert.That(factory.TryGetEncodeableType(DataTypeIds.Range, out IEncodeableType? type), Is.True);
             AssertLifecycleValue(type);
             ExpandedNodeId alias = new(8306, "urn:opcfoundation.org:Tests:ConcurrentFactory");
             IEncodeableFactoryBuilder writer = factory.Builder.AddEncodeableType(alias, type);
-            await using IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Add(
-                    new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(false)))],
-                null,
-                timeout.Token).ConfigureAwait(false);
+            await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(
+                new RuntimeNodeSetNodeManagerFactory(
+                CreateBatchComplexTypeOptions(false)))], timeout.Token).ConfigureAwait(false);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task<NodeManagerBatchResult> commit = prepared.CommitAsync(async token =>
+            Task<LifecycleResult> commit = prepared.CommitAsync(async token =>
             {
                 entered.TrySetResult(true);
                 await release.Task.WaitAsync(token).ConfigureAwait(false);
@@ -880,7 +1047,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             else
             {
-                NodeManagerBatchResult result = await commit.WaitAsync(timeout.Token).ConfigureAwait(false);
+                LifecycleResult result = await commit.WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(result.CleanupFailure, Is.Null);
             }
             Assert.That(factory.TryGetEncodeableType(alias, out IEncodeableType? retained), Is.EqualTo(accepted),
@@ -895,7 +1062,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(true)]
         public async Task PreparedBatchFactoryTypesRemainPrivateUntilPublicationAsync(bool publish)
         {
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             IEncodeableFactory factory = m_server.CurrentInstance.Factory;
             ExpandedNodeId structure = new(RuntimeNodeSetTestServer.TestPointDataType,
                 RuntimeNodeSetTestServer.NamespaceUri);
@@ -908,10 +1075,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool preparedStructure;
             bool preparedEncoding;
             bool preparedEnumeration;
-            await using (IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Add(
-                    new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(false)))],
-                null)
+            await using (IPreparedChanges prepared = await lifecycle.PrepareAsync(
+                [LifecycleChange.Add(new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(false)))])
                 .ConfigureAwait(false))
             {
                 preparedStructure = factory.TryGetEncodeableType(structure, out _);
@@ -919,7 +1084,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 preparedEnumeration = factory.TryGetEnumeratedType(enumeration, out _);
                 if (publish)
                 {
-                    NodeManagerBatchResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
+                    LifecycleResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
                     Assert.That(result.CleanupFailure, Is.Null);
                 }
             }
@@ -944,8 +1109,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(true)]
         public async Task PreparedBatchEncodingAliasRemainsPrivateUntilPublicationAsync(bool publish)
         {
-            NodeManagerRegistration current = await m_server.NodeManagerLifecycle.AddRuntimeNodeSetAsync(
-                CreateBatchComplexTypeOptions(false), null).ConfigureAwait(false);
+            LifecycleResult publicationResult4 = await CommitChangeAsync(
+                m_server.NodeManagerLifecycle, LifecycleChange.Add(
+                new RuntimeNodeSetNodeManagerFactory(
+                CreateBatchComplexTypeOptions(false))), CancellationToken.None).ConfigureAwait(false);
+            NodeManagerRegistration current = RequireRegistration(publicationResult4.Registrations[0]);
             IEncodeableFactory factory = m_server.CurrentInstance.Factory;
             ExpandedNodeId structure = new(RuntimeNodeSetTestServer.TestPointDataType,
                 RuntimeNodeSetTestServer.NamespaceUri);
@@ -953,17 +1121,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(factory.TryGetEncodeableType(structure, out IEncodeableType? original), Is.True);
             Assert.That(factory.TryGetEncodeableType(alias, out _), Is.False);
             bool visibleWhilePrepared;
-            var lifecycle = (INodeManagerBatchLifecycle)m_server.NodeManagerLifecycle;
-            await using (IPreparedNodeManagerBatch prepared = await lifecycle.PrepareAsync(
-                [NodeManagerBatchChange.Replace(current,
-                    new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(true)))],
-                null)
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            await using ILifecycleWriter exactWriter5 = await Capture(
+                m_server.NodeManagerLifecycle, current).BeginAsync(CancellationToken.None).ConfigureAwait(false);
+            await using (IPreparedChanges prepared = await exactWriter5.PrepareAsync(
+                [LifecycleChange.Replace(
+                current.Slot, new RuntimeNodeSetNodeManagerFactory(CreateBatchComplexTypeOptions(true)))])
                 .ConfigureAwait(false))
             {
                 visibleWhilePrepared = factory.TryGetEncodeableType(alias, out _);
                 if (publish)
                 {
-                    NodeManagerBatchResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
+                    LifecycleResult result = await prepared.CommitAsync(_ => default).ConfigureAwait(false);
+                    await exactWriter5.DisposeAsync().ConfigureAwait(false);
                     Assert.That(result.CleanupFailure, Is.Null);
                 }
             }
@@ -1014,6 +1184,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ],
                 DefaultNamespaceUri = RuntimeNodeSetTestServer.NamespaceUri
             };
+        }
+
+        /// <summary>
+        /// Supplies the synchronous fixture's real reload capability through the transparent stack adapter.
+        /// </summary>
+        private sealed partial class ReferenceSynchronousNodeManager : INodeManagerReloadParticipant
+        {
+            /// <inheritdoc/>
+            public ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(
+                IAsyncNodeManager replacement,
+                CancellationToken ct = default)
+            {
+                ct.ThrowIfCancellationRequested();
+                return new ValueTask<ArrayOf<LocalReference>>([]);
+            }
         }
 
         private sealed class ForeignBatchFactory(IEncodeableFactory factory) : IEncodeableFactory

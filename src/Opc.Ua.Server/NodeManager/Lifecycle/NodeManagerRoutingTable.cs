@@ -1,39 +1,13 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using static Opc.Ua.Server.NodeManagerGenerationRegistry;
 
 namespace Opc.Ua.Server
 {
@@ -41,15 +15,21 @@ namespace Opc.Ua.Server
     /// Routes Nodes to the NodeManagers that own them and lets NodeManagers be added, replaced,
     /// and removed while the server is running.
     /// <para>
-    /// Readers never take the lock. Every mutation builds a complete new
+    /// Routing reads do not take the writer lock. Every mutation builds a complete new
     /// <c>RoutingSnapshot</c> under the lock and publishes it with a single volatile write, so a
-    /// service call in flight always observes either the state before or the state after a
-    /// lifecycle operation, never a half updated table.
+    /// service call in flight observes either the state before or the state after a lifecycle operation.
+    /// Resolving an unregistered source takes the writer lock to coordinate its legacy generation with publication.
     /// </para>
     /// <para>
     /// A NodeManager can be registered but hidden. Hidden NodeManagers are resolvable by the
     /// lifecycle operation that is preparing them, yet excluded from enumeration and from the
     /// namespace routes Clients see, which is how a NodeManager is staged before it is committed.
+    /// </para>
+    /// <para>
+    /// Every routed owner is a <see cref="RoutingOwner"/>: the manager object a caller registered and the
+    /// <see cref="NodeManagerGeneration"/> resolved for it once, when it entered the routing image. The
+    /// dispatch order, the namespace routes and the hidden set are compared by generation only. A manager
+    /// supplied by a caller is resolved to its routed owner once, at the start of each mutation.
     /// </para>
     /// </summary>
     internal sealed class NodeManagerRoutingTable : IReadOnlyList<IAsyncNodeManager>
@@ -73,12 +53,64 @@ namespace Opc.Ua.Server
             => ReadSnapshot.VisibleNamespaceManagers;
 
         /// <summary>
+        /// Gets the generation registry of the server this routing table serves.
+        /// </summary>
+        internal NodeManagerGenerationRegistry Generations => Volatile.Read(ref m_generations);
+
+        /// <summary>
+        /// Adopts the registry a server already handed out, while this table has not used its own registry
+        /// and routes nothing.
+        /// </summary>
+        /// <param name="registry">The server's existing registry.</param>
+        /// <returns><c>true</c> when the table now uses <paramref name="registry"/>.</returns>
+        internal bool TryAdoptGenerations(NodeManagerGenerationRegistry registry)
+        {
+            lock (m_lock)
+            {
+                NodeManagerGenerationRegistry current = m_generations;
+                if (current.IsUsed || m_snapshot.Owners.Length != 0 || m_snapshot.Routes.Count != 0)
+                {
+                    return false;
+                }
+                Volatile.Write(ref m_generations, registry);
+                return true;
+            }
+        }
+
+        private NodeManagerGenerationRegistry m_generations = new();
+
+        /// <summary>
         /// Resolves a manager to the generation carried by the current routing view.
         /// </summary>
         /// <param name="nodeManager">The manager present in the current view.</param>
         /// <returns>The exact generation identity.</returns>
         internal NodeManagerGeneration GetGeneration(IAsyncNodeManager nodeManager)
             => ReadSnapshot.GetGeneration(nodeManager);
+
+        /// <summary>
+        /// Resolves an unregistered source against publication before creating its legacy generation.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The source has no unique registered owner.</exception>
+        internal NodeManagerGeneration ResolveUnregisteredSource(
+            IAsyncNodeManager nodeManager,
+            RoutingSnapshot? requestSnapshot)
+        {
+            lock (m_lock)
+            {
+                RoutingSnapshot routing = requestSnapshot ?? m_snapshot;
+                if (routing.TryGetSourceGeneration(nodeManager, out NodeManagerGeneration? generation) ||
+                    routing.TryGetSourceGeneration(nodeManager, out generation, includeHidden: true))
+                {
+                    return generation!;
+                }
+                if (routing.ContainsSourceResource(nodeManager))
+                {
+                    throw new InvalidOperationException(
+                        "The monitored source does not have a unique registered owner.");
+                }
+                return Generations.GetOrCreateSource(nodeManager);
+            }
+        }
 
         /// <summary>
         /// Gets the visible NodeManagers in dispatch order and the namespace routes from one
@@ -101,24 +133,21 @@ namespace Opc.Ua.Server
         private bool PublishSnapshot(RoutingSnapshot next)
         {
             RoutingSnapshot previous = m_snapshot;
-            bool historianRegistrationsRetired = false;
+            bool historianRegistrationsRetired = RetireHistorianRegistrations(previous, next);
             foreach (NodeManagerGeneration generation in previous.Generations)
             {
-                if (!next.Generations.Contains(generation))
+                if (!next.ContainsGeneration(generation))
                 {
-                    historianRegistrationsRetired |=
-                        ChangePreparer.RetireHistorianRegistrations(generation.NodeManager);
                     generation.Gate.Retire();
                     generation.Slot.Unpublish(generation);
                 }
             }
             foreach (NodeManagerGeneration generation in next.Generations)
             {
-                bool wasHidden = ContainsManager(previous.HiddenNodeManagers, generation.NodeManager);
-                bool isHidden = ContainsManager(next.HiddenNodeManagers, generation.NodeManager);
+                generation.MarkRouted();
                 if (generation.Gate.State == NodeManagerGenerationState.Prepared &&
-                    !isHidden &&
-                    (!previous.Generations.Contains(generation) || wasHidden))
+                    !next.IsHidden(generation) &&
+                    (!previous.ContainsGeneration(generation) || previous.IsHidden(generation)))
                 {
                     generation.Gate.Activate();
                 }
@@ -134,6 +163,50 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Withdraws historian registrations before making any irreversible routing transitions.
+        /// </summary>
+        private static bool RetireHistorianRegistrations(RoutingSnapshot previous, RoutingSnapshot next)
+        {
+            List<Action>? rollbacks = null;
+            bool changed = false;
+            try
+            {
+                foreach (NodeManagerGeneration generation in previous.Generations)
+                {
+                    if (!next.ContainsGeneration(generation))
+                    {
+                        changed |= ChangePreparer.RetireHistorianRegistrations(
+                            generation.NodeManager, rollbacks ??= []);
+                    }
+                }
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                List<Exception>? failures = null;
+                if (rollbacks is not null)
+                {
+                    for (int i = rollbacks.Count - 1; i >= 0; i--)
+                    {
+                        try
+                        {
+                            rollbacks[i]();
+                        }
+                        catch (Exception rollbackFailure) when (rollbackFailure is not OutOfMemoryException)
+                        {
+                            (failures ??= [failure]).Add(rollbackFailure);
+                        }
+                    }
+                }
+                if (failures is not null)
+                {
+                    throw new AggregateException("Historian withdrawal and rollback both failed.", failures);
+                }
+                throw;
+            }
+            return changed;
+        }
+
+        /// <summary>
         /// Validates generation transitions while the routing image is still private.
         /// </summary>
         /// <param name="previous">The serving image.</param>
@@ -144,7 +217,7 @@ namespace Opc.Ua.Server
         {
             foreach (NodeManagerGeneration generation in previous.Generations)
             {
-                if (!next.Generations.Contains(generation) &&
+                if (!next.ContainsGeneration(generation) &&
                     generation.Gate.State == NodeManagerGenerationState.Preparing)
                 {
                     throw new InvalidOperationException(
@@ -155,11 +228,10 @@ namespace Opc.Ua.Server
             foreach (NodeManagerGeneration generation in next.Generations)
             {
                 NodeManagerGenerationState state = generation.Gate.State;
-                bool wasHidden = ContainsManager(previous.HiddenNodeManagers, generation.NodeManager);
-                bool isHidden = ContainsManager(next.HiddenNodeManagers, generation.NodeManager);
+                bool isHidden = next.IsHidden(generation);
                 bool willActivate = state == NodeManagerGenerationState.Prepared &&
                     !isHidden &&
-                    (!previous.Generations.Contains(generation) || wasHidden);
+                    (!previous.ContainsGeneration(generation) || previous.IsHidden(generation));
                 if (state != NodeManagerGenerationState.Live &&
                     !(state == NodeManagerGenerationState.Prepared && (willActivate || isHidden)))
                 {
@@ -167,21 +239,6 @@ namespace Opc.Ua.Server
                         "The prepared routing image contains a generation that cannot be published.");
                 }
             }
-        }
-
-        /// <summary>
-        /// Compares manager identities without invoking manager-defined equality during publication.
-        /// </summary>
-        private static bool ContainsManager(IAsyncNodeManager[] managers, IAsyncNodeManager candidate)
-        {
-            foreach (IAsyncNodeManager manager in managers)
-            {
-                if (ReferenceEquals(manager, candidate))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         /// <summary>
@@ -200,14 +257,8 @@ namespace Opc.Ua.Server
             {
                 EnsureMutable();
                 RoutingSnapshot snapshot = m_snapshot;
-                _ = NodeManagerGenerationRegistry.GetOrCreate(nodeManager);
-                PublishSnapshot(new RoutingSnapshot(
-                    [.. snapshot.NodeManagers, nodeManager],
-                    snapshot.NamespaceManagers,
-                    snapshot.HiddenNodeManagers,
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
+                var owner = new RoutingOwner(nodeManager, Generations.GetOrCreate(nodeManager));
+                PublishSnapshot(snapshot.With(owners: [.. snapshot.Owners, owner]));
             }
         }
 
@@ -231,15 +282,20 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 EnsureMutable();
+                RoutingSnapshot snapshot = m_snapshot;
+                var routes = new Dictionary<int, RoutingOwner[]>();
+                foreach (KeyValuePair<int, List<IAsyncNodeManager>> entry in namespaceManagers)
+                {
+                    routes[entry.Key] =
+                        [.. entry.Value.Select(manager => snapshot.ResolveRouteOwner(manager, Generations))];
+                }
                 PublishSnapshot(new RoutingSnapshot(
-                    m_snapshot.NodeManagers,
-                    namespaceManagers.ToDictionary(
-                        entry => entry.Key,
-                        entry => (IReadOnlyList<IAsyncNodeManager>)[.. entry.Value]),
-                    m_snapshot.HiddenNodeManagers,
-                    typeTree ?? m_snapshot.TypeTree,
-                    factory ?? m_snapshot.Factory,
-                    m_snapshot.ReadImages));
+                    snapshot.Owners,
+                    routes,
+                    snapshot.HiddenOwners,
+                    typeTree ?? snapshot.TypeTree,
+                    factory ?? snapshot.Factory,
+                    snapshot.ReadImages));
             }
         }
 
@@ -271,313 +327,36 @@ namespace Opc.Ua.Server
             {
                 EnsureMutable();
                 RoutingSnapshot snapshot = m_snapshot;
-                if (IndexOf(snapshot.NodeManagers, nodeManager) >= 0)
+                if (snapshot.TryResolveOwner(nodeManager, out _))
                 {
                     throw new InvalidOperationException("The NodeManager is already registered.");
                 }
-                _ = NodeManagerGenerationRegistry.CreateAddition(nodeManager);
+                var owner = new RoutingOwner(nodeManager, Generations.CreateAddition(nodeManager));
 
-                Dictionary<int, IReadOnlyList<IAsyncNodeManager>> routes =
-                    CopyRoutes(snapshot.NamespaceManagers);
+                Dictionary<int, RoutingOwner[]> routes = CopyRoutes(snapshot.Routes);
                 foreach (int namespaceIndex in namespaceIndexes.Distinct())
                 {
-                    routes.TryGetValue(
-                        namespaceIndex,
-                        out IReadOnlyList<IAsyncNodeManager>? existing);
+                    routes.TryGetValue(namespaceIndex, out RoutingOwner[]? existing);
                     if (existing is null)
                     {
-                        routes[namespaceIndex] = [nodeManager];
+                        routes[namespaceIndex] = [owner];
                     }
-                    else if (!existing.Any(manager =>
-                        AreSameManager(manager, nodeManager)))
+                    else if (IndexOf(existing, owner.Generation) < 0)
                     {
-                        routes[namespaceIndex] = [.. existing, nodeManager];
+                        routes[namespaceIndex] = [.. Without(existing, owner), owner];
                     }
                 }
 
-                IAsyncNodeManager[] hiddenNodeManagers =
-                [
-                    .. snapshot.HiddenNodeManagers.Where(manager =>
-                        !AreSameManager(manager, nodeManager))
-                ];
+                RoutingOwner[] hiddenOwners = Without(snapshot.HiddenOwners, owner);
                 if (!visible)
                 {
-                    hiddenNodeManagers =
-                    [
-                        .. hiddenNodeManagers,
-                        nodeManager
-                    ];
+                    hiddenOwners = [.. hiddenOwners, owner];
                 }
 
-                PublishSnapshot(new RoutingSnapshot(
-                    [.. snapshot.NodeManagers, nodeManager],
-                    routes,
-                    hiddenNodeManagers,
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
-            }
-        }
-
-        /// <summary>
-        /// Swaps a registered NodeManager for its replacement in place, so the replacement keeps
-        /// the routing position, and therefore the dispatch order, of the NodeManager it replaces.
-        /// </summary>
-        /// <param name="current">The NodeManager to replace.</param>
-        /// <param name="replacement">The replacement NodeManager.</param>
-        /// <param name="replacementNamespaceIndexes">
-        /// The namespace indexes the replacement serves.
-        /// </param>
-        /// <param name="replacementVisible">
-        /// <c>false</c> to keep the replacement hidden from Clients until it is committed.
-        /// </param>
-        /// <returns>The routing position occupied by the current NodeManager.</returns>
-        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        /// <exception cref="InvalidOperationException">
-        /// <paramref name="current"/> is not registered.
-        /// </exception>
-        public NodeManagerRoutingPosition Replace(
-            IAsyncNodeManager current,
-            IAsyncNodeManager replacement,
-            IEnumerable<int> replacementNamespaceIndexes,
-            bool replacementVisible = true)
-        {
-            if (current is null)
-            {
-                throw new ArgumentNullException(nameof(current));
-            }
-            if (replacement is null)
-            {
-                throw new ArgumentNullException(nameof(replacement));
-            }
-            if (replacementNamespaceIndexes is null)
-            {
-                throw new ArgumentNullException(nameof(replacementNamespaceIndexes));
-            }
-
-            lock (m_lock)
-            {
-                EnsureMutable();
-                RoutingSnapshot snapshot = m_snapshot;
-                int managerIndex = IndexOf(snapshot.NodeManagers, current);
-                if (managerIndex < 0)
-                {
-                    throw new InvalidOperationException(
-                        "The NodeManager being replaced is not registered.");
-                }
-                if (IndexOf(snapshot.NodeManagers, replacement) >= 0)
-                {
-                    throw new InvalidOperationException(
-                        "The replacement NodeManager is already registered.");
-                }
-                NodeManagerGenerationRegistry.CreateReplacement(
-                    snapshot.GetGeneration(current),
-                    replacement);
-
-                NodeManagerRoutingPosition currentPosition = CreatePosition(
-                    snapshot,
-                    managerIndex,
-                    snapshot.NodeManagers[managerIndex]);
-                int[] replacementNamespaces = [.. replacementNamespaceIndexes.Distinct()];
-                var replacementNamespaceSet = new HashSet<int>(replacementNamespaces);
-                IAsyncNodeManager[] managers = [.. snapshot.NodeManagers];
-                managers[managerIndex] = replacement;
-
-                Dictionary<int, IReadOnlyList<IAsyncNodeManager>> routes =
-                    CopyRoutes(snapshot.NamespaceManagers);
-                foreach (KeyValuePair<int, IReadOnlyList<IAsyncNodeManager>> route in routes)
-                {
-                    if (route.Value.Any(manager =>
-                        AreSameManager(manager, replacement)))
-                    {
-                        replacementNamespaceSet.Add(route.Key);
-                    }
-                }
-                foreach (int namespaceIndex in routes.Keys.ToArray())
-                {
-                    IReadOnlyList<IAsyncNodeManager> existing = routes[namespaceIndex];
-                    var updated = existing
-                        .Where(manager => !AreSameManager(
-                            manager,
-                            replacement))
-                        .ToList();
-                    int routeIndex = IndexOf(updated, current);
-                    if (routeIndex < 0)
-                    {
-                        if (updated.Count == 0)
-                        {
-                            routes.Remove(namespaceIndex);
-                        }
-                        else if (updated.Count != existing.Count)
-                        {
-                            routes[namespaceIndex] = [.. updated];
-                        }
-                        continue;
-                    }
-
-                    if (replacementNamespaceSet.Remove(namespaceIndex))
-                    {
-                        updated[routeIndex] = replacement;
-                    }
-                    else
-                    {
-                        updated.RemoveAt(routeIndex);
-                    }
-
-                    if (updated.Count == 0)
-                    {
-                        routes.Remove(namespaceIndex);
-                    }
-                    else
-                    {
-                        routes[namespaceIndex] = [.. updated];
-                    }
-                }
-
-                foreach (int namespaceIndex in replacementNamespaceSet)
-                {
-                    routes.TryGetValue(
-                        namespaceIndex,
-                        out IReadOnlyList<IAsyncNodeManager>? existing);
-                    routes[namespaceIndex] = existing is null
-                        ? [replacement]
-                        : [.. existing, replacement];
-                }
-
-                IAsyncNodeManager[] hiddenNodeManagers =
-                [
-                    .. snapshot.HiddenNodeManagers.Where(manager =>
-                        !AreSameManager(manager, current) &&
-                        !AreSameManager(manager, replacement))
-                ];
-                if (!replacementVisible)
-                {
-                    hiddenNodeManagers =
-                    [
-                        .. hiddenNodeManagers,
-                        replacement
-                    ];
-                }
-
-                PublishSnapshot(new RoutingSnapshot(
-                    managers,
-                    routes,
-                    hiddenNodeManagers,
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
-                return currentPosition;
-            }
-        }
-
-        /// <summary>
-        /// Atomically removes a replacement and restores the previous NodeManager
-        /// to its captured global and namespace-route positions.
-        /// </summary>
-        public void RestoreReplacement(
-            IAsyncNodeManager replacement,
-            IAsyncNodeManager previous,
-            NodeManagerRoutingPosition previousPosition,
-            bool visible)
-        {
-            if (replacement is null)
-            {
-                throw new ArgumentNullException(nameof(replacement));
-            }
-            if (previous is null)
-            {
-                throw new ArgumentNullException(nameof(previous));
-            }
-            if (previousPosition is null)
-            {
-                throw new ArgumentNullException(nameof(previousPosition));
-            }
-
-            lock (m_lock)
-            {
-                EnsureMutable();
-                RoutingSnapshot snapshot = m_snapshot;
-                int replacementIndex = IndexOf(
-                    snapshot.NodeManagers,
-                    replacement);
-                if (replacementIndex < 0)
-                {
-                    throw new InvalidOperationException(
-                        "The NodeManager being restored is not registered.");
-                }
-                if (IndexOf(snapshot.NodeManagers, previous) >= 0)
-                {
-                    throw new InvalidOperationException(
-                        "The previous NodeManager is already registered.");
-                }
-                NodeManagerGenerationRegistry.CreateReplacement(
-                    snapshot.GetGeneration(replacement),
-                    previous);
-
-                var managers = new List<IAsyncNodeManager>(
-                    snapshot.NodeManagers);
-                managers.RemoveAt(replacementIndex);
-                managers.Insert(
-                    ResolveInsertionIndex(
-                        managers,
-                        previousPosition.ManagerPosition),
-                    previous);
-
-                Dictionary<int, IReadOnlyList<IAsyncNodeManager>> routes =
-                    CopyRoutes(snapshot.NamespaceManagers);
-                foreach (int namespaceIndex in routes.Keys.ToArray())
-                {
-                    var updated = routes[namespaceIndex]
-                        .Where(manager =>
-                            !AreSameManager(manager, replacement))
-                        .ToList();
-                    if (updated.Count == 0)
-                    {
-                        routes.Remove(namespaceIndex);
-                    }
-                    else
-                    {
-                        routes[namespaceIndex] = [.. updated];
-                    }
-                }
-                foreach (KeyValuePair<int, NodeManagerInsertionPoint> routePosition
-                    in previousPosition.NamespaceRoutePositions)
-                {
-                    routes.TryGetValue(
-                        routePosition.Key,
-                        out IReadOnlyList<IAsyncNodeManager>? existing);
-                    var updated = existing?.Where(manager =>
-                        !AreSameManager(manager, previous)).ToList() ?? [];
-                    updated.Insert(
-                        ResolveInsertionIndex(
-                            updated,
-                            routePosition.Value),
-                        previous);
-                    routes[routePosition.Key] = [.. updated];
-                }
-
-                IAsyncNodeManager[] hiddenNodeManagers =
-                [
-                    .. snapshot.HiddenNodeManagers.Where(manager =>
-                        !AreSameManager(manager, replacement) &&
-                        !AreSameManager(manager, previous))
-                ];
-                if (!visible)
-                {
-                    hiddenNodeManagers =
-                    [
-                        .. hiddenNodeManagers,
-                        previous
-                    ];
-                }
-
-                PublishSnapshot(new RoutingSnapshot(
-                    [.. managers],
-                    routes,
-                    hiddenNodeManagers,
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
+                PublishSnapshot(snapshot.With(
+                    owners: [.. snapshot.Owners, owner],
+                    routes: routes,
+                    hiddenOwners: hiddenOwners));
             }
         }
 
@@ -585,16 +364,9 @@ namespace Opc.Ua.Server
         /// Removes a NodeManager and every namespace route that points at it.
         /// </summary>
         /// <param name="nodeManager">The NodeManager to remove.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="nodeManager"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException">The NodeManager is not registered.</exception>
         public void Remove(IAsyncNodeManager nodeManager)
-        {
-            _ = RemoveAndCapturePosition(nodeManager);
-        }
-
-        /// <summary>
-        /// Atomically captures and removes a lifecycle-managed NodeManager.
-        /// </summary>
-        public NodeManagerRoutingPosition RemoveAndCapturePosition(
-            IAsyncNodeManager nodeManager)
         {
             if (nodeManager is null)
             {
@@ -605,150 +377,16 @@ namespace Opc.Ua.Server
             {
                 EnsureMutable();
                 RoutingSnapshot snapshot = m_snapshot;
-                int managerIndex = IndexOf(snapshot.NodeManagers, nodeManager);
-                if (managerIndex < 0)
+                if (!snapshot.TryResolveOwner(nodeManager, out RoutingOwner? owner))
                 {
                     throw new InvalidOperationException(
                         "The NodeManager being removed is not registered.");
                 }
-
-                List<IAsyncNodeManager> managers = [.. snapshot.NodeManagers];
-                IAsyncNodeManager registeredManager = managers[managerIndex];
-                NodeManagerRoutingPosition position = CreatePosition(
-                    snapshot,
-                    managerIndex,
-                    registeredManager);
-                managers.RemoveAt(managerIndex);
-                Dictionary<int, IReadOnlyList<IAsyncNodeManager>> routes =
-                    CopyRoutes(snapshot.NamespaceManagers);
-
-                foreach (int namespaceIndex in routes.Keys.ToArray())
-                {
-                    var updated = routes[namespaceIndex].ToList();
-                    updated.RemoveAll(manager =>
-                        AreSameManager(manager, registeredManager));
-                    if (updated.Count == 0)
-                    {
-                        routes.Remove(namespaceIndex);
-                    }
-                    else
-                    {
-                        routes[namespaceIndex] = [.. updated];
-                    }
-                }
-
-                PublishSnapshot(new RoutingSnapshot(
-                    [.. managers],
-                    routes,
-                    [
-                        .. snapshot.HiddenNodeManagers.Where(manager =>
-                            !AreSameManager(manager, registeredManager))
-                    ],
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
-                return position;
-            }
-        }
-
-        /// <summary>
-        /// Captures the manager's position in the global list and every namespace route.
-        /// </summary>
-        public NodeManagerRoutingPosition CapturePosition(
-            IAsyncNodeManager nodeManager)
-        {
-            if (nodeManager is null)
-            {
-                throw new ArgumentNullException(nameof(nodeManager));
-            }
-
-            RoutingSnapshot snapshot = Volatile.Read(ref m_snapshot);
-            int managerIndex = IndexOf(snapshot.NodeManagers, nodeManager);
-            if (managerIndex < 0)
-            {
-                throw new InvalidOperationException(
-                    "The NodeManager whose position was requested is not registered.");
-            }
-
-            return CreatePosition(
-                snapshot,
-                managerIndex,
-                snapshot.NodeManagers[managerIndex]);
-        }
-
-        /// <summary>
-        /// Restores a previously removed NodeManager to its captured routing positions.
-        /// </summary>
-        public void Restore(
-            IAsyncNodeManager nodeManager,
-            NodeManagerRoutingPosition position,
-            bool? visible = null)
-        {
-            if (nodeManager is null)
-            {
-                throw new ArgumentNullException(nameof(nodeManager));
-            }
-            if (position is null)
-            {
-                throw new ArgumentNullException(nameof(position));
-            }
-
-            lock (m_lock)
-            {
-                EnsureMutable();
-                RoutingSnapshot snapshot = m_snapshot;
-                if (IndexOf(snapshot.NodeManagers, nodeManager) >= 0)
-                {
-                    throw new InvalidOperationException(
-                        "The NodeManager is already registered.");
-                }
-
-                var managers = new List<IAsyncNodeManager>(snapshot.NodeManagers);
-                managers.Insert(
-                    ResolveInsertionIndex(
-                        managers,
-                        position.ManagerPosition),
-                    nodeManager);
-
-                Dictionary<int, IReadOnlyList<IAsyncNodeManager>> routes =
-                    CopyRoutes(snapshot.NamespaceManagers);
-                foreach (KeyValuePair<int, NodeManagerInsertionPoint> routePosition
-                    in position.NamespaceRoutePositions)
-                {
-                    routes.TryGetValue(
-                        routePosition.Key,
-                        out IReadOnlyList<IAsyncNodeManager>? existing);
-                    var updated = existing?.Where(manager =>
-                        !AreSameManager(manager, nodeManager)).ToList() ?? [];
-                    updated.Insert(
-                        ResolveInsertionIndex(
-                            updated,
-                            routePosition.Value),
-                        nodeManager);
-                    routes[routePosition.Key] = [.. updated];
-                }
-
-                IAsyncNodeManager[] hiddenNodeManagers =
-                [
-                    .. snapshot.HiddenNodeManagers.Where(manager =>
-                        !AreSameManager(manager, nodeManager))
-                ];
-                if (!(visible ?? position.WasVisible))
-                {
-                    hiddenNodeManagers =
-                    [
-                        .. hiddenNodeManagers,
-                        nodeManager
-                    ];
-                }
-
-                PublishSnapshot(new RoutingSnapshot(
-                    [.. managers],
-                    routes,
-                    hiddenNodeManagers,
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
+                NodeManagerGeneration removed = owner!.Generation;
+                PublishSnapshot(snapshot.With(
+                    owners: Without(snapshot.Owners, removed),
+                    routes: RemoveRoutes(snapshot.Routes, removed),
+                    hiddenOwners: Without(snapshot.HiddenOwners, removed)));
             }
         }
 
@@ -768,45 +406,11 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 EnsureMutable();
-                RoutingSnapshot snapshot = m_snapshot;
-                Dictionary<int, IReadOnlyList<IAsyncNodeManager>> routes =
-                    CopyRoutes(snapshot.NamespaceManagers);
-                routes.TryGetValue(
-                    namespaceIndex,
-                    out IReadOnlyList<IAsyncNodeManager>? existing);
-                int managerIndex = IndexOf(snapshot.NodeManagers, nodeManager);
-                IAsyncNodeManager registeredManager = managerIndex >= 0
-                    ? snapshot.NodeManagers[managerIndex]
-                    : nodeManager;
-                if (existing?.Any(manager =>
-                    AreSameManager(manager, registeredManager)) == true)
+                RoutingSnapshot? next = PrepareNamespaceRegistration(m_snapshot, namespaceIndex, nodeManager, visible);
+                if (next is not null)
                 {
-                    return;
+                    PublishSnapshot(next);
                 }
-                routes[namespaceIndex] = existing is null
-                    ? [registeredManager]
-                    : [.. existing, registeredManager];
-                IAsyncNodeManager[] hiddenNodeManagers =
-                [
-                    .. snapshot.HiddenNodeManagers.Where(manager =>
-                        !AreSameManager(manager, registeredManager))
-                ];
-                if (!visible)
-                {
-                    hiddenNodeManagers =
-                    [
-                        .. hiddenNodeManagers,
-                        registeredManager
-                    ];
-                }
-
-                PublishSnapshot(new RoutingSnapshot(
-                    snapshot.NodeManagers,
-                    routes,
-                    hiddenNodeManagers,
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
             }
         }
 
@@ -821,49 +425,96 @@ namespace Opc.Ua.Server
         public bool UnregisterNamespace(
             int namespaceIndex,
             IAsyncNodeManager? asyncNodeManager,
+#pragma warning disable CS0618, UA0031 // Unregistration still accepts the legacy node manager identity.
             INodeManager? nodeManager)
+#pragma warning restore CS0618, UA0031
         {
             lock (m_lock)
             {
                 EnsureMutable();
-                RoutingSnapshot snapshot = m_snapshot;
-                if (!snapshot.NamespaceManagers.TryGetValue(
-                    namespaceIndex,
-                    out IReadOnlyList<IAsyncNodeManager>? existing))
+                RoutingSnapshot? next = PrepareNamespaceUnregistration(
+                    m_snapshot, namespaceIndex, asyncNodeManager, nodeManager);
+                if (next is null)
                 {
                     return false;
                 }
-
-                var updated = existing.ToList();
-                int removed = updated.RemoveAll(manager =>
-                    asyncNodeManager is not null
-                        ? AreSameManager(manager, asyncNodeManager)
-                        : manager.SyncNodeManager is { } syncNodeManager &&
-                            ReferenceEquals(syncNodeManager, nodeManager));
-                if (removed == 0)
-                {
-                    return false;
-                }
-
-                Dictionary<int, IReadOnlyList<IAsyncNodeManager>> routes =
-                    CopyRoutes(snapshot.NamespaceManagers);
-                if (updated.Count == 0)
-                {
-                    routes.Remove(namespaceIndex);
-                }
-                else
-                {
-                    routes[namespaceIndex] = [.. updated];
-                }
-                PublishSnapshot(new RoutingSnapshot(
-                    snapshot.NodeManagers,
-                    routes,
-                    snapshot.HiddenNodeManagers,
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
+                PublishSnapshot(next);
                 return true;
             }
+        }
+
+        /// <summary>
+        /// Prepares an alias addition without modifying its source routing image.
+        /// </summary>
+        private RoutingSnapshot? PrepareNamespaceRegistration(
+            RoutingSnapshot snapshot,
+            int namespaceIndex,
+            IAsyncNodeManager nodeManager,
+            bool visible)
+        {
+            RoutingOwner owner = snapshot.TryResolveOwner(nodeManager, out RoutingOwner? registered)
+                ? registered!
+                : snapshot.ResolveRouteOwner(nodeManager, Generations);
+            snapshot.Routes.TryGetValue(namespaceIndex, out RoutingOwner[]? existing);
+            if (existing is not null && IndexOf(existing, owner.Generation) >= 0)
+            {
+                return null;
+            }
+            Dictionary<int, RoutingOwner[]> routes = CopyRoutes(snapshot.Routes);
+            routes[namespaceIndex] = existing is null ? [owner] : [.. existing, owner];
+            RoutingOwner[] hiddenOwners = Without(snapshot.HiddenOwners, owner.Generation);
+            if (!visible)
+            {
+                hiddenOwners = [.. hiddenOwners, owner];
+            }
+            return snapshot.With(routes: routes, hiddenOwners: hiddenOwners);
+        }
+
+        /// <summary>
+        /// Prepares an alias removal without modifying its source routing image.
+        /// </summary>
+#pragma warning disable CS0618, UA0031 // Preserve identity-based unregistration for legacy synchronous callers.
+        // TODO: Remove the synchronous identity parameter when that overload is removed.
+        private static RoutingSnapshot? PrepareNamespaceUnregistration(
+            RoutingSnapshot snapshot,
+            int namespaceIndex,
+            IAsyncNodeManager? asyncNodeManager,
+            INodeManager? nodeManager)
+#pragma warning restore CS0618, UA0031
+        {
+            if (!snapshot.Routes.TryGetValue(namespaceIndex, out RoutingOwner[]? existing))
+            {
+                return null;
+            }
+            RoutingOwner[] updated;
+            if (asyncNodeManager is not null)
+            {
+                if (!RoutingSnapshot.TryResolve(existing, asyncNodeManager, out RoutingOwner? owner))
+                {
+                    return null;
+                }
+                updated = Without(existing, owner!.Generation);
+            }
+            else
+            {
+                updated = [.. existing.Where(owner =>
+                    owner.Manager.SyncNodeManager is not { } syncNodeManager ||
+                    !ReferenceEquals(syncNodeManager, nodeManager))];
+            }
+            if (updated.Length == existing.Length)
+            {
+                return null;
+            }
+            Dictionary<int, RoutingOwner[]> routes = CopyRoutes(snapshot.Routes);
+            if (updated.Length == 0)
+            {
+                routes.Remove(namespaceIndex);
+            }
+            else
+            {
+                routes[namespaceIndex] = updated;
+            }
+            return snapshot.With(routes: routes);
         }
 
         /// <summary>
@@ -882,33 +533,16 @@ namespace Opc.Ua.Server
             {
                 EnsureMutable();
                 RoutingSnapshot snapshot = m_snapshot;
-                Dictionary<int, IReadOnlyList<IAsyncNodeManager>> routes =
-                    CopyRoutes(snapshot.NamespaceManagers);
-                foreach (int namespaceIndex in routes.Keys.ToArray())
+                if (!snapshot.TryResolveOwner(nodeManager, out RoutingOwner? owner) &&
+                    !snapshot.TryResolveRouteOnlyOwner(nodeManager, out owner))
                 {
-                    var updated = routes[namespaceIndex].ToList();
-                    updated.RemoveAll(manager =>
-                        AreSameManager(manager, nodeManager));
-                    if (updated.Count == 0)
-                    {
-                        routes.Remove(namespaceIndex);
-                    }
-                    else
-                    {
-                        routes[namespaceIndex] = [.. updated];
-                    }
+                    PublishSnapshot(snapshot.With());
+                    return;
                 }
-
-                PublishSnapshot(new RoutingSnapshot(
-                    snapshot.NodeManagers,
-                    routes,
-                    [
-                        .. snapshot.HiddenNodeManagers.Where(manager =>
-                            !AreSameManager(manager, nodeManager))
-                    ],
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
+                NodeManagerGeneration generation = owner!.Generation;
+                PublishSnapshot(snapshot.With(
+                    routes: RemoveRoutes(snapshot.Routes, generation),
+                    hiddenOwners: Without(snapshot.HiddenOwners, generation)));
             }
         }
 
@@ -920,10 +554,8 @@ namespace Opc.Ua.Server
         public bool IsVisible(IAsyncNodeManager nodeManager)
         {
             RoutingSnapshot snapshot = Volatile.Read(ref m_snapshot);
-            return snapshot.NodeManagers.Any(manager =>
-                AreSameManager(manager, nodeManager)) &&
-                !snapshot.HiddenNodeManagers.Any(manager =>
-                    AreSameManager(manager, nodeManager));
+            return snapshot.TryResolveOwner(nodeManager, out RoutingOwner? owner) &&
+                !snapshot.IsHidden(owner!.Generation);
         }
 
         /// <summary>
@@ -939,9 +571,7 @@ namespace Opc.Ua.Server
                 return false;
             }
 
-            RoutingSnapshot snapshot = Volatile.Read(ref m_snapshot);
-            return snapshot.NodeManagers.Any(manager =>
-                AreSameManager(manager, nodeManager));
+            return Volatile.Read(ref m_snapshot).TryResolveOwner(nodeManager, out _);
         }
 
         /// <summary>
@@ -965,36 +595,19 @@ namespace Opc.Ua.Server
             {
                 EnsureMutable();
                 RoutingSnapshot snapshot = m_snapshot;
-                int managerIndex = IndexOf(snapshot.NodeManagers, nodeManager);
-                if (managerIndex < 0)
+                if (!snapshot.TryResolveOwner(nodeManager, out RoutingOwner? owner))
                 {
                     throw new InvalidOperationException(
                         "The NodeManager is not registered.");
                 }
-                IAsyncNodeManager registeredManager =
-                    snapshot.NodeManagers[managerIndex];
 
-                IAsyncNodeManager[] hiddenNodeManagers =
-                [
-                    .. snapshot.HiddenNodeManagers.Where(manager =>
-                        !AreSameManager(manager, registeredManager))
-                ];
+                RoutingOwner[] hiddenOwners = Without(snapshot.HiddenOwners, owner!.Generation);
                 if (!visible)
                 {
-                    hiddenNodeManagers =
-                    [
-                        .. hiddenNodeManagers,
-                        registeredManager
-                    ];
+                    hiddenOwners = [.. hiddenOwners, owner];
                 }
 
-                PublishSnapshot(new RoutingSnapshot(
-                    snapshot.NodeManagers,
-                    snapshot.NamespaceManagers,
-                    hiddenNodeManagers,
-                    snapshot.TypeTree,
-                    snapshot.Factory,
-                    snapshot.ReadImages));
+                PublishSnapshot(snapshot.With(hiddenOwners: hiddenOwners));
             }
         }
 
@@ -1028,16 +641,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Returns the position of a NodeManager by async or wrapped synchronous identity,
-        /// or -1 when it is absent.
+        /// Returns the position of the owner carrying a generation, or -1 when it is absent.
         /// </summary>
-        private static int IndexOf(
-            IReadOnlyList<IAsyncNodeManager> managers,
-            IAsyncNodeManager manager)
+        private static int IndexOf(IReadOnlyList<RoutingOwner> owners, NodeManagerGeneration generation)
         {
-            for (int ii = 0; ii < managers.Count; ii++)
+            for (int ii = 0; ii < owners.Count; ii++)
             {
-                if (AreSameManager(managers[ii], manager))
+                if (ReferenceEquals(owners[ii].Generation, generation))
                 {
                     return ii;
                 }
@@ -1046,101 +656,120 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets whether two entries denote the same NodeManager. Two adapters that wrap the same
-        /// synchronous NodeManager count as the same NodeManager.
+        /// Returns the owners without the given generation, or the same array when it is absent.
         /// </summary>
-        /// <param name="left">The first manager.</param>
-        /// <param name="right">The second manager.</param>
-        /// <returns><c>true</c> if both denote the same NodeManager; otherwise <c>false</c>.</returns>
-        internal static bool AreSameManager(
-            IAsyncNodeManager left,
-            IAsyncNodeManager right)
+        private static RoutingOwner[] Without(RoutingOwner[] owners, NodeManagerGeneration generation)
         {
-            if (ReferenceEquals(left, right))
-            {
-                return true;
-            }
-            INodeManager? leftSyncNodeManager = left.SyncNodeManager;
-            INodeManager? rightSyncNodeManager = right.SyncNodeManager;
-            return leftSyncNodeManager is not null &&
-                rightSyncNodeManager is not null &&
-                ReferenceEquals(
-                    leftSyncNodeManager,
-                    rightSyncNodeManager);
+            return IndexOf(owners, generation) < 0
+                ? owners
+                : [.. owners.Where(owner => !ReferenceEquals(owner.Generation, generation))];
+        }
+
+        /// <summary>
+        /// Gets whether a route entry stands for the owner: the same generation, or a route-only placeholder
+        /// that the owner's registration replaces.
+        /// </summary>
+        private static bool Matches(RoutingOwner entry, RoutingOwner owner)
+        {
+            return ReferenceEquals(entry.Generation, owner.Generation) ||
+                (entry.IsRouteOnly && ReferenceEquals(entry.LookupKey, owner.LookupKey));
+        }
+
+        /// <summary>
+        /// Returns the entries without those that stand for the owner.
+        /// </summary>
+        private static RoutingOwner[] Without(RoutingOwner[] owners, RoutingOwner owner)
+        {
+            return Array.Exists(owners, entry => Matches(entry, owner))
+                ? [.. owners.Where(entry => !Matches(entry, owner))]
+                : owners;
         }
 
         /// <summary>
         /// Copies the namespace routes so a mutation can be applied without touching the snapshot
         /// that readers are currently using.
         /// </summary>
-        private static Dictionary<int, IReadOnlyList<IAsyncNodeManager>> CopyRoutes(
-            IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> routes)
+        private static Dictionary<int, RoutingOwner[]> CopyRoutes(
+            IReadOnlyDictionary<int, RoutingOwner[]> routes)
         {
             return routes.ToDictionary(entry => entry.Key, entry => entry.Value);
         }
 
-        private static NodeManagerRoutingPosition CreatePosition(
-            RoutingSnapshot snapshot,
-            int managerIndex,
-            IAsyncNodeManager registeredManager)
+        /// <summary>
+        /// Copies the namespace routes without any route to the given generation.
+        /// </summary>
+        private static Dictionary<int, RoutingOwner[]> RemoveRoutes(
+            IReadOnlyDictionary<int, RoutingOwner[]> routes,
+            NodeManagerGeneration generation)
         {
-            var routePositions =
-                new Dictionary<int, NodeManagerInsertionPoint>();
-            foreach (KeyValuePair<int, IReadOnlyList<IAsyncNodeManager>> route
-                in snapshot.NamespaceManagers)
+            var updated = new Dictionary<int, RoutingOwner[]>(routes.Count);
+            foreach (KeyValuePair<int, RoutingOwner[]> route in routes)
             {
-                int routeIndex = IndexOf(route.Value, registeredManager);
-                if (routeIndex >= 0)
+                RoutingOwner[] retained = Without(route.Value, generation);
+                if (retained.Length != 0)
                 {
-                    routePositions.Add(
-                        route.Key,
-                        CreateInsertionPoint(route.Value, routeIndex));
+                    updated.Add(route.Key, retained);
                 }
             }
-
-            return new NodeManagerRoutingPosition(
-                CreateInsertionPoint(snapshot.NodeManagers, managerIndex),
-                routePositions,
-                !snapshot.HiddenNodeManagers.Any(manager =>
-                    AreSameManager(manager, registeredManager)));
-        }
-
-        private static NodeManagerInsertionPoint CreateInsertionPoint(
-            IReadOnlyList<IAsyncNodeManager> managers,
-            int index)
-        {
-            return new NodeManagerInsertionPoint(
-                index,
-                index > 0 ? managers[index - 1] : null,
-                index + 1 < managers.Count ? managers[index + 1] : null);
-        }
-
-        private static int ResolveInsertionIndex(
-            List<IAsyncNodeManager> managers,
-            NodeManagerInsertionPoint position)
-        {
-            if (position.Next is not null)
-            {
-                int nextIndex = IndexOf(managers, position.Next);
-                if (nextIndex >= 0)
-                {
-                    return nextIndex;
-                }
-            }
-            if (position.Previous is not null)
-            {
-                int previousIndex = IndexOf(managers, position.Previous);
-                if (previousIndex >= 0)
-                {
-                    return previousIndex + 1;
-                }
-            }
-            return Math.Min(position.Index, managers.Count);
+            return updated;
         }
 
         private readonly Lock m_lock = new();
         private RoutingSnapshot m_snapshot = RoutingSnapshot.Empty;
         private long m_revision;
+
+        /// <summary>
+        /// A routed manager and the generation resolved for it when it entered the routing image.
+        /// </summary>
+        /// <remarks>
+        /// The lookup keys are computed once, so resolving a caller-supplied manager never consults the
+        /// generation registry and routing never compares two routed managers.
+        /// </remarks>
+        internal sealed class RoutingOwner
+        {
+            /// <summary>
+            /// Pairs a routed manager with its generation.
+            /// </summary>
+            /// <param name="manager">The manager object the routes dispatch to.</param>
+            /// <param name="generation">The generation resolved for that manager.</param>
+            /// <param name="routeOnly">
+            /// Whether the generation is a placeholder for a manager that appears only in namespace routes.
+            /// </param>
+            internal RoutingOwner(IAsyncNodeManager manager, NodeManagerGeneration generation, bool routeOnly = false)
+            {
+                Manager = manager ?? throw new ArgumentNullException(nameof(manager));
+                Generation = generation ?? throw new ArgumentNullException(nameof(generation));
+                IsRouteOnly = routeOnly;
+                LookupKey = GetGenerationIdentity(manager);
+                ResourceKey = GetIdentity(manager);
+            }
+
+            /// <summary>
+            /// Gets whether the generation is a private placeholder for an unregistered, route-only manager.
+            /// A registered owner with the same lookup key replaces it in every route.
+            /// </summary>
+            internal bool IsRouteOnly { get; }
+
+            /// <summary>
+            /// Gets the manager object the routes dispatch to.
+            /// </summary>
+            internal IAsyncNodeManager Manager { get; }
+
+            /// <summary>
+            /// Gets the generation that identifies this owner in routing.
+            /// </summary>
+            internal NodeManagerGeneration Generation { get; }
+
+            /// <summary>
+            /// Gets the normalized key that resolves transparent stack adapters to this owner.
+            /// </summary>
+            internal IAsyncNodeManager LookupKey { get; }
+
+            /// <summary>
+            /// Gets the physical resource key used to resolve unbound event sources.
+            /// </summary>
+            internal IAsyncNodeManager ResourceKey { get; }
+        }
 
         /// <summary>
         /// An immutable view of the routing table. Every mutation publishes a new instance, which
@@ -1149,59 +778,177 @@ namespace Opc.Ua.Server
         internal sealed class RoutingSnapshot
         {
             /// <summary>
-            /// Initializes a new instance of the <see cref="RoutingSnapshot"/> class and
-            /// precomputes the views that exclude hidden NodeManagers.
+            /// Initializes a view from routed managers, resolving each one's generation through the registry.
             /// </summary>
+            /// <remarks>
+            /// Only isolated tests build views from bare managers. The routing table passes resolved owners.
+            /// </remarks>
             /// <param name="nodeManagers">All registered NodeManagers, in dispatch order.</param>
             /// <param name="namespaceManagers">The NodeManagers serving each namespace index.</param>
             /// <param name="hiddenNodeManagers">The NodeManagers not yet reachable by Clients.</param>
             /// <param name="typeTree">The type image published with these routes, if supplied.</param>
             /// <param name="factory">The factory image published with these routes, if supplied.</param>
             /// <param name="readImages">Immutable application state belonging to the registered owners.</param>
+            /// <param name="registry">The registry resolving each manager's generation, or null for a private one.</param>
             public RoutingSnapshot(
                 IAsyncNodeManager[] nodeManagers,
                 IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> namespaceManagers,
                 IAsyncNodeManager[] hiddenNodeManagers,
                 TypeTable? typeTree = null,
                 EncodeableFactory? factory = null,
-                IReadOnlyDictionary<IAsyncNodeManager, INodeManagerReadImage>? readImages = null)
+                IReadOnlyDictionary<IAsyncNodeManager, INodeManagerReadImage>? readImages = null,
+                NodeManagerGenerationRegistry? registry = null)
+                : this(
+                    ResolveOwners(nodeManagers, namespaceManagers, hiddenNodeManagers,
+                        registry ?? new NodeManagerGenerationRegistry(),
+                        out Dictionary<int, RoutingOwner[]> routes, out RoutingOwner[] hidden),
+                    routes,
+                    hidden,
+                    typeTree,
+                    factory,
+                    readImages)
             {
-                NodeManagers = nodeManagers;
-                NamespaceManagers = namespaceManagers;
-                HiddenNodeManagers = hiddenNodeManagers;
+            }
+
+            /// <summary>
+            /// Initializes a new instance of the <see cref="RoutingSnapshot"/> class and
+            /// precomputes the views that exclude hidden NodeManagers.
+            /// </summary>
+            /// <param name="owners">All registered owners, in dispatch order.</param>
+            /// <param name="routes">The owners serving each namespace index.</param>
+            /// <param name="hiddenOwners">The owners not yet reachable by Clients.</param>
+            /// <param name="typeTree">The type image published with these routes, if supplied.</param>
+            /// <param name="factory">The factory image published with these routes, if supplied.</param>
+            /// <param name="readImages">Immutable application state belonging to the registered owners.</param>
+            internal RoutingSnapshot(
+                RoutingOwner[] owners,
+                IReadOnlyDictionary<int, RoutingOwner[]> routes,
+                RoutingOwner[] hiddenOwners,
+                TypeTable? typeTree,
+                EncodeableFactory? factory,
+                IReadOnlyDictionary<IAsyncNodeManager, INodeManagerReadImage>? readImages)
+                : this(owners, routes, hiddenOwners, readImages)
+            {
                 TypeTree = typeTree?.CaptureImmutableSnapshot();
                 Factory = factory?.CaptureSnapshot(out _, out _);
+            }
+
+            /// <summary>
+            /// Builds every derived view from resolved owners and keeps the given captured images.
+            /// </summary>
+            private RoutingSnapshot(
+                RoutingOwner[] owners,
+                IReadOnlyDictionary<int, RoutingOwner[]> routes,
+                RoutingOwner[] hiddenOwners,
+                IReadOnlyDictionary<IAsyncNodeManager, INodeManagerReadImage>? readImages)
+            {
+                Owners = owners;
+                (Routes, HiddenOwners) = Canonicalize(owners, routes, hiddenOwners);
+                routes = Routes;
+                hiddenOwners = HiddenOwners;
+                m_hidden = new HashSet<NodeManagerGeneration>(
+                    hiddenOwners.Select(static owner => owner.Generation),
+                    RefEqualityComparer.Default);
+                Generations = [.. owners.Select(static owner => owner.Generation)];
+                m_generations = new HashSet<NodeManagerGeneration>(
+                    Generations, RefEqualityComparer.Default);
+                NodeManagers = [.. owners.Select(static owner => owner.Manager)];
+                HiddenNodeManagers = [.. hiddenOwners.Select(static owner => owner.Manager)];
+                NamespaceManagers = routes.ToDictionary(
+                    static entry => entry.Key,
+                    static entry => (IReadOnlyList<IAsyncNodeManager>)[.. entry.Value.Select(static owner => owner.Manager)]);
+                IEqualityComparer<IAsyncNodeManager> ownerComparer = RefEqualityComparer.Default;
                 ReadImages = readImages is null
-                    ? new Dictionary<IAsyncNodeManager, INodeManagerReadImage>(ReadImageOwnerComparer.Instance)
-                    : readImages.Where(entry => Array.Exists(nodeManagers, owner => ReferenceEquals(owner, entry.Key)))
-                        .ToDictionary(entry => entry.Key, entry => entry.Value, ReadImageOwnerComparer.Instance);
-                Generations = [.. nodeManagers.Select(NodeManagerGenerationRegistry.GetOrCreate)];
+                    ? new Dictionary<IAsyncNodeManager, INodeManagerReadImage>(ownerComparer)
+                    : readImages.Where(entry => Array.Exists(owners, owner => ReferenceEquals(owner.Manager, entry.Key)))
+                        .ToDictionary(entry => entry.Key, entry => entry.Value, ownerComparer);
+                m_visibleResources = MapSourceResources(owners, m_hidden, includeHidden: false);
+                m_resources = hiddenOwners.Length == 0
+                    ? m_visibleResources
+                    : MapSourceResources(owners, m_hidden, includeHidden: true);
                 m_pendingReadiness = [.. Generations.Where(generation => generation.ReadinessPending)];
-                Epoch = new AddressSpaceEpoch();
-                foreach (NodeManagerGeneration generation in Generations)
-                {
-                    generation.RegisterViewEpoch(Epoch);
-                }
                 VisibleNodeManagers =
                 [
-                    .. nodeManagers.Where(manager =>
-                        !hiddenNodeManagers.Any(hidden =>
-                            ReferenceEquals(hidden, manager)))
+                    .. owners.Where(owner => !m_hidden.Contains(owner.Generation)).Select(static owner => owner.Manager)
                 ];
-                VisibleNamespaceManagers =
-                    CreateVisibleNamespaceManagers(
-                        namespaceManagers,
-                        hiddenNodeManagers);
+                var overrides = new Dictionary<NodeId, IAsyncNodeManager>();
+                foreach (RoutingOwner owner in owners)
+                {
+                    if (m_hidden.Contains(owner.Generation) ||
+                        owner.ResourceKey is not INodeManagerNodeOverrides overriding)
+                    {
+                        continue;
+                    }
+                    foreach (NodeId nodeId in overriding.OverriddenNodeIds)
+                    {
+                        if (nodeId.IsNull || !overrides.TryAdd(nodeId, owner.Manager))
+                        {
+                            throw new InvalidOperationException(
+                                "Node overrides must have non-null, unique identifiers in a routing view.");
+                        }
+                    }
+                }
+                NodeOverrides = overrides;
+                VisibleNamespaceManagers = CreateVisibleNamespaceManagers(routes, m_hidden);
+                Epoch = new AddressSpaceEpoch();
+                bool registered = false;
+                try
+                {
+                    Epoch.Attach(this);
+                    foreach (NodeManagerGeneration generation in Generations)
+                    {
+                        generation.RegisterViewEpoch(Epoch);
+                    }
+                    registered = true;
+                }
+                finally
+                {
+                    if (!registered)
+                    {
+                        Epoch.Close();
+                    }
+                }
             }
 
             /// <summary>
             /// Gets the snapshot of a routing table without any NodeManager.
             /// </summary>
             public static RoutingSnapshot Empty
-                => new(
-                    [],
-                    new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(),
-                    []);
+                => new([], new Dictionary<int, RoutingOwner[]>(), [], null);
+
+            /// <summary>
+            /// Creates the next view with the supplied parts replaced and the captured images kept.
+            /// </summary>
+            internal RoutingSnapshot With(
+                RoutingOwner[]? owners = null,
+                IReadOnlyDictionary<int, RoutingOwner[]>? routes = null,
+                RoutingOwner[]? hiddenOwners = null)
+            {
+                return new RoutingSnapshot(
+                    owners ?? Owners,
+                    routes ?? Routes,
+                    hiddenOwners ?? HiddenOwners,
+                    ReadImages)
+                {
+                    TypeTree = TypeTree,
+                    Factory = Factory
+                };
+            }
+
+            /// <summary>
+            /// Gets the routed owners in dispatch order, including hidden ones.
+            /// </summary>
+            internal RoutingOwner[] Owners { get; }
+
+            /// <summary>
+            /// Gets the owners serving each namespace index, including hidden ones.
+            /// </summary>
+            internal IReadOnlyDictionary<int, RoutingOwner[]> Routes { get; }
+
+            /// <summary>
+            /// Gets the owners that are not reachable by Clients.
+            /// </summary>
+            internal RoutingOwner[] HiddenOwners { get; }
 
             /// <summary>
             /// Gets the generations routed by this immutable view in dispatch order.
@@ -1228,20 +975,36 @@ namespace Opc.Ua.Server
             public AddressSpaceEpoch Epoch { get; }
 
             /// <summary>
-            /// Checks readiness policy without changing the owner selected by this routing view.
+            /// Gets whether this view routes the exact generation, visible or hidden.
+            /// </summary>
+            internal bool ContainsGeneration(NodeManagerGeneration generation)
+            {
+                return m_generations.Contains(generation);
+            }
+
+            /// <summary>
+            /// Gets whether the generation is hidden from Clients in this view.
+            /// </summary>
+            internal bool IsHidden(NodeManagerGeneration generation)
+            {
+                return m_hidden.Contains(generation);
+            }
+
+            /// <summary>
+            /// Finds the exact selected generation that still requires readiness admission.
             /// </summary>
             /// <param name="nodeManager">The owner selected by these namespace routes.</param>
-            /// <returns>Whether this request may dispatch to the selected owner.</returns>
-            internal bool CanDispatchTo(IAsyncNodeManager nodeManager)
+            /// <returns>The pending generation, or null when no readiness check is needed.</returns>
+            internal NodeManagerGeneration? FindPendingReadiness(IAsyncNodeManager nodeManager)
             {
                 foreach (NodeManagerGeneration generation in m_pendingReadiness)
                 {
                     if (ReferenceEquals(generation.NodeManager, nodeManager) && generation.ReadinessPending)
                     {
-                        return NodeManagerReadinessScope.Allows(generation);
+                        return generation;
                     }
                 }
-                return true;
+                return null;
             }
 
             /// <summary>
@@ -1259,6 +1022,132 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
+            /// Resolves a caller-supplied manager to its routed owner: the exact registered object first,
+            /// then the owner whose transparent stack adapter normalizes to the same key.
+            /// </summary>
+            /// <param name="nodeManager">The manager or standard adapter to resolve.</param>
+            /// <param name="owner">The routed owner, when present.</param>
+            /// <returns><c>true</c> when the manager is registered in this view.</returns>
+            internal bool TryResolveOwner(IAsyncNodeManager nodeManager, out RoutingOwner? owner)
+            {
+                return TryResolve(Owners, nodeManager, out owner);
+            }
+
+            /// <summary>
+            /// Resolves a manager against a list of owners by exact object, then by normalized key.
+            /// </summary>
+            internal static bool TryResolve(
+                IReadOnlyList<RoutingOwner> owners,
+                IAsyncNodeManager nodeManager,
+                out RoutingOwner? owner)
+            {
+                for (int ii = 0; ii < owners.Count; ii++)
+                {
+                    if (ReferenceEquals(owners[ii].Manager, nodeManager))
+                    {
+                        owner = owners[ii];
+                        return true;
+                    }
+                }
+                IAsyncNodeManager key = GetGenerationIdentity(nodeManager);
+                for (int ii = 0; ii < owners.Count; ii++)
+                {
+                    if (ReferenceEquals(owners[ii].LookupKey, key))
+                    {
+                        owner = owners[ii];
+                        return true;
+                    }
+                }
+                owner = null;
+                return false;
+            }
+
+            /// <summary>
+            /// Resolves a manager that only appears in namespace routes.
+            /// </summary>
+            internal bool TryResolveRouteOnlyOwner(IAsyncNodeManager nodeManager, out RoutingOwner? owner)
+            {
+                foreach (RoutingOwner[] route in Routes.Values)
+                {
+                    if (TryResolve(route, nodeManager, out owner))
+                    {
+                        return true;
+                    }
+                }
+                owner = null;
+                return false;
+            }
+
+            /// <summary>
+            /// Resolves the owner a namespace route should hold for a manager: the registered owner when
+            /// the manager is that exact object, an alias of the registered generation for a transparent
+            /// adapter, or a route-only owner with the manager's legacy generation.
+            /// </summary>
+            internal RoutingOwner ResolveRouteOwner(
+                IAsyncNodeManager nodeManager,
+                NodeManagerGenerationRegistry registry)
+            {
+                if (TryResolveOwner(nodeManager, out RoutingOwner? owner))
+                {
+                    return ReferenceEquals(owner!.Manager, nodeManager)
+                        ? owner
+                        : new RoutingOwner(nodeManager, owner.Generation);
+                }
+                if (TryResolveRouteOnlyOwner(nodeManager, out owner))
+                {
+                    // A transparent adapter of a routed manager shares its generation, so its route
+                    // deduplicates against the existing one and unregistering either alias removes both.
+                    return ReferenceEquals(owner!.Manager, nodeManager)
+                        ? owner
+                        : new RoutingOwner(nodeManager, owner.Generation, owner.IsRouteOnly);
+                }
+                // TODO: Route-only managers are a legacy registration path; require registration instead.
+                // An unregistered manager gets a private placeholder generation, never a registry generation,
+                // and the owner that registers it later replaces the placeholder in every route.
+                return registry.TryGet(nodeManager, out NodeManagerGeneration? generation)
+                    ? new RoutingOwner(nodeManager, generation!)
+                    : new RoutingOwner(nodeManager, new NodeManagerGeneration(
+                        new NodeManagerSlot(), 0, nodeManager, NodeManagerGenerationState.Prepared), routeOnly: true);
+            }
+
+            /// <summary>
+            /// Finds the registered owner for an exact manager or a transparent stack adapter.
+            /// </summary>
+            /// <param name="nodeManager">The manager or standard adapter to resolve.</param>
+            /// <returns>The exact registered owner, or null when it is absent.</returns>
+            /// <exception cref="InvalidOperationException">
+            /// A standard adapter matches more than one registered owner by generation identity.
+            /// </exception>
+            internal IAsyncNodeManager? FindRegisteredOwner(IAsyncNodeManager nodeManager)
+            {
+                foreach (RoutingOwner owner in Owners)
+                {
+                    if (ReferenceEquals(owner.Manager, nodeManager))
+                    {
+                        return owner.Manager;
+                    }
+                }
+
+                IAsyncNodeManager key = GetGenerationIdentity(nodeManager);
+                bool adapter = IsStandardAdapter(nodeManager);
+                RoutingOwner? match = null;
+                foreach (RoutingOwner owner in Owners)
+                {
+                    if ((!adapter && !IsStandardAdapter(owner.Manager)) || !ReferenceEquals(owner.LookupKey, key))
+                    {
+                        continue;
+                    }
+                    if (match is not null)
+                    {
+                        throw new InvalidOperationException(
+                            "A standard adapter matches more than one registered NodeManager.");
+                    }
+                    match = owner;
+                }
+                return match?.Manager;
+            }
+
+            /// <summary>
             /// Attempts to resolve a manager to its exact generation in this view.
             /// </summary>
             /// <param name="nodeManager">The manager in the view.</param>
@@ -1268,27 +1157,100 @@ namespace Opc.Ua.Server
                 IAsyncNodeManager nodeManager,
                 out NodeManagerGeneration? generation)
             {
-                for (int ii = 0; ii < NodeManagers.Length; ii++)
+                if (TryResolveOwner(nodeManager, out RoutingOwner? owner))
                 {
-                    if (ReferenceEquals(NodeManagers[ii], nodeManager))
-                    {
-                        generation = Generations[ii];
-                        return true;
-                    }
-                }
-                if (NodeManagerGenerationRegistry.TryGet(nodeManager, out NodeManagerGeneration? identity))
-                {
-                    for (int ii = 0; ii < Generations.Length; ii++)
-                    {
-                        if (ReferenceEquals(Generations[ii], identity))
-                        {
-                            generation = identity;
-                            return true;
-                        }
-                    }
+                    generation = owner!.Generation;
+                    return true;
                 }
                 generation = null;
                 return false;
+            }
+
+            /// <summary>
+            /// Resolves an unbound event source through a visible facade over the same resource.
+            /// </summary>
+            /// <param name="nodeManager">The event source.</param>
+            /// <param name="generation">The exact published generation, when present.</param>
+            /// <param name="includeHidden">Whether a staged owner may be resolved for binding.</param>
+            /// <returns><c>true</c> if the source has an unambiguous owner in this view.</returns>
+            internal bool TryGetSourceGeneration(
+                IAsyncNodeManager nodeManager,
+                out NodeManagerGeneration? generation,
+                bool includeHidden = false)
+            {
+                generation = null;
+                Dictionary<IAsyncNodeManager, NodeManagerGeneration?> resources =
+                    includeHidden ? m_resources : m_visibleResources;
+                if (resources.TryGetValue(nodeManager, out NodeManagerGeneration? exact) && exact is null)
+                {
+                    return false;
+                }
+                // The exact registered object is unambiguous even when its resource has other owners.
+                foreach (RoutingOwner owner in Owners)
+                {
+                    if (ReferenceEquals(owner.Manager, nodeManager))
+                    {
+                        if (includeHidden || !IsHidden(owner.Generation))
+                        {
+                            generation = owner.Generation;
+                            return true;
+                        }
+                        return false;
+                    }
+                }
+                bool adapter = IsStandardAdapter(nodeManager);
+                IAsyncNodeManager key = GetGenerationIdentity(nodeManager);
+                IAsyncNodeManager sourceResource = GetIdentity(nodeManager);
+                if (adapter &&
+                    ReferenceEquals(key, GetGenerationIdentity(sourceResource)) &&
+                    resources.TryGetValue(sourceResource, out NodeManagerGeneration? shared) &&
+                    shared is null)
+                {
+                    return false;
+                }
+                if (adapter)
+                {
+                    foreach (RoutingOwner owner in Owners)
+                    {
+                        if ((includeHidden || !IsHidden(owner.Generation)) &&
+                            ReferenceEquals(owner.LookupKey, key))
+                        {
+                            if (generation is not null && !ReferenceEquals(generation, owner.Generation))
+                            {
+                                generation = null;
+                                return false;
+                            }
+                            generation = owner.Generation;
+                        }
+                    }
+                    if (generation is not null)
+                    {
+                        return true;
+                    }
+                }
+                if (!ReferenceEquals(key, GetGenerationIdentity(sourceResource)))
+                {
+                    return false;
+                }
+                return resources.TryGetValue(sourceResource, out generation) && generation is not null;
+            }
+
+            /// <summary>
+            /// Checks whether the exact generation remains visible in this view.
+            /// </summary>
+            /// <param name="generation">The generation already bound to the operation.</param>
+            /// <returns>Whether a visible owner carries that exact generation.</returns>
+            internal bool ContainsVisibleGenerationOwner(NodeManagerGeneration generation)
+            {
+                return ContainsGeneration(generation) && !IsHidden(generation);
+            }
+
+            /// <summary>
+            /// Checks whether any visible or hidden owner uses the specified physical resource.
+            /// </summary>
+            internal bool ContainsSourceResource(IAsyncNodeManager nodeManager)
+            {
+                return m_resources.ContainsKey(GetIdentity(nodeManager));
             }
 
             /// <summary>
@@ -1304,16 +1266,12 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets the type image owned by this routing generation.
             /// </summary>
-            public TypeTable? TypeTree { get; }
+            public TypeTable? TypeTree { get; private init; }
 
             /// <summary>
             /// Gets the factory image owned by this routing generation.
             /// </summary>
-            public EncodeableFactory? Factory { get; }
-
-            /// <summary>
-            /// Gets the in-memory reference images owned by this routing generation.
-            /// </summary>
+            public EncodeableFactory? Factory { get; private init; }
 
             /// <summary>
             /// Gets the immutable application state owned by this routing generation.
@@ -1341,6 +1299,36 @@ namespace Opc.Ua.Server
             public IAsyncNodeManager[] VisibleNodeManagers { get; }
 
             /// <summary>
+            /// Gets the exact override owners captured by this routing view.
+            /// </summary>
+            internal IReadOnlyDictionary<NodeId, IAsyncNodeManager> NodeOverrides { get; }
+
+            /// <summary>
+            /// Gets the references frozen for a previously published routing view.
+            /// </summary>
+            internal bool TryGetReferences(NodeState node, out ArrayOf<IReference> references)
+            {
+                return Volatile.Read(ref m_referenceImages).TryGetValue(node, out references);
+            }
+
+            /// <summary>
+            /// Captures the reference images currently installed on this view.
+            /// </summary>
+            internal Dictionary<NodeState, ArrayOf<IReference>> CopyReferenceImages()
+            {
+                return new Dictionary<NodeState, ArrayOf<IReference>>(
+                    Volatile.Read(ref m_referenceImages), RefEqualityComparer.Default);
+            }
+
+            /// <summary>
+            /// Installs prepared reference images before the routing view is replaced.
+            /// </summary>
+            internal void InstallReferenceImages(Dictionary<NodeState, ArrayOf<IReference>> images)
+            {
+                Volatile.Write(ref m_referenceImages, images);
+            }
+
+            /// <summary>
             /// Gets the NodeManagers serving each namespace index, excluding hidden ones.
             /// </summary>
             public IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>>
@@ -1348,23 +1336,108 @@ namespace Opc.Ua.Server
             { get; }
 
             /// <summary>
+            /// Resolves bare managers to owners for the test-only constructor.
+            /// </summary>
+            private static RoutingOwner[] ResolveOwners(
+                IAsyncNodeManager[] nodeManagers,
+                IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> namespaceManagers,
+                IAsyncNodeManager[] hiddenNodeManagers,
+                NodeManagerGenerationRegistry registry,
+                out Dictionary<int, RoutingOwner[]> routes,
+                out RoutingOwner[] hidden)
+            {
+                RoutingOwner[] owners =
+                    [.. nodeManagers.Select(manager => new RoutingOwner(manager, registry.GetOrCreate(manager)))];
+                RoutingOwner Resolve(IAsyncNodeManager manager)
+                {
+                    foreach (RoutingOwner owner in owners)
+                    {
+                        if (ReferenceEquals(owner.Manager, manager))
+                        {
+                            return owner;
+                        }
+                    }
+                    return new RoutingOwner(manager, registry.GetOrCreate(manager));
+                }
+                routes = namespaceManagers.ToDictionary(
+                    entry => entry.Key,
+                    entry => (RoutingOwner[])[.. entry.Value.Select(Resolve)]);
+                hidden = [.. hiddenNodeManagers.Select(Resolve)];
+                return owners;
+            }
+
+            /// <summary>
+            /// Replaces every route and hidden entry of a registered generation with its registered owner, so
+            /// the dispatch order and the namespace routes of one view hold the same manager objects and
+            /// request dispatch can match them by reference.
+            /// </summary>
+            private static (IReadOnlyDictionary<int, RoutingOwner[]> Routes, RoutingOwner[] Hidden) Canonicalize(
+                RoutingOwner[] owners,
+                IReadOnlyDictionary<int, RoutingOwner[]> routes,
+                RoutingOwner[] hiddenOwners)
+            {
+                if (owners.Length == 0)
+                {
+                    return (routes, hiddenOwners);
+                }
+                var registered = new Dictionary<NodeManagerGeneration, RoutingOwner>(
+                    owners.Length, RefEqualityComparer.Default);
+                var registeredKeys = new Dictionary<IAsyncNodeManager, RoutingOwner>(
+                    owners.Length, RefEqualityComparer.Default);
+                foreach (RoutingOwner owner in owners)
+                {
+                    registered.TryAdd(owner.Generation, owner);
+                    registeredKeys.TryAdd(owner.LookupKey, owner);
+                }
+                RoutingOwner[] Normalize(RoutingOwner[] entries)
+                {
+                    RoutingOwner[]? normalized = null;
+                    for (int ii = 0; ii < entries.Length; ii++)
+                    {
+                        RoutingOwner entry = entries[ii];
+                        if ((registered.TryGetValue(entry.Generation, out RoutingOwner? owner) ||
+                                (entry.IsRouteOnly && registeredKeys.TryGetValue(entry.LookupKey, out owner))) &&
+                            !ReferenceEquals(owner, entry))
+                        {
+                            normalized ??= (RoutingOwner[])entries.Clone();
+                            normalized[ii] = owner!;
+                        }
+                    }
+                    // A placeholder and its registered owner can meet in one route: keep the first entry.
+                    return normalized is null
+                        ? entries
+                        : [.. normalized.Distinct<RoutingOwner>(RefEqualityComparer.Default)];
+                }
+                Dictionary<int, RoutingOwner[]>? canonicalRoutes = null;
+                foreach (KeyValuePair<int, RoutingOwner[]> route in routes)
+                {
+                    RoutingOwner[] normalized = Normalize(route.Value);
+                    if (!ReferenceEquals(normalized, route.Value))
+                    {
+                        canonicalRoutes ??= routes.ToDictionary(static entry => entry.Key, static entry => entry.Value);
+                        canonicalRoutes[route.Key] = normalized;
+                    }
+                }
+                return (canonicalRoutes ?? routes, Normalize(hiddenOwners));
+            }
+
+            /// <summary>
             /// Builds the namespace routes that exclude hidden NodeManagers, dropping namespaces
             /// left without any visible NodeManager.
             /// </summary>
             private static Dictionary<int, IReadOnlyList<IAsyncNodeManager>>
                 CreateVisibleNamespaceManagers(
-                    IReadOnlyDictionary<int, IReadOnlyList<IAsyncNodeManager>> routes,
-                    IAsyncNodeManager[] hiddenNodeManagers)
+                    IReadOnlyDictionary<int, RoutingOwner[]> routes,
+                    HashSet<NodeManagerGeneration> hidden)
             {
                 var visibleRoutes =
                     new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-                foreach (KeyValuePair<int, IReadOnlyList<IAsyncNodeManager>> route in routes)
+                foreach (KeyValuePair<int, RoutingOwner[]> route in routes)
                 {
                     IAsyncNodeManager[] visibleManagers =
                     [
-                        .. route.Value.Where(manager =>
-                            !hiddenNodeManagers.Any(hidden =>
-                                ReferenceEquals(hidden, manager)))
+                        .. route.Value.Where(owner => !hidden.Contains(owner.Generation))
+                            .Select(static owner => owner.Manager)
                     ];
                     if (visibleManagers.Length > 0)
                     {
@@ -1374,84 +1447,55 @@ namespace Opc.Ua.Server
                 return visibleRoutes;
             }
 
+            /// <summary>
+            /// Maps each physical resource to the single generation that represents it, or to null when
+            /// distinct logical owners or generations share it.
+            /// </summary>
+            private static Dictionary<IAsyncNodeManager, NodeManagerGeneration?> MapSourceResources(
+                RoutingOwner[] owners,
+                HashSet<NodeManagerGeneration> hidden,
+                bool includeHidden)
+            {
+                var firstOwners = new Dictionary<IAsyncNodeManager, RoutingOwner>(RefEqualityComparer.Default);
+                var resources = new Dictionary<IAsyncNodeManager, NodeManagerGeneration?>(RefEqualityComparer.Default);
+                foreach (RoutingOwner owner in owners)
+                {
+                    if (!includeHidden && hidden.Contains(owner.Generation))
+                    {
+                        continue;
+                    }
+                    if (!firstOwners.TryGetValue(owner.ResourceKey, out RoutingOwner? first))
+                    {
+                        firstOwners.Add(owner.ResourceKey, owner);
+                        resources.Add(owner.ResourceKey, owner.Generation);
+                    }
+                    else if (!ReferenceEquals(first.Generation, owner.Generation) ||
+                        !ReferenceEquals(first.LookupKey, owner.LookupKey))
+                    {
+                        resources[owner.ResourceKey] = null;
+                    }
+                }
+                return resources;
+            }
+
+            /// <summary>The generations routed by this view, for membership checks.</summary>
+            private readonly HashSet<NodeManagerGeneration> m_generations;
+
+            /// <summary>The generations hidden from Clients in this view.</summary>
+            private readonly HashSet<NodeManagerGeneration> m_hidden;
+
+            /// <summary>The visible resources and their unique generation, or null when ambiguous.</summary>
+            private readonly Dictionary<IAsyncNodeManager, NodeManagerGeneration?> m_visibleResources;
+
+            /// <summary>The resources and their unique generation including hidden owners, or null when ambiguous.</summary>
+            private readonly Dictionary<IAsyncNodeManager, NodeManagerGeneration?> m_resources;
+
             /// <summary>The generations whose readiness was pending when this view was built.</summary>
             private readonly NodeManagerGeneration[] m_pendingReadiness;
-        }
 
-        /// <summary>
-        /// Captures a lifecycle-managed NodeManager's ordering in the routing table.
-        /// </summary>
-        internal sealed class NodeManagerRoutingPosition
-        {
-            /// <summary>
-            /// Initializes a captured routing position.
-            /// </summary>
-            /// <param name="managerPosition">The position in the global manager list.</param>
-            /// <param name="namespaceRoutePositions">The position in each namespace route.</param>
-            /// <param name="wasVisible">Whether the manager was visible to clients.</param>
-            public NodeManagerRoutingPosition(
-                NodeManagerInsertionPoint managerPosition,
-                IReadOnlyDictionary<int, NodeManagerInsertionPoint> namespaceRoutePositions,
-                bool wasVisible)
-            {
-                ManagerPosition = managerPosition;
-                NamespaceRoutePositions = namespaceRoutePositions;
-                WasVisible = wasVisible;
-            }
-
-            /// <summary>
-            /// Gets the position in the global manager list.
-            /// </summary>
-            public NodeManagerInsertionPoint ManagerPosition { get; }
-
-            /// <summary>
-            /// Gets the position in each namespace route.
-            /// </summary>
-            public IReadOnlyDictionary<int, NodeManagerInsertionPoint>
-                NamespaceRoutePositions
-            { get; }
-
-            /// <summary>
-            /// Gets whether the manager was visible to clients.
-            /// </summary>
-            public bool WasVisible { get; }
-        }
-
-        /// <summary>
-        /// Identifies an insertion point by its former index and neighboring managers.
-        /// </summary>
-        internal sealed class NodeManagerInsertionPoint
-        {
-            /// <summary>
-            /// Initializes an insertion point.
-            /// </summary>
-            /// <param name="index">The former absolute index.</param>
-            /// <param name="previous">The former predecessor, if any.</param>
-            /// <param name="next">The former successor, if any.</param>
-            public NodeManagerInsertionPoint(
-                int index,
-                IAsyncNodeManager? previous,
-                IAsyncNodeManager? next)
-            {
-                Index = index;
-                Previous = previous;
-                Next = next;
-            }
-
-            /// <summary>
-            /// Gets the former absolute index.
-            /// </summary>
-            public int Index { get; }
-
-            /// <summary>
-            /// Gets the manager that formerly preceded the removed manager.
-            /// </summary>
-            public IAsyncNodeManager? Previous { get; }
-
-            /// <summary>
-            /// Gets the manager that formerly followed the removed manager.
-            /// </summary>
-            public IAsyncNodeManager? Next { get; }
+            /// <summary>The frozen reference images for this routing view.</summary>
+            private Dictionary<NodeState, ArrayOf<IReference>> m_referenceImages =
+                new(RefEqualityComparer.Default);
         }
 
         /// <summary>
@@ -1520,7 +1564,8 @@ namespace Opc.Ua.Server
         /// <returns>The prepared routes that can be reserved and published.</returns>
         /// <exception cref="InvalidOperationException">
         /// A candidate has been consumed, has lost its identity or is already registered;
-        /// a retirement is not registered; or a read image has no unique owner in the next view.
+        /// a candidate or predecessor is repeated; a retirement is not registered; or a read image
+        /// has no unique owner in the next view.
         /// </exception>
         internal PreparedRoutes PrepareBatch(
             ArrayOf<PreparedNodeManager> candidates,
@@ -1533,9 +1578,16 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 RoutingSnapshot current = m_snapshot;
-                HashSet<IAsyncNodeManager> removals = [.. removed];
-                HashSet<IAsyncNodeManager> publishing = [];
-                var replacements = new Dictionary<IAsyncNodeManager, IAsyncNodeManager>();
+                var removals = new HashSet<NodeManagerGeneration>(RefEqualityComparer.Default);
+                for (int index = 0; index < removed.Count; index++)
+                {
+                    removals.Add(ResolveRetirement(current, removed[index]));
+                }
+                var publishing = new HashSet<NodeManagerGeneration>(RefEqualityComparer.Default);
+                var replacements = new Dictionary<NodeManagerGeneration, RoutingOwner>(
+                    RefEqualityComparer.Default);
+                var additions = new List<RoutingOwner>();
+                var candidateOwners = new List<RoutingOwner>(candidates.Count);
                 foreach (PreparedNodeManager candidate in candidates)
                 {
                     candidate.ValidateForPublication();
@@ -1543,79 +1595,86 @@ namespace Opc.Ua.Server
                     {
                         throw new InvalidOperationException("A candidate no longer owns its assigned generation.");
                     }
-                    publishing.Add(candidate.NodeManager);
+                    var owner = new RoutingOwner(candidate.NodeManager, candidate.Generation);
+                    if (!publishing.Add(owner.Generation))
+                    {
+                        throw new InvalidOperationException("A batch candidate was supplied more than once.");
+                    }
+                    candidateOwners.Add(owner);
                     if (candidate.ReplacedNodeManager is { } replaced)
                     {
-                        removals.Add(replaced);
-                        replacements.Add(replaced, candidate.NodeManager);
+                        NodeManagerGeneration predecessor = ResolveRetirement(current, replaced);
+                        removals.Add(predecessor);
+                        if (!replacements.TryAdd(predecessor, owner))
+                        {
+                            throw new InvalidOperationException("A batch predecessor was supplied more than once.");
+                        }
                     }
-                    if (current.NodeManagers.Contains(candidate.NodeManager))
+                    else
+                    {
+                        additions.Add(owner);
+                    }
+                    if (current.FindRegisteredOwner(candidate.NodeManager) is not null)
                     {
                         throw new InvalidOperationException("A batch candidate is already registered.");
                     }
                 }
-                foreach (IAsyncNodeManager removedManager in removals)
-                {
-                    if (Array.IndexOf(current.NodeManagers, removedManager) < 0)
-                    {
-                        throw new InvalidOperationException("A batch retirement is not registered.");
-                    }
-                }
 
-                var managers = new List<IAsyncNodeManager>();
-                foreach (IAsyncNodeManager manager in current.NodeManagers)
+                var owners = new List<RoutingOwner>();
+                foreach (RoutingOwner owner in current.Owners)
                 {
-                    if (replacements.TryGetValue(manager, out IAsyncNodeManager? replacement))
+                    if (replacements.TryGetValue(owner.Generation, out RoutingOwner? replacement))
                     {
-                        managers.Add(replacement);
+                        owners.Add(replacement);
                     }
-                    else if (!removals.Contains(manager))
+                    else if (!removals.Contains(owner.Generation))
                     {
-                        managers.Add(manager);
+                        owners.Add(owner);
                     }
                 }
-                foreach (PreparedNodeManager candidate in candidates)
-                {
-                    if (candidate.ReplacedNodeManager is null)
-                    {
-                        managers.Add(candidate.NodeManager);
-                    }
-                }
+                owners.AddRange(additions);
 
-                var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-                foreach (KeyValuePair<int, IReadOnlyList<IAsyncNodeManager>> route in current.NamespaceManagers)
+                var routes = new Dictionary<int, RoutingOwner[]>();
+                var namespaceChanges = new HashSet<int>();
+                foreach (KeyValuePair<int, RoutingOwner[]> route in current.Routes)
                 {
-                    IAsyncNodeManager[] retained =
-                    [
-                        .. route.Value.Where(manager => !removals.Contains(manager))
-                    ];
+                    RoutingOwner[] retained = [.. route.Value.Where(owner => !removals.Contains(owner.Generation))];
                     if (retained.Length != 0)
                     {
                         routes.Add(route.Key, retained);
                     }
-                }
-                foreach (PreparedNodeManager candidate in candidates)
-                {
-                    foreach (int index in resolveNamespaces(candidate.NodeManager).Distinct())
+                    if (retained.Length != route.Value.Length)
                     {
-                        routes.TryGetValue(index, out IReadOnlyList<IAsyncNodeManager>? existing);
-                        routes[index] = existing is null
-                            ? [candidate.NodeManager]
-                            : [.. existing.Where(manager => !AreSameManager(manager, candidate.NodeManager)),
-                                candidate.NodeManager];
+                        namespaceChanges.Add(route.Key);
                     }
                 }
-                foreach (int index in routes.Keys.ToArray())
+                foreach (RoutingOwner candidate in candidateOwners)
                 {
-                    routes[index] = [.. routes[index].OrderBy(manager => managers.IndexOf(manager))];
+                    foreach (int index in resolveNamespaces(candidate.Manager).Distinct())
+                    {
+                        namespaceChanges.Add(index);
+                        routes.TryGetValue(index, out RoutingOwner[]? existing);
+                        routes[index] = existing is null
+                            ? [candidate]
+                            : [.. Without(existing, candidate), candidate];
+                    }
                 }
+                // Unrelated alias order must not become an artificial publication conflict.
+                foreach (int index in namespaceChanges)
+                {
+                    if (routes.TryGetValue(index, out RoutingOwner[]? changed))
+                    {
+                        routes[index] = [.. changed.OrderBy(owner => IndexOf(owners, owner.Generation))];
+                    }
+                }
+                IEqualityComparer<IAsyncNodeManager> ownerComparer = RefEqualityComparer.Default;
                 Dictionary<IAsyncNodeManager, INodeManagerReadImage> images =
                     current.ReadImages.ToDictionary(
-                        entry => entry.Key, entry => entry.Value, ReadImageOwnerComparer.Instance);
-                var imageOwners = new HashSet<IAsyncNodeManager>(ReadImageOwnerComparer.Instance);
+                        entry => entry.Key, entry => entry.Value, ownerComparer);
+                var imageOwners = new HashSet<IAsyncNodeManager>(RefEqualityComparer.Default);
                 foreach (INodeManagerReadImage image in readImages)
                 {
-                    if (image?.Owner is not { } owner || !managers.Any(manager => ReferenceEquals(manager, owner)))
+                    if (image?.Owner is not { } owner || !owners.Any(entry => ReferenceEquals(entry.Manager, owner)))
                     {
                         throw new InvalidOperationException("A read image has no owner in the prepared routing image.");
                     }
@@ -1626,12 +1685,12 @@ namespace Opc.Ua.Server
                     images[owner] = image;
                 }
                 var next = new RoutingSnapshot(
-                    [.. managers],
+                    [.. owners],
                     routes,
                     [
-                        .. current.HiddenNodeManagers.Where(manager =>
-                            !removals.Contains(manager) &&
-                            !publishing.Any(candidate => AreSameManager(candidate, manager)))
+                        .. current.HiddenOwners.Where(owner =>
+                            !removals.Contains(owner.Generation) &&
+                            !candidateOwners.Exists(candidate => Matches(owner, candidate)))
                     ],
                     typeTree,
                     factory,
@@ -1640,13 +1699,24 @@ namespace Opc.Ua.Server
 
                 bool TryGetCandidateIdentity(PreparedNodeManager candidate)
                 {
-                    return NodeManagerGenerationRegistry.TryGet(
+                    return Generations.TryGet(
                         candidate.NodeManager, out NodeManagerGeneration? identity) &&
                         ReferenceEquals(identity, candidate.Generation) &&
                         (candidate.ReplacedNodeManager is not { } predecessor ||
                             ReferenceEquals(current.GetGeneration(predecessor).Slot, candidate.Generation.Slot));
                 }
             }
+        }
+
+        /// <summary>
+        /// Resolves a manager that a batch retires to its registered generation.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The manager is not registered.</exception>
+        private static NodeManagerGeneration ResolveRetirement(RoutingSnapshot current, IAsyncNodeManager manager)
+        {
+            IAsyncNodeManager owner = current.FindRegisteredOwner(manager) ??
+                throw new InvalidOperationException("A batch retirement is not registered.");
+            return current.GetGeneration(owner);
         }
 
         /// <summary>
@@ -1683,42 +1753,15 @@ namespace Opc.Ua.Server
         private PreparedRoutes? m_reservedRoutes;
 
         /// <summary>
-        /// Compares node manager read image owners by reference.
-        /// </summary>
-        private sealed class ReadImageOwnerComparer : IEqualityComparer<IAsyncNodeManager>
-        {
-            /// <summary>
-            /// Gets the singleton comparer.
-            /// </summary>
-            public static ReadImageOwnerComparer Instance { get; } = new();
-
-            /// <summary>
-            /// Determines whether two node managers are the same instance.
-            /// </summary>
-            /// <param name="left">The first node manager.</param>
-            /// <param name="right">The second node manager.</param>
-            /// <returns>True if both are the same instance.</returns>
-            public bool Equals(IAsyncNodeManager? left, IAsyncNodeManager? right)
-            {
-                return ReferenceEquals(left, right);
-            }
-
-            /// <summary>
-            /// Gets the reference-based hash code of a node manager.
-            /// </summary>
-            /// <param name="owner">The node manager.</param>
-            /// <returns>The hash code.</returns>
-            public int GetHashCode(IAsyncNodeManager owner)
-            {
-                return RuntimeHelpers.GetHashCode(owner);
-            }
-        }
-
-        /// <summary>
         /// Routing image prepared for a batch that can be reserved and then published.
         /// </summary>
         internal sealed class PreparedRoutes : IDisposable
         {
+            /// <summary>
+            /// Gets the routing view prepared for publication.
+            /// </summary>
+            internal RoutingSnapshot Next => m_next;
+
             /// <summary>
             /// Creates prepared routes.
             /// </summary>
@@ -1733,6 +1776,22 @@ namespace Opc.Ua.Server
                 m_owner = owner;
                 m_previous = previous;
                 m_next = next;
+                m_reservedNamespaces =
+                [
+                    .. previous.Routes.Keys.Concat(next.Routes.Keys)
+                        .Where(index =>
+                            !previous.Routes.TryGetValue(index, out RoutingOwner[]? before) ||
+                            !next.Routes.TryGetValue(index, out RoutingOwner[]? after) ||
+                            !before.Select(static entry => entry.Generation).SequenceEqual(
+                                after.Select(static entry => entry.Generation),
+                                RefEqualityComparer.Default))
+                ];
+                m_changingGenerations = new HashSet<NodeManagerGeneration>(
+                    previous.Generations.Concat(next.Generations).Where(generation =>
+                        !previous.ContainsGeneration(generation) ||
+                        !next.ContainsGeneration(generation) ||
+                        previous.IsHidden(generation) != next.IsHidden(generation)),
+                    RefEqualityComparer.Default);
             }
 
             /// <summary>
@@ -1753,7 +1812,7 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
-            /// Reserves the routing table for this publication so that no other routing change can interleave.
+            /// Reserves this routing transaction, permitting only explicit unrelated namespace reconciliation.
             /// </summary>
             public void Reserve()
             {
@@ -1770,6 +1829,88 @@ namespace Opc.Ua.Server
                     m_owner.EnsureMutable();
                     ValidatePublicationTransitions(m_previous, m_next);
                     m_owner.m_reservedRoutes = this;
+                }
+            }
+
+            /// <summary>
+            /// Checks whether an alias mutation touches a namespace or owner changed by this exact publication.
+            /// </summary>
+            internal bool ConflictsWithNamespace(int namespaceIndex, IAsyncNodeManager nodeManager)
+            {
+                lock (m_owner.m_lock)
+                {
+                    ValidateNamespaceMutation();
+                    return m_reservedNamespaces.Contains(namespaceIndex) ||
+                        IsChanging(m_previous, nodeManager) ||
+                        IsChanging(m_next, nodeManager);
+                }
+            }
+
+            /// <summary>
+            /// Resolves a manager in one image and checks whether this publication changes its generation.
+            /// </summary>
+            private bool IsChanging(RoutingSnapshot image, IAsyncNodeManager nodeManager)
+            {
+                return image.TryResolveOwner(nodeManager, out RoutingOwner? owner) &&
+                    m_changingGenerations.Contains(owner!.Generation);
+            }
+
+            /// <summary>
+            /// Mirrors an allowed alias mutation into the serving image and this reserved successor only.
+            /// </summary>
+            /// <exception cref="InvalidOperationException">
+            /// The reservation is no longer current, the namespace or manager conflicts with it,
+            /// or the reserved successor routes are inconsistent.
+            /// </exception>
+            internal bool ChangeNamespace(
+                int namespaceIndex,
+                IAsyncNodeManager nodeManager,
+                bool register,
+                bool visible)
+            {
+                lock (m_owner.m_lock)
+                {
+                    if (ConflictsWithNamespace(namespaceIndex, nodeManager))
+                    {
+                        throw new InvalidOperationException("The namespace mutation conflicts with this publication.");
+                    }
+                    RoutingSnapshot? serving = register
+                        ? m_owner.PrepareNamespaceRegistration(m_previous, namespaceIndex, nodeManager, visible)
+                        : PrepareNamespaceUnregistration(m_previous, namespaceIndex, nodeManager, null);
+                    if (serving is null)
+                    {
+                        return false;
+                    }
+                    RoutingSnapshot successor;
+                    try
+                    {
+                        successor = (register
+                            ? m_owner.PrepareNamespaceRegistration(m_next, namespaceIndex, nodeManager, visible)
+                            : PrepareNamespaceUnregistration(m_next, namespaceIndex, nodeManager, null)) ??
+                            throw new InvalidOperationException("The reserved namespace routes are inconsistent.");
+                    }
+                    catch
+                    {
+                        serving.Epoch.Close();
+                        throw;
+                    }
+                    try
+                    {
+                        ValidatePublicationTransitions(m_previous, serving);
+                        ValidatePublicationTransitions(m_previous, successor);
+                    }
+                    catch
+                    {
+                        serving.Epoch.Close();
+                        successor.Epoch.Close();
+                        throw;
+                    }
+                    RoutingSnapshot replaced = m_next;
+                    m_owner.PublishSnapshot(serving);
+                    m_previous = serving;
+                    m_next = successor;
+                    replaced.Epoch.Close();
+                    return true;
                 }
             }
 
@@ -1824,28 +1965,30 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public void Dispose()
             {
-                TaskCompletionSource<bool>? released;
-                lock (m_owner.m_lock)
-                {
-                    if (ReferenceEquals(m_owner.m_reservedRoutes, this))
-                    {
-                        m_owner.m_reservedRoutes = null;
-                    }
-                    m_disposed = true;
-                    released = m_released;
-                }
+                TaskCompletionSource<bool>? released = null;
                 try
                 {
-                    if (!m_published)
+                    lock (m_owner.m_lock)
                     {
-                        m_next.Epoch.Close();
-                        foreach (NodeManagerGeneration generation in m_next.Generations)
+                        if (m_disposed)
                         {
-                            if (!m_previous.Generations.Contains(generation) &&
-                                generation.Gate.State == NodeManagerGenerationState.Prepared)
+                            return;
+                        }
+                        try
+                        {
+                            if (!m_published)
                             {
-                                generation.Gate.Abort();
+                                m_next.Epoch.Close();
                             }
+                        }
+                        finally
+                        {
+                            if (ReferenceEquals(m_owner.m_reservedRoutes, this))
+                            {
+                                m_owner.m_reservedRoutes = null;
+                            }
+                            m_disposed = true;
+                            released = m_released;
                         }
                     }
                 }
@@ -1855,9 +1998,41 @@ namespace Opc.Ua.Server
                 }
             }
 
+            /// <summary>
+            /// Prevents alias reconciliation from accepting stale work or another publication's reservation.
+            /// </summary>
+            /// <exception cref="InvalidOperationException">
+            /// This publication is disposed, already published, not the current reservation,
+            /// or based on a stale routing snapshot.
+            /// </exception>
+            private void ValidateNamespaceMutation()
+            {
+                if (m_disposed ||
+                    m_published ||
+                    !ReferenceEquals(m_owner.m_reservedRoutes, this) ||
+                    !ReferenceEquals(m_owner.m_snapshot, m_previous))
+                {
+                    throw new InvalidOperationException("The routing publication has not been reserved.");
+                }
+            }
+
             private readonly NodeManagerRoutingTable m_owner;
-            private readonly RoutingSnapshot m_previous;
-            private readonly RoutingSnapshot m_next;
+
+            /// <summary>The serving image, advanced only by permitted mutations under this exact reservation.</summary>
+            private RoutingSnapshot m_previous;
+
+            /// <summary>
+            /// The preallocated successor containing the batch and every completed permitted alias mutation.
+            /// </summary>
+            private RoutingSnapshot m_next;
+
+            /// <summary>
+            /// Namespace routes changed by the prepared transaction, never by permitted alias mutations.
+            /// </summary>
+            private readonly HashSet<int> m_reservedNamespaces;
+
+            /// <summary>Generations whose lifetime or visibility changes in the prepared transaction.</summary>
+            private readonly HashSet<NodeManagerGeneration> m_changingGenerations;
             private bool m_published;
             private bool m_disposed;
             private bool m_historianRegistrationsChanged;

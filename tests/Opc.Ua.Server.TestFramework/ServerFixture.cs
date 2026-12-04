@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2025 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Diagnostics;
@@ -67,6 +41,16 @@ namespace Opc.Ua.Server.TestFramework
         /// </summary>
         public bool DetectNodeIdCollisions { get; set; } = true;
 
+        /// <summary>
+        /// Whether an empty PKI folder is seeded with the application
+        /// certificates an identical server fixture created earlier in this
+        /// process (see <see cref="TestCertificateCache"/>). Off by default:
+        /// fixtures that build several applications of one identity may rely
+        /// on distinct key pairs. Harnesses that own one server and one client
+        /// per private PKI folder (ClientTestFramework, TestFixture) turn it on.
+        /// </summary>
+        public bool ReuseCachedCertificates { get; set; }
+
         public int TraceMasks { get; set; } =
             Utils.TraceMasks.Error |
             Utils.TraceMasks.StackTrace |
@@ -75,6 +59,11 @@ namespace Opc.Ua.Server.TestFramework
 
         public bool SecurityNone { get; set; }
         public string UriScheme { get; set; } = Utils.UriSchemeOpcTcp;
+
+        /// <summary>
+        /// A token that cancels the server startup in <see cref="StartAsync(int)"/>.
+        /// </summary>
+        public CancellationToken StartupCancellationToken { get; set; }
 
         /// <summary>
         /// When <c>true</c> (default), HTTPS / WSS endpoints require client
@@ -292,11 +281,9 @@ namespace Opc.Ua.Server.TestFramework
                 .SetHttpsMutualTls(HttpsMutualTls)
                 // Tests always close the session explicitly before stopping the server,
                 // so no real client needs the shutdown-delay grace period. Setting to 0
-                // eliminates the Thread.Sleep(1000)×ShutdownDelay blocking call in
-                // StandardServer.ShutDownDelay(), which otherwise races with the
-                // ServerFixture teardown watchdog (both default to 5 s) and causes a
-                // post-test process hang on macOS where Thread.Sleep drifts slightly
-                // above 1 s per iteration.
+                // skips the shutdown countdown of StandardServer.StopAsync, which
+                // otherwise races with the ServerFixture teardown watchdog (both
+                // default to 5 s).
                 .SetShutdownDelay(0);
 
             if (ReverseConnectTimeout != 0)
@@ -394,8 +381,12 @@ namespace Opc.Ua.Server.TestFramework
                 = [$"{UriScheme}://localhost:{port}/{typeof(T).Name}"];
 
             // check the application certificate.
-            bool haveAppCertificate = await Application
-                .CheckApplicationInstanceCertificatesAsync(true, CertificateFactory.DefaultLifeTime)
+            bool haveAppCertificate = await TestCertificateCache
+                .CheckApplicationInstanceCertificatesAsync(
+                    Application,
+                    CertificateFactory.DefaultLifeTime,
+                    ReuseCachedCertificates,
+                    m_telemetry)
                 .ConfigureAwait(false);
             if (!haveAppCertificate)
             {
@@ -429,7 +420,9 @@ namespace Opc.Ua.Server.TestFramework
             {
                 Quickstarts.Servers.Utils.EnableProvisioningMode(provisioningReferenceServer);
             }
-            m_startupCts = new CancellationTokenSource();
+            m_startupCts = StartupCancellationToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(StartupCancellationToken)
+                : new CancellationTokenSource();
             await Application.StartAsync(server, m_startupCts.Token).ConfigureAwait(false);
             Server = server;
             Port = port;
@@ -525,22 +518,11 @@ namespace Opc.Ua.Server.TestFramework
             // SubscriptionManager.ShutdownAsync and
             // NodeManager.ShutdownAsync).
             //
-            // GLOBAL FAST-PATH: once any fixture's teardown exceeds the
-            // watchdog in this test process, set a static "give up
-            // teardown" flag and short-circuit subsequent fixtures'
-            // teardowns to a no-op. This converts the worst case from
-            // (27 fixtures x N watchdog operations x 5s) into a single
-            // ~10s teardown stall: only the first hung fixture pays the
-            // watchdog cost; the rest skip directly to the next test
-            // host shutdown step. We accept the resource leak as the
-            // test process is about to exit.
-            if (s_skipRemainingTeardowns)
+            // A timed-out fixture may bound its own repeated teardown, but
+            // independent fixtures still need to release their live servers.
+            if (m_skipRemainingTeardown)
             {
-                m_logger.LogWarning(
-                    "ServerFixture.StopAsync: a prior fixture teardown timed out; " +
-                    "skipping the remaining server / application disposal in this process to " +
-                    "avoid pinning the dotnet test host past --blame-hang-timeout. " +
-                    "References will be released to the runtime for finalization.");
+                m_logger.FixtureTeardownSkipped();
                 DisposeCertificateManagers();
                 Server = null!;
                 Application = null!;
@@ -579,7 +561,6 @@ namespace Opc.Ua.Server.TestFramework
             Config = null!;
             ActivityListener?.Dispose();
             ActivityListener = null!;
-            await Task.Delay(100).ConfigureAwait(false);
         }
 
         private void DisposeCertificateManagers()
@@ -602,22 +583,11 @@ namespace Opc.Ua.Server.TestFramework
             }
         }
 
-        private static readonly TimeSpan s_teardownTimeout = TimeSpan.FromSeconds(5);
-
-        /// <summary>
-        /// Set by the first <see cref="RunWithTeardownWatchdogAsync"/> or
-        /// <see cref="RunSyncWithTeardownWatchdog"/> invocation that
-        /// exceeds the watchdog. Subsequent fixtures' <see cref="StopAsync"/>
-        /// calls short-circuit to a no-op so we do not stack N x watchdog
-        /// timeouts during a known-bad teardown chain.
-        /// </summary>
-        private static volatile bool s_skipRemainingTeardowns;
-
         /// <summary>
         /// Runs <paramref name="taskFactory"/> bounded by
         /// <see cref="s_teardownTimeout"/>. If the task does not complete
-        /// in time, logs a warning, sets <see cref="s_skipRemainingTeardowns"/>
-        /// so subsequent fixtures short-circuit, and returns; the
+        /// in time, logs a warning, sets <see cref="m_skipRemainingTeardown"/>
+        /// so this fixture's repeated teardown short-circuits, and returns; the
         /// underlying task is abandoned (it is a background continuation
         /// in the runtime thread pool, so it does not block process
         /// exit). Cross-TFM compatible: avoids
@@ -647,12 +617,8 @@ namespace Opc.Ua.Server.TestFramework
                 .ConfigureAwait(false);
             if (winner != work)
             {
-                s_skipRemainingTeardowns = true;
-                m_logger.LogWarning(
-                    "ServerFixture.StopAsync: {Operation} exceeded the {TimeoutSeconds}s teardown watchdog. " +
-                    "Continuing with the rest of the fixture teardown; subsequent fixtures will short-circuit.",
-                    operationName,
-                    s_teardownTimeout.TotalSeconds);
+                m_skipRemainingTeardown = true;
+                m_logger.FixtureAsyncTeardownTimedOut(operationName, s_teardownTimeout.TotalSeconds);
                 return;
             }
 
@@ -704,12 +670,8 @@ namespace Opc.Ua.Server.TestFramework
 
             if (!done.Wait(s_teardownTimeout))
             {
-                s_skipRemainingTeardowns = true;
-                m_logger.LogWarning(
-                    "ServerFixture.StopAsync: {Operation} exceeded the {TimeoutSeconds}s teardown watchdog (sync). " +
-                    "Continuing with the rest of the fixture teardown; subsequent fixtures will short-circuit.",
-                    operationName,
-                    s_teardownTimeout.TotalSeconds);
+                m_skipRemainingTeardown = true;
+                m_logger.FixtureSyncTeardownTimedOut(operationName, s_teardownTimeout.TotalSeconds);
                 return;
             }
 
@@ -737,5 +699,51 @@ namespace Opc.Ua.Server.TestFramework
         private readonly Func<ITelemetryContext, T> m_factory;
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
+        private static readonly TimeSpan s_teardownTimeout = TimeSpan.FromSeconds(5);
+
+        /// <summary>Whether this fixture already exhausted its bounded teardown attempt.</summary>
+        private volatile bool m_skipRemainingTeardown;
+    }
+
+    /// <summary>
+    /// Reports bounded teardown outcomes without changing other fixtures' ownership.
+    /// </summary>
+    internal static partial class ServerFixtureLog
+    {
+        /// <summary>
+        /// Reports that this fixture already exhausted its teardown budget.
+        /// </summary>
+        [LoggerMessage(
+            EventId = ServerTestFrameworkEventIds.ServerFixture + 0,
+            Level = LogLevel.Warning,
+            Message = "ServerFixture.StopAsync: this fixture's prior teardown timed out; " +
+                "skipping its repeated server / application disposal. Other fixtures still run their cleanup.")]
+        public static partial void FixtureTeardownSkipped(this ILogger logger);
+
+        /// <summary>
+        /// Reports an asynchronous operation that exceeded this fixture's teardown budget.
+        /// </summary>
+        [LoggerMessage(
+            EventId = ServerTestFrameworkEventIds.ServerFixture + 1,
+            Level = LogLevel.Warning,
+            Message = "ServerFixture.StopAsync: {Operation} exceeded the {TimeoutSeconds}s teardown watchdog. " +
+                "Continuing this fixture's teardown without disabling cleanup of other fixtures.")]
+        public static partial void FixtureAsyncTeardownTimedOut(
+            this ILogger logger,
+            string operation,
+            double timeoutSeconds);
+
+        /// <summary>
+        /// Reports a synchronous operation that exceeded this fixture's teardown budget.
+        /// </summary>
+        [LoggerMessage(
+            EventId = ServerTestFrameworkEventIds.ServerFixture + 2,
+            Level = LogLevel.Warning,
+            Message = "ServerFixture.StopAsync: {Operation} exceeded the {TimeoutSeconds}s teardown watchdog (sync). " +
+                "Continuing this fixture's teardown without disabling cleanup of other fixtures.")]
+        public static partial void FixtureSyncTeardownTimedOut(
+            this ILogger logger,
+            string operation,
+            double timeoutSeconds);
     }
 }

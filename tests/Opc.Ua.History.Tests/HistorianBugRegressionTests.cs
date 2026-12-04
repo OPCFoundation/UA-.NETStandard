@@ -1,31 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person
- * obtaining a copy of this software and associated documentation
- * files (the "Software"), to deal in the Software without
- * restriction, including without limitation the rights to use,
- * copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following
- * conditions:
- *
- * The above copyright notice and this permission notice shall be
- * included in all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
- * OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
- * NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
- * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- * WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
- * OTHER DEALINGS IN THE SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -59,12 +33,12 @@ namespace Opc.Ua.History.Tests
         [OneTimeSetUp]
         public async Task RegisterHistoryNodesAsync()
         {
-            await using IPreparedNodeManagerBatch prepared = await ReferenceServer.NodeManagerLifecycle
+            await using IPreparedChanges prepared = await ReferenceServer.NodeManagerLifecycle
                 .PrepareAsync(
-                    [NodeManagerBatchChange.Add(
+                    [LifecycleChange.Add(
                         new HistoryRegressionNodeManagerFactory(m_streamingProvider, m_retentionClock))])
                 .ConfigureAwait(false);
-            NodeManagerBatchResult result = await prepared.CommitAsync(static _ => default).ConfigureAwait(false);
+            LifecycleResult result = await prepared.CommitAsync(static _ => default).ConfigureAwait(false);
             Assert.That(result.CleanupFailure, Is.Null);
             await Session.FetchNamespaceTablesAsync().ConfigureAwait(false);
             int namespaceIndex = Session.NamespaceUris.GetIndex(kNamespaceUri);
@@ -631,7 +605,7 @@ namespace Opc.Ua.History.Tests
                         capabilities: capabilities,
                         autoCapture: false,
                         cancellationToken: cancellationToken).ConfigureAwait(false);
-                    await AddPredefinedNodeAsync(SystemContext, variable, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -686,8 +660,7 @@ namespace Opc.Ua.History.Tests
                 variable.UserAccessLevel = variable.AccessLevel;
                 provider.Register(variable.NodeId, capabilities);
                 m_historyVariables.Add((variable, provider, capabilities));
-                await AddPredefinedNodeAsync(
-                    SystemContext, variable, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -708,8 +681,7 @@ namespace Opc.Ua.History.Tests
                     {
                         EventTypes = [ObjectTypeIds.BaseEventType]
                     });
-                await AddPredefinedNodeAsync(
-                    SystemContext, notifier, cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(notifier, cancellationToken).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -933,7 +905,7 @@ namespace Opc.Ua.History.Tests
             }
 
             Assert.That(borrowerSlot.TryGetCurrent(out NodeManagerSlotSnapshot survivor), Is.True);
-            (object? handle, IAsyncNodeManager? routedManager) = await harness.Master
+            (object? handle, IAsyncNodeManager? routedManager) = await ((IMasterNodeManager)harness.Master)
                 .GetManagerHandleAsync(borrowerNodeId).ConfigureAwait(false);
             Assert.That(handle, Is.Not.Null);
             Assert.That(routedManager, Is.SameAs(survivor.NodeManager),
@@ -1010,7 +982,7 @@ namespace Opc.Ua.History.Tests
                 Data.TypeTree.AddSubtype(DataTypeIds.Structure, DataTypeIds.BaseDataType);
                 var status = new ServerStatusValue(new ServerStatusState(null),
                     new ServerStatusDataType { State = ServerState.Running }, new Lock());
-                typeof(ServerInternalData).GetProperty("NonThreadSafeStatus",
+                typeof(ServerInternalData).GetField("m_status",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(Data, status);
                 typeof(ServerBase).GetProperty("Configuration",
@@ -1031,6 +1003,9 @@ namespace Opc.Ua.History.Tests
                 Data.SetMainNodeManagerFactory(factory.Object);
                 Master = new MasterNodeManager(Data, configuration, new NodeManagerRoutingTable());
                 Data.SetNodeManager(Master);
+                typeof(StandardServer).GetField("m_nodeManagerHost",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(Server, Master);
                 Assert.That(Data.IsRunning, Is.True);
                 Assert.That(configuration.ServerConfiguration.BaseAddresses, Is.Empty);
             }

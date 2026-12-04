@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -43,24 +45,42 @@
              Link="Onboarding\PullRegistrarPolicy.cs" />
     <Compile Include="..\..\samples\Gds\OnboardingRegistrar\OnboardingRegistrarNodeManager.cs"
              Link="Onboarding\OnboardingRegistrarNodeManager.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
-    <Compile Include="..\..\samples\Gds\OnboardingRegistrar\PushManagedApplicationTargetProvider.cs"
-             Link="Onboarding\PushManagedApplicationTargetProvider.cs" />
     <Compile Include="..\..\samples\Gds\OnboardingRegistrar\PushRegistrarCheckpointFiles.cs"
              Link="Onboarding\PushRegistrarCheckpointFiles.cs" />
+    <Compile Include="..\..\samples\Gds\OnboardingDevice\DevicePullJournal.cs"
+             Link="Onboarding\DevicePullJournal.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">
+    <Compile Include="..\..\samples\Gds\OnboardingRegistrar\PushManagedApplicationTargetProvider.cs"
+             Link="Onboarding\PushManagedApplicationTargetProvider.cs" />
+    <ProjectReference Include="..\..\src\Opc.Ua.Gds.Fdo\Opc.Ua.Gds.Fdo.csproj" />
+    <Compile Include="..\..\samples\Gds\FdoOnboarding\FdoSampleReceiptStore.cs"
+             Link="Onboarding\FdoSampleReceiptStore.cs" />
+    <Compile Include="..\..\samples\Gds\FdoOnboarding\FdoBootstrap.cs" Link="Onboarding\FdoBootstrap.cs" />
+    <Compile Include="..\..\samples\Gds\FdoOnboarding\LoopbackFdoHost.cs" Link="Onboarding\LoopbackFdoHost.cs" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="..\..\samples\Gds\OnboardingRegistrar\PushEnrollmentCheckpointStore.cs"
              Link="Onboarding\PushEnrollmentCheckpointStore.cs" />
     <Compile Include="..\..\samples\Gds\OnboardingRegistrar\PushRegistrarIssuanceStore.cs"
              Link="Onboarding\PushRegistrarIssuanceStore.cs" />
     <Compile Include="..\..\samples\Gds\OnboardingDevice\DeviceSecurityCheckpointStore.cs"
              Link="Onboarding\DeviceSecurityCheckpointStore.cs" />
+    <Compile Include="..\..\samples\Gds\OnboardingDevice\DevicePullInstalledManagerOperation.cs"
+             Link="Onboarding\DevicePullInstalledManagerOperation.cs" />
+    <Compile Include="..\..\samples\Gds\OnboardingDevice\DevicePullSigningKeyStore.cs"
+             Link="Onboarding\DevicePullSigningKeyStore.cs" />
+    <Compile Include="..\..\samples\Gds\OnboardingDevice\DevicePullSigningRecovery.cs"
+             Link="Onboarding\DevicePullSigningRecovery.cs" />
+    <Compile Include="..\..\samples\Gds\OnboardingDevice\DevicePullActiveIdentity.cs"
+             Link="Onboarding\DevicePullActiveIdentity.cs" />
     <Compile Include="..\..\samples\Gds\OnboardingDevice\DeviceSampleOptions.cs"
              Link="Onboarding\DeviceSampleOptions.cs" />
     <Compile Include="..\..\samples\Gds\OnboardingDevice\DevicePullTask.cs"
              Link="Onboarding\DevicePullTask.cs" />
     <Compile Include="..\..\samples\Gds\OnboardingDevice\DevicePullSession.cs"
              Link="Onboarding\DevicePullSession.cs" />
+    <Compile Include="..\..\samples\Gds\OnboardingDevice\DevicePullInstallationJournal.cs"
+             Link="Onboarding\DevicePullInstallationJournal.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Opc.Ua.Core\Opc.Ua.Core.csproj" />
