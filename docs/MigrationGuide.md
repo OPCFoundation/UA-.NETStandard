@@ -1735,7 +1735,7 @@ to read its live generation and manager.
 | --- | --- |
 | `NodeManagerLifecycle` (the class) | `INodeManagerLifecycle`, from `StandardServer.NodeManagerLifecycle` or dependency injection. The class constructors were already internal. |
 | `INodeManagerCallbackLifecycle` | `INodeManagerLifecycle.CaptureChanges` and `PrepareAsync`. Service, Method, event-source, session and hosted-service callbacks already use these context-free members. Readiness initializers use `NodeManagerReadinessContext.PublishAsync`. |
-| `NodeManagerDecisionContext`, `IPreparedChanges.CommitWithDecisionAsync`, `CommitInMemoryAsync`, `DisposeAsync(NodeManagerDecisionContext)`, `OperationContext.PublicationDecision`, `MasterNodeManagerNamespaceRegistrationExtensions` | `IPreparedChanges.CommitAsync(decideAsync, ...)`. A durable decision delegate persists the decision only; it must not call back into the host or lifecycle that is publishing. |
+| `NodeManagerDecisionContext`, `IPreparedChanges.CommitWithDecisionAsync`, `CommitInMemoryAsync`, `DisposeAsync(NodeManagerDecisionContext)`, `OperationContext.PublicationDecision`, the four `MasterNodeManagerNamespaceRegistrationExtensions` overloads that take a `NodeManagerDecisionContext` | `IPreparedChanges.CommitAsync(decideAsync, ...)`. A durable decision delegate persists the decision only; it must not call back into the host or lifecycle that is publishing. |
 
 ### Read images
 
@@ -1755,7 +1755,7 @@ NodeManager from the NodeManager itself. `MasterNodeManager` now implements
 | --- | --- |
 | `ProvisionableDeviceNodeManagerFactory.QueueReplacement(INodeManagerLifecycle, NodeManagerRegistration, CancellationToken)` | The overload that takes the `NodeManagerSlotSnapshot` captured with `NodeManagerSlot.TryGetCurrent`. It returns `BadInvalidState` when the slot has published another generation since. |
 | `WotProjectionViewBuilder.CreateCanonicalNodeManagerFactory(WotCanonicalViewState, NodeManagerRegistration?)` | `CreateCanonicalNodeManagerFactory(WotCanonicalViewState)` for an addition. Replacing an exact View registration is internal to the WoT View projection host. |
-| `IWotPreparedViewPublication.BindPreparedRegistrations` | No replacement; only the built-in View projection host binds prepared registrations. |
+| `IWotPreparedViewPublication.BindPreparedRegistrations` | Implement `IWotPreparedViewSlotBinding.BindPreparedSlots` on a custom prepared View publication. Each `NodeManagerSlotSnapshot` carries the slot, the generation the candidate publishes as, and the prepared NodeManager, which is what the registration supplied. |
 
 ### Node override capabilities
 

@@ -1905,8 +1905,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public async Task<NodeManagerRegistration> PublishCanonicalAsync(
                 WotCanonicalViewState state, NodeManagerRegistration? previous = null)
             {
-                IAsyncNodeManagerFactory factory = WotProjectionViewBuilder.CreateCanonicalNodeManagerFactory(
-                    state, previous);
+                IAsyncNodeManagerFactory factory = previous is null
+                    ? WotProjectionViewBuilder.CreateCanonicalNodeManagerFactory(state)
+                    : WotProjectionViewBuilder.CreateCanonicalNodeManagerFactory(state, previous);
                 ILifecycleCapture capture = m_server!.NodeManagerLifecycle.CaptureChanges();
                 await using ILifecycleWriter writer = await capture.BeginAsync().ConfigureAwait(false);
                 if (previous is not null && !IsCurrent(previous))

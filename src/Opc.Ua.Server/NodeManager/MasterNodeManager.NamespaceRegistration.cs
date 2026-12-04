@@ -176,13 +176,13 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Adds asynchronous namespace-manager registration to master node managers.
     /// </summary>
-    internal static class MasterNodeManagerNamespaceRegistrationExtensions
+    public static class MasterNodeManagerNamespaceRegistrationExtensions
     {
         /// <summary>
         /// Registers a namespace alias from a durable-decision callback.
         /// </summary>
         /// <exception cref="InvalidOperationException">The decision owns the active host reservation.</exception>
-        public static void RegisterNamespaceManager(
+        internal static void RegisterNamespaceManager(
             this IMasterNodeManager master,
             string namespaceUri,
             IAsyncNodeManager nodeManager,
@@ -196,7 +196,7 @@ namespace Opc.Ua.Server
         /// Unregisters a namespace alias from a durable-decision callback.
         /// </summary>
         /// <exception cref="InvalidOperationException">The decision owns the active host reservation.</exception>
-        public static bool UnregisterNamespaceManager(
+        internal static bool UnregisterNamespaceManager(
             this IMasterNodeManager master,
             string namespaceUri,
             IAsyncNodeManager nodeManager,
@@ -215,7 +215,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Registers a namespace alias asynchronously from a durable-decision callback.
         /// </summary>
-        public static ValueTask RegisterNamespaceManagerAsync(
+        internal static ValueTask RegisterNamespaceManagerAsync(
             this IMasterNodeManager master,
             string namespaceUri,
             IAsyncNodeManager nodeManager,
@@ -229,7 +229,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Unregisters a namespace alias asynchronously from a durable-decision callback.
         /// </summary>
-        public static ValueTask<bool> UnregisterNamespaceManagerAsync(
+        internal static ValueTask<bool> UnregisterNamespaceManagerAsync(
             this IMasterNodeManager master,
             string namespaceUri,
             IAsyncNodeManager nodeManager,

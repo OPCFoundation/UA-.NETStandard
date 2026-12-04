@@ -44,12 +44,17 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 return StatusCodes.BadInvalidState;
             }
-            IEnumerable<string>? namespaceUris = current.NodeManager.NamespaceUris;
-            return QueueReplacement(
-                lifecycle,
-                new NodeManagerRegistration(
-                    current, namespaceUris is null ? default : namespaceUris.ToArrayOf()),
-                cancellationToken);
+            // The worker matches the predecessor by reference against the registration it stores,
+            // so resolve that exact handle instead of creating an equivalent one.
+            foreach (NodeManagerRegistration registration in lifecycle.Registrations)
+            {
+                if (ReferenceEquals(registration.Slot, slot) &&
+                    ReferenceEquals(registration.Identity, current))
+                {
+                    return QueueReplacement(lifecycle, registration, cancellationToken);
+                }
+            }
+            return StatusCodes.BadInvalidState;
         }
 
         /// <summary>

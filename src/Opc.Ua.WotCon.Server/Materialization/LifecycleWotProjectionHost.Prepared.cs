@@ -257,9 +257,17 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 viewRegistrations.Add(registration);
             }
-            return (views as IWotPreparedViewRegistrationBinding ?? throw new NotSupportedException(
-                "A prepared View participant must come from the built-in View projection host."))
-                .BindPreparedRegistrations(viewRegistrations.ToArrayOf());
+            return views switch
+            {
+                IWotPreparedViewRegistrationBinding builtIn =>
+                    builtIn.BindPreparedRegistrations(viewRegistrations.ToArrayOf()),
+                IWotPreparedViewSlotBinding custom => custom.BindPreparedSlots(viewRegistrations
+                    .Select(static registration => new NodeManagerSlotSnapshot(
+                        registration.Slot, registration.Generation, registration.NodeManager))
+                    .ToArrayOf()),
+                _ => throw new NotSupportedException(
+                    "A prepared View participant must implement IWotPreparedViewSlotBinding.")
+            };
         }
 
         private sealed record PreparedChanges(
