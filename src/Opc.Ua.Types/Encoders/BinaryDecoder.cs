@@ -5,6 +5,7 @@ using System;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -347,6 +348,131 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Decodes a message in one buffer with a decoder the thread keeps for the
+        /// messages it decodes, one at a time: the channels decode every message they
+        /// receive in a single chunk this way.
+        /// </summary>
+        /// <remarks>
+        /// The decoder is lent to the message only while it is decoded and never
+        /// observed in two states by the code that holds it: <see cref="Context"/> and
+        /// the buffer change between two messages, while no code holds the decoder.
+        /// Once the message is decoded the decoder reads from an empty buffer, so a
+        /// reference kept beyond the message reads nothing, and debug builds assert that
+        /// a lent decoder is only used on the thread that it is lent to. A message
+        /// decoded while the thread's decoder is lent, or after decoding failed, gets a
+        /// decoder of its own.
+        /// </remarks>
+        /// <typeparam name="T">The type of the message.</typeparam>
+        /// <param name="buffer">The buffer that holds the message.</param>
+        /// <param name="context">The message context.</param>
+        internal static T DecodeMessageWithThreadDecoder<T>(
+            ArraySegment<byte> buffer,
+            IServiceMessageContext context)
+            where T : IEncodeable
+        {
+            BinaryDecoder? decoder = t_messageDecoder;
+            if (decoder == null)
+            {
+                decoder = new BinaryDecoder(buffer, context);
+            }
+            else
+            {
+                t_messageDecoder = null;
+                decoder.BeginMessage(buffer, context);
+            }
+
+            T message;
+            try
+            {
+                message = decoder.DecodeMessage<T>();
+            }
+            catch
+            {
+                // a decoder that failed is dropped: it may be left in any state.
+                decoder.Dispose();
+                throw;
+            }
+
+            decoder.EndMessage();
+            t_messageDecoder = decoder;
+            return message;
+        }
+
+        /// <summary>
+        /// Lends the decoder of the thread to a message in a buffer.
+        /// </summary>
+        private void BeginMessage(ArraySegment<byte> buffer, IServiceMessageContext context)
+        {
+            if (!ReferenceEquals(Context, context))
+            {
+                Context = context ?? throw new ArgumentNullException(nameof(context));
+                m_logger = null;
+            }
+            if (buffer.Array == null)
+            {
+                throw new ArgumentNullException(nameof(buffer));
+            }
+
+            m_buffer = new ReadOnlyMemory<byte>(buffer.Array, buffer.Offset, buffer.Count);
+#if DEBUG
+            m_lentToThread = Environment.CurrentManagedThreadId;
+#endif
+        }
+
+        /// <summary>
+        /// Returns the units the decoder reserved, drops the reader over the buffer if
+        /// the base stream was exposed, and resets the state of the decoder to that of a
+        /// new decoder over an empty buffer.
+        /// </summary>
+        private void EndMessage()
+        {
+            if (m_recoveries != null && m_encodeablesLeft > 0)
+            {
+                m_recoveries.ReleaseEncodeables(m_encodeablesLeft);
+            }
+            m_reader?.Dispose();
+            m_reader = null!;
+            m_buffer = default;
+            // the logger is only used on error paths; a thread keeps no logger of a
+            // channel that may be gone. The context stays until the next message.
+            m_logger = null;
+            m_namespaceMappings = null;
+            m_serverMappings = null;
+            m_bufferPosition = 0;
+            m_synchronizedStreamPosition = 0;
+            m_nestingLevel = 0;
+            m_nodeDepth = 0;
+            m_bodyEnd = -1;
+            m_recoveries = null;
+            m_encodeablesLeft = kEncodeableAllowance;
+            m_preallocatedBytes = 0;
+            m_baseStreamExposed = false;
+#if DEBUG
+            m_lentToThread = 0;
+#endif
+        }
+
+        /// <summary>
+        /// Asserts that a decoder lent to a message is used on the thread it was lent
+        /// on: a reference kept beyond the message would read a later message.
+        /// </summary>
+        [Conditional("DEBUG")]
+        private void AssertUsedByMessageThread()
+        {
+#if DEBUG
+            Debug.Assert(
+                m_lentToThread == 0 || m_lentToThread == Environment.CurrentManagedThreadId,
+                "A decoder lent to a message is used outside that message.");
+#endif
+        }
+
+        [ThreadStatic]
+        private static BinaryDecoder? t_messageDecoder;
+#if DEBUG
+        private int m_lentToThread;
+#endif
+
+        /// <summary>
         /// Loads a string table from a binary stream.
         /// </summary>
         public bool LoadStringTable(StringTable stringTable)
@@ -378,7 +504,7 @@ namespace Opc.Ua
         public EncodingType EncodingType => EncodingType.Binary;
 
         /// <inheritdoc/>
-        public IServiceMessageContext Context { get; }
+        public IServiceMessageContext Context { get; private set; }
 
         /// <inheritdoc/>
         public void PushNamespace(string namespaceUri)
@@ -2856,6 +2982,7 @@ namespace Opc.Ua
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private ReadOnlySpan<byte> SafeReadSpan(int length, string? functionName)
         {
+            AssertUsedByMessageThread();
             SynchronizeBufferPosition();
 
             int available = m_bufferPosition <= m_buffer.Length
@@ -2883,6 +3010,7 @@ namespace Opc.Ua
             string dataTypeName,
             string? functionName)
         {
+            AssertUsedByMessageThread();
             SynchronizeBufferPosition();
 
             if (m_bufferPosition > m_buffer.Length || length > m_buffer.Length - m_bufferPosition)
@@ -3476,7 +3604,7 @@ namespace Opc.Ua
         private BinaryReader m_reader;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
-        private readonly ReadOnlyMemory<byte> m_buffer;
+        private ReadOnlyMemory<byte> m_buffer;
         private int m_bufferPosition;
         private long m_synchronizedStreamPosition;
         private uint m_nestingLevel;

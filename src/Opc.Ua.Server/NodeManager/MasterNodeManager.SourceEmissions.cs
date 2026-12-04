@@ -67,7 +67,7 @@ namespace Opc.Ua.Server
             IAsyncNodeManager nodeManager,
             OperationContext? operationContext = null)
         {
-            if (server.NodeManager is MasterNodeManager master)
+            if (server.TryGetNodeManager() is MasterNodeManager master)
             {
                 NodeManagerRoutingTable.RoutingSnapshot routing =
                     operationContext?.RoutingSnapshot ?? master.m_nodeManagers.Revision;
@@ -170,7 +170,7 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            if (server.NodeManager is not MasterNodeManager master)
+            if (server.TryGetNodeManager() is not MasterNodeManager master)
             {
                 return true;
             }
@@ -207,7 +207,7 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            if (server.NodeManager is not MasterNodeManager master)
+            if (server.TryGetNodeManager() is not MasterNodeManager master)
             {
                 return true;
             }
@@ -265,7 +265,7 @@ namespace Opc.Ua.Server
             out SourceEmissionAdmission? admission)
         {
             admission = null;
-            if (server.NodeManager is not MasterNodeManager master)
+            if (server.TryGetNodeManager() is not MasterNodeManager master)
             {
                 return true;
             }

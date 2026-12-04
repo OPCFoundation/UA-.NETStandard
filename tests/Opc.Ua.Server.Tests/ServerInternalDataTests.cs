@@ -119,14 +119,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void RequestManagerIsUnsetUntilTheServerObjectIsCreated()
+        public void RequestManagersAreBoundBeforeTheServerObjectIsCreated()
         {
             using ServerInternalData data = CreateServerInternalData();
+            // the datastore owns, and disposes, what it binds.
+            var resources = new ResourceManager(m_configuration);
+            var requests = new RequestManager(data);
 
             // Request dispatch runs against this datastore from the moment it is published,
-            // which happens before the request manager exists. Callers must therefore treat
-            // the request manager as absent during that startup window.
-            Assert.That(data.RequestManager, Is.Null);
+            // so the startup binds the request and resource managers as soon as they exist,
+            // before any node manager is created and before the server object.
+            data.BindRequestManagers(resources, requests);
+
+            Assert.That(data.RequestManager, Is.SameAs(requests));
+            Assert.That(data.ResourceManager, Is.SameAs(resources));
         }
 
         [Test]
@@ -361,7 +367,7 @@ namespace Opc.Ua.Server.Tests
             data.Dispose();
 
             mockFactory.Verify(factory => factory.Dispose(), Times.Never);
-            Assert.That(data.MonitoredItemQueueFactory, Is.Null);
+            Assert.That(data.BoundMonitoredItemQueueFactory, Is.Null);
         }
 
         [Test]
@@ -602,9 +608,9 @@ namespace Opc.Ua.Server.Tests
             ServerDiagnosticsSummaryDataType diagnostics)
         {
             typeof(ServerInternalData)
-                .GetProperty(
-                    nameof(ServerInternalData.ServerDiagnostics),
-                    BindingFlags.Instance | BindingFlags.Public)!
+                .GetField(
+                    "m_serverDiagnostics",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(data, diagnostics);
         }
 
@@ -709,61 +715,83 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void NodeManagerIsNullBeforeSetup()
+        public void NodeManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.NodeManager, Is.Null);
+            Assert.That(() => data.NodeManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundNodeManager, Is.Null);
         }
 
         [Test]
-        public void SessionManagerIsNullBeforeSetup()
+        public void SessionManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.SessionManager, Is.Null);
+            Assert.That(() => data.SessionManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundSessionManager, Is.Null);
         }
 
         [Test]
-        public void SubscriptionManagerIsNullBeforeSetup()
+        public void SubscriptionManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.SubscriptionManager, Is.Null);
+            Assert.That(() => data.SubscriptionManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundSubscriptionManager, Is.Null);
         }
 
         [Test]
-        public void EventManagerIsNullBeforeSetup()
+        public void EventManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.EventManager, Is.Null);
+            Assert.That(() => data.EventManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundEventManager, Is.Null);
         }
 
         [Test]
-        public void ResourceManagerIsNullBeforeSetup()
+        public void ResourceManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.ResourceManager, Is.Null);
+            Assert.That(() => data.ResourceManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundResourceManager, Is.Null);
         }
 
         [Test]
-        public void RequestManagerIsNullBeforeSetup()
+        public void RequestManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.RequestManager, Is.Null);
+            Assert.That(() => data.RequestManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundRequestManager, Is.Null);
         }
 
         [Test]
-        public void AggregateManagerIsNullBeforeSetup()
+        public void AggregateManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.AggregateManager, Is.Null);
+            Assert.That(() => data.AggregateManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundAggregateManager, Is.Null);
         }
 
         [Test]
-        public void ServerNodeManagerIsNullBeforeSetup()
+        public void ServerNodeManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.ServerNodeManager, Is.Null);
-            Assert.That(data.Diagnostics, Is.Null);
-            Assert.That(data.Capabilities, Is.Null);
+            Assert.That(() => data.ServerNodeManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundServerNodeManager, Is.Null);
+        }
+
+        [Test]
+        public void DiagnosticsThrowsBeforeBinding()
+        {
+            using ServerInternalData data = CreateServerInternalData();
+            Assert.That(() => data.Diagnostics, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundDiagnostics, Is.Null);
+        }
+
+        [Test]
+        public void CapabilitiesThrowsBeforeBinding()
+        {
+            using ServerInternalData data = CreateServerInternalData();
+            Assert.That(() => data.Capabilities, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundCapabilities, Is.Null);
         }
 
         [Test]
@@ -781,31 +809,35 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void MonitoredItemQueueFactoryIsNullBeforeSetup()
+        public void MonitoredItemQueueFactoryIsOptionalAndNullBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
             Assert.That(data.MonitoredItemQueueFactory, Is.Null);
+            Assert.That(data.BoundMonitoredItemQueueFactory, Is.Null);
         }
 
         [Test]
-        public void SubscriptionStoreIsNullBeforeSetup()
+        public void SubscriptionStoreIsOptionalAndNullBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
             Assert.That(data.SubscriptionStore, Is.Null);
+            Assert.That(data.BoundSubscriptionStore, Is.Null);
         }
 
         [Test]
-        public void ServerObjectIsNullBeforeSetup()
+        public void ServerObjectIsNullBeforeItIsCreated()
         {
             using ServerInternalData data = CreateServerInternalData();
             Assert.That(data.ServerObject, Is.Null);
+            Assert.That(data.BoundServerObject, Is.Null);
         }
 
         [Test]
-        public void ServerDiagnosticsIsNullBeforeSetup()
+        public void ServerDiagnosticsThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.ServerDiagnostics, Is.Null);
+            Assert.That(() => data.ServerDiagnostics, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundServerDiagnostics, Is.Null);
         }
 
         [Test]
@@ -868,17 +900,19 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void ModellingRulesManagerIsNullBeforeSetup()
+        public void ModellingRulesManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.ModellingRulesManager, Is.Null);
+            Assert.That(() => data.ModellingRulesManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundModellingRulesManager, Is.Null);
         }
 
         [Test]
-        public void MainNodeManagerFactoryIsNullBeforeSetup()
+        public void MainNodeManagerFactoryThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(data.MainNodeManagerFactory, Is.Null);
+            Assert.That(() => data.MainNodeManagerFactory, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundMainNodeManagerFactory, Is.Null);
         }
 
         [Test]
@@ -963,7 +997,8 @@ namespace Opc.Ua.Server.Tests
                 await shutdown.WaitAsync(timeout.Token).ConfigureAwait(false);
                 await lateBuilder.DisposeAsync().ConfigureAwait(false);
             }
-            Assert.That(data.RequestManager, Is.Null);
+            Assert.That(data.BoundRequestManager, Is.Null);
+            Assert.That(() => data.RequestManager, Throws.TypeOf<ObjectDisposedException>());
             Assert.That(() => trackedBuilder.UseInMemory(), Throws.TypeOf<ObjectDisposedException>());
             Assert.That(
                 () => registry.RegisterHistorianBuilder(lateBuilder),
@@ -1093,16 +1128,16 @@ namespace Opc.Ua.Server.Tests
             return
             [
                 data.RoleManager == null,
-                data.NodeManager == null,
-                data.ServerNodeManager == null,
-                data.Diagnostics == null,
-                data.Capabilities == null,
+                data.BoundNodeManager == null,
+                data.BoundServerNodeManager == null,
+                data.BoundDiagnostics == null,
+                data.BoundCapabilities == null,
                 data.ServerConfiguration == null,
                 data.NamespaceMetadata == null,
-                data.SessionManager == null,
-                data.SubscriptionManager == null,
-                data.MonitoredItemQueueFactory == null,
-                data.RequestManager == null
+                data.BoundSessionManager == null,
+                data.BoundSubscriptionManager == null,
+                data.BoundMonitoredItemQueueFactory == null,
+                data.BoundRequestManager == null
             ];
         }
 

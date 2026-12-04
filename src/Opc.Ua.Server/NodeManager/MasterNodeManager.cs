@@ -199,7 +199,7 @@ namespace Opc.Ua.Server
             {
                 namespaceManagers[0].Insert(0, serverNodeManager);
             }
-            m_serverSlot = Generations.GetOrCreate(serverNodeManager).Slot;
+            m_serverSlot = Generations.GetRegistered(serverNodeManager).Slot;
 
             // add the custom NodeManagers provided by the application.
             if (additionalManagers.Async != null)
@@ -779,7 +779,7 @@ namespace Opc.Ua.Server
             {
                 if (nodeManager is INodeManagerShutdown)
                 {
-                    await Generations.GetOrCreate(nodeManager).PrepareForShutdownAsync()
+                    await Generations.GetRegistered(nodeManager).PrepareForShutdownAsync()
                         .ConfigureAwait(false);
                 }
             }
@@ -863,10 +863,12 @@ namespace Opc.Ua.Server
 
             await FinalizeRetiredGenerationNotificationsAsync(nodeManager, ct)
                 .ConfigureAwait(false);
-            if (nodeManager is INodeManagerShutdown)
+            if (nodeManager is INodeManagerShutdown shutdown)
             {
-                await Generations.GetOrCreate(nodeManager).PrepareForShutdownAsync()
-                    .ConfigureAwait(false);
+                // A manager the server never registered has no generation to share the preparation with.
+                await (Generations.TryGet(nodeManager, out NodeManagerGeneration? generation)
+                    ? generation!.PrepareForShutdownAsync()
+                    : shutdown.PrepareForShutdownAsync().AsTask()).ConfigureAwait(false);
             }
             // The lifecycle owns this detached generation. Its deletion may remove
             // dependent NodeManagers, so it must not serialize against their preparation.
@@ -1160,7 +1162,7 @@ namespace Opc.Ua.Server
                 return;
             }
             if ((wasServing || staging is { IsStaging: false, IsDetached: false }) &&
-                server.NodeManager is MasterNodeManager master)
+                server.TryGetNodeManager() is MasterNodeManager master)
             {
                 master.DeferTypeRemoval(typeId, registrationVersion);
                 return;
@@ -2111,7 +2113,7 @@ namespace Opc.Ua.Server
                 {
                     return false;
                 }
-                if (Server.ServerObject?.ReferenceExists(
+                if (Server.TryGetServerObject()?.ReferenceExists(
                     ReferenceTypeIds.HasNotifier, false, notifier.NodeId) == true)
                 {
                     return true;
@@ -2155,7 +2157,7 @@ namespace Opc.Ua.Server
                     await LookupManagerHandleAsync(notifierId, cancellationToken).ConfigureAwait(false);
                 if ((handle is not null && !ReferenceEquals(currentOwner, registeredFacade)) ||
                     owner.IsRootNotifier(notifierId) ||
-                    Server.ServerObject?.ReferenceExists(
+                    Server.TryGetServerObject()?.ReferenceExists(
                         ReferenceTypeIds.HasNotifier, false, notifierId) != true)
                 {
                     return;
@@ -2378,7 +2380,11 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(nodeManager));
             }
 
-            NodeManagerGeneration generation = Generations.GetOrCreate(nodeManager);
+            // A manager the server never registered or prepared has no admissions or event bindings to drain.
+            if (!Generations.TryGet(nodeManager, out NodeManagerGeneration? generation) || generation is null)
+            {
+                return;
+            }
             if (generation.Gate.State == NodeManagerGenerationState.Prepared)
             {
                 generation.Gate.Abort();

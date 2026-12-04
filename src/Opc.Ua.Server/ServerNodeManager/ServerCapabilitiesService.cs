@@ -378,7 +378,7 @@ namespace Opc.Ua.Server
 
         private ConformanceUnitsManager.ConformanceReadImage? ReadConformanceImage(OperationContext? context)
         {
-            return (m_host.Server.NodeManager as INodeManagerReadImageSource)
+            return (m_host.Server.TryGetNodeManager() as INodeManagerReadImageSource)
                 ?.GetReadImage(context, m_host.NodeManager) as ConformanceUnitsManager.ConformanceReadImage;
         }
 

@@ -573,6 +573,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// Asking whether a manager the server never saw owns items answers no without giving it a generation.
+        /// </summary>
+        [Test]
+        public void UnknownManagerHasNoActiveItemsAndGetsNoGeneration()
+        {
+            using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
+            Mock<IServerInternal> server = CreateServer(telemetry, queueFactory);
+            IAsyncNodeManager unknown = new Mock<IAsyncNodeManager>().Object;
+
+            Assert.That(NodeManagerLifecycle.HasActiveMonitoredItems(server.Object, unknown), Is.False);
+            Assert.That(NodeManagerGenerationRegistry.Of(server.Object).TryGet(unknown, out _), Is.False);
+        }
+
+        /// <summary>
         /// A lost item belongs to its stable slot until a compatible generation adopts it.
         /// </summary>
         [Test]

@@ -24,7 +24,7 @@ namespace Opc.Ua.Server
         "Design",
         "CA1001:Types that own disposable fields should be disposable",
         Justification = "The owning server releases the rate limiter and the isolation provider as separate shutdown stages.")]
-    internal sealed class SessionAdmission
+    internal sealed class SessionAdmission : ISessionEstablishmentAdmission
     {
         /// <summary>
         /// The prefix of the machine-readable retry-after token encoded in a

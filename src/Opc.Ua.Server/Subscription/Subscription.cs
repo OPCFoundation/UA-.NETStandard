@@ -114,7 +114,7 @@ namespace Opc.Ua.Server
             m_messageQueue = new SentMessageQueue(
                 () => Id,
                 maxMessageCount,
-                m_server.SubscriptionStore as ISubscriptionRetransmissionStore,
+                m_server.TryGetSubscriptionStore() as ISubscriptionRetransmissionStore,
                 m_logger);
             m_supportsDurable = m_server.MonitoredItemQueueFactory.SupportsDurableQueues;
             IsDurable = false;
@@ -318,7 +318,7 @@ namespace Opc.Ua.Server
             m_messageQueue = SentMessageQueue.CreateRestored(
                 () => Id,
                 storedSubscription.MaxMessageCount,
-                m_server.SubscriptionStore as ISubscriptionRetransmissionStore,
+                m_server.TryGetSubscriptionStore() as ISubscriptionRetransmissionStore,
                 m_logger,
                 storedSubscription.SentMessages,
                 storedSubscription.SequenceNumber,
@@ -536,7 +536,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         private void MarkDiagnosticsDirty()
         {
-            m_server?.Diagnostics?.ForceDiagnosticsScan();
+            m_server?.TryGetDiagnostics()?.ForceDiagnosticsScan();
         }
 
         /// <summary>
@@ -1656,7 +1656,7 @@ namespace Opc.Ua.Server
             }
 
             IMonitoredItemTransferTransaction? monitoredItemTransaction = null;
-            if (m_server.NodeManager is IMonitoredItemTransferCoordinator coordinator)
+            if (m_server.TryGetNodeManager() is IMonitoredItemTransferCoordinator coordinator)
             {
                 monitoredItemTransaction = await coordinator.PrepareMonitoredItemsTransferAsync(
                     context,
@@ -1801,7 +1801,7 @@ namespace Opc.Ua.Server
                     });
                 }
 
-                if (m_subscription.m_server.Diagnostics is ServerDiagnosticsService serverDiagnostics)
+                if (m_subscription.m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
                 {
                     serverDiagnostics.RelinkSubscriptionDiagnostics(
                         m_subscription.m_diagnosticsId,
@@ -1848,7 +1848,7 @@ namespace Opc.Ua.Server
                         }
                     }
 
-                    if (m_subscription.m_server.Diagnostics is ServerDiagnosticsService serverDiagnostics)
+                    if (m_subscription.m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
                     {
                         serverDiagnostics.RelinkSubscriptionDiagnostics(
                             m_subscription.m_diagnosticsId,
@@ -2004,7 +2004,7 @@ namespace Opc.Ua.Server
                     m_savedOwnerIdentity = closingSession.EffectiveIdentity;
                     UpdateOwnerIdentity(closingSession);
                     if (!m_diagnosticsId.IsNull &&
-                        m_server.Diagnostics is ServerDiagnosticsService serverDiagnostics)
+                        m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
                     {
                         serverDiagnostics.RelinkSubscriptionDiagnostics(
                             m_diagnosticsId,

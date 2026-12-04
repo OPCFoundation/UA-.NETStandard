@@ -827,8 +827,17 @@ namespace Opc.Ua.Bindings
                 // check for encodeable body.
                 if (messageBody is IEncodeable encodeable)
                 {
-                    using var encoder = new BinaryEncoder(messageStream.Writer, Quotas.MessageContext);
-                    encoder.EncodeMessage(encodeable, encodeable.TypeId);
+                    // a body past the limits of the channel still returns the stream
+                    // (see below), so the encoder ends its message on every path.
+                    BinaryEncoder encoder = messageStream.BeginEncoder(Quotas.MessageContext);
+                    try
+                    {
+                        encoder.EncodeMessage(encodeable, encodeable.TypeId);
+                    }
+                    finally
+                    {
+                        encoder.EndMessage();
+                    }
                 }
 
                 // check for raw bytes.
@@ -897,8 +906,9 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// The stream, and the writer over it, a thread encodes the bodies of symmetric
-        /// messages to; every message gets an encoder of its own that borrows the writer.
+        /// The stream, the writer over it and the encoder over the writer, which a thread
+        /// encodes the bodies of symmetric messages with; the encoder is lent to one message
+        /// at a time (<see cref="BinaryEncoder.BeginMessage"/>).
         /// </summary>
         /// <remarks>
         /// Encoding is synchronous, so a thread encodes one message at a time; it takes the
@@ -917,6 +927,20 @@ namespace Opc.Ua.Bindings
             public ArraySegmentStream Stream { get; }
 
             public BinaryWriter Writer { get; }
+
+            /// <summary>
+            /// Lends the encoder of the stream to the message being encoded; the caller
+            /// ends the message with <see cref="BinaryEncoder.EndMessage"/>. A stream
+            /// whose encoding failed is not returned, so neither is its encoder.
+            /// </summary>
+            public BinaryEncoder BeginEncoder(IServiceMessageContext context)
+            {
+                m_encoder ??= BinaryEncoder.CreateMessageEncoder(Writer, context);
+                m_encoder.BeginMessage(context);
+                return m_encoder;
+            }
+
+            private BinaryEncoder? m_encoder;
 
             public static MessageStream Rent(BufferManager bufferManager, int bufferSize, int start, int count)
             {
@@ -946,8 +970,7 @@ namespace Opc.Ua.Bindings
         private protected static T DecodeMessage<T>(ArraySegment<byte> buffer, IServiceMessageContext context)
             where T : IEncodeable
         {
-            using var decoder = new BinaryDecoder(buffer, context);
-            return decoder.DecodeMessage<T>();
+            return BinaryDecoder.DecodeMessageWithThreadDecoder<T>(buffer, context);
         }
 
         /// <summary>

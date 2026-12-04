@@ -1145,7 +1145,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     Opc.Ua.Types.DataTypeIds.Structure, Opc.Ua.Types.DataTypeIds.BaseDataType);
                 var status = new ServerStatusValue(new ServerStatusState(null),
                     new ServerStatusDataType { State = ServerState.Running }, new Lock());
-                typeof(ServerInternalData).GetProperty("NonThreadSafeStatus",
+                typeof(ServerInternalData).GetField("m_status",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(Data, status);
                 typeof(ServerBase).GetProperty("Configuration",
@@ -1171,7 +1171,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 var sessions = new Mock<ISessionManager>();
                 sessions.Setup(value => value.GetSessions()).Returns([]);
                 Data.SetSessionManager(sessions.Object, new Mock<ISubscriptionManager>().Object);
-                typeof(ServerInternalData).GetProperty(nameof(ServerInternalData.EventManager))!
+                typeof(ServerInternalData).GetField("m_eventManager", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(Data, new EventManager(Data, 100, 100));
                 // TODO: Replace this standalone fixture constructor when a hosted lifecycle test harness is available.
 #pragma warning disable CS0618

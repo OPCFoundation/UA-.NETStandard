@@ -48,7 +48,7 @@ namespace Opc.Ua.Redundancy.Server
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            if (server.ServerObject?.ServiceLevel is not { } serviceLevel)
+            if (server.TryGetServerObject()?.ServiceLevel is not { } serviceLevel)
             {
                 return default;
             }

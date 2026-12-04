@@ -5,6 +5,7 @@ using System;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -107,6 +108,83 @@ namespace Opc.Ua
             m_leaveOpen = true;
             m_borrowsWriter = true;
             m_nestingLevel = 0;
+        }
+
+        /// <summary>
+        /// Creates an encoder that a channel thread lends to one message at a time, through
+        /// <see cref="BeginMessage"/> and <see cref="EndMessage"/>, and that writes through
+        /// a writer it borrows. Until the first <see cref="BeginMessage"/> and after every
+        /// <see cref="EndMessage"/> the encoder is closed: any use throws
+        /// <see cref="ObjectDisposedException"/>.
+        /// </summary>
+        /// <remarks>
+        /// The public state stays immutable for the code that holds the encoder: the
+        /// <see cref="Context"/> and the destination only change between two messages,
+        /// while no code holds the encoder. Code that keeps a reference to the encoder
+        /// beyond the message it was passed for breaks this contract, as it would by
+        /// keeping any encoder beyond its <see cref="Dispose"/>; debug builds assert that
+        /// a lent encoder is only used on the thread that it is lent to.
+        /// </remarks>
+        /// <param name="writer">The writer, over the stream the messages are encoded to.</param>
+        /// <param name="context">The message context of the first message.</param>
+        internal static BinaryEncoder CreateMessageEncoder(BinaryWriter writer, IServiceMessageContext context)
+        {
+            return new BinaryEncoder(writer, context)
+            {
+                m_messageWriter = writer,
+                m_writer = null,
+                m_closed = true
+            };
+        }
+
+        /// <summary>
+        /// Lends an encoder created with <see cref="CreateMessageEncoder"/> to a message:
+        /// it writes to the writer it was created with, with the context of the message
+        /// and no mapping tables, at nesting level zero.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The encoder was not created
+        /// with <see cref="CreateMessageEncoder"/>, or is lent to a message already.</exception>
+        internal void BeginMessage(IServiceMessageContext context)
+        {
+            if (m_messageWriter == null || !m_closed)
+            {
+                throw new InvalidOperationException("The encoder cannot be lent to a message.");
+            }
+
+            if (!ReferenceEquals(Context, context))
+            {
+                Context = context ?? throw new ArgumentNullException(nameof(context));
+                m_logger = null;
+            }
+
+            m_writer = m_messageWriter;
+            m_ostrm = m_messageWriter.BaseStream;
+            m_namespaceMappings = null;
+            m_serverMappings = null;
+            m_nestingLevel = 0;
+            m_closed = false;
+#if DEBUG
+            m_lentToThread = Environment.CurrentManagedThreadId;
+#endif
+        }
+
+        /// <summary>
+        /// Ends the message an encoder was lent to with <see cref="BeginMessage"/>: flushes
+        /// the writer and closes the encoder until it is lent again.
+        /// </summary>
+        internal void EndMessage()
+        {
+            // closed first: the encoder is closed even if flushing throws.
+            BinaryWriter? writer = m_writer;
+            m_writer = null;
+            m_namespaceMappings = null;
+            m_serverMappings = null;
+            m_closed = true;
+            m_logger = null;
+#if DEBUG
+            m_lentToThread = 0;
+#endif
+            writer?.Flush();
         }
 
         /// <summary>
@@ -422,7 +500,7 @@ namespace Opc.Ua
         public bool CanOmitFields => false;
 
         /// <inheritdoc/>
-        public IServiceMessageContext Context { get; }
+        public IServiceMessageContext Context { get; private set; }
 
         /// <inheritdoc/>
         public void PushNamespace(string namespaceUri)
@@ -2659,12 +2737,27 @@ namespace Opc.Ua
             Advance(sizeof(byte));
         }
 
+        /// <summary>
+        /// Asserts that an encoder lent to a message is used on the thread it was lent
+        /// on: a reference kept beyond the message would write into a later message.
+        /// </summary>
+        [Conditional("DEBUG")]
+        private void AssertUsedByMessageThread()
+        {
+#if DEBUG
+            Debug.Assert(
+                m_lentToThread == 0 || m_lentToThread == Environment.CurrentManagedThreadId,
+                "An encoder lent to a message is used outside that message.");
+#endif
+        }
+
         private void WriteBytes(ReadOnlySpan<byte> value)
         {
             if (m_closed)
             {
                 throw new ObjectDisposedException(nameof(BinaryEncoder));
             }
+            AssertUsedByMessageThread();
 
             if (value.IsEmpty)
             {
@@ -2691,6 +2784,7 @@ namespace Opc.Ua
             {
                 throw new ObjectDisposedException(nameof(BinaryEncoder));
             }
+            AssertUsedByMessageThread();
 
             if (m_bufferWriter != null)
             {
@@ -2761,6 +2855,10 @@ namespace Opc.Ua
         private ILogger? m_logger;
         private Stream? m_ostrm;
         private BinaryWriter? m_writer;
+        private BinaryWriter? m_messageWriter;
+#if DEBUG
+        private int m_lentToThread;
+#endif
         private IBufferWriter<byte>? m_bufferWriter;
         private ArrayPoolBufferWriter<byte>? m_ownedBufferWriter;
         private byte[]? m_scratchBuffer;

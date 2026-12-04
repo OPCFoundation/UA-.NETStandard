@@ -379,6 +379,115 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         }
 
         [Test]
+        public void RestrictPrivateKeyAccessDefaultsToTrueAndProviderOverridesIt()
+        {
+            using var store = new DirectoryCertificateStore(m_telemetry);
+            Assert.That(store.RestrictPrivateKeyAccess, Is.True);
+
+            using ICertificateStore defaultStore = new DirectoryStoreProvider().CreateStore(m_telemetry);
+            Assert.That(((DirectoryCertificateStore)defaultStore).RestrictPrivateKeyAccess, Is.True);
+
+            using ICertificateStore keepStore = new DirectoryStoreProvider(restrictPrivateKeyAccess: false)
+                .CreateStore(m_telemetry);
+            Assert.That(((DirectoryCertificateStore)keepStore).RestrictPrivateKeyAccess, Is.False);
+        }
+
+        [Test]
+        public async Task PrivateKeyKeepsAdministratorPermissionsWhenRestrictionIsOffAsync()
+        {
+            using Certificate certificate = CertificateBuilder.Create("CN=Shared Private Key").CreateForRSA();
+            using Certificate renewed = CertificateBuilder.Create("CN=Shared Private Key").CreateForRSA();
+            DirectoryInfo privateDirectory = Directory.CreateDirectory(Path.Combine(m_tempDir, "private"));
+            SecurityIdentifier? networkService = null;
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                networkService = new SecurityIdentifier(WellKnownSidType.NetworkServiceSid, null);
+                // The administrator cuts inheritance at the store root and grants a second
+                // (service) account read access, inherited by the private key folder.
+                using var identity = WindowsIdentity.GetCurrent();
+                var security = new DirectorySecurity();
+                security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+                security.AddAccessRule(new FileSystemAccessRule(
+                    identity.User!, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None, AccessControlType.Allow));
+                security.AddAccessRule(new FileSystemAccessRule(
+                    networkService, FileSystemRights.ReadAndExecute,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None, AccessControlType.Allow));
+                new DirectoryInfo(m_tempDir).SetAccessControl(security);
+            }
+#if NET8_0_OR_GREATER
+            const UnixFileMode groupReadable =
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute;
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(privateDirectory.FullName, groupReadable);
+            }
+#endif
+
+            using (var store = new DirectoryCertificateStore(m_telemetry) { RestrictPrivateKeyAccess = false })
+            {
+                store.Open(m_tempDir);
+                await store.AddAsync(certificate).ConfigureAwait(false);
+                // A later key written to the same folder (for example after a certificate
+                // update) must not take the access to the first key away.
+                await store.AddAsync(renewed).ConfigureAwait(false);
+            }
+
+            using var reader = new DirectoryCertificateStore(m_telemetry);
+            reader.Open(m_tempDir);
+            string keyPath = reader.GetPrivateKeyFilePath(certificate.Thumbprint)!;
+            Assert.That(keyPath, Is.Not.Null);
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                DirectorySecurity directorySecurity = privateDirectory.GetAccessControl();
+                FileSecurity fileSecurity = new FileInfo(keyPath).GetAccessControl();
+                Assert.That(directorySecurity.AreAccessRulesProtected, Is.False);
+                Assert.That(fileSecurity.AreAccessRulesProtected, Is.False);
+                Assert.That(HasInheritedRead(directorySecurity, networkService!), Is.True);
+                Assert.That(HasInheritedRead(fileSecurity, networkService!), Is.True);
+                FileSecurity renewedSecurity = new FileInfo(
+                    reader.GetPrivateKeyFilePath(renewed.Thumbprint)!).GetAccessControl();
+                Assert.That(renewedSecurity.AreAccessRulesProtected, Is.False);
+                Assert.That(HasInheritedRead(renewedSecurity, networkService!), Is.True);
+            }
+#if NET8_0_OR_GREATER
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.That(File.GetUnixFileMode(privateDirectory.FullName), Is.EqualTo(groupReadable));
+            }
+#endif
+
+            using Certificate loaded = (await reader.LoadPrivateKeyAsync(
+                certificate.Thumbprint, null, null, ObjectTypeIds.RsaSha256ApplicationCertificateType, null)
+                .ConfigureAwait(false))!;
+            Assert.That(loaded, Is.Not.Null);
+            Assert.That(loaded.HasPrivateKey, Is.True);
+        }
+
+#if NET5_0_OR_GREATER
+        [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+#endif
+        private static bool HasInheritedRead(FileSystemSecurity security, SecurityIdentifier sid)
+        {
+            foreach (FileSystemAccessRule rule in security.GetAccessRules(
+                includeExplicit: false, includeInherited: true, typeof(SecurityIdentifier)))
+            {
+                if (rule.IdentityReference.Equals(sid) &&
+                    rule.AccessControlType == AccessControlType.Allow &&
+                    (rule.FileSystemRights & FileSystemRights.ReadData) != 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [Test]
         public async Task ExistingDirectoryPermissionFailureIsAcceptedOnlyForPrivateAccessAsync(
             [Values("private", "read", "write-attributes")] string access)
         {

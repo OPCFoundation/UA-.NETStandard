@@ -4454,10 +4454,8 @@ namespace Opc.Ua.Schema.Model
 
                 if (variableType.DefaultValue != null)
                 {
-                    var decoder = new XmlDecoder(variableType.DefaultValue, m_context)
-                    {
-                        TreatWhitespaceOnlyStringsAsEmpty = true
-                    };
+                    var decoder = new XmlDecoder(variableType.DefaultValue, m_context,
+                        new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true });
                     Variant variant = decoder.ReadVariantValue(null, default);
 
                     if (!variant.TypeInfo.IsUnknown)
@@ -4748,10 +4746,8 @@ namespace Opc.Ua.Schema.Model
 
                 if (variable.DefaultValue != null)
                 {
-                    var decoder = new XmlDecoder(variable.DefaultValue, m_context)
-                    {
-                        TreatWhitespaceOnlyStringsAsEmpty = true
-                    };
+                    var decoder = new XmlDecoder(variable.DefaultValue, m_context,
+                        new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true });
                     Variant variant = decoder.ReadVariantValue(null, default);
                     if (!variant.TypeInfo.IsUnknown)
                     {
@@ -7947,10 +7943,8 @@ namespace Opc.Ua.Schema.Model
         {
             try
             {
-                using var decoder = new XmlDecoder(defaultValue, m_context)
-                {
-                    TreatWhitespaceOnlyStringsAsEmpty = true
-                };
+                using var decoder = new XmlDecoder(defaultValue, m_context,
+                    new XmlDecoderOptions { TreatWhitespaceOnlyStringsAsEmpty = true });
                 variant = decoder.ReadVariantValue(null, default);
                 return !variant.TypeInfo.IsUnknown;
             }

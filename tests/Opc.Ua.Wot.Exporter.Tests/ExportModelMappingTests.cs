@@ -261,6 +261,93 @@ namespace Opc.Ua.Wot.Exporter.Tests
         }
 
         /// <summary>
+        /// Applies Int32 storage limits to concrete enumerations while retaining their named alternatives.
+        /// </summary>
+        [TestCase(ValueRanks.Scalar, false)]
+        [TestCase(ValueRanks.OneDimension, false)]
+        [TestCase(ValueRanks.TwoDimensions, false)]
+        [TestCase(ValueRanks.ScalarOrOneDimension, false)]
+        [TestCase(ValueRanks.Scalar, true)]
+        public async Task EnumerationPropertiesHaveInt32StorageBoundsAsync(int rank, bool subtype)
+        {
+            UANodeSet source = Source("""
+                <UADataType NodeId="ns=1;i=3001" BrowseName="1:MaintenanceMethodEnum">
+                  <References><Reference ReferenceType="i=45" IsForward="false">i=29</Reference></References>
+                  <Definition Name="1:MaintenanceMethodEnum">
+                    <Field Name="Local" Value="0" /><Field Name="Remote" Value="1" />
+                  </Definition>
+                </UADataType>
+                <UADataType NodeId="ns=1;i=3002" BrowseName="1:MaintenanceMethodSubtype">
+                  <References><Reference ReferenceType="i=45" IsForward="false">ns=1;i=3001</Reference></References>
+                </UADataType>
+                """);
+            var mapping = new ExportModelMapping([source], new ExportMetadata(), false);
+            WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter
+                .FromNodeSetDocumentsAsync(source, "model").ConfigureAwait(false);
+            using WotDocumentSet documents = result.Value!;
+            Assert.That(result.Success, Is.True, string.Join(Environment.NewLine, result.Diagnostics));
+            mapping.AddDefinitions(documents);
+            string identity = "nsu=https://models.example.com/pump;i=" + (subtype ? "3002" : "3001");
+            using JsonDocument document = Apply(mapping, $$$$$"""
+                {"properties":{"MaintenanceMethod":{"uav:mapToType":"{{{{{identity}}}}}","uav:valueRank":{{{{{rank}}}}}}},
+                 "events":{"changed":{"data":{"uav:mapToType":"{{{{{identity}}}}}"}}},
+                 "actions":{"call":{"input":{"uav:mapToType":"{{{{{identity}}}}}"}}}}
+                """);
+            JsonElement property = document.RootElement.GetProperty("properties").GetProperty("MaintenanceMethod");
+            if (rank == ValueRanks.ScalarOrOneDimension)
+            {
+                AssertEnumerationBounds(property.GetProperty("oneOf")[0]);
+                property = property.GetProperty("oneOf")[1];
+            }
+            while (property.GetProperty("type").GetString() == "array")
+            {
+                Assert.That(property.TryGetProperty("minimum", out _), Is.False);
+                Assert.That(property.TryGetProperty("maximum", out _), Is.False);
+                property = property.GetProperty("items");
+            }
+            AssertEnumerationBounds(property);
+            Assert.That(document.RootElement.GetProperty("events").GetProperty("changed").GetProperty("data")
+                .TryGetProperty("minimum", out _), Is.False);
+            Assert.That(document.RootElement.GetProperty("actions").GetProperty("call").GetProperty("input")
+                .TryGetProperty("minimum", out _), Is.False);
+
+            static void AssertEnumerationBounds(JsonElement schema)
+            {
+                Assert.That(schema.GetProperty("minimum").GetInt32(), Is.EqualTo(int.MinValue));
+                Assert.That(schema.GetProperty("maximum").GetInt32(), Is.EqualTo(int.MaxValue));
+                Assert.That(schema.GetProperty("oneOf").EnumerateArray()
+                    .Select(branch => branch.GetProperty("const").GetInt32()), Is.EqualTo([0, 1]));
+                Assert.That(schema.GetProperty("oneOf").EnumerateArray()
+                    .Select(branch => branch.GetProperty("uav:enumName").GetString()), Is.EqualTo(["Local", "Remote"]));
+                Assert.That(schema.TryGetProperty("uav:euRange", out _), Is.False);
+            }
+        }
+
+        /// <summary>
+        /// Does not assign concrete Int32 limits to abstract enumeration schemas.
+        /// </summary>
+        [Test]
+        public void AbstractEnumerationPropertiesDoNotAcquireStorageBounds()
+        {
+            UANodeSet source = Source("""
+                <UADataType NodeId="ns=1;i=3001" BrowseName="1:AbstractMode" IsAbstract="true">
+                  <References><Reference ReferenceType="i=45" IsForward="false">i=29</Reference></References>
+                </UADataType>
+                """);
+            var mapping = new ExportModelMapping([source], new ExportMetadata(), false);
+            using JsonDocument document = Apply(mapping, /*lang=json,strict*/ """
+                {"properties":{
+                  "Enumeration":{"uav:mapToType":"i=29"},
+                  "Mode":{"uav:mapToType":"nsu=https://models.example.com/pump;i=3001"}}}
+                """);
+            foreach (JsonProperty property in document.RootElement.GetProperty("properties").EnumerateObject())
+            {
+                Assert.That(property.Value.TryGetProperty("minimum", out _), Is.False);
+                Assert.That(property.Value.TryGetProperty("maximum", out _), Is.False);
+            }
+        }
+
+        /// <summary>
         /// Expands the shared converter's inherited Structure and enum definitions recursively.
         /// </summary>
         [Test]
@@ -312,6 +399,8 @@ namespace Opc.Ua.Wot.Exporter.Tests
             Assert.That(counts.GetProperty("items").GetProperty("items").TryGetProperty("minimum", out _), Is.False);
             Assert.That(fields.GetProperty("Mode").GetProperty("oneOf")[1].GetProperty("const").GetInt32(),
                 Is.EqualTo(7));
+            Assert.That(fields.GetProperty("Mode").TryGetProperty("minimum", out _), Is.False);
+            Assert.That(fields.GetProperty("Mode").TryGetProperty("maximum", out _), Is.False);
             Assert.That(document.RootElement.GetProperty("actions").GetProperty("Scan").GetProperty("output")
                 .GetProperty("items").GetProperty("properties").TryGetProperty("Count", out _), Is.True);
         }

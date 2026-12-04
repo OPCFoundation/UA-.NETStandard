@@ -1496,11 +1496,12 @@ namespace Opc.Ua.Export
         /// </remarks>
         private XmlDecoder CreateDecoder(ISystemContext context, System.Xml.XmlElement source)
         {
-            XmlDecoder decoder = CreateDecoder(context.AsMessageContext(), source);
             // Pretty-printed NodeSets write empty strings as layout whitespace.
-            decoder.TreatWhitespaceOnlyStringsAsEmpty = true;
-            return decoder;
+            return CreateDecoder(context.AsMessageContext(), source, s_nodeSetDecoderOptions);
         }
+
+        private static readonly XmlDecoderOptions s_nodeSetDecoderOptions =
+            new() { TreatWhitespaceOnlyStringsAsEmpty = true };
 
         /// <summary>
         /// Nests a NodeSet value element inside the <c>Value</c> element the

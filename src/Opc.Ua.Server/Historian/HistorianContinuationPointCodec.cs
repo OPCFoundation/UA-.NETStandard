@@ -228,7 +228,7 @@ namespace Opc.Ua.Server.Historian
                     {
                         return null;
                     }
-                    if (m_server.NodeManager is MasterNodeManager master)
+                    if (m_server.TryGetNodeManager() is MasterNodeManager master)
                     {
                         using var context = new OperationContext(
                             new RequestHeader(), null, RequestType.HistoryRead, RequestLifetime.None);

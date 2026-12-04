@@ -155,7 +155,7 @@ namespace Opc.Ua.Server
             ServerStatusValue status)
             : this(serverDescription, configuration, messageContext, timeProvider, securityPolicies)
         {
-            NonThreadSafeStatus = status ?? throw new ArgumentNullException(nameof(status));
+            m_status = status ?? throw new ArgumentNullException(nameof(status));
         }
 
         /// <summary>
@@ -249,13 +249,13 @@ namespace Opc.Ua.Server
 
             try
             {
-                if (NodeManager is IAsyncDisposable asyncNodeManager)
+                if (m_nodeManager is IAsyncDisposable asyncNodeManager)
                 {
                     await asyncNodeManager.DisposeAsync().ConfigureAwait(false);
                 }
                 else
                 {
-                    (NodeManager as IDisposable)?.Dispose();
+                    (m_nodeManager as IDisposable)?.Dispose();
                 }
             }
             catch (Exception exception)
@@ -266,38 +266,38 @@ namespace Opc.Ua.Server
 
             (RoleManager as IDisposable)?.Dispose();
             RoleManager = null!;
-            ResourceManager?.Dispose();
-            ResourceManager = null!;
-            RequestManager?.Dispose();
-            RequestManager = null!;
-            AggregateManager?.Dispose();
-            AggregateManager = null!;
-            ModellingRulesManager?.Dispose();
-            ModellingRulesManager = null!;
-            ConformanceUnitsManager?.Dispose();
-            ConformanceUnitsManager = null!;
-            NodeManager = null!;
-            ServerNodeManager = null!;
-            Diagnostics = null!;
-            Capabilities = null!;
+            m_resourceManager?.Dispose();
+            m_resourceManager = null;
+            m_requestManager?.Dispose();
+            m_requestManager = null;
+            m_aggregateManager?.Dispose();
+            m_aggregateManager = null;
+            m_modellingRulesManager?.Dispose();
+            m_modellingRulesManager = null;
+            m_conformanceUnitsManager?.Dispose();
+            m_conformanceUnitsManager = null;
+            m_nodeManager = null;
+            m_serverNodeManager = null;
+            m_diagnostics = null;
+            m_capabilities = null;
             ServerConfiguration = null;
             NamespaceMetadata = null;
-            SessionManager?.Dispose();
-            SessionManager = null!;
-            if (SubscriptionManager is IAsyncDisposable asyncSubscriptionManager)
+            m_sessionManager?.Dispose();
+            m_sessionManager = null;
+            if (m_subscriptionManager is IAsyncDisposable asyncSubscriptionManager)
             {
                 await asyncSubscriptionManager.DisposeAsync().ConfigureAwait(false);
             }
             else
             {
-                SubscriptionManager?.Dispose();
+                m_subscriptionManager?.Dispose();
             }
-            SubscriptionManager = null!;
+            m_subscriptionManager = null;
             if (m_ownsMonitoredItemQueueFactory)
             {
-                MonitoredItemQueueFactory?.Dispose();
+                m_monitoredItemQueueFactory?.Dispose();
             }
-            MonitoredItemQueueFactory = null!;
+            m_monitoredItemQueueFactory = null;
             (AliasNameStoreRegistry as IDisposable)?.Dispose();
             (HistorianRegistry as IDisposable)?.Dispose();
             if (disposalErrors != null)
@@ -464,7 +464,21 @@ namespace Opc.Ua.Server
         /// The session manager to use with the server.
         /// </summary>
         /// <value>The session manager.</value>
-        public ISessionManager SessionManager { get; private set; } = null!;
+        /// <remarks>
+        /// Bound while the server starts, before any node manager is created, so node
+        /// manager constructors and startup callbacks see it.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// The server is not bound yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public ISessionManager SessionManager => m_sessionManager ?? throw NotBound(nameof(SessionManager));
+
+        /// <summary>
+        /// The session manager, or <see langword="null"/> before it is bound and after
+        /// the server shut down. For code that may run outside the bound lifetime.
+        /// </summary>
+        internal ISessionManager? BoundSessionManager => m_sessionManager;
 
         /// <inheritdoc/>
         public IRoleManager RoleManager { get; private set; } = new RoleManager();
@@ -479,7 +493,16 @@ namespace Opc.Ua.Server
         /// The subscription manager to use with the server.
         /// </summary>
         /// <value>The subscription manager.</value>
-        public ISubscriptionManager SubscriptionManager { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public ISubscriptionManager SubscriptionManager => m_subscriptionManager ?? throw NotBound(nameof(SubscriptionManager));
+
+        /// <summary>
+        /// <see cref="SubscriptionManager"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal ISubscriptionManager? BoundSubscriptionManager => m_subscriptionManager;
 
         /// <summary>
         /// Closes the bind phase. Subsystems are bound once, while the server starts;
@@ -504,17 +527,17 @@ namespace Opc.Ua.Server
         /// </remarks>
         /// <param name="nodeManager">The node manager.</param>
         [MemberNotNull(
-            nameof(NodeManager),
-            nameof(ServerNodeManager),
-            nameof(Diagnostics),
-            nameof(Capabilities))]
+            nameof(m_nodeManager),
+            nameof(m_serverNodeManager),
+            nameof(m_diagnostics),
+            nameof(m_capabilities))]
         public void SetNodeManager(IMasterNodeManager nodeManager)
         {
             ThrowIfBindPhaseComplete();
-            NodeManager = nodeManager;
-            ServerNodeManager = nodeManager.ServerNodeManager!;
-            Diagnostics = nodeManager.ServerNodeManager?.Diagnostics!;
-            Capabilities = nodeManager.ServerNodeManager?.Capabilities!;
+            m_nodeManager = nodeManager;
+            m_serverNodeManager = nodeManager.ServerNodeManager!;
+            m_diagnostics = nodeManager.ServerNodeManager?.Diagnostics!;
+            m_capabilities = nodeManager.ServerNodeManager?.Capabilities!;
             ServerConfiguration = nodeManager.ServerNodeManager?.ServerConfiguration;
             NamespaceMetadata = nodeManager.ServerNodeManager?.NamespaceMetadata;
         }
@@ -523,11 +546,11 @@ namespace Opc.Ua.Server
         /// Stores the MainNodeManagerFactory
         /// </summary>
         /// <param name="mainNodeManagerFactory">The main node manager factory.</param>
-        [MemberNotNull(nameof(MainNodeManagerFactory))]
+        [MemberNotNull(nameof(m_mainNodeManagerFactory))]
         public void SetMainNodeManagerFactory(IMainNodeManagerFactory mainNodeManagerFactory)
         {
             ThrowIfBindPhaseComplete();
-            MainNodeManagerFactory = mainNodeManagerFactory;
+            m_mainNodeManagerFactory = mainNodeManagerFactory;
         }
 
         /// <summary>
@@ -538,12 +561,12 @@ namespace Opc.Ua.Server
         /// <param name="requestManager">The request manager.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         [MemberNotNull(
-            nameof(EventManager),
-            nameof(ResourceManager),
-            nameof(RequestManager),
-            nameof(ServerObject),
-            nameof(NonThreadSafeStatus),
-            nameof(ServerDiagnostics))]
+            nameof(m_eventManager),
+            nameof(m_resourceManager),
+            nameof(m_requestManager),
+            nameof(m_serverObject),
+            nameof(m_status),
+            nameof(m_serverDiagnostics))]
         public async ValueTask CreateServerObjectAsync(
             EventManager eventManager,
             ResourceManager resourceManager,
@@ -551,9 +574,9 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             ThrowIfBindPhaseComplete();
-            EventManager = eventManager;
-            ResourceManager = resourceManager;
-            RequestManager = requestManager;
+            m_eventManager = eventManager;
+            m_resourceManager = resourceManager;
+            m_requestManager = requestManager;
 
             // create the server object.
             await CreateServerObjectAsync(cancellationToken).ConfigureAwait(false);
@@ -565,31 +588,59 @@ namespace Opc.Ua.Server
         /// <param name="sessionManager">The session manager.</param>
         /// <param name="subscriptionManager">The subscription manager.</param>
         /// <exception cref="ArgumentNullException"><paramref name="sessionManager"/> is <c>null</c>.</exception>
-        [MemberNotNull(nameof(SessionManager), nameof(SubscriptionManager))]
+        [MemberNotNull(nameof(m_sessionManager), nameof(m_subscriptionManager))]
         public void SetSessionManager(
             ISessionManager sessionManager,
             ISubscriptionManager subscriptionManager)
         {
             ThrowIfBindPhaseComplete();
-            if (SessionManager != null)
+            BindSessionManagerCore(sessionManager ?? throw new ArgumentNullException(nameof(sessionManager)));
+            m_subscriptionManager = subscriptionManager ?? throw new ArgumentNullException(nameof(subscriptionManager));
+            UpdateServerServiceLevel();
+        }
+
+        /// <summary>
+        /// Binds the session manager on its own, before the node managers start.
+        /// </summary>
+        /// <remarks>
+        /// The node managers start before the subscription manager exists, because a
+        /// subscription manager restores durable subscriptions into their address
+        /// space. Their startup callbacks still see the session manager, which has no
+        /// such dependency. <see cref="SetSessionManager"/> later binds the same
+        /// session manager together with the subscription manager.
+        /// </remarks>
+        /// <param name="sessionManager">The started session manager.</param>
+        [MemberNotNull(nameof(m_sessionManager))]
+        internal void BindSessionManager(ISessionManager sessionManager)
+        {
+            ThrowIfBindPhaseComplete();
+            BindSessionManagerCore(sessionManager ?? throw new ArgumentNullException(nameof(sessionManager)));
+        }
+
+        [MemberNotNull(nameof(m_sessionManager))]
+        private void BindSessionManagerCore(ISessionManager sessionManager)
+        {
+            if (ReferenceEquals(m_sessionManager, sessionManager))
             {
-                SessionManager.SessionCreated -= OnSessionCountChanged;
-                SessionManager.SessionClosing -= OnSessionCountChanged;
+                return;
             }
 
-            SessionManager = sessionManager ?? throw new ArgumentNullException(nameof(sessionManager));
-            SubscriptionManager = subscriptionManager ?? throw new ArgumentNullException(nameof(subscriptionManager));
+            if (m_sessionManager != null)
+            {
+                m_sessionManager.SessionCreated -= OnSessionCountChanged;
+                m_sessionManager.SessionClosing -= OnSessionCountChanged;
+            }
 
-            SessionManager.SessionCreated += OnSessionCountChanged;
-            SessionManager.SessionClosing += OnSessionCountChanged;
-            UpdateServerServiceLevel();
+            m_sessionManager = sessionManager;
+            sessionManager.SessionCreated += OnSessionCountChanged;
+            sessionManager.SessionClosing += OnSessionCountChanged;
         }
 
         /// <summary>
         /// Stores the MonitoredItemQueueFactory in the datastore.
         /// </summary>
         /// <param name="monitoredItemQueueFactory">The MonitoredItemQueueFactory.</param>
-        [MemberNotNull(nameof(MonitoredItemQueueFactory))]
+        [MemberNotNull(nameof(m_monitoredItemQueueFactory))]
         public void SetMonitoredItemQueueFactory(
             IMonitoredItemQueueFactory monitoredItemQueueFactory)
         {
@@ -602,13 +653,13 @@ namespace Opc.Ua.Server
         /// <param name="monitoredItemQueueFactory">The MonitoredItemQueueFactory.</param>
         /// <param name="ownsFactory"><c>true</c> to dispose the factory with the datastore;
         /// <c>false</c> when the caller owns it.</param>
-        [MemberNotNull(nameof(MonitoredItemQueueFactory))]
+        [MemberNotNull(nameof(m_monitoredItemQueueFactory))]
         public void SetMonitoredItemQueueFactory(
             IMonitoredItemQueueFactory monitoredItemQueueFactory,
             bool ownsFactory)
         {
             ThrowIfBindPhaseComplete();
-            MonitoredItemQueueFactory = monitoredItemQueueFactory;
+            m_monitoredItemQueueFactory = monitoredItemQueueFactory;
             m_ownsMonitoredItemQueueFactory = ownsFactory;
         }
 
@@ -616,11 +667,11 @@ namespace Opc.Ua.Server
         /// Stores the Subscriptionstore in the datastore.
         /// </summary>
         /// <param name="subscriptionStore">The subscriptionstore.</param>
-        [MemberNotNull(nameof(SubscriptionStore))]
+        [MemberNotNull(nameof(m_subscriptionStore))]
         public void SetSubscriptionStore(ISubscriptionStore subscriptionStore)
         {
             ThrowIfBindPhaseComplete();
-            SubscriptionStore = subscriptionStore;
+            m_subscriptionStore = subscriptionStore;
         }
 
         /// <summary>
@@ -765,33 +816,33 @@ namespace Opc.Ua.Server
         /// Stores the AggregateManager in the datastore.
         /// </summary>
         /// <param name="aggregateManager">The AggregateManager.</param>
-        [MemberNotNull(nameof(AggregateManager))]
+        [MemberNotNull(nameof(m_aggregateManager))]
         public void SetAggregateManager(AggregateManager aggregateManager)
         {
             ThrowIfBindPhaseComplete();
-            AggregateManager = aggregateManager;
+            m_aggregateManager = aggregateManager;
         }
 
         /// <summary>
         /// Stores the ModellingRulesManager in the datastore.
         /// </summary>
         /// <param name="modellingRulesManager">The ModellingRulesManager.</param>
-        [MemberNotNull(nameof(ModellingRulesManager))]
+        [MemberNotNull(nameof(m_modellingRulesManager))]
         public void SetModellingRulesManager(ModellingRulesManager modellingRulesManager)
         {
             ThrowIfBindPhaseComplete();
-            ModellingRulesManager = modellingRulesManager;
+            m_modellingRulesManager = modellingRulesManager;
         }
 
         /// <summary>
         /// Stores the ConformanceUnitsManager in the datastore.
         /// </summary>
         /// <param name="conformanceUnitsManager">The ConformanceUnitsManager.</param>
-        [MemberNotNull(nameof(ConformanceUnitsManager))]
+        [MemberNotNull(nameof(m_conformanceUnitsManager))]
         public void SetConformanceUnitsManager(ConformanceUnitsManager conformanceUnitsManager)
         {
             ThrowIfBindPhaseComplete();
-            ConformanceUnitsManager = conformanceUnitsManager;
+            m_conformanceUnitsManager = conformanceUnitsManager;
         }
 
         /// <summary>
@@ -826,13 +877,13 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public T? FindPredefinedNode<T>(NodeId nodeId) where T : NodeState
         {
-            return ServerNodeManager?.FindPredefinedNode<T>(nodeId);
+            return m_serverNodeManager?.FindPredefinedNode<T>(nodeId);
         }
 
         /// <inheritdoc/>
         public IEnumerable<T> FindNodeManagers<T>() where T : class
         {
-            IMasterNodeManager? nodeManager = NodeManager;
+            IMasterNodeManager? nodeManager = m_nodeManager;
             if (nodeManager == null)
             {
                 return [];
@@ -890,20 +941,64 @@ namespace Opc.Ua.Server
         /// The master node manager for the server.
         /// </summary>
         /// <value>The node manager.</value>
-        public IMasterNodeManager NodeManager { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public IMasterNodeManager NodeManager => m_nodeManager ?? throw NotBound(nameof(NodeManager));
+
+        /// <summary>
+        /// <see cref="NodeManager"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal IMasterNodeManager? BoundNodeManager => m_nodeManager;
 
         /// <inheritdoc/>
-        public IMainNodeManagerFactory MainNodeManagerFactory { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public IMainNodeManagerFactory MainNodeManagerFactory => m_mainNodeManagerFactory ?? throw NotBound(nameof(MainNodeManagerFactory));
 
+        /// <summary>
+        /// <see cref="MainNodeManagerFactory"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal IMainNodeManagerFactory? BoundMainNodeManagerFactory => m_mainNodeManagerFactory;
 
         /// <inheritdoc/>
-        public IServerNodeManager ServerNodeManager { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public IServerNodeManager ServerNodeManager => m_serverNodeManager ?? throw NotBound(nameof(ServerNodeManager));
+
+        /// <summary>
+        /// <see cref="ServerNodeManager"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal IServerNodeManager? BoundServerNodeManager => m_serverNodeManager;
 
         /// <inheritdoc/>
-        public IServerDiagnostics Diagnostics { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public IServerDiagnostics Diagnostics => m_diagnostics ?? throw NotBound(nameof(Diagnostics));
+
+        /// <summary>
+        /// <see cref="Diagnostics"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal IServerDiagnostics? BoundDiagnostics => m_diagnostics;
 
         /// <inheritdoc/>
-        public IServerCapabilitiesRegistry Capabilities { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public IServerCapabilitiesRegistry Capabilities => m_capabilities ?? throw NotBound(nameof(Capabilities));
+
+        /// <summary>
+        /// <see cref="Capabilities"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal IServerCapabilitiesRegistry? BoundCapabilities => m_capabilities;
 
         /// <inheritdoc/>
         public IServerConfigurationService? ServerConfiguration { get; private set; }
@@ -915,38 +1010,137 @@ namespace Opc.Ua.Server
         /// The manager for events that all components use to queue events that occur.
         /// </summary>
         /// <value>The event manager.</value>
-        public EventManager EventManager { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public EventManager EventManager => m_eventManager ?? throw NotBound(nameof(EventManager));
+
+        /// <summary>
+        /// <see cref="EventManager"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal EventManager? BoundEventManager => m_eventManager;
 
         /// <summary>
         /// A manager for localized resources that components can use to localize text.
         /// </summary>
         /// <value>The resource manager.</value>
-        public ResourceManager ResourceManager { get; private set; } = null!;
+        /// <remarks>
+        /// Bound while the server starts, before any node manager is created.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// The server is not bound yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public ResourceManager ResourceManager => m_resourceManager ?? throw NotBound(nameof(ResourceManager));
+
+        /// <summary>
+        /// The resource manager, or <see langword="null"/> before it is bound and after
+        /// the server shut down.
+        /// </summary>
+        internal ResourceManager? BoundResourceManager => m_resourceManager;
 
         /// <summary>
         /// A manager for outstanding requests that allows components to receive notifications if the timeout or are cancelled.
         /// </summary>
         /// <value>The request manager.</value>
-        public RequestManager RequestManager { get; private set; } = null!;
+        /// <remarks>
+        /// Bound while the server starts, before any node manager is created.
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">
+        /// The server is not bound yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public RequestManager RequestManager => m_requestManager ?? throw NotBound(nameof(RequestManager));
+
+        /// <summary>
+        /// The request manager, or <see langword="null"/> before it is bound and after
+        /// the server shut down.
+        /// </summary>
+        internal RequestManager? BoundRequestManager => m_requestManager;
+
+        /// <summary>
+        /// Binds the resource and request managers as soon as they are created, before
+        /// any node manager is created. <see cref="CreateServerObjectAsync(EventManager, ResourceManager, RequestManager, CancellationToken)"/>
+        /// binds the same instances again.
+        /// </summary>
+        /// <param name="resourceManager">The resource manager.</param>
+        /// <param name="requestManager">The request manager.</param>
+        [MemberNotNull(nameof(m_resourceManager), nameof(m_requestManager))]
+        internal void BindRequestManagers(ResourceManager resourceManager, RequestManager requestManager)
+        {
+            ThrowIfBindPhaseComplete();
+            m_resourceManager = resourceManager ?? throw new ArgumentNullException(nameof(resourceManager));
+            m_requestManager = requestManager ?? throw new ArgumentNullException(nameof(requestManager));
+        }
+
+        /// <summary>
+        /// The failure of a read of a manager outside the lifetime it is bound for.
+        /// </summary>
+        private InvalidOperationException NotBound(string member)
+        {
+            if (Volatile.Read(ref m_disposed) != 0)
+            {
+                return new ObjectDisposedException(
+                    nameof(ServerInternalData),
+                    $"The server has shut down; its {member} is no longer available.");
+            }
+            return new InvalidOperationException(
+                $"The server is not bound yet; its {member} is bound while the server starts.");
+        }
 
         /// <summary>
         /// A manager for aggregate calculators supported by the server.
         /// </summary>
         /// <value>The aggregate manager.</value>
-        public AggregateManager AggregateManager { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public AggregateManager AggregateManager => m_aggregateManager ?? throw NotBound(nameof(AggregateManager));
+
+        /// <summary>
+        /// <see cref="AggregateManager"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal AggregateManager? BoundAggregateManager => m_aggregateManager;
 
         /// <summary>
         /// A manager for modelling rules supported by the server.
         /// </summary>
         /// <value>The modelling rules manager.</value>
-        public ModellingRulesManager ModellingRulesManager { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public ModellingRulesManager ModellingRulesManager => m_modellingRulesManager ?? throw NotBound(nameof(ModellingRulesManager));
+
+        /// <summary>
+        /// <see cref="ModellingRulesManager"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal ModellingRulesManager? BoundModellingRulesManager => m_modellingRulesManager;
 
         /// <summary>
         /// A manager for the conformance units and server profiles the server
         /// advertises.
         /// </summary>
         /// <value>The conformance units manager.</value>
-        public ConformanceUnitsManager ConformanceUnitsManager { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public ConformanceUnitsManager ConformanceUnitsManager => m_conformanceUnitsManager ?? throw NotBound(nameof(ConformanceUnitsManager));
+
+        /// <summary>
+        /// <see cref="ConformanceUnitsManager"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal ConformanceUnitsManager? BoundConformanceUnitsManager => m_conformanceUnitsManager;
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// Null until the catalog is bound, as the provider contract allows; startup
+        /// cleanup and generation reclaim read it before that.
+        /// </remarks>
+        ConformanceUnitsManager? IConformanceUnitsManagerProvider.ConformanceUnitsManager => m_conformanceUnitsManager;
 
         /// <summary>
         /// The manager for active sessions.
@@ -962,12 +1156,32 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The factory for durable monitored item queues
         /// </summary>
-        public IMonitoredItemQueueFactory MonitoredItemQueueFactory { get; private set; } = null!;
+        /// <remarks>
+        /// Optional: <see langword="null"/> when the server has no durable queue
+        /// factory, and before it is bound. It does not throw, because null is a valid
+        /// bound value; the non-nullable type is kept for compatibility.
+        /// </remarks>
+        public IMonitoredItemQueueFactory MonitoredItemQueueFactory => m_monitoredItemQueueFactory!;
+
+        /// <summary>
+        /// <see cref="MonitoredItemQueueFactory"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal IMonitoredItemQueueFactory? BoundMonitoredItemQueueFactory => m_monitoredItemQueueFactory;
 
         /// <summary>
         /// The store to persist and retrieve subscriptions
         /// </summary>
-        public ISubscriptionStore SubscriptionStore { get; private set; } = null!;
+        /// <remarks>
+        /// Optional: <see langword="null"/> when the server keeps no durable
+        /// subscriptions, and before it is bound. It does not throw, because null is a
+        /// valid bound value; the non-nullable type is kept for compatibility.
+        /// </remarks>
+        public ISubscriptionStore SubscriptionStore => m_subscriptionStore!;
+
+        /// <summary>
+        /// <see cref="SubscriptionStore"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal ISubscriptionStore? BoundSubscriptionStore => m_subscriptionStore;
 
         /// <inheritdoc/>
         public IHistoryContinuationPointStore? HistoryContinuationPointStore { get; private set; }
@@ -1007,8 +1221,21 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Returns the Server object node
         /// </summary>
-        /// <value>The Server object node.</value>
-        public ServerObjectState ServerObject { get; private set; } = null!;
+        /// <value>
+        /// The Server object node, or <see langword="null"/> before startup creates it.
+        /// </value>
+        /// <remarks>
+        /// Not guarded: startup creates the Server object after the node managers have
+        /// built their address spaces, and node managers read it as
+        /// <see langword="null"/> while they do (they link their roots to
+        /// <c>Server</c> by NodeId instead).
+        /// </remarks>
+        public ServerObjectState ServerObject => m_serverObject!;
+
+        /// <summary>
+        /// <see cref="ServerObject"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal ServerObjectState? BoundServerObject => m_serverObject;
 
         /// <summary>
         /// Applies an update to the server diagnostics while holding the server's
@@ -1035,7 +1262,7 @@ namespace Opc.Ua.Server
             {
                 // The diagnostics are created with the server object during startup; a request
                 // rejected before that (e.g. Bad_ServerHalted) has nothing to count yet.
-                if (ServerDiagnostics == null)
+                if (m_serverDiagnostics == null)
                 {
                     return;
                 }
@@ -1043,7 +1270,7 @@ namespace Opc.Ua.Server
                 update.Invoke(ServerDiagnostics);
 
                 // mark diagnostic nodes dirty
-                Diagnostics?.ForceDiagnosticsScan();
+                m_diagnostics?.ForceDiagnosticsScan();
             }
         }
 
@@ -1064,7 +1291,16 @@ namespace Opc.Ua.Server
         /// Returns the diagnostics structure for the server.
         /// </summary>
         /// <value>The server diagnostics.</value>
-        public ServerDiagnosticsSummaryDataType ServerDiagnostics { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        public ServerDiagnosticsSummaryDataType ServerDiagnostics => m_serverDiagnostics ?? throw NotBound(nameof(ServerDiagnostics));
+
+        /// <summary>
+        /// <see cref="ServerDiagnostics"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal ServerDiagnosticsSummaryDataType? BoundServerDiagnostics => m_serverDiagnostics;
 
         /// <summary>
         /// Whether the server is currently running.
@@ -1080,7 +1316,7 @@ namespace Opc.Ua.Server
         {
             get
             {
-                if (NonThreadSafeStatus == null)
+                if (m_status == null)
                 {
                     return false;
                 }
@@ -1114,19 +1350,28 @@ namespace Opc.Ua.Server
         {
             get
             {
-                if (Diagnostics == null)
+                if (m_diagnostics == null)
                 {
                     return false;
                 }
 
-                return Diagnostics.DiagnosticsEnabled;
+                return m_diagnostics.DiagnosticsEnabled;
             }
         }
 
         /// <summary>
         /// Status but non thread safe - internal so not part of public api
         /// </summary>
-        internal ServerStatusValue NonThreadSafeStatus { get; private set; } = null!;
+        /// <exception cref="InvalidOperationException">
+        /// The server has not bound it yet, or has shut down
+        /// (<see cref="ObjectDisposedException"/>).
+        /// </exception>
+        internal ServerStatusValue NonThreadSafeStatus => m_status ?? throw NotBound(nameof(NonThreadSafeStatus));
+
+        /// <summary>
+        /// <see cref="NonThreadSafeStatus"/>, or <see langword="null"/> while it is not bound.
+        /// </summary>
+        internal ServerStatusValue? BoundNonThreadSafeStatus => m_status;
 
         /// <summary>
         /// Closes the specified session.
@@ -1181,7 +1426,7 @@ namespace Opc.Ua.Server
                 // drives this close is the one request that must still complete normally. This
                 // runs inside the try, so a failure here cannot leave the Session marked closing
                 // but still registered.
-                RequestManager?.CancelSessionRequests(
+                m_requestManager?.CancelSessionRequests(
                     sessionId,
                     GetRequestId(context),
                     StatusCodes.BadSessionClosed);
@@ -1251,7 +1496,10 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">The cancellation token</param>
         public async ValueTask DeleteSubscriptionAsync(uint subscriptionId, CancellationToken cancellationToken = default)
         {
-            await SubscriptionManager.DeleteSubscriptionAsync(null!, subscriptionId, cancellationToken).ConfigureAwait(false);
+            // the server deletes it on its own (an expired or abandoned subscription), not
+            // on behalf of the owning Session.
+            using OperationContext context = OperationContext.CreateServerInitiated();
+            await SubscriptionManager.DeleteSubscriptionAsync(context, subscriptionId, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1306,8 +1554,8 @@ namespace Opc.Ua.Server
         /// </summary>
         private void PublishEvent(ISystemContext context, IFilterTarget e)
         {
-            EventManager?.AdmitEvent(context, e);
-            ServerObject?.ReportEvent(context, e);
+            m_eventManager?.AdmitEvent(context, e);
+            m_serverObject?.ReportEvent(context, e);
         }
 
         /// <summary>
@@ -1315,7 +1563,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private ValueTask PublishEventAsync(ISystemContext context, IFilterTarget e, CancellationToken cancellationToken)
         {
-            NodeState? serverObject = ServerObject;
+            NodeState? serverObject = m_serverObject;
             if (serverObject == null)
             {
                 return default;
@@ -1457,7 +1705,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void SetInitialServiceLevel(byte level)
         {
-            if (ServerObject != null)
+            if (m_serverObject != null)
             {
                 throw new InvalidOperationException("Set the initial level before creating the Server object.");
             }
@@ -1473,7 +1721,7 @@ namespace Opc.Ua.Server
                 {
                     throw new InvalidOperationException("Server.ServiceLevel already has an explicit provider.");
                 }
-                if (ServerObject?.ServiceLevel == null)
+                if (m_serverObject?.ServiceLevel == null)
                 {
                     throw new InvalidOperationException("Server.ServiceLevel is not available.");
                 }
@@ -1511,13 +1759,14 @@ namespace Opc.Ua.Server
                     throw new InvalidOperationException(
                         "The service-level writer no longer owns publication.");
                 }
-                ServerObject.ServiceLevel!.Value = level;
-                ServerObject.ServiceLevel.Timestamp = TimeProvider.GetUtcNow().UtcDateTime;
-                ServerObject.ServiceLevel.ClearChangeMasks(DefaultSystemContext, false);
+                ServerObjectState serverObject = m_serverObject ?? throw NotBound(nameof(ServerObject));
+                serverObject.ServiceLevel!.Value = level;
+                serverObject.ServiceLevel.Timestamp = TimeProvider.GetUtcNow().UtcDateTime;
+                serverObject.ServiceLevel.ClearChangeMasks(DefaultSystemContext, false);
             }
         }
 
-        /// <summary>
+        ///<summary>
         /// Updates Server.ServiceLevel after the session count changes.
         /// </summary>
         private void OnSessionCountChanged(ISession session, SessionEventReason reason)
@@ -1530,12 +1779,12 @@ namespace Opc.Ua.Server
         /// </summary>
         private void UpdateServerServiceLevel()
         {
-            if (ServerObject?.ServiceLevel == null || SessionManager == null)
+            if (m_serverObject?.ServiceLevel == null || m_sessionManager is not { } sessionManager)
             {
                 return;
             }
 
-            int currentSessionCount = SessionManager.GetSessions().Count;
+            int currentSessionCount = sessionManager.GetSessions().Count;
             int maxSessionCount = m_configuration.ServerConfiguration!.MaxSessionCount;
             byte targetServiceLevel = ServerServiceLevelCalculator.CalculateTarget(
                 currentSessionCount,
@@ -1547,7 +1796,7 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                byte currentServiceLevel = ServerObject.ServiceLevel.Value;
+                byte currentServiceLevel = m_serverObject.ServiceLevel.Value;
 
                 if (currentServiceLevel < ServiceLevels.HealthyMinimum)
                 {
@@ -1559,9 +1808,9 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                ServerObject.ServiceLevel.Value = targetServiceLevel;
-                ServerObject.ServiceLevel.Timestamp = TimeProvider.GetUtcNow().UtcDateTime;
-                ServerObject.ServiceLevel.ClearChangeMasks(DefaultSystemContext, false);
+                m_serverObject.ServiceLevel.Value = targetServiceLevel;
+                m_serverObject.ServiceLevel.Timestamp = TimeProvider.GetUtcNow().UtcDateTime;
+                m_serverObject.ServiceLevel.ClearChangeMasks(DefaultSystemContext, false);
             }
         }
 
@@ -1569,13 +1818,13 @@ namespace Opc.Ua.Server
         /// Creates the ServerObject and attaches it to the NodeManager.
         /// </summary>
         [MemberNotNull(
-            nameof(ServerObject),
-            nameof(NonThreadSafeStatus),
-            nameof(ServerDiagnostics))]
+            nameof(m_serverObject),
+            nameof(m_status),
+            nameof(m_serverDiagnostics))]
         private async ValueTask CreateServerObjectAsync(CancellationToken cancellationToken = default)
         {
             // get the server object.
-            ServerObjectState serverObject = ServerObject =
+            ServerObjectState serverObject = m_serverObject =
                 ServerNodeManager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
 
             // update server capabilities.
@@ -1761,7 +2010,7 @@ namespace Opc.Ua.Server
             serverObject.ServerStatus!.MinimumSamplingInterval = 1000;
             serverObject.ServerStatus.CurrentTime!.MinimumSamplingInterval = 1000;
 
-            NonThreadSafeStatus = new ServerStatusValue(
+            m_status = new ServerStatusValue(
                 serverObject.ServerStatus,
                 serverStatus,
                 m_diagnosticsLock)
@@ -1771,7 +2020,7 @@ namespace Opc.Ua.Server
             };
 
             // initialize diagnostics.
-            ServerDiagnostics = new ServerDiagnosticsSummaryDataType
+            m_serverDiagnostics = new ServerDiagnosticsSummaryDataType
             {
                 ServerViewCount = 0,
                 CurrentSessionCount = 0,
@@ -2085,6 +2334,24 @@ namespace Opc.Ua.Server
         private volatile IReadOnlyList<ITransportListener>? m_transportListeners;
         private ArrayOf<EndpointDescription> m_serverEndpoints;
         private int m_disposed;
+        private ISessionManager? m_sessionManager;
+        private ResourceManager? m_resourceManager;
+        private RequestManager? m_requestManager;
+        private ISubscriptionManager? m_subscriptionManager;
+        private IMasterNodeManager? m_nodeManager;
+        private IMainNodeManagerFactory? m_mainNodeManagerFactory;
+        private IServerNodeManager? m_serverNodeManager;
+        private IServerDiagnostics? m_diagnostics;
+        private IServerCapabilitiesRegistry? m_capabilities;
+        private EventManager? m_eventManager;
+        private AggregateManager? m_aggregateManager;
+        private ModellingRulesManager? m_modellingRulesManager;
+        private ConformanceUnitsManager? m_conformanceUnitsManager;
+        private IMonitoredItemQueueFactory? m_monitoredItemQueueFactory;
+        private ISubscriptionStore? m_subscriptionStore;
+        private ServerObjectState? m_serverObject;
+        private ServerDiagnosticsSummaryDataType? m_serverDiagnostics;
+        private ServerStatusValue? m_status;
         private bool m_ownsMonitoredItemQueueFactory;
     }
 }

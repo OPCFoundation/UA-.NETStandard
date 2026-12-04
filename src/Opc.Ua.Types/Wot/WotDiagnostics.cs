@@ -777,7 +777,12 @@ namespace Opc.Ua.Wot
         /// <summary>
         /// A known companion declaration has inconsistent quantity metadata, so its quantity kind was not inferred.
         /// </summary>
-        EngineeringUnitSemanticConflict = 6065
+        EngineeringUnitSemanticConflict = 6065,
+
+        /// <summary>
+        /// A projected type member has no supported local modelling rule from which to infer optionality.
+        /// </summary>
+        UnruledTypeAffordance = 6066
     }
 
     /// <summary>
