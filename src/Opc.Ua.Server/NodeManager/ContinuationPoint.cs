@@ -153,15 +153,32 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Tracks local targets observed by the browser without retaining their owning generations.
+        /// Null until the first target is recorded: targets are recorded only while override owners
+        /// exist (or are unknown), because without any override every owner check compares null with
+        /// null and <see cref="ValidateOverrideOwners"/> already rejects an override added later.
         /// </summary>
-        internal ConcurrentDictionary<NodeId, byte> OverrideTargets { get; set; } = new();
+        internal ConcurrentDictionary<NodeId, byte>? OverrideTargets => m_overrideDependencies?.Targets;
+
+        /// <summary>
+        /// Whether the override dependencies of this browser must be tracked.
+        /// </summary>
+        /// <remarks>
+        /// A point created without any node override (an empty <see cref="OverrideOwners"/>) is
+        /// invalidated by <see cref="ValidateOverrideOwners"/> as soon as an override appears, so it
+        /// needs neither the observed targets nor the captured source references.
+        /// </remarks>
+        private bool TracksOverrideDependencies => OverrideOwners is not { Count: 0 };
 
         /// <summary>
         /// Validates previously observed targets before resuming a saved browser.
         /// </summary>
         internal void ValidateOverrideTargets(NodeManagerRoutingTable.RoutingSnapshot snapshot)
         {
-            foreach (NodeId nodeId in OverrideTargets.Keys)
+            if (OverrideTargets is not { } targets)
+            {
+                return;
+            }
+            foreach (NodeId nodeId in targets.Keys)
             {
                 ValidateOverrideOwner(snapshot, nodeId);
             }
@@ -195,8 +212,12 @@ namespace Opc.Ua.Server
             NodeState source,
             ISystemContext context)
         {
+            if (!TracksOverrideDependencies && snapshot.NodeOverrides.Count == 0)
+            {
+                return;
+            }
             ArrayOf<IReference> current = source.CaptureStoredReferences(context);
-            m_referenceCheck.Validate(this, snapshot, current);
+            GetOverrideDependencies().ReferenceCheck.Validate(this, snapshot, current);
         }
 
         /// <summary>
@@ -204,8 +225,23 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void ShareOverrideDependencies(ContinuationPoint previous)
         {
-            OverrideTargets = previous.OverrideTargets;
-            m_referenceCheck = previous.m_referenceCheck;
+            if (ReferenceEquals(previous, this))
+            {
+                return;
+            }
+            m_overrideDependencies = TracksOverrideDependencies
+                ? previous.GetOverrideDependencies()
+                : previous.m_overrideDependencies;
+        }
+
+        /// <summary>
+        /// Gets the dependency state, creating it on first use.
+        /// </summary>
+        private OverrideDependencies GetOverrideDependencies()
+        {
+            return Volatile.Read(ref m_overrideDependencies)
+                ?? Interlocked.CompareExchange(ref m_overrideDependencies, new OverrideDependencies(), null)
+                ?? m_overrideDependencies!;
         }
 
         /// <summary>
@@ -221,7 +257,10 @@ namespace Opc.Ua.Server
             }
             var nodeId = (NodeId)targetId;
             ValidateOverrideOwner(snapshot, nodeId);
-            OverrideTargets.TryAdd(nodeId, 0);
+            if (TracksOverrideDependencies)
+            {
+                GetOverrideDependencies().Targets.TryAdd(nodeId, 0);
+            }
         }
 
         private void ValidateOverrideOwner(NodeManagerRoutingTable.RoutingSnapshot snapshot, NodeId nodeId)
@@ -302,7 +341,17 @@ namespace Opc.Ua.Server
             private ArrayOf<IReference> m_references;
         }
 
-        private ReferenceCheck m_referenceCheck = new();
+        /// <summary>
+        /// The observed targets and captured source references, shared by successor points.
+        /// </summary>
+        private sealed class OverrideDependencies
+        {
+            public ConcurrentDictionary<NodeId, byte> Targets { get; } = new();
+
+            public ReferenceCheck ReferenceCheck { get; } = new();
+        }
+
+        private OverrideDependencies? m_overrideDependencies;
 
         /// <summary>
         /// The view being browsed.

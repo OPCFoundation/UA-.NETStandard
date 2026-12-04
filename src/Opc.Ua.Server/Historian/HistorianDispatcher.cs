@@ -705,7 +705,7 @@ namespace Opc.Ua.Server.Historian
                 nodeToRead = RestoreReadParameters(cont, nodeToRead);
             }
             aggregateId = cont?.ProcessedRequest?.AggregateId ?? aggregateId;
-            if (systemContext.Server?.AggregateManager is { } aggregateManager &&
+            if (systemContext.Server?.TryGetAggregateManager() is { } aggregateManager &&
                 !aggregateManager.IsSupported(aggregateId))
             {
                 claim?.Retire();
@@ -3793,7 +3793,7 @@ namespace Opc.Ua.Server.Historian
             try
             {
                 ServiceResult admission = ServiceResult.Good;
-                if (systemContext.Server?.NodeManager is MasterNodeManager master)
+                if (systemContext.Server?.TryGetNodeManager() is MasterNodeManager master)
                 {
                     admission = await master.CaptureHistoryContinuationAsync(
                         systemContext.OperationContext!, state, validateSource: false, cancellationToken)

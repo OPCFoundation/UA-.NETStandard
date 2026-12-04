@@ -67,7 +67,13 @@ namespace Opc.Ua.Server
         /// of the default properties or of the tracked metadata nodes moves it, which retires
         /// every value remembered by an <see cref="OperationContext"/>.
         /// </summary>
-        public static long Generation => Interlocked.Read(ref s_generation);
+        /// <remarks>
+        /// Read per monitored item by the permission caches on every core; a plain read where
+        /// a 64-bit read is atomic avoids the locked compare-exchange of Interlocked.Read.
+        /// </remarks>
+        public static long Generation => IntPtr.Size == 8
+            ? Volatile.Read(ref s_generation)
+            : Interlocked.Read(ref s_generation);
 
         /// <summary>
         /// Retires all remembered namespace defaults.
@@ -98,7 +104,7 @@ namespace Opc.Ua.Server
             }
 
             OperationContext? operationContext = callerContext.OperationContext;
-            IConfigurationNodeManager? configuration = server.NodeManager?.ConfigurationNodeManager;
+            IConfigurationNodeManager? configuration = server.TryGetNodeManager()?.ConfigurationNodeManager;
             if (TryGetCached(operationContext, configuration, namespaceIndex, out NamespaceDefaultPermissions cached))
             {
                 return cached;
@@ -153,7 +159,7 @@ namespace Opc.Ua.Server
             }
 
             OperationContext? operationContext = callerContext.OperationContext;
-            IConfigurationNodeManager? configuration = server.NodeManager?.ConfigurationNodeManager;
+            IConfigurationNodeManager? configuration = server.TryGetNodeManager()?.ConfigurationNodeManager;
             if (TryGetCached(operationContext, configuration, namespaceIndex, out NamespaceDefaultPermissions cached))
             {
                 return cached;
@@ -415,7 +421,7 @@ namespace Opc.Ua.Server
             out NamespaceMetadataNode? state)
         {
             state = null;
-            IConfigurationNodeManager? configuration = server.NodeManager?.ConfigurationNodeManager;
+            IConfigurationNodeManager? configuration = server.TryGetNodeManager()?.ConfigurationNodeManager;
             if (configuration == null)
             {
                 return true;

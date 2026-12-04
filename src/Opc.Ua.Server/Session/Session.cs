@@ -149,7 +149,7 @@ namespace Opc.Ua.Server
                 () => Id,
                 maxBrowseContinuationPoints,
                 maxHistoryContinuationPoints,
-                server.SubscriptionStore as IContinuationPointStore,
+                server.TryGetSubscriptionStore() as IContinuationPointStore,
                 (server as IHistoryContinuationPointStoreProvider)?
                     .HistoryContinuationPointStore,
                 new Historian.HistorianContinuationPointCodec(server),

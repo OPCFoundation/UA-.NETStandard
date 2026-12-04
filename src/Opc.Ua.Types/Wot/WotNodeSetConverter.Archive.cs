@@ -307,7 +307,8 @@ namespace Opc.Ua.Wot
                     baseline, root, document.Title ?? string.Empty, explicitTitle: true, [],
                     nativeProjection: null, emitEnvelope: false, options, projectionDiagnostics,
                     projectedNodeIds: projectedNodes, referenceTypes: referenceTypes,
-                    resolvedArgumentProperties: resolvedArgumentProperties);
+                    resolvedArgumentProperties: resolvedArgumentProperties,
+                    reportUnruledTypeAffordances: false);
                 if (HasErrors(projectionDiagnostics))
                 {
                     return null;

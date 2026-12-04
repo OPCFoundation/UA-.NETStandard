@@ -982,7 +982,7 @@ namespace Opc.Ua.History.Tests
                 Data.TypeTree.AddSubtype(DataTypeIds.Structure, DataTypeIds.BaseDataType);
                 var status = new ServerStatusValue(new ServerStatusState(null),
                     new ServerStatusDataType { State = ServerState.Running }, new Lock());
-                typeof(ServerInternalData).GetProperty("NonThreadSafeStatus",
+                typeof(ServerInternalData).GetField("m_status",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(Data, status);
                 typeof(ServerBase).GetProperty("Configuration",

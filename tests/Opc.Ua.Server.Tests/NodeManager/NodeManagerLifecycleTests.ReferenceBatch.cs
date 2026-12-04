@@ -314,8 +314,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .ReturnsAsync(addition.Object);
                 using var destroyed = new NodeManagementLifecycleNodeManager(
                     server, configuration!, m_logger, kModelNamespaceUri + ":ReservedCleanupDestroyed");
-                destroyed.GetRemovedExternalReferences().Add(
-                    new LocalReference(source, ReferenceTypeIds.HasComponent, false, new NodeId(9903)));
+                destroyed.RetainRemovedExternalReferences(
+                    [new LocalReference(source, ReferenceTypeIds.HasComponent, false, new NodeId(9903))]);
                 INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
                 await using ILifecycleWriter exactWriter6 = await Capture(
                     m_server.NodeManagerLifecycle, registration).BeginAsync(timeout.Token).ConfigureAwait(false);
@@ -2017,10 +2017,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 configuration ?? throw new InvalidOperationException("The first factory was not invoked."),
                 m_logger,
                 kModelNamespaceUri + ":Destroyed");
-            destroyed.GetRemovedExternalReferences().Add(
-                new LocalReference(firstRoot, ReferenceTypeIds.HasComponent, false, missingTarget));
-            destroyed.GetRemovedExternalReferences().Add(
-                new LocalReference(secondRoot, ReferenceTypeIds.HasComponent, false, missingTarget));
+            destroyed.RetainRemovedExternalReferences(
+                [new LocalReference(firstRoot, ReferenceTypeIds.HasComponent, false, missingTarget)]);
+            destroyed.RetainRemovedExternalReferences(
+                [new LocalReference(secondRoot, ReferenceTypeIds.HasComponent, false, missingTarget)]);
             try
             {
                 await ((IDynamicNodeManagerHost)m_server.CurrentInstance.NodeManager)

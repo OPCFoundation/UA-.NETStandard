@@ -53,6 +53,14 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     sentRequest.TrySetResult(BitConverter.ToUInt32(chunks[0].Array!, chunks[0].Offset + 20));
                     return default;
                 });
+            // a request in one chunk is sent as that chunk.
+            transport.Setup(value => value.SendChunkAsync(
+                    It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
+                .Returns((ReadOnlyMemory<byte> chunk, CancellationToken _) =>
+                {
+                    sentRequest.TrySetResult(BitConverter.ToUInt32(chunk.ToArray(), 20));
+                    return default;
+                });
             channel.OpenForTest(transport.Object);
             using var cancellation = new CancellationTokenSource();
             Task<IServiceResponse> pending = channel.SendRequestAsync(
@@ -130,6 +138,14 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 .Returns((BufferCollection chunks, CancellationToken _) =>
                 {
                     sentRequest.TrySetResult(BitConverter.ToUInt32(chunks[0].Array!, chunks[0].Offset + 20));
+                    return default;
+                });
+            // a request in one chunk is sent as that chunk.
+            transport.Setup(value => value.SendChunkAsync(
+                    It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
+                .Returns((ReadOnlyMemory<byte> chunk, CancellationToken _) =>
+                {
+                    sentRequest.TrySetResult(BitConverter.ToUInt32(chunk.ToArray(), 20));
                     return default;
                 });
             channel.OpenForTest(transport.Object);

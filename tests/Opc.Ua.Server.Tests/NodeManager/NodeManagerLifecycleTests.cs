@@ -935,8 +935,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             using var destroyed = new NodeManagementLifecycleNodeManager(
                 server, configuration!, m_logger, kModelNamespaceUri + ":DestroyedReferenceSource");
-            destroyed.GetRemovedExternalReferences().Add(
-                new LocalReference(source, ReferenceTypeIds.HasComponent, false, new NodeId(9903)));
+            destroyed.RetainRemovedExternalReferences(
+                [new LocalReference(source, ReferenceTypeIds.HasComponent, false, new NodeId(9903))]);
 
             await ((IDynamicNodeManagerHost)server.NodeManager).RemoveDestroyedExternalReferencesAsync(
                 destroyed, timeout.Token).ConfigureAwait(false);
@@ -7235,6 +7235,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 manager => manager.DeleteAddressSpaceAsync(
                     CancellationToken.None),
                 Times.Once);
+            Assert.That(Generations.TryGet(destroyCandidate.Object, out _), Is.False,
+                "Destroying an unregistered manager must not create a generation for it.");
+
+            Mock<IAsyncNodeManager> destroyShutdown = CreateLifecycleNodeManager(
+                "urn:opcfoundation.org:Tests:NodeManagerLifecycle:DestroyShutdown");
+            Mock<INodeManagerShutdown> shutdownHook = destroyShutdown.As<INodeManagerShutdown>();
+            shutdownHook.Setup(manager => manager.PrepareForShutdownAsync()).Returns(default(ValueTask));
+            await host
+                .DestroyAddressSpaceAsync(destroyShutdown.Object)
+                .ConfigureAwait(false);
+            shutdownHook.Verify(manager => manager.PrepareForShutdownAsync(), Times.Once);
+            Assert.That(Generations.TryGet(destroyShutdown.Object, out _), Is.False);
 
             await host.AbortAsync(prepared).ConfigureAwait(false);
             await host.AbortAsync(prepared).ConfigureAwait(false);

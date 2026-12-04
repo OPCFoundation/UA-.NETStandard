@@ -77,6 +77,7 @@ namespace Opc.Ua.Server
             m_minSessionTimeout = configuration.ServerConfiguration!.MinSessionTimeout;
             m_maxSessionTimeout = configuration.ServerConfiguration.MaxSessionTimeout;
             m_maxSessionCount = configuration.ServerConfiguration.MaxSessionCount;
+            m_sessionNonceLength = GetSessionNonceLength(configuration);
             m_maxFailedAuthenticationAttempts = configuration.ServerConfiguration
                 .MaxFailedAuthenticationAttempts;
             m_maxRequestAge = configuration.ServerConfiguration.MaxRequestAge;
@@ -411,7 +412,7 @@ namespace Opc.Ua.Server
                 }
 
                 // create server nonce.
-                tempNonce = Nonce.CreateNonce(kSessionNonceLength);
+                tempNonce = Nonce.CreateNonce(m_sessionNonceLength, enforceMinimumLength: false);
                 serverNonceObject = tempNonce;
 
                 // assign client name (Part 4 5.7.2.2). The session id is only
@@ -806,7 +807,7 @@ namespace Opc.Ua.Server
                     {
                         // Session nonces are application nonces, independent of
                         // SecureChannel policy nonce or ephemeral-key sizes.
-                        serverNonceObject = Nonce.CreateNonce(kSessionNonceLength);
+                        serverNonceObject = Nonce.CreateNonce(m_sessionNonceLength, enforceMinimumLength: false);
 
                         (newIdentity, userTokenPolicy) = await session
                             .ValidateBeforeActivateAsync(
@@ -3270,8 +3271,26 @@ namespace Opc.Ua.Server
         /// ephemeral key pair for the ECC policies. The ECC ephemeral key is a
         /// separate value carried in the AdditionalParameters ECDHKey entry.
         /// </remarks>
-        private const int kSessionNonceLength = 32;
+        private const int kMinSessionNonceLength = 32;
+        private const int kMaxSessionNonceLength = 128;
+        private readonly int m_sessionNonceLength;
         private const int kMaxCapEvictionAttempts = 3;
+
+        /// <summary>
+        /// Gets the length of the Session nonces this Server issues: its own
+        /// <see cref="SecurityConfiguration.NonceLength"/>, kept within the 32 to
+        /// 128 bytes OPC 10000-4 5.7.2.2 (Table 15) allows.
+        /// </summary>
+        /// <remarks>
+        /// The length used to come from the process wide minimum the server set
+        /// with <c>Nonce.SetMinNonceValue</c>, so a second server in the process
+        /// changed the nonce length of the first.
+        /// </remarks>
+        private static int GetSessionNonceLength(ApplicationConfiguration configuration)
+        {
+            int configured = configuration.SecurityConfiguration?.NonceLength ?? kMinSessionNonceLength;
+            return Math.Min(Math.Max(configured, kMinSessionNonceLength), kMaxSessionNonceLength);
+        }
 
         /// <summary>
         /// Pairs an activated identity with the effective identity it was mapped to.

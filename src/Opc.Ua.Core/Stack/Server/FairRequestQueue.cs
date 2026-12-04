@@ -147,7 +147,7 @@ namespace Opc.Ua
             Entry? pending = entry;
             try
             {
-                if (!TryAcquire(ResourceIsolationStage.RequestQueue, owner, 1, ref entry.QueueHold) ||
+                if (!TryAcquire(ResourceIsolationStage.RequestQueue, owner, 1, ref entry.SlotHold) ||
                     !TryAcquire(ResourceIsolationStage.RequestQueueBytes, owner, m_requestCost, ref entry.CostHold))
                 {
                     error = StatusCodes.BadServerTooBusy;
@@ -156,7 +156,8 @@ namespace Opc.Ua
                 if (m_decoupleHeldPublishRequests &&
                     request is IParkableIncomingRequest { ParkSink: RequestParkSink parkSink })
                 {
-                    if (!TryAcquire(ResourceIsolationStage.ParkedRequest, owner, 1, ref entry.ParkedHold))
+                    // held by the sink, so that the entries of other requests do not grow
+                    if (!TryAcquire(ResourceIsolationStage.ParkedRequest, owner, 1, ref parkSink.ParkedHold))
                     {
                         error = StatusCodes.BadServerTooBusy;
                         return false;
@@ -233,6 +234,8 @@ namespace Opc.Ua
             {
                 StatusCode error = StatusCodes.Good;
                 bool acquired = false;
+                // acquired while the entry still holds its queue slot, which it replaces
+                StageHold execution = default;
                 try
                 {
                     if (candidate.CancellationToken.IsCancellationRequested)
@@ -249,12 +252,11 @@ namespace Opc.Ua
                         error = GetRevalidationStatus(candidate);
                         if (!StatusCode.IsBad(error))
                         {
-                            // the entry holds the execution stage from here on
                             acquired = TryAcquire(
                                 ResourceIsolationStage.RequestExecution,
                                 candidate.Owner,
                                 1,
-                                ref candidate.ExecutionHold);
+                                ref execution);
                         }
                     }
                 }
@@ -269,9 +271,10 @@ namespace Opc.Ua
 
                 if (acquired)
                 {
+                    // the entry holds the execution stage from here on
+                    candidate.ReplaceQueueSlot(ref execution);
                     EndSelection();
                     Pulse();
-                    candidate.ReleaseQueueLease();
                     if (Volatile.Read(ref m_stopped) != 0)
                     {
                         // stopped while selecting: the request was no longer linked for Dispose
@@ -423,7 +426,7 @@ namespace Opc.Ua
                 {
                     return false;
                 }
-                hold.Set(reservation);
+                hold.Set(stage, reservation);
                 return true;
             }
 #pragma warning disable CA2000 // Ownership transfers to the hold, which the entry releases.
@@ -432,7 +435,7 @@ namespace Opc.Ua
                 return false;
             }
 #pragma warning restore CA2000
-            hold.Set(lease);
+            hold.Set(stage, lease);
             return true;
         }
 
@@ -1112,25 +1115,22 @@ namespace Opc.Ua
             internal long EnqueueTimestamp { get; set; }
 
             /// <summary>
-            /// Retained queue slot.
+            /// The queue slot while the request is queued, then its execution capacity,
+            /// released on park or completion. A dispatch acquires the execution stage
+            /// before it returns the queue slot, so both are never held once dispatched
+            /// (<see cref="ReplaceQueueSlot"/>).
             /// </summary>
-            internal StageHold QueueHold;
+            /// <remarks>
+            /// The parked-request slot of a parkable request is held by its
+            /// <see cref="RequestParkSink"/>, like its retained cost, so that the entries of
+            /// other requests do not grow.
+            /// </remarks>
+            internal StageHold SlotHold;
 
             /// <summary>
             /// Retained decoded-request cost.
             /// </summary>
             internal StageHold CostHold;
-
-            /// <summary>
-            /// Active execution capacity, released on park or completion.
-            /// </summary>
-            internal StageHold ExecutionHold;
-
-            /// <summary>
-            /// Reserved parked-request slot.
-            /// </summary>
-            internal StageHold ParkedHold;
-
 
             /// <summary>
             /// Gets the admitted request.
@@ -1207,7 +1207,24 @@ namespace Opc.Ua
             /// </summary>
             public void ReleaseExecution()
             {
-                ExecutionHold.Release(m_queue, ResourceIsolationStage.RequestExecution, Owner, 1);
+                if (SlotHold.Stage == ResourceIsolationStage.RequestExecution)
+                {
+                    SlotHold.Release(m_queue, ResourceIsolationStage.RequestExecution, Owner, 1);
+                }
+            }
+
+            /// <summary>
+            /// Returns the queue slot of a dispatched request and holds its execution stage,
+            /// acquired into <paramref name="execution"/>, in its place.
+            /// </summary>
+            /// <remarks>
+            /// Called by the dispatch that claimed the entry, before the entry is handed on:
+            /// nothing else releases its stages meanwhile.
+            /// </remarks>
+            internal void ReplaceQueueSlot(ref StageHold execution)
+            {
+                ReleaseQueueLease();
+                SlotHold.MoveFrom(ref execution);
             }
 
             /// <summary>
@@ -1260,23 +1277,29 @@ namespace Opc.Ua
                 {
                     m_registration.Dispose();
                 }
-                ReleaseQueueLease();
-                ReleaseExecution();
-                ParkedHold.Release(m_queue, ResourceIsolationStage.ParkedRequest, Owner, 1);
+                // the queue slot, or the execution stage once dispatched; both count 1
+                SlotHold.Release(m_queue, SlotHold.Stage, Owner, 1);
                 CostHold.Release(m_queue, ResourceIsolationStage.RequestQueueBytes, Owner, m_queue.m_requestCost);
-                if (Request is IParkableIncomingRequest { ParkSink: { RetainedCost: > 0 } parkSink })
+                if (Request is IParkableIncomingRequest { ParkSink: { } parkSink })
                 {
-                    parkSink.RetainedCostHold.Release(
-                        m_queue, ResourceIsolationStage.RequestQueueBytes, Owner, parkSink.RetainedCost);
+                    parkSink.ParkedHold.Release(m_queue, ResourceIsolationStage.ParkedRequest, Owner, 1);
+                    if (parkSink.RetainedCost > 0)
+                    {
+                        parkSink.RetainedCostHold.Release(
+                            m_queue, ResourceIsolationStage.RequestQueueBytes, Owner, parkSink.RetainedCost);
+                    }
                 }
             }
 
             /// <summary>
             /// Returns the queue slot without releasing the retained-request footprint.
             /// </summary>
-            internal void ReleaseQueueLease()
+            private void ReleaseQueueLease()
             {
-                QueueHold.Release(m_queue, ResourceIsolationStage.RequestQueue, Owner, 1);
+                if (SlotHold.Stage == ResourceIsolationStage.RequestQueue)
+                {
+                    SlotHold.Release(m_queue, ResourceIsolationStage.RequestQueue, Owner, 1);
+                }
             }
 
             /// <summary>
@@ -1353,15 +1376,22 @@ namespace Opc.Ua
         /// One admission stage held by an entry: a reservation of a provider that admits by
         /// value, or the lease of any other provider. The stage, owner and amount are the
         /// entry's. Released exactly once, also when releases race. Lives in a field of its
-        /// entry and is never copied.
+        /// entry (or of the request's park sink) and is never copied; a stage acquired into a
+        /// local hold moves into the field with <see cref="MoveFrom"/>.
         /// </summary>
         internal struct StageHold
         {
             /// <summary>
+            /// The stage last set, also once released.
+            /// </summary>
+            public readonly ResourceIsolationStage Stage => m_stage;
+
+            /// <summary>
             /// Holds a reservation. The entry is not shared while a stage is set.
             /// </summary>
-            public void Set(in ResourceIsolationReservation reservation)
+            public void Set(ResourceIsolationStage stage, in ResourceIsolationReservation reservation)
             {
+                m_stage = stage;
                 m_reserved = reservation.Reserved;
                 m_accountingClass = reservation.AccountingClass;
                 Volatile.Write(ref m_state, reservation.Accounting);
@@ -1370,9 +1400,22 @@ namespace Opc.Ua
             /// <summary>
             /// Holds a provider lease. The entry is not shared while a stage is set.
             /// </summary>
-            public void Set(IDisposable lease)
+            public void Set(ResourceIsolationStage stage, IDisposable lease)
             {
+                m_stage = stage;
                 Volatile.Write(ref m_state, lease);
+            }
+
+            /// <summary>
+            /// Takes over the stage of another hold, which is left empty; this hold must be
+            /// empty. Neither hold is shared meanwhile.
+            /// </summary>
+            public void MoveFrom(ref StageHold other)
+            {
+                m_stage = other.m_stage;
+                m_reserved = other.m_reserved;
+                m_accountingClass = other.m_accountingClass;
+                Volatile.Write(ref m_state, Interlocked.Exchange(ref other.m_state, null));
             }
 
             /// <summary>
@@ -1404,6 +1447,7 @@ namespace Opc.Ua
             private object? m_state;
             private long m_reserved;
             private ResourceIsolationClass m_accountingClass;
+            private ResourceIsolationStage m_stage;
         }
 
         /// <summary>
@@ -1430,8 +1474,14 @@ namespace Opc.Ua
         /// A turn is a set of tokens in the queue's ready queue: one per queued request, up to
         /// the owner's weight. Each token taken dispatches one request, and the owner queues for
         /// its next turn when the last token of the turn is taken.
+        /// <para>
+        /// A FIFO is retired when its last request leaves it, so an owner whose requests do
+        /// not overlap creates one for each request. It therefore allocates as little as
+        /// possible: it is the first sentinel of its own FIFO, and its gate is created when a
+        /// head first returns.
+        /// </para>
         /// </remarks>
-        internal sealed class OwnerQueue
+        internal sealed class OwnerQueue : QueueNode
         {
             /// <summary>
             /// Creates an empty FIFO for a scheduling key.
@@ -1440,7 +1490,7 @@ namespace Opc.Ua
             {
                 Key = key;
                 Weight = weight;
-                m_head = m_tail = new QueueNode();
+                m_head = m_tail = this;
             }
 
             /// <summary>
@@ -1454,9 +1504,18 @@ namespace Opc.Ua
             public int Weight { get; }
 
             /// <summary>
-            /// Protects the returned heads.
+            /// Protects the returned heads; created when a head first returns.
             /// </summary>
-            public Lock Gate { get; } = new();
+            public Lock Gate => Volatile.Read(ref m_gate) ?? CreateGate();
+
+            /// <summary>
+            /// Creates the gate once, also when heads of the FIFO return concurrently.
+            /// </summary>
+            private Lock CreateGate()
+            {
+                var gate = new Lock();
+                return Interlocked.CompareExchange(ref m_gate, gate, null) ?? gate;
+            }
 
             /// <summary>
             /// The current turn, changed atomically: the tokens still in the ready queue (high
@@ -1615,6 +1674,7 @@ namespace Opc.Ua
 
             private QueueNode m_head;
             private QueueNode m_tail;
+            private Lock? m_gate;
             private List<Entry>? m_returned;
             private int m_returnedCount;
         }

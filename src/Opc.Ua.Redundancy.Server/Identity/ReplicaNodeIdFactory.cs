@@ -528,7 +528,7 @@ namespace Opc.Ua.Redundancy.Server
         private void MarkLocalIncompatible(IServerContext server)
         {
             Interlocked.Exchange(ref m_state.Incompatible, 1);
-            if (server.ServerObject?.ServiceLevel is { } serviceLevel)
+            if (server.TryGetServerObject()?.ServiceLevel is { } serviceLevel)
             {
                 serviceLevel.Value = 0;
                 serviceLevel.ClearChangeMasks(server.DefaultSystemContext, false);

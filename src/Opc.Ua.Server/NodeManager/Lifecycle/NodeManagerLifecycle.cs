@@ -992,7 +992,8 @@ namespace Opc.Ua.Server
             IAsyncNodeManager replacement)
         {
             if (!HasActiveMonitoredItems(server, retired) &&
-                !NodeManagerGenerationRegistry.Of(server).GetOrCreate(retired).HasPendingSourceReleases)
+                !(NodeManagerGenerationRegistry.Of(server).TryGet(retired, out NodeManagerGeneration? generation) &&
+                    generation!.HasPendingSourceReleases))
             {
                 return;
             }
@@ -1037,7 +1038,7 @@ namespace Opc.Ua.Server
                 CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(current);
+            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetRegistered(current);
             var ownedItems = new HashSet<IMonitoredItem>(generation.MonitoredItems.Keys.Where(item =>
                 (item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
                 item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true }),
@@ -1148,7 +1149,12 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(server));
             }
-            NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetOrCreate(nodeManager);
+            // A manager without a generation in this server cannot own monitored items.
+            if (!NodeManagerGenerationRegistry.Of(server).TryGet(nodeManager, out NodeManagerGeneration? generation) ||
+                generation is null)
+            {
+                return false;
+            }
             foreach (IMonitoredItem item in generation.MonitoredItems.Keys)
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
@@ -2392,7 +2398,7 @@ namespace Opc.Ua.Server
             ArrayOf<INodeManagerReadImage> readImages = batch.ReadImages;
             if (batch.Entries.Count != 0 && stagedConformance is not null &&
                 batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
-                batch.Server.DiagnosticsNodeManager is DiagnosticsNodeManager diagnostics &&
+                batch.Server.TryGetDiagnosticsNodeManager() is DiagnosticsNodeManager diagnostics &&
                 batch.RoutingRevision.TryGetGeneration(diagnostics, out NodeManagerGeneration? diagnosticsOwner))
             {
                 var retiringGenerations = new HashSet<NodeManagerGeneration>(RefEqualityComparer.Default);

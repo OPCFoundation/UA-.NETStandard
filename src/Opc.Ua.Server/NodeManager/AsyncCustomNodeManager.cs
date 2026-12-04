@@ -849,7 +849,7 @@ namespace Opc.Ua.Server
                     return;
                 }
             }
-            if (Server.NodeManager is MasterNodeManager master &&
+            if (Server.TryGetNodeManager() is MasterNodeManager master &&
                 await master.TryAddManagedNodeReferenceAsync(this, target, reference, cancellationToken)
                     .ConfigureAwait(false))
             {
@@ -1672,11 +1672,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets the removed cross-manager references awaiting reconciliation.
+        /// Gets a snapshot of the removed cross-manager references awaiting reconciliation.
         /// </summary>
+        /// <remarks>
+        /// Node deletions on other flows may record references concurrently, so callers receive a copy
+        /// rather than the live collection.
+        /// </remarks>
         internal List<LocalReference> GetRemovedExternalReferences()
         {
-            return m_removedExternalReferences;
+            lock (m_removedExternalReferencesLock)
+            {
+                return [.. m_removedExternalReferences];
+            }
         }
 
         /// <summary>
@@ -1684,9 +1691,12 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void RetainRemovedExternalReferences(List<LocalReference> references)
         {
-            foreach (LocalReference reference in references)
+            lock (m_removedExternalReferencesLock)
             {
-                RecordRemovedExternalReference(reference);
+                foreach (LocalReference reference in references)
+                {
+                    RecordRemovedExternalReferenceLocked(reference);
+                }
             }
         }
 
@@ -1695,7 +1705,10 @@ namespace Opc.Ua.Server
         /// </summary>
         internal void ClearRemovedExternalReferences()
         {
-            m_removedExternalReferences = [];
+            lock (m_removedExternalReferencesLock)
+            {
+                m_removedExternalReferences.Clear();
+            }
         }
 
         /// <summary>
@@ -2404,7 +2417,7 @@ namespace Opc.Ua.Server
             }
 
             NodeId parentId = (node as BaseInstanceState)?.Parent?.NodeId ?? default;
-            MasterNodeManager? reservationOwner = Server.NodeManager as MasterNodeManager;
+            MasterNodeManager? reservationOwner = Server.TryGetNodeManager() as MasterNodeManager;
             var deletedNodes = new List<NodeState>();
             if (reservationOwner is not null)
             {
@@ -3620,7 +3633,7 @@ namespace Opc.Ua.Server
             {
                 return local;
             }
-            IMasterNodeManager? master = Server.NodeManager;
+            IMasterNodeManager? master = Server.TryGetNodeManager();
             if (master == null)
             {
                 return null;
@@ -4425,7 +4438,7 @@ namespace Opc.Ua.Server
                     Server.TypeTree);
             }
 
-            if (Server.NodeManager is MasterNodeManager master)
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 master.IndexManagedNode(this, SystemContext.NamespaceUris, PredefinedNodes, activeNode, reservedNodeId);
             }
@@ -4597,7 +4610,7 @@ namespace Opc.Ua.Server
                 }
                 return;
             }
-            if (Server.NodeManager is MasterNodeManager master)
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 await master.RemoveManagedNodeReferencesAsync(this, references, null, cancellationToken)
                     .ConfigureAwait(false);
@@ -4610,6 +4623,17 @@ namespace Opc.Ua.Server
         /// Records a detached reference once for the generation reclaimer.
         /// </summary>
         private void RecordRemovedExternalReference(LocalReference reference)
+        {
+            lock (m_removedExternalReferencesLock)
+            {
+                RecordRemovedExternalReferenceLocked(reference);
+            }
+        }
+
+        /// <summary>
+        /// Records a detached reference once; the caller holds the removed-reference lock.
+        /// </summary>
+        private void RecordRemovedExternalReferenceLocked(LocalReference reference)
         {
             if (!m_removedExternalReferences.Exists(existing =>
                 existing.SourceId == reference.SourceId &&
@@ -4931,8 +4955,6 @@ namespace Opc.Ua.Server
             NodeState[] notifiers = [.. RootNotifiers.Values];
             NodeState[] nodes = [.. PredefinedNodes.Values];
             ISystemContext context = SystemContext;
-            List<LocalReference> referencesToRemove =
-                m_removedExternalReferences;
             foreach (NodeState node in nodes)
             {
                 if (node is BaseInstanceState instance &&
@@ -4970,16 +4992,19 @@ namespace Opc.Ua.Server
 
                 var references = new List<IReference>();
                 node.GetReferences(context, references);
-                foreach (IReference reference in references)
+                lock (m_removedExternalReferencesLock)
                 {
-                    if (!reference.TargetId.IsAbsolute)
+                    foreach (IReference reference in references)
                     {
-                        referencesToRemove.Add(new LocalReference(
-                            (NodeId)reference.TargetId,
-                            reference.ReferenceTypeId,
-                            !reference.IsInverse,
-                            node.NodeId,
-                            deletedTarget: node));
+                        if (!reference.TargetId.IsAbsolute)
+                        {
+                            m_removedExternalReferences.Add(new LocalReference(
+                                (NodeId)reference.TargetId,
+                                reference.ReferenceTypeId,
+                                !reference.IsInverse,
+                                node.NodeId,
+                                deletedTarget: node));
+                        }
                     }
                 }
             }
@@ -9049,15 +9074,15 @@ namespace Opc.Ua.Server
             // subscribe to existing events.
             ChangePreparer.StagingServer? staging = ChangePreparer.GetServer(this);
             bool canAttachExistingSubscriptions = staging is null ||
-                Server.NodeManager is not MasterNodeManager master ||
+                Server.TryGetNodeManager() is not MasterNodeManager master ||
                 master.GetPublishedRootNotifierOwner(this) is not null;
             if (!SuppressExistingEventSubscriptions &&
                 canAttachExistingSubscriptions &&
                 (staging is null ||
                     (!staging.IsStaging && !staging.IsDetached)) &&
-                Server.EventManager != null)
+                Server.TryGetEventManager() is { } eventManager)
             {
-                IList<IEventMonitoredItem> monitoredItems = Server.EventManager
+                IList<IEventMonitoredItem> monitoredItems = eventManager
                     .GetMonitoredItems();
 
                 for (int ii = 0; ii < monitoredItems.Count; ii++)
@@ -9144,7 +9169,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
-            if (stagingServer?.RegisteredFacade is { } facade && Server.NodeManager is MasterNodeManager master)
+            if (stagingServer?.RegisteredFacade is { } facade && Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 foreach (NodeId notifierId in stagingServer.GetWithdrawnRootNotifierReferences())
                 {
@@ -9179,7 +9204,7 @@ namespace Opc.Ua.Server
                 return true;
             }
 
-            if (Server.NodeManager is MasterNodeManager master)
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 IAsyncNodeManager? facade = master.GetPublishedRootNotifierOwner(this);
                 if (facade is not null)
@@ -9194,7 +9219,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            ServerObjectState? serverObject = Server.ServerObject;
+            ServerObjectState? serverObject = Server.TryGetServerObject();
             if (serverObject != null &&
                 serverObject.ReferenceExists(
                     ReferenceTypeIds.HasNotifier,
@@ -9286,7 +9311,7 @@ namespace Opc.Ua.Server
                     stagingServer?.IsDetached != true &&
                     notifier.NodeId != ObjectIds.Server)
                 {
-                    if (stagingServer is not null && Server.NodeManager is MasterNodeManager master)
+                    if (stagingServer is not null && Server.TryGetNodeManager() is MasterNodeManager master)
                     {
                         await master.RemoveManagedNodeReferencesAsync(
                             this,
@@ -9297,7 +9322,7 @@ namespace Opc.Ua.Server
                             null,
                             cancellationToken).ConfigureAwait(false);
                     }
-                    else if (Server.ServerObject is { } serverObject &&
+                    else if (Server.TryGetServerObject() is { } serverObject &&
                         serverObject.ReferenceExists(
                             ReferenceTypeIds.HasNotifier,
                             false,
@@ -13044,7 +13069,8 @@ namespace Opc.Ua.Server
 #else
                 [];
 #endif
-        private List<LocalReference> m_removedExternalReferences = [];
+        private readonly Lock m_removedExternalReferencesLock = new();
+        private readonly List<LocalReference> m_removedExternalReferences = [];
         private volatile bool m_disposed;
 
         /// <summary>Whether new roots skip existing event subscriptions.</summary>
