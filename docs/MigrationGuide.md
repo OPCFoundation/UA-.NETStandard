@@ -1719,13 +1719,17 @@ breaking release.
 
 `NodeManagerSlot` is now the only public handle for a lifecycle-managed
 NodeManager. Use `slot.TryGetCurrent(out NodeManagerSlotSnapshot current)`
-to read its live generation and manager.
+to read its live generation and manager. `TryGetCurrent` reads live state: a
+later commit can replace or remove the slot at any time, including before the
+`CommitAsync` that published it returns. There is no public replacement for an
+exact publication-time snapshot of a generation.
 
 | Removed from the public API | Use instead |
 | --- | --- |
 | `NodeManagerRegistration`, `INodeManagerLifecycle.Registrations` | `INodeManagerLifecycle.Slots` and `NodeManagerSlot.TryGetCurrent`. `registration.Id` becomes `slot.Id`; `registration.NodeManager`, `registration.Generation` and `registration.NamespaceUris` become `current.NodeManager`, `current.Generation` and `current.NodeManager.NamespaceUris`. |
-| `NodeManagerRegistrationSnapshot`, `LifecycleResult.Registrations`, `IPreparedChanges.Registrations` | `LifecycleResult.ChangedSlots` (new; the targeted slots in change order, including removals), then `TryGetCurrent` on the slot. `result.Registrations[0].Slot` becomes `result.ChangedSlots[0]`. |
-| `NodeManagerGenerationSnapshot`, `LifecycleResult.PublishedSlots` | `LifecycleResult.Slots`, then `TryGetCurrent`, captured right after the commit. |
+| `NodeManagerRegistrationSnapshot`, `LifecycleResult.Registrations` | `LifecycleResult.ChangedSlots` (new). It lists the targeted slot of every change in change order, removals included, whereas `Registrations` listed only additions and replacements. For a single addition, `result.Registrations[0].Slot` becomes `result.ChangedSlots[0]`; for `[Remove(old), Add(factory)]` the addition is `result.ChangedSlots[1]`. Use `TryGetCurrent` on the slot for its live generation. |
+| `IPreparedChanges.Registrations` | No public replacement. Unpublished candidates cannot be inspected before `CommitAsync`; inspect the committed result instead. |
+| `NodeManagerGenerationSnapshot`, `LifecycleResult.PublishedSlots` | `LifecycleResult.Slots`, then `TryGetCurrent` for live inspection. A concurrent commit may already have moved a slot on, so the generation read is not guaranteed to be the one this commit published. |
 | `NodeManagerRetirementStatus`, `LifecycleResult.RetirementStatus` | `LifecycleResult.Retired.Status` (`RanToCompletion`, `Faulted`, `Canceled` or still running). |
 | `IRegistrationBoundNodeManagerFactory` | No replacement. Capture the predecessor's state when you prepare the reload of its slot. |
 

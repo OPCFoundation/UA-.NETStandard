@@ -1436,8 +1436,10 @@ releases its reference to that unit. Pending or failed cleanup stays retained,
 and an earlier disposal failure remains reportable when the writer is disposed.
 
 `LifecycleResult.Slots` and `ChangedSlots` hold slots. A slot retains its currently
-published generation and any unresolved subscription items; capture
-`TryGetCurrent` right after the commit to record the generation that commit published.
+published generation and any unresolved subscription items. `TryGetCurrent` reads
+live state: another commit can replace or remove the slot before the original
+`CommitAsync` returns, so it is live inspection, not the generation that commit
+published. There is no public API for an exact publication-time snapshot.
 
 Lifecycle registration reserves the exact logical NodeManager identity.
 Transparent stack adapters preserve that identity, including a synchronous

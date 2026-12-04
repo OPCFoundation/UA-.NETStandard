@@ -367,6 +367,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(
                     slot1.TryGetCurrent(out NodeManagerSlotSnapshot original), Is.True);
                 var replacementFactory = new ProvisionableDeviceNodeManagerFactory(runtime1.Object);
+                Assert.That(
+                    replacementFactory.QueueReplacement(
+                        Mock.Of<INodeManagerLifecycle>(), original, cancellationToken),
+                    Is.EqualTo(StatusCodes.BadNotSupported));
                 long originalRevision = server.NodeManagerLifecycle.Revision;
                 Assert.That(
                     replacementFactory.QueueReplacement(server.NodeManagerLifecycle, original, cancellationToken),

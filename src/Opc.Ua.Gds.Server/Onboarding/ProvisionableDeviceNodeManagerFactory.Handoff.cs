@@ -21,7 +21,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// through telemetry; callers must not wait for publication from inside a device callback.
         /// Capture <paramref name="predecessor"/> with <see cref="NodeManagerSlot.TryGetCurrent"/>; when the slot
         /// has published another generation since, the replacement is rejected with
-        /// <see cref="StatusCodes.BadInvalidState"/>.
+        /// <see cref="StatusCodes.BadInvalidState"/>. A lifecycle provider other than the server's own
+        /// returns <see cref="StatusCodes.BadNotSupported"/>.
         /// </remarks>
         /// <param name="lifecycle">The lifecycle that owns the device's NodeManager.</param>
         /// <param name="predecessor">The exact generation to replace.</param>
@@ -44,9 +45,14 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 return StatusCodes.BadInvalidState;
             }
+            // Only the built-in lifecycle providers run handoffs; others report BadNotSupported.
+            if (lifecycle is not INodeManagerCallbackLifecycle builtIn)
+            {
+                return StatusCodes.BadNotSupported;
+            }
             // The worker matches the predecessor by reference against the registration it stores,
             // so resolve that exact handle instead of creating an equivalent one.
-            foreach (NodeManagerRegistration registration in lifecycle.Registrations)
+            foreach (NodeManagerRegistration registration in builtIn.Registrations)
             {
                 if (ReferenceEquals(registration.Slot, slot) &&
                     ReferenceEquals(registration.Identity, current))
