@@ -368,13 +368,23 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    // A reactivation that kept the identity may still install a new identity object; only a
-                    // generation that has not bound this session yet needs the callback.
                     if (bindingRecord.Binding is { } existing &&
-                        ReferenceEquals(existing.Session, session) &&
-                        (unchangedIdentity || ReferenceEquals(existing.Identity, session.EffectiveIdentity)))
+                        ReferenceEquals(existing.Session, session))
                     {
-                        return existing;
+                        if (ReferenceEquals(existing.Identity, session.EffectiveIdentity))
+                        {
+                            return existing;
+                        }
+                        if (unchangedIdentity)
+                        {
+                            // A reactivation that kept the identity may still install a new identity object. Only a
+                            // generation that has not bound this session yet needs the callback; refresh the
+                            // snapshot so a later reconciliation does not treat the new object as an identity change.
+                            var refreshedBinding = new SessionBinding(
+                                session, session.EffectiveIdentity, existing.Generation);
+                            bindingRecord.Binding = refreshedBinding;
+                            return refreshedBinding;
+                        }
                     }
 
                     if (bindingRecord.Binding is { } previous &&

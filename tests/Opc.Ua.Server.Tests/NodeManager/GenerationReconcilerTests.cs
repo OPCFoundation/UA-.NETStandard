@@ -171,7 +171,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
+            using (var events = new EventManager(server.Object, 100, 100))
             {
+                server.SetupGet(value => value.EventManager).Returns(events);
                 var sessionId = new NodeId("UnchangedIdentity", 2);
                 IUserIdentity identity = new UserIdentity();
                 var session = new Mock<ISession>();
@@ -198,7 +200,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await reconciler.ActivateSessionAsync(
                     unboundGeneration, session.Object, CancellationToken.None, unchangedIdentity: true)
                     .ConfigureAwait(false);
+                await reconciler.ReconcileAsync(
+                    boundGeneration, new GenerationReconciler.Bindings(), CancellationToken.None)
+                    .ConfigureAwait(false);
 
+                Assert.That(boundGeneration.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(identity));
                 bound.Verify(value => value.SessionActivatedAsync(
                     It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
                 unbound.Verify(value => value.SessionActivatedAsync(
