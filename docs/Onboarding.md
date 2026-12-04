@@ -1435,7 +1435,8 @@ issuer, URI and approval checks.
 
 [Part 21 §7.4.2](https://reference.opcfoundation.org/specs/OPC-10000-21/v1.05.04/7.4.2)
 describes an FDO Owner supplying the DCA credential through `fdo.csr`.
-The opt-in `OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo` package connects the
+The opt-in, preview-only `OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo` package
+(it stays on a `-preview` version while `Fdo` itself is a prerelease) connects the
 FDO Owner and Device enrollment callbacks to OPC UA onboarding on .NET 10 and
 .NET 11. The base GDS packages do not depend on FDO. The `Fdo` library handles
 TO0/TO1/TO2, ownership vouchers, service-info negotiation, protocol
