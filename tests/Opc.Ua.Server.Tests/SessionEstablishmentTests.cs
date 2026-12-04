@@ -498,7 +498,6 @@ namespace Opc.Ua.Server.Tests
                 Component = new SessionEstablishment(
                     Host,
                     Admission,
-                    m_endpointLock,
                     s_telemetry.CreateLogger<SessionEstablishmentTests>());
                 Started = true;
             }
@@ -616,14 +615,12 @@ namespace Opc.Ua.Server.Tests
             public void Dispose()
             {
                 m_certificateManager.Dispose();
-                m_endpointLock.Dispose();
             }
 
             private readonly EndpointDescription m_endpoint;
             private readonly SecureChannelContext m_channel;
             private readonly CertificateManager m_certificateManager;
             private readonly SystemContext m_auditContext;
-            private readonly SemaphoreSlim m_endpointLock = new(1, 1);
             private bool m_started;
         }
 
@@ -722,11 +719,18 @@ namespace Opc.Ua.Server.Tests
                 return ActivateSessionParameters;
             }
 
-            public ArrayOf<EndpointDescription> GetEndpointDescriptions(string? endpointUrl)
+            public ValueTask SetSessionEndpointsAsync(
+                CreateSessionResponse response,
+                string? endpointUrl,
+                CertificateEntry? serverCertificate,
+                bool includeCertificate,
+                bool includeCertificateChain,
+                CancellationToken cancellationToken)
             {
                 EndpointRequests++;
                 EndpointUrls.Add(endpointUrl);
-                return [];
+                response.ServerEndpoints = [];
+                return default;
             }
 
             public ISecurityPolicyRegistry? SecurityPolicyRegistry => null;

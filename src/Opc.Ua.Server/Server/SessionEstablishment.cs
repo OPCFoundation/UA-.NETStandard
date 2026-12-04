@@ -39,19 +39,14 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="host">The overridable steps of the server.</param>
         /// <param name="admission">The admission control of session establishment.</param>
-        /// <param name="endpointLock">
-        /// The lock under which the server certificate and the endpoints are read.
-        /// </param>
         /// <param name="logger">The logger of the server.</param>
         public SessionEstablishment(
             ISessionEstablishmentHost host,
             ISessionEstablishmentAdmission admission,
-            SemaphoreSlim endpointLock,
             ILogger logger)
         {
             m_host = host ?? throw new ArgumentNullException(nameof(host));
             m_admission = admission ?? throw new ArgumentNullException(nameof(admission));
-            m_endpointLock = endpointLock ?? throw new ArgumentNullException(nameof(endpointLock));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
 
@@ -102,8 +97,6 @@ namespace Opc.Ua.Server
             NodeId authenticationToken;
             double revisedSessionTimeout = 0;
             ByteString serverNonce;
-            ByteString serverCertificate = default;
-            ArrayOf<EndpointDescription> serverEndpoints = default;
             uint maxRequestMessageSize = (uint)Runtime.MaxMessageSize;
 
             // Admission control: reject with BadServerTooBusy before doing the
@@ -388,30 +381,16 @@ namespace Opc.Ua.Server
                     session,
                     requestHeader.AdditionalHeader);
 
-                await m_endpointLock.WaitAsync(requestLifetime.CancellationToken).ConfigureAwait(false);
-                try
-                {
-                    // return the application instance certificate for the server.
-                    if (requireEncryption)
-                    {
-                        // check if complete chain should be sent.
-                        if (certificates.SendCertificateChain)
-                        {
-                            serverCertificate = instanceEntry!.GetEncodedChainBlob().ToByteString();
-                        }
-                        else
-                        {
-                            serverCertificate = instanceCertificate.RawData.ToByteString();
-                        }
-                    }
-
-                    // return the endpoints supported by the server.
-                    serverEndpoints = m_host.GetEndpointDescriptions(endpointUrl);
-                }
-                finally
-                {
-                    m_endpointLock.Release();
-                }
+                // the server certificate (when the endpoint requires encryption) and the
+                // endpoints of the server, read together by the host.
+                var response = new CreateSessionResponse();
+                await m_host.SetSessionEndpointsAsync(
+                    response,
+                    endpointUrl,
+                    instanceEntry,
+                    requireEncryption,
+                    certificates.SendCertificateChain,
+                    requestLifetime.CancellationToken).ConfigureAwait(false);
 
                 // The acquired certificate entry is a caller-owned ref-counted handle, so rotation cannot
                 // dispose the X509Certificate2 core while the signature is created outside the server lock.
@@ -443,18 +422,14 @@ namespace Opc.Ua.Server
 
                 Runtime.Server.UpdateServerDiagnostics(diagnostics => diagnostics.CumulatedSessionCount++);
 
-                return new CreateSessionResponse
-                {
-                    ResponseHeader = responseHeader,
-                    SessionId = sessionId,
-                    AuthenticationToken = authenticationToken,
-                    RevisedSessionTimeout = revisedSessionTimeout,
-                    ServerNonce = serverNonce,
-                    ServerCertificate = serverCertificate,
-                    ServerEndpoints = serverEndpoints,
-                    ServerSignature = serverSignature!,
-                    MaxRequestMessageSize = maxRequestMessageSize
-                };
+                response.ResponseHeader = responseHeader;
+                response.SessionId = sessionId;
+                response.AuthenticationToken = authenticationToken;
+                response.RevisedSessionTimeout = revisedSessionTimeout;
+                response.ServerNonce = serverNonce;
+                response.ServerSignature = serverSignature!;
+                response.MaxRequestMessageSize = maxRequestMessageSize;
+                return response;
             }
             catch (Exception exception)
             {
@@ -873,7 +848,6 @@ namespace Opc.Ua.Server
 
         private readonly ISessionEstablishmentHost m_host;
         private readonly ISessionEstablishmentAdmission m_admission;
-        private readonly SemaphoreSlim m_endpointLock;
         private readonly ILogger m_logger;
         private SessionEstablishmentRuntime? m_runtime;
     }

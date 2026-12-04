@@ -95,7 +95,6 @@ namespace Opc.Ua.Server
             m_sessionEstablishment = new SessionEstablishment(
                 this,
                 m_admission,
-                m_semaphoreSlim,
                 m_logger);
             m_lifecycle = new ServerLifecycle(this);
             m_nodeManagerLifecycle = new NodeManagerLifecycle(this, TimeProvider, lifecycleWriterFactory);

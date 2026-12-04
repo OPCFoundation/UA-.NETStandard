@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Security.Certificates;
 
@@ -112,9 +113,32 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        ArrayOf<EndpointDescription> ISessionEstablishmentHost.GetEndpointDescriptions(string? endpointUrl)
+        async ValueTask ISessionEstablishmentHost.SetSessionEndpointsAsync(
+            CreateSessionResponse response,
+            string? endpointUrl,
+            CertificateEntry? serverCertificate,
+            bool includeCertificate,
+            bool includeCertificateChain,
+            CancellationToken cancellationToken)
         {
-            return GetEndpointDescriptions(endpointUrl, BaseAddresses, default);
+            await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                // return the application instance certificate for the server.
+                if (includeCertificate)
+                {
+                    response.ServerCertificate = includeCertificateChain
+                        ? serverCertificate!.GetEncodedChainBlob().ToByteString()
+                        : serverCertificate!.Certificate.RawData.ToByteString();
+                }
+
+                // return the endpoints supported by the server.
+                response.ServerEndpoints = GetEndpointDescriptions(endpointUrl, BaseAddresses, default);
+            }
+            finally
+            {
+                m_semaphoreSlim.Release();
+            }
         }
 
         /// <inheritdoc/>

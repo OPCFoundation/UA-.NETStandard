@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Security.Certificates;
 
@@ -84,9 +85,27 @@ namespace Opc.Ua.Server
             ExtensionObject additionalHeader);
 
         /// <summary>
-        /// Returns the endpoints of the server that match the endpoint url.
+        /// Sets the ServerCertificate and ServerEndpoints of a CreateSession
+        /// response. The server reads both under its own synchronization, so a
+        /// certificate or endpoint update is not seen half applied.
         /// </summary>
-        ArrayOf<EndpointDescription> GetEndpointDescriptions(string? endpointUrl);
+        /// <param name="response">The response to complete.</param>
+        /// <param name="endpointUrl">The endpoint url the client asked for.</param>
+        /// <param name="serverCertificate">The certificate of the endpoint.</param>
+        /// <param name="includeCertificate">
+        /// Whether the response carries the certificate (the endpoint requires encryption).
+        /// </param>
+        /// <param name="includeCertificateChain">
+        /// Whether the certificate is sent with its issuer chain.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the request.</param>
+        ValueTask SetSessionEndpointsAsync(
+            CreateSessionResponse response,
+            string? endpointUrl,
+            CertificateEntry? serverCertificate,
+            bool includeCertificate,
+            bool includeCertificateChain,
+            CancellationToken cancellationToken);
 
         /// <summary>
         /// The security policy registry the server advertises its endpoints with.
