@@ -150,10 +150,10 @@ namespace Opc.Ua.Server.Tests.Diagnostics
 
         /// <summary>
         /// A node registered or replaced at the NodeId of another instance retires the read
-        /// verdicts kept for the instance it displaced, so that its monitored items look the
-        /// NodeId up again, although the generated factory that built the new node initialized
-        /// its role permissions without moving <see cref="NodeState.RolePermissionsVersion"/>.
-        /// Registering a new NodeId or the same instance again keeps the verdicts.
+        /// verdicts kept for the instance it displaced and moves
+        /// <see cref="NodeState.RolePermissionsVersion"/>, although the generated factory that
+        /// built the new node initialized its role permissions without moving it. Registering a
+        /// new NodeId or the same instance again keeps every verdict.
         /// </summary>
         [Test]
         public async Task ReplacingNodeRetiresReadVerdictsOfDisplacedInstanceAsync()
@@ -172,6 +172,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             };
             await manager.AddPredefinedNodeAsync(original).ConfigureAwait(false);
             MonitoredReadInputs originalInputs = MonitoredReadInputs.Capture(null, original);
+            long version = NodeState.RolePermissionsVersion;
 
             var unrelated = new BaseDataVariableState(null)
             {
@@ -182,17 +183,22 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             await manager.AddPredefinedNodeAsync(original).ConfigureAwait(false);
             Assert.That(originalInputs.IsCurrent(null, original), Is.True,
                 "a new NodeId or the same instance keeps the verdicts");
+            Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version),
+                "a new NodeId or the same instance keeps the verdicts");
 
-            long version = NodeState.RolePermissionsVersion;
             BaseInstanceState restricted = CreateRestrictedNode(manager, nodeId);
             await manager.AddPredefinedNodeAsync(restricted).ConfigureAwait(false);
-            Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version));
+            Assert.That(NodeState.RolePermissionsVersion, Is.GreaterThan(version),
+                "registering another instance retires every cached verdict");
             Assert.That(originalInputs.IsCurrent(null, original), Is.False,
                 "registering another instance retires the displaced instance's verdicts");
 
             MonitoredReadInputs restrictedInputs = MonitoredReadInputs.Capture(null, restricted);
+            version = NodeState.RolePermissionsVersion;
             BaseInstanceState replacement = CreateRestrictedNode(manager, nodeId);
             Assert.That(manager.ReplacePredefinedNode(nodeId, replacement), Is.True);
+            Assert.That(NodeState.RolePermissionsVersion, Is.GreaterThan(version),
+                "replacing the instance retires every cached verdict");
             Assert.That(restrictedInputs.IsCurrent(null, restricted), Is.False,
                 "replacing the instance retires its verdicts");
         }

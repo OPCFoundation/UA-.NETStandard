@@ -2127,10 +2127,15 @@ namespace Opc.Ua.Server
             }
             NodeState? displaced = PredefinedNodes.AddOrReplace(nodeId, node);
             // event verdicts keep no instance of the event type, so they see the new node only
-            // through the address space version; the verdicts kept for the replaced instance
-            // are retired with it, so that its items look the NodeId up again.
+            // through the address space version. Items bound to this or an earlier replaced
+            // instance check their role permissions by NodeId, so a replacement by another
+            // instance retires every cached verdict.
             NodeState.InvalidateAddressSpaceVersion();
-            displaced?.InvalidatePermissionVerdicts();
+            if (displaced != null)
+            {
+                displaced.InvalidatePermissionVerdicts();
+                NodeState.InvalidateRolePermissionsCache();
+            }
             RefreshComponentCache(nodeId, node);
             return true;
         }
@@ -4470,9 +4475,15 @@ namespace Opc.Ua.Server
             // generated factory built it) now apply.
             NodeState.InvalidateAddressSpaceVersion();
 
-            // verdicts of data-change and sampled items are kept per instance: retire those of
-            // the instance this one replaced, so that its items look the NodeId up again.
-            displaced?.InvalidatePermissionVerdicts();
+            // verdicts of data-change and sampled items are kept per instance, but an item that stays
+            // bound to an instance replaced earlier checks its role permissions on whatever instance
+            // the NodeId resolves to now: a replacement by another instance (rare, unlike
+            // registering a new NodeId) therefore retires every cached verdict.
+            if (displaced != null)
+            {
+                displaced.InvalidatePermissionVerdicts();
+                NodeState.InvalidateRolePermissionsCache();
+            }
 
             // Keep any cached component view pointing at the current instance
             // when a node is re-registered/replaced at runtime.

@@ -1603,9 +1603,15 @@ namespace Opc.Ua.Server
             // type passed the role check: the node's permissions now apply.
             NodeState.InvalidateAddressSpaceVersion();
 
-            // verdicts of data-change and sampled items are kept per instance: retire those of
-            // the instance this one replaced, so that its items look the NodeId up again.
-            displaced?.InvalidatePermissionVerdicts();
+            // verdicts of data-change and sampled items are kept per instance, but an item that stays
+            // bound to an instance replaced earlier checks its role permissions on whatever instance
+            // the NodeId resolves to now: a replacement by another instance (rare, unlike
+            // registering a new NodeId) therefore retires every cached verdict.
+            if (displaced != null)
+            {
+                displaced.InvalidatePermissionVerdicts();
+                NodeState.InvalidateRolePermissionsCache();
+            }
 
             if (activeNode is BaseTypeState type)
             {
