@@ -2242,7 +2242,7 @@ namespace Opc.Ua.Server.Tests
             var errors = new List<ServiceResult> { null! };
 
             // Act
-            await manager.ReadAsync(
+            NodeOperationState[] states = await manager.ReadAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None),
                 0,
                 nodesToRead,
@@ -2250,9 +2250,9 @@ namespace Opc.Ua.Server.Tests
                 errors).ConfigureAwait(false);
 
             // Assert
-            Assert.That(nodesToRead[0].Processed, Is.True);
+            Assert.That(states[0].Processed, Is.True);
             //Node from other Namespace shall not be processed by this manager
-            Assert.That(nodesToRead[1].Processed, Is.False);
+            Assert.That(states[1].Processed, Is.False);
             Assert.That(errors[0], Is.Not.Null);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That((int)values[0].WrappedValue, Is.EqualTo(42));
@@ -2914,15 +2914,15 @@ namespace Opc.Ua.Server.Tests
             var errors = new List<ServiceResult> { null! };
 
             // Act
-            await manager.WriteAsync(
+            NodeOperationState[] states = await manager.WriteAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
                 nodesToWrite,
                 errors).ConfigureAwait(false);
 
             // Assert
-            Assert.That(nodesToWrite[0].Processed, Is.True);
+            Assert.That(states[0].Processed, Is.True);
             //Node from other Namespace shall not be processed by this manager
-            Assert.That(nodesToWrite[1].Processed, Is.False);
+            Assert.That(states[1].Processed, Is.False);
             Assert.That(errors[0], Is.Not.Null);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(variable.Value, Is.EqualTo(99));
@@ -3016,12 +3016,12 @@ namespace Opc.Ua.Server.Tests
             var nodesToWrite = new List<WriteValue> { writeValue };
             var errors = new List<ServiceResult> { null! };
 
-            await manager.WriteAsync(
+            NodeOperationState[] states = await manager.WriteAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
                 nodesToWrite,
                 errors).ConfigureAwait(false);
 
-            Assert.That(nodesToWrite[0].Processed, Is.True);
+            Assert.That(states[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
             Assert.That(variable.Value, Is.EqualTo(50.0));
         }
@@ -3062,12 +3062,12 @@ namespace Opc.Ua.Server.Tests
             var nodesToWrite = new List<WriteValue> { writeValue };
             var errors = new List<ServiceResult> { null! };
 
-            await manager.WriteAsync(
+            NodeOperationState[] states = await manager.WriteAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Write, RequestLifetime.None),
                 nodesToWrite,
                 errors).ConfigureAwait(false);
 
-            Assert.That(nodesToWrite[0].Processed, Is.True);
+            Assert.That(states[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
             Assert.That(variable.Value.GetDoubleArray(), Is.EqualTo(s_expected));
         }
@@ -4042,9 +4042,6 @@ namespace Opc.Ua.Server.Tests
                         NodeId = variable.NodeId,
                         AttributeId = Attributes.Value,
                         IndexRange = indexRange,
-                        ParsedIndexRange = indexRange == null
-                            ? NumericRange.Null
-                            : NumericRange.Parse(indexRange),
                         Value = new DataValue(value)
                     }
                 },
@@ -13012,11 +13009,12 @@ namespace Opc.Ua.Server.Tests
             OperationContext context,
             double maxAge,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             IList<DataValue> values,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            return m_adapter.ReadAsync(context, maxAge, nodesToRead, values, errors, cancellationToken);
+            return m_adapter.ReadAsync(context, maxAge, nodesToRead, states, values, errors, cancellationToken);
         }
 
         /// <summary>
@@ -13025,10 +13023,11 @@ namespace Opc.Ua.Server.Tests
         public ValueTask WriteAsync(
             OperationContext context,
             ArrayOf<WriteValue> nodesToWrite,
+            NodeOperationState[] states,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            return m_adapter.WriteAsync(context, nodesToWrite, errors, cancellationToken);
+            return m_adapter.WriteAsync(context, nodesToWrite, states, errors, cancellationToken);
         }
 
         /// <summary>

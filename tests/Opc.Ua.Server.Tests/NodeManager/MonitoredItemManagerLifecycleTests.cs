@@ -4800,9 +4800,10 @@ namespace Opc.Ua.Server.Tests
                 var nodeManager = new Mock<IAsyncNodeManager>();
                 nodeManager.Setup(value => value.ReadAsync(
                     It.IsAny<OperationContext>(), It.IsAny<double>(), It.IsAny<ArrayOf<ReadValueId>>(),
-                    It.IsAny<IList<DataValue>>(), It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>((_, _, reads, values, errors, ct) =>
+                    It.IsAny<NodeOperationState[]>(), It.IsAny<IList<DataValue>>(),
+                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
+                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[], IList<DataValue>,
+                        IList<ServiceResult>, CancellationToken>((_, _, reads, _, values, errors, ct) =>
                             new ValueTask(ReadAsync(reads, values, errors, ct)));
                 nodeManager.Setup(value => value.ValidateRolePermissionsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),

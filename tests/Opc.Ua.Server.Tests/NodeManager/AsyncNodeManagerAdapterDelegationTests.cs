@@ -323,6 +323,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<OperationContext>(),
                     It.IsAny<double>(),
                     It.IsAny<ArrayOf<ReadValueId>>(),
+                    It.IsAny<NodeOperationState[]>(),
                     It.IsAny<IList<DataValue>>(),
                     It.IsAny<IList<ServiceResult>>()),
                 Times.Never);
@@ -643,6 +644,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     values.Context,
                     1.0,
                     values.ReadValues,
+                    It.IsAny<NodeOperationState[]>(),
                     values.DataValues,
                     values.ReadErrors,
                     It.IsAny<CancellationToken>()))
@@ -660,6 +662,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             manager.Setup(m => m.WriteAsync(
                     values.Context,
                     values.WriteValues,
+                    It.IsAny<NodeOperationState[]>(),
                     values.WriteErrors,
                     It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
@@ -821,6 +824,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 values.Context,
                 1.0,
                 values.ReadValues,
+                It.IsAny<NodeOperationState[]>(),
                 values.DataValues,
                 values.ReadErrors));
             manager.Setup(m => m.HistoryRead(
@@ -831,7 +835,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 values.HistoryReadValues,
                 values.HistoryReadResults,
                 values.HistoryReadErrors));
-            manager.Setup(m => m.Write(values.Context, values.WriteValues, values.WriteErrors));
+            manager.Setup(m => m.Write(
+                values.Context,
+                values.WriteValues,
+                It.IsAny<NodeOperationState[]>(),
+                values.WriteErrors));
             manager.Setup(m => m.HistoryUpdate(
                 values.Context,
                 typeof(UpdateDataDetails),

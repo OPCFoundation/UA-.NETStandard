@@ -38,7 +38,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                                 MonitoredItemCreateDecision.Refuse(
                                     StatusCodes.BadFilterNotAllowed));
                         }
-                        if (!item.ParsedIndexRange.IsNull)
+                        if (!string.IsNullOrEmpty(item.IndexRange))
                         {
                             return new ValueTask<MonitoredItemCreateDecision>(
                                 MonitoredItemCreateDecision.Refuse(
@@ -59,9 +59,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 CreateRequest(filter: new ExtensionObject(new DataChangeFilter())))
                 .ConfigureAwait(false);
             ServiceResult rangeResult = await harness.CreateAndGetErrorAsync(
-                CreateRequest(
-                    indexRange: "0",
-                    parsedIndexRange: NumericRange.Parse("0")))
+                CreateRequest(indexRange: "0"))
                 .ConfigureAwait(false);
             ServiceResult encodingResult = await harness.CreateAndGetErrorAsync(
                 CreateRequest(dataEncoding: new QualifiedName("Default Binary")))
@@ -723,7 +721,6 @@ namespace Opc.Ua.Server.Tests.Fluent
         private static MonitoredItemCreateRequest CreateRequest(
             ExtensionObject filter = default,
             string? indexRange = null,
-            NumericRange parsedIndexRange = default,
             QualifiedName dataEncoding = default,
             double samplingInterval = 100)
         {
@@ -734,7 +731,6 @@ namespace Opc.Ua.Server.Tests.Fluent
                     NodeId = NodeId.Null,
                     AttributeId = Attributes.Value,
                     IndexRange = indexRange,
-                    ParsedIndexRange = parsedIndexRange,
                     DataEncoding = dataEncoding
                 },
                 MonitoringMode = MonitoringMode.Reporting,
@@ -866,7 +862,9 @@ namespace Opc.Ua.Server.Tests.Fluent
             public async ValueTask<(ServiceResult Error, IMonitoredItem? Item)> CreateAsync(
                 MonitoredItemCreateRequest request)
             {
-                request.ItemToMonitor.NodeId = Manager.VariableId;
+                ReadValueId itemToMonitor = request.ItemToMonitor;
+                itemToMonitor.NodeId = Manager.VariableId;
+                request.ItemToMonitor = itemToMonitor;
                 var errors = new List<ServiceResult> { ServiceResult.Good };
                 var filterErrors = new List<MonitoringFilterResult> { null! };
                 var monitoredItems = new List<IMonitoredItem> { null! };

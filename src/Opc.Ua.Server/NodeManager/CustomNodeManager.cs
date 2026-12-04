@@ -2896,6 +2896,7 @@ namespace Opc.Ua.Server
             OperationContext context,
             double maxAge,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             IList<DataValue> values,
             IList<ServiceResult> errors)
         {
@@ -2911,7 +2912,7 @@ namespace Opc.Ua.Server
                     ReadValueId nodeToRead = nodesToRead[ii];
 
                     // skip items that have already been processed.
-                    if (nodeToRead.Processed)
+                    if (states[ii].Processed)
                     {
                         continue;
                     }
@@ -2928,7 +2929,7 @@ namespace Opc.Ua.Server
                     }
 
                     // owned by this node manager.
-                    nodeToRead.Processed = true;
+                    states[ii].Processed = true;
 
                     // create an initial value (default ctor already sets
                     // WrappedValue = Variant.Null, ServerTimestamp /
@@ -2957,7 +2958,7 @@ namespace Opc.Ua.Server
                     errors[ii] = handle.Node.ReadAttribute(
                         systemContext,
                         nodeToRead.AttributeId,
-                        nodeToRead.ParsedIndexRange,
+                        states[ii].ParsedIndexRange,
                         nodeToRead.DataEncoding,
                         ref value);
 
@@ -3002,7 +3003,7 @@ namespace Opc.Ua.Server
             }
 
             // validates the nodes (reads values from the underlying data source if required).
-            Read(systemContext, nodesToRead, values, errors, nodesToValidate, operationCache);
+            Read(systemContext, nodesToRead, states, values, errors, nodesToValidate, operationCache);
         }
 
         /// <summary>
@@ -3105,6 +3106,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The context.</param>
         /// <param name="nodesToRead">The nodes to read.</param>
+        /// <param name="states">The processing state of the nodes to read.</param>
         /// <param name="values">The values.</param>
         /// <param name="errors">The errors.</param>
         /// <param name="nodesToValidate">The nodes to validate.</param>
@@ -3112,6 +3114,7 @@ namespace Opc.Ua.Server
         protected virtual void Read(
             ServerSystemContext context,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             IList<DataValue> values,
             IList<ServiceResult> errors,
             List<NodeHandle> nodesToValidate,
@@ -3138,7 +3141,7 @@ namespace Opc.Ua.Server
                     errors[handle.Index] = source.ReadAttribute(
                         context,
                         nodeToRead.AttributeId,
-                        nodeToRead.ParsedIndexRange,
+                        states[handle.Index].ParsedIndexRange,
                         nodeToRead.DataEncoding,
                         ref value);
                     values[handle.Index] = value;
@@ -3152,6 +3155,7 @@ namespace Opc.Ua.Server
         public virtual void Write(
             OperationContext context,
             ArrayOf<WriteValue> nodesToWrite,
+            NodeOperationState[] states,
             IList<ServiceResult> errors)
         {
             using NodeManagerOperation operation = BeginNodeManagerOperation();
@@ -3169,7 +3173,7 @@ namespace Opc.Ua.Server
                     WriteValue nodeToWrite = nodesToWrite[ii];
 
                     // skip items that have already been processed.
-                    if (nodeToWrite.Processed)
+                    if (states[ii].Processed)
                     {
                         continue;
                     }
@@ -3186,7 +3190,7 @@ namespace Opc.Ua.Server
                     }
 
                     // owned by this node manager.
-                    nodeToWrite.Processed = true;
+                    states[ii].Processed = true;
 
                     // index range is not supported.
                     if (nodeToWrite.AttributeId != Attributes.Value &&
@@ -3262,7 +3266,7 @@ namespace Opc.Ua.Server
                         ServiceResult? optionSetResult = OptionSetWriteMerge.Apply(
                             systemContext,
                             variableToWrite,
-                            nodeToWrite.ParsedIndexRange,
+                            states[ii].ParsedIndexRange,
                             ref valueToWrite);
 
                         if (optionSetResult != null)
@@ -3286,7 +3290,7 @@ namespace Opc.Ua.Server
                         handle.Node.ReadAttribute(
                             systemContext,
                             nodeToWrite.AttributeId,
-                            nodeToWrite.ParsedIndexRange,
+                            states[ii].ParsedIndexRange,
                             default,
                             ref oldValue);
                     }
@@ -3295,7 +3299,7 @@ namespace Opc.Ua.Server
                     errors[ii] = handle.Node.WriteAttribute(
                         systemContext,
                         nodeToWrite.AttributeId,
-                        nodeToWrite.ParsedIndexRange,
+                        states[ii].ParsedIndexRange,
                         valueToWrite);
 
                     // the write value audit event is reported after the lock is released;
@@ -3380,7 +3384,7 @@ namespace Opc.Ua.Server
             }
 
             // validates the nodes and writes the value to the underlying system.
-            Write(systemContext, nodesToWrite, errors, nodesToValidate, operationCache);
+            Write(systemContext, nodesToWrite, states, errors, nodesToValidate, operationCache);
         }
 
         /// <summary>
@@ -3830,12 +3834,14 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The context.</param>
         /// <param name="nodesToWrite">The nodes to write.</param>
+        /// <param name="states">The processing state of the nodes to write.</param>
         /// <param name="errors">The errors.</param>
         /// <param name="nodesToValidate">The nodes to validate.</param>
         /// <param name="cache">The cache.</param>
         protected virtual void Write(
             ServerSystemContext context,
             ArrayOf<WriteValue> nodesToWrite,
+            NodeOperationState[] states,
             IList<ServiceResult> errors,
             List<NodeHandle> nodesToValidate,
             IDictionary<NodeId, NodeState> cache)
@@ -3875,7 +3881,7 @@ namespace Opc.Ua.Server
                             source.ReadAttribute(
                                 context,
                                 nodeToWrite.AttributeId,
-                                nodeToWrite.ParsedIndexRange,
+                                states[handle.Index].ParsedIndexRange,
                                 default,
                                 ref oldValue);
                         }
@@ -3884,7 +3890,7 @@ namespace Opc.Ua.Server
                         errors[handle.Index] = source.WriteAttribute(
                             context,
                             nodeToWrite.AttributeId,
-                            nodeToWrite.ParsedIndexRange,
+                            states[handle.Index].ParsedIndexRange,
                             nodeToWrite.Value);
 
                         // Part 4 §6.5.8: writes through this path are audited like the others.

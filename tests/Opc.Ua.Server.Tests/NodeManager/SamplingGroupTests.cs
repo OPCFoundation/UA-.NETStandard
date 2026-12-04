@@ -351,12 +351,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<OperationContext>(),
                     It.IsAny<double>(),
                     It.IsAny<ArrayOf<ReadValueId>>(),
+                    It.IsAny<NodeOperationState[]>(),
                     It.IsAny<IList<DataValue>>(),
                     It.IsAny<IList<ServiceResult>>(),
                     It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
-                    IList<ServiceResult>, CancellationToken>(
-                    (context, _, _, _, _, _) => readIdentity.TrySetResult(context.UserIdentity))
+                .Callback<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
+                    IList<DataValue>, IList<ServiceResult>, CancellationToken>(
+                    (context, _, _, _, _, _, _) => readIdentity.TrySetResult(context.UserIdentity))
                 .Returns(default(ValueTask));
             nodeManager
                 .Setup(m => m.ValidateRolePermissionsAsync(

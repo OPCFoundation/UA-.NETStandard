@@ -79,7 +79,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 if (synchronous)
                 {
-                    syncManager.Write(context, writes, errors);
+                    syncManager.Write(context, writes, NodeOperationState.Create(writes), errors);
                 }
                 else
                 {
@@ -149,7 +149,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 if (synchronous)
                 {
-                    syncManager.Write(context, writes, errors);
+                    syncManager.Write(context, writes, NodeOperationState.Create(writes), errors);
                 }
                 else
                 {

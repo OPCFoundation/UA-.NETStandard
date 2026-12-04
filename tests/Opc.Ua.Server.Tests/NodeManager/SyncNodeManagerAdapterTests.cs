@@ -182,7 +182,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             adapter.Browse(context, ref continuationPoint, referenceDescriptions);
             Assert.That(continuationPoint, Is.SameAs(returnedContinuationPoint));
             adapter.TranslateBrowsePath(context, sourceHandle, relativePath, targetIds, unresolvedTargetIds);
-            adapter.Read(context, 1.0, readValues, values, readErrors);
+            adapter.Read(context, 1.0, readValues, NodeOperationState.Create(readValues), values, readErrors);
             adapter.HistoryRead(
                 context,
                 historyReadDetails,
@@ -191,7 +191,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 historyReadValues,
                 historyReadResults,
                 historyReadErrors);
-            adapter.Write(context, writeValues, writeErrors);
+            adapter.Write(context, writeValues, NodeOperationState.Create(writeValues), writeErrors);
             adapter.HistoryUpdate(
                 context,
                 typeof(UpdateDataDetails),
@@ -355,7 +355,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     unresolvedTargetIds,
                     It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
-            manager.Setup(m => m.ReadAsync(context, 1.0, readValues, values, readErrors, It.IsAny<CancellationToken>()))
+            manager.Setup(m => m.ReadAsync(
+                    context,
+                    1.0,
+                    readValues,
+                    It.IsAny<NodeOperationState[]>(),
+                    values,
+                    readErrors,
+                    It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             manager.Setup(m => m.HistoryReadAsync(
                     context,
@@ -367,7 +374,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     historyReadErrors,
                     It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
-            manager.Setup(m => m.WriteAsync(context, writeValues, writeErrors, It.IsAny<CancellationToken>()))
+            manager.Setup(m => m.WriteAsync(
+                    context,
+                    writeValues,
+                    It.IsAny<NodeOperationState[]>(),
+                    writeErrors,
+                    It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             manager.Setup(m => m.HistoryUpdateAsync(
                     context,

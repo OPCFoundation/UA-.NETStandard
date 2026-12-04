@@ -845,11 +845,13 @@ namespace Opc.Ua.Fuzzing
             ServiceMessageContext targetContext)
         {
             ReadRequest remapped = Testcases.CreateRichReadRequest();
-            foreach (ReadValueId value in remapped.NodesToRead)
+            ReadValueId[] nodesToRead = remapped.NodesToRead.ToArray()!;
+            for (int ii = 0; ii < nodesToRead.Length; ii++)
             {
-                ExpandedNodeId absolute = NodeId.ToExpandedNodeId(value.NodeId, sourceContext.NamespaceUris);
-                value.NodeId = ExpandedNodeId.ToNodeId(absolute, targetContext.NamespaceUris);
+                ExpandedNodeId absolute = NodeId.ToExpandedNodeId(nodesToRead[ii].NodeId, sourceContext.NamespaceUris);
+                nodesToRead[ii].NodeId = ExpandedNodeId.ToNodeId(absolute, targetContext.NamespaceUris);
             }
+            remapped.NodesToRead = nodesToRead;
             return remapped;
         }
 

@@ -1172,9 +1172,13 @@ namespace Opc.Ua.Server
             {
                 NodeId nodeId = default;
 
-                if (listType == typeof(ReadValueId))
+                if (nodesList[i] is ReadValueId readValueId)
                 {
-                    nodeId = (nodesList[i] as ReadValueId)?.NodeId ?? default;
+                    nodeId = readValueId.NodeId;
+                }
+                else if (nodesList[i] is WriteValue writeValue)
+                {
+                    nodeId = writeValue.NodeId;
                 }
                 else if (listType == typeof(BrowseDescription))
                 {
@@ -1791,6 +1795,7 @@ namespace Opc.Ua.Server
             ReadResultBuffer? buffer,
             CancellationToken cancellationToken)
         {
+            NodeOperationState[]? states = null;
             try
             {
                 using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
@@ -1840,6 +1845,7 @@ namespace Opc.Ua.Server
                 }
 
                 bool validItems = false;
+                states = NodeOperationState.Rent(nodesToRead.Count);
 
                 m_logger.MasterNodeManagerReadCountCount(nodesToRead.Count);
 
@@ -1860,6 +1866,8 @@ namespace Opc.Ua.Server
                     errors[ii] = (await ValidateReadRequestAsync(
                         context,
                         nodesToRead[ii],
+                        states,
+                        ii,
                         uniqueNodesReadAttributes,
                         permissionsOnly: uniqueNodesReadAttributes == null,
                         routeHandle: true,
@@ -1869,12 +1877,12 @@ namespace Opc.Ua.Server
                     // return error status.
                     if (ServiceResult.IsBad(errors[ii]))
                     {
-                        nodesToRead[ii].Processed = true;
+                        states[ii].Processed = true;
                     }
                     // found at least one valid item.
                     else
                     {
-                        nodesToRead[ii].Processed = false;
+                        states[ii].Processed = false;
                         validItems = true;
                         routes.Include(namespaceManagers, nodesToRead[ii].NodeId);
                     }
@@ -1896,8 +1904,8 @@ namespace Opc.Ua.Server
                         if (snapshot.NodeOverrides.Count != 0)
                         {
                             await ReadWithOverridesAsync(
-                                snapshot, dispatchOrder, routes, context, maxAge, nodesToRead, values, valueList,
-                                errorList, unread, cancellationToken).ConfigureAwait(false);
+                                snapshot, dispatchOrder, routes, context, maxAge, nodesToRead, states, values,
+                                valueList, errorList, unread, cancellationToken).ConfigureAwait(false);
                         }
                         else
                         {
@@ -1911,8 +1919,8 @@ namespace Opc.Ua.Server
                                 }
 
                                 await ReadWithBudgetAsync(
-                                    nodeManager, context, maxAge, nodesToRead, values, valueList, errorList, unread,
-                                    cancellationToken).ConfigureAwait(false);
+                                    nodeManager, context, maxAge, nodesToRead, states, values, valueList, errorList,
+                                    unread, cancellationToken).ConfigureAwait(false);
                             }
                         }
                     }
@@ -1931,7 +1939,7 @@ namespace Opc.Ua.Server
                     DataValue value = values[ii];
 
                     // set an error code for nodes that were not handled by any node manager.
-                    if (!nodesToRead[ii].Processed)
+                    if (!states[ii].Processed)
                     {
                         value = values[ii] = DataValue.FromStatusCode(
                             StatusCodes.BadNodeIdUnknown,
@@ -2000,6 +2008,13 @@ namespace Opc.Ua.Server
                 // every node manager call has completed: none of them writes the buffer any more.
                 buffer.Return();
                 throw;
+            }
+            finally
+            {
+                if (states != null)
+                {
+                    NodeOperationState.Return(states, nodesToRead.Count);
+                }
             }
         }
 
@@ -2325,6 +2340,28 @@ namespace Opc.Ua.Server
             ArrayOf<WriteValue> nodesToWrite,
             CancellationToken cancellationToken = default)
         {
+            NodeOperationState[] states = NodeOperationState.Rent(nodesToWrite.Count);
+            try
+            {
+                return await WriteCoreAsync(context, nodesToWrite, states, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                NodeOperationState.Return(states, nodesToWrite.Count);
+            }
+        }
+
+        /// <summary>
+        /// Validates and dispatches attribute writes with the processing state of the operations in
+        /// <paramref name="states"/>.
+        /// </summary>
+        private async ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)> WriteCoreAsync(
+            OperationContext context,
+            ArrayOf<WriteValue> nodesToWrite,
+            NodeOperationState[] states,
+            CancellationToken cancellationToken)
+        {
             using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
 
             int count = nodesToWrite.Count;
@@ -2350,6 +2387,8 @@ namespace Opc.Ua.Server
                 ServiceResult? error = await ValidateWriteRequestAsync(
                     context,
                     nodesToWrite[ii],
+                    states,
+                    ii,
                     uniqueNodesServiceAttributes: null,
                     permissionsOnly: true,
                     cancellationToken)
@@ -2358,7 +2397,7 @@ namespace Opc.Ua.Server
                 // return error status.
                 if (ServiceResult.IsBad(error))
                 {
-                    nodesToWrite[ii].Processed = true;
+                    states[ii].Processed = true;
                     results[ii] = error!.Code;
 
                     // Part 4 §6.5.8: a rejected write (for example Bad_UserAccessDenied)
@@ -2384,7 +2423,7 @@ namespace Opc.Ua.Server
                 // found at least one valid item.
                 else
                 {
-                    nodesToWrite[ii].Processed = false;
+                    states[ii].Processed = false;
                     validItems = true;
                     routes.Include(namespaceManagers, nodesToWrite[ii].NodeId);
                 }
@@ -2400,11 +2439,10 @@ namespace Opc.Ua.Server
                 {
                     await DispatchOverridesAsync(
                         snapshot,
-                        nodesToWrite,
-                        static item => item.NodeId,
-                        static item => item.Processed,
-                        static (item, processed) => item.Processed = processed,
-                        manager => manager.WriteAsync(context, nodesToWrite, errors, cancellationToken),
+                        count,
+                        index => nodesToWrite[index].NodeId,
+                        states,
+                        manager => manager.WriteAsync(context, nodesToWrite, states, errors, cancellationToken),
                         context.Readiness)
                         .ConfigureAwait(false);
                 }
@@ -2418,25 +2456,24 @@ namespace Opc.Ua.Server
 
                     if (snapshot.NodeOverrides.Count == 0)
                     {
-                        await nodeManager.WriteAsync(context, nodesToWrite, errors, cancellationToken)
+                        await nodeManager.WriteAsync(context, nodesToWrite, states, errors, cancellationToken)
                             .ConfigureAwait(false);
                     }
                     else
                     {
                         await DispatchWithoutOverridesAsync(
                             snapshot,
-                            nodesToWrite,
-                            static item => item.NodeId,
-                            static item => item.Processed,
-                            static (item, processed) => item.Processed = processed,
-                            () => nodeManager.WriteAsync(context, nodesToWrite, errors, cancellationToken))
+                            count,
+                            index => nodesToWrite[index].NodeId,
+                            states,
+                            () => nodeManager.WriteAsync(context, nodesToWrite, states, errors, cancellationToken))
                             .ConfigureAwait(false);
                     }
                 }
 
                 for (int ii = 0; ii < nodesToWrite.Count; ii++)
                 {
-                    if (!nodesToWrite[ii].Processed)
+                    if (!states[ii].Processed)
                     {
                         errors[ii] = StatusCodes.BadNodeIdUnknown;
 
@@ -4976,6 +5013,8 @@ namespace Opc.Ua.Server
             return ValidateReadRequestAsync(
                 operationContext,
                 readValueId,
+                null,
+                0,
                 uniqueNodesReadAttributes,
                 permissionsOnly,
                 routeHandle: false,
@@ -4985,17 +5024,25 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Validates an attribute read and the permissions required by its requested attribute,
         /// and with <paramref name="routeHandle"/> keeps the handle of the node for the read
-        /// (see <see cref="ValidateReadPermissionsAndRouteHandleAsync"/>).
+        /// (see <see cref="ValidateReadPermissionsAndRouteHandleAsync"/>). The parsed index range
+        /// and the routed handle are kept in the element <paramref name="index"/> of
+        /// <paramref name="states"/>, when given.
         /// </summary>
         private async ValueTask<ServiceResult?> ValidateReadRequestAsync(
             OperationContext operationContext,
             ReadValueId readValueId,
+            NodeOperationState[]? states,
+            int index,
             Dictionary<NodeId, Variant[]>? uniqueNodesReadAttributes,
             bool permissionsOnly,
             bool routeHandle,
             CancellationToken cancellationToken)
         {
-            ServiceResult? serviceResult = ReadValueId.Validate(readValueId);
+            ServiceResult? serviceResult = ReadValueId.Validate(readValueId, out NumericRange parsedIndexRange);
+            if (states != null)
+            {
+                states[index].ParsedIndexRange = parsedIndexRange;
+            }
 
             if (ServiceResult.IsGood(serviceResult))
             {
@@ -5010,11 +5057,13 @@ namespace Opc.Ua.Server
                     requestedPermission = PermissionType.Read;
                 }
 
-                if (routeHandle)
+                if (routeHandle && states != null)
                 {
                     return await ValidateReadPermissionsAndRouteHandleAsync(
                             operationContext,
-                            readValueId,
+                            readValueId.NodeId,
+                            states,
+                            index,
                             requestedPermission,
                             uniqueNodesReadAttributes,
                             permissionsOnly,
@@ -5039,7 +5088,7 @@ namespace Opc.Ua.Server
         /// Validates the permissions of a read like
         /// <see cref="ValidatePermissionsAsync(OperationContext, NodeId, PermissionType, Dictionary{NodeId, Variant[]}?, bool, CancellationToken)"/>
         /// and keeps the handle of an in-memory node of an <see cref="AsyncCustomNodeManager"/>
-        /// in <see cref="ReadValueId.Handle"/>, so the node manager reads through it (see
+        /// in <see cref="NodeOperationState.Handle"/>, so the node manager reads through it (see
         /// <see cref="AsyncCustomNodeManager.GetRoutedHandle"/>).
         /// </summary>
         /// <remarks>
@@ -5049,16 +5098,18 @@ namespace Opc.Ua.Server
         /// </remarks>
         private async ValueTask<ServiceResult> ValidateReadPermissionsAndRouteHandleAsync(
             OperationContext context,
-            ReadValueId readValueId,
+            NodeId nodeId,
+            NodeOperationState[] states,
+            int index,
             PermissionType requestedPermission,
             Dictionary<NodeId, Variant[]>? uniqueNodesReadAttributes,
             bool permissionsOnly,
             CancellationToken cancellationToken)
         {
-            // a handle routed for an earlier read of the same instance is stale.
-            if (readValueId.Handle is NodeHandle { RoutedBy: not null })
+            // a handle routed for an earlier read with the same state is stale.
+            if (states[index].Handle is NodeHandle { RoutedBy: not null })
             {
-                readValueId.Handle = null!;
+                states[index].Handle = null;
             }
 
             if (context.Session == null && context.UserIdentity == null && context.ChannelContext == null)
@@ -5067,20 +5118,20 @@ namespace Opc.Ua.Server
             }
 
             (object? nodeHandle, IAsyncNodeManager? nodeManager, NodeState? node) =
-                await ResolveNodeForValidationAsync(context, readValueId.NodeId, cancellationToken)
+                await ResolveNodeForValidationAsync(context, nodeId, cancellationToken)
                     .ConfigureAwait(false);
 
             if (nodeManager is AsyncCustomNodeManager owner &&
                 nodeHandle is NodeHandle { Validated: true, Node: not null } resolved &&
-                readValueId.Handle == null)
+                states[index].Handle == null)
             {
                 resolved.RoutedBy = owner;
-                readValueId.Handle = resolved;
+                states[index].Handle = resolved;
             }
 
             return await ValidatePermissionsAsync(
                     context,
-                    readValueId.NodeId,
+                    nodeId,
                     nodeManager,
                     nodeHandle,
                     node,
@@ -5094,14 +5145,42 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Validates an attribute write and the permissions required by its target attribute.
         /// </summary>
-        internal async ValueTask<ServiceResult?> ValidateWriteRequestAsync(
+        internal ValueTask<ServiceResult?> ValidateWriteRequestAsync(
             OperationContext operationContext,
             WriteValue writeValue,
             Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributes = null,
             bool permissionsOnly = false,
             CancellationToken cancellationToken = default)
         {
-            ServiceResult? serviceResult = WriteValue.Validate(writeValue);
+            return ValidateWriteRequestAsync(
+                operationContext,
+                writeValue,
+                null,
+                0,
+                uniqueNodesServiceAttributes,
+                permissionsOnly,
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Validates an attribute write and the permissions required by its target attribute, and
+        /// keeps the parsed index range in the element <paramref name="index"/> of
+        /// <paramref name="states"/>, when given.
+        /// </summary>
+        private async ValueTask<ServiceResult?> ValidateWriteRequestAsync(
+            OperationContext operationContext,
+            WriteValue writeValue,
+            NodeOperationState[]? states,
+            int index,
+            Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributes,
+            bool permissionsOnly,
+            CancellationToken cancellationToken)
+        {
+            ServiceResult? serviceResult = WriteValue.Validate(writeValue, out NumericRange parsedIndexRange);
+            if (states != null)
+            {
+                states[index].ParsedIndexRange = parsedIndexRange;
+            }
 
             if (ServiceResult.IsGood(serviceResult))
             {
@@ -5621,6 +5700,7 @@ namespace Opc.Ua.Server
             OperationContext context,
             double maxAge,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             DataValue[] values,
             IList<DataValue> valueList,
             IList<ServiceResult> errorList,
@@ -5629,12 +5709,11 @@ namespace Opc.Ua.Server
         {
             await DispatchOverridesAsync(
                 snapshot,
-                nodesToRead,
-                static item => item.NodeId,
-                static item => item.Processed,
-                static (item, processed) => item.Processed = processed,
+                nodesToRead.Count,
+                index => nodesToRead[index].NodeId,
+                states,
                 nodeManager => ReadWithBudgetAsync(
-                    nodeManager, context, maxAge, nodesToRead, values, valueList, errorList, unread,
+                    nodeManager, context, maxAge, nodesToRead, states, values, valueList, errorList, unread,
                     cancellationToken),
                 context.Readiness).ConfigureAwait(false);
             foreach (IAsyncNodeManager nodeManager in dispatchOrder)
@@ -5647,12 +5726,11 @@ namespace Opc.Ua.Server
 
                 await DispatchWithoutOverridesAsync(
                     snapshot,
-                    nodesToRead,
-                    static item => item.NodeId,
-                    static item => item.Processed,
-                    static (item, processed) => item.Processed = processed,
+                    nodesToRead.Count,
+                    index => nodesToRead[index].NodeId,
+                    states,
                     () => ReadWithBudgetAsync(
-                        nodeManager, context, maxAge, nodesToRead, values, valueList, errorList, unread,
+                        nodeManager, context, maxAge, nodesToRead, states, values, valueList, errorList, unread,
                         cancellationToken))
                     .ConfigureAwait(false);
             }
@@ -5667,6 +5745,7 @@ namespace Opc.Ua.Server
             OperationContext context,
             double maxAge,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             DataValue[] values,
             IList<DataValue> valueList,
             IList<ServiceResult> errorList,
@@ -5680,13 +5759,13 @@ namespace Opc.Ua.Server
                 // Snapshot after routing masks are applied, so masked items are never charged.
                 for (int ii = 0; ii < count; ii++)
                 {
-                    unread[ii] = !nodesToRead[ii].Processed;
+                    unread[ii] = !states[ii].Processed;
                 }
                 remaining = context.ResponseBytesRemaining;
             }
 
             await nodeManager.ReadAsync(
-                context, maxAge, nodesToRead, valueList, errorList, cancellationToken).ConfigureAwait(false);
+                context, maxAge, nodesToRead, states, valueList, errorList, cancellationToken).ConfigureAwait(false);
 
             if (unread == null)
             {
@@ -5699,7 +5778,7 @@ namespace Opc.Ua.Server
                 long responseBytes = 0;
                 for (int ii = 0; ii < count && responseBytes <= remaining; ii++)
                 {
-                    if (unread[ii] && nodesToRead[ii].Processed)
+                    if (unread[ii] && states[ii].Processed)
                     {
                         responseBytes += ResponseSizeEstimator.EstimateValue(values[ii]);
                     }
@@ -5711,6 +5790,98 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(
                     StatusCodes.BadResponseTooLarge,
                     "The values of the Read exceed the response size limit.");
+            }
+        }
+
+        /// <summary>
+        /// Dispatches only exact override requests to each owner in the selected routing view, for a
+        /// service that keeps the processing state of its operations in <paramref name="states"/>.
+        /// </summary>
+        private static async ValueTask DispatchOverridesAsync(
+            NodeManagerRoutingTable.RoutingSnapshot snapshot,
+            int count,
+            Func<int, NodeId> nodeId,
+            NodeOperationState[] states,
+            Func<IAsyncNodeManager, ValueTask> dispatch,
+            NodeManagerReadinessScope? readiness)
+        {
+            foreach (IAsyncNodeManager manager in snapshot.NodeOverrides.Values.Distinct())
+            {
+                if (!CanDispatchTo(snapshot, manager, readiness))
+                {
+                    continue;
+                }
+                var masked = new List<int>();
+                bool selected = false;
+                for (int ii = 0; ii < count; ii++)
+                {
+                    if (states[ii].Processed)
+                    {
+                        continue;
+                    }
+                    if (snapshot.NodeOverrides.TryGetValue(nodeId(ii), out IAsyncNodeManager? owner) &&
+                        ReferenceEquals(owner, manager))
+                    {
+                        selected = true;
+                    }
+                    else
+                    {
+                        states[ii].Processed = true;
+                        masked.Add(ii);
+                    }
+                }
+                try
+                {
+                    if (selected)
+                    {
+                        await dispatch(manager).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    foreach (int index in masked)
+                    {
+                        states[index].Processed = false;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Excludes exact override requests from the ordinary manager dispatch, for a service that
+        /// keeps the processing state of its operations in <paramref name="states"/>.
+        /// </summary>
+        private static async ValueTask DispatchWithoutOverridesAsync(
+            NodeManagerRoutingTable.RoutingSnapshot snapshot,
+            int count,
+            Func<int, NodeId> nodeId,
+            NodeOperationState[] states,
+            Func<ValueTask> dispatch)
+        {
+            if (snapshot.NodeOverrides.Count == 0)
+            {
+                await dispatch().ConfigureAwait(false);
+                return;
+            }
+            var masked = new List<int>();
+            for (int ii = 0; ii < count; ii++)
+            {
+                if (!states[ii].Processed && snapshot.NodeOverrides.ContainsKey(nodeId(ii)))
+                {
+                    states[ii].Processed = true;
+                    masked.Add(ii);
+                }
+            }
+            try
+            {
+                await dispatch().ConfigureAwait(false);
+            }
+            finally
+            {
+                foreach (int index in masked)
+                {
+                    states[index].Processed = false;
+                }
             }
         }
 

@@ -611,6 +611,7 @@ namespace Opc.Ua.Server
         public ValueTask ReadAsync(OperationContext context,
             double maxAge,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             IList<DataValue> values,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
@@ -621,12 +622,13 @@ namespace Opc.Ua.Server
                     context,
                     maxAge,
                     nodesToRead,
+                    states,
                     values,
                     errors,
                     cancellationToken);
             }
 
-            SyncNodeManager.Read(context, maxAge, nodesToRead, values, errors);
+            SyncNodeManager.Read(context, maxAge, nodesToRead, states, values, errors);
 
             // Return a completed ValueTask since the underlying call is synchronous.
             return default;
@@ -865,15 +867,16 @@ namespace Opc.Ua.Server
         public ValueTask WriteAsync(
             OperationContext context,
             ArrayOf<WriteValue> nodesToWrite,
+            NodeOperationState[] states,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
             if (SyncNodeManager is IWriteAsyncNodeManager asyncNodeManager)
             {
-                return asyncNodeManager.WriteAsync(context, nodesToWrite, errors, cancellationToken);
+                return asyncNodeManager.WriteAsync(context, nodesToWrite, states, errors, cancellationToken);
             }
 
-            SyncNodeManager.Write(context, nodesToWrite, errors);
+            SyncNodeManager.Write(context, nodesToWrite, states, errors);
 
             // Return a completed ValueTask since the underlying call is synchronous.
             return default;

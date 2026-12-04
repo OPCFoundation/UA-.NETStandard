@@ -289,7 +289,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     AttributeId = Attributes.Value,
                     Value = new DataValue(new Variant(1))
                 }
-            ], new List<ServiceResult> { ServiceResult.Good }, ct).AsTask();
+            ], new NodeOperationState[1], new List<ServiceResult> { ServiceResult.Good }, ct).AsTask();
         }
 
         /// <summary>

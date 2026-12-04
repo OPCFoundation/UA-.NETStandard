@@ -158,12 +158,12 @@ namespace Opc.Ua.Server
                     NodeId = item.NodeId,
                     AttributeId = Attributes.Value,
                     IndexRange = item.IndexRange.ToString(),
-                    ParsedIndexRange = item.IndexRange,
                     DataEncoding = item.DataEncoding
                 };
+                NodeOperationState[] states = [new NodeOperationState { ParsedIndexRange = item.IndexRange }];
                 var values = new List<DataValue> { default };
                 var errors = new List<ServiceResult> { ServiceResult.Good };
-                await ReadAsync(context, 0, [read], values, errors, ct).ConfigureAwait(false);
+                await ReadAsync(context, 0, [read], states, values, errors, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 if (ServiceResult.IsBad(errors[0]))
                 {

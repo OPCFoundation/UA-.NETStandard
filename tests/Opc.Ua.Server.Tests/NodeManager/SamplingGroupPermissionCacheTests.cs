@@ -202,16 +202,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
+                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
+                        IList<DataValue>,
                         IList<ServiceResult>, CancellationToken>(
-                        (_, _, nodesToRead, values, _, _) =>
+                        (_, _, nodesToRead, states, values, _, _) =>
                         {
                             for (int ii = 0; ii < nodesToRead.Count; ii++)
                             {
-                                nodesToRead[ii].Processed = true;
+                                states[ii].Processed = true;
                                 values[ii] = new DataValue(new Variant(ii));
                             }
                             return default;
@@ -295,12 +297,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
+                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
+                        IList<DataValue>,
                         IList<ServiceResult>, CancellationToken>(
-                        (_, _, nodesToRead, values, _, _) =>
+                        (_, _, nodesToRead, states, values, _, _) =>
                         {
                             int read;
                             lock (recordLock)
@@ -325,7 +329,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                             for (int ii = 0; ii < nodesToRead.Count; ii++)
                             {
-                                nodesToRead[ii].Processed = true;
+                                states[ii].Processed = true;
                                 values[ii] = new DataValue(new Variant(ii));
                             }
                             return default;
@@ -414,12 +418,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
+                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
+                        IList<DataValue>,
                         IList<ServiceResult>, CancellationToken>(
-                        (_, _, nodesToRead, values, _, _) =>
+                        (_, _, nodesToRead, states, values, _, _) =>
                         {
                             int read;
                             lock (m_recordsLock)
@@ -434,9 +440,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             {
                                 action();
                             }
-                            if (!nodesToRead[0].Processed)
+                            if (!states[0].Processed)
                             {
-                                nodesToRead[0].Processed = true;
+                                states[0].Processed = true;
                                 values[0] = new DataValue(new Variant(read));
                             }
                             Volatile.Write(ref m_reads, read + 1);

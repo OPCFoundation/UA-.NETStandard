@@ -32,6 +32,7 @@ covers cross-cutting changes.
 - [Removed members on ISession](#removed-members-on-isession)
 - [Awaiting custom node-manager cleanup](#awaiting-custom-node-manager-cleanup)
 - [Migrating custom NodeManager interfaces](#migrating-custom-nodemanager-interfaces)
+- [Value-type ReadValueId and WriteValue (2.1)](#value-type-readvalueid-and-writevalue-21)
 - [Migrating NodeManager registration and runtime creation](#migrating-nodemanager-registration-and-runtime-creation)
 - [Migrating synchronous StandardServer startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks)
 - [Migrating code that called IServerInternal.Set\* mutators](#migrating-code-that-called-iserverinternalset-mutators)
@@ -661,6 +662,58 @@ subclasses and update explicit dictionary types. The indexer and common lookup
 and mutation methods remain available, but the new type is not a
 `ConcurrentDictionary`. Conditional removal and update compare the stored
 node by reference, rather than calling its `Equals` method.
+
+## Value-type ReadValueId and WriteValue (2.1)
+
+`ReadValueId` and `WriteValue` are generated as `struct`s, like
+`MonitoredItemNotification` and `EventFieldList` before them, so that
+decoding a Read or Write request no longer allocates one object per
+operation. The encodings on the wire are unchanged.
+
+**Client code** that builds requests with object initializers
+(`new ReadValueId { NodeId = ..., AttributeId = ... }`) keeps compiling.
+Change code that relied on reference semantics:
+
+- An element cannot be `null`. A `default` element has a null
+  `NodeId` and fails validation with `Bad_NodeIdInvalid` (it was
+  `Bad_StructureMissing` for a `null` element).
+- Elements are copied. `request.ItemToMonitor.NodeId = id` no longer
+  compiles: assign a new `ReadValueId`. `var item = list[i]; item.X = y;`
+  changes only the copy: write it back, or build the element completely
+  before adding it.
+- A captured `ReadValueId?` needs `.Value` to reach the members. On a
+  `WriteValue?` that is `captured.Value.Value` for the `DataValue`.
+
+**Server code**: the hand-written `Handle`, `Processed` and
+`ParsedIndexRange` members are gone from both types. The server keeps
+that state in a parallel `NodeOperationState[]` (one element per
+operation, same index) and passes it to the node managers:
+
+| Before | After |
+| --- | --- |
+| `ReadAsync(context, maxAge, nodesToRead, values, errors, ct)` | `ReadAsync(context, maxAge, nodesToRead, states, values, errors, ct)` |
+| `WriteAsync(context, nodesToWrite, errors, ct)` | `WriteAsync(context, nodesToWrite, states, errors, ct)` |
+| `if (nodeToRead.Processed) continue;` | `if (states[ii].Processed) continue;` |
+| `nodeToRead.Processed = true;` | `states[ii].Processed = true;` |
+| `nodeToRead.Handle` | `states[ii].Handle` |
+| `nodeToWrite.ParsedIndexRange` | `states[ii].ParsedIndexRange` |
+| `ReadValueId.Validate(valueId)` setting `ParsedIndexRange` | `ReadValueId.Validate(valueId, out NumericRange range)` (same for `WriteValue`) |
+
+The same parameter is added to the synchronous `INodeManager.Read` and
+`Write`, to `CustomNodeManager2` and `AsyncCustomNodeManager`
+(including the protected overloads that validate the nodes, where the state
+of a node is `states[handle.Index]`) and to the node manager adapters.
+Update the element through the array (`states[ii].Processed = true`); a
+copy of the element does not update it.
+
+Code that calls a node manager directly, outside a request, can use the
+`NodeOperationStateExtensions.ReadAsync` and `WriteAsync` overloads
+without the state array: they create it with
+`NodeOperationState.Create(nodes)`, which parses the index ranges, and
+return it. Monitored items take the parsed range from
+`IDataChangeMonitoredItem2.IndexRange` and the handle from
+`IMonitoredItem.ManagerHandle`; `GetReadValueId()` returns only the wire
+fields.
 
 ## Migrating NodeManager registration and runtime creation
 

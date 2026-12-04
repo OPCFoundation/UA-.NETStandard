@@ -682,8 +682,9 @@ namespace Opc.Ua.AI.Tests
         {
             var values = new List<DataValue> { new() };
             var errors = new List<ServiceResult> { ServiceResult.Good };
+            ArrayOf<ReadValueId> nodesToRead = [new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value }];
             await nm.ReadAsync(
-                caller.Operation, 0, [new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value }],
+                caller.Operation, 0, nodesToRead, NodeOperationState.Create(nodesToRead),
                 values, errors).ConfigureAwait(false);
             return values[0];
         }
@@ -695,9 +696,12 @@ namespace Opc.Ua.AI.Tests
             Variant value)
         {
             var errors = new List<ServiceResult> { ServiceResult.Good };
+            ArrayOf<WriteValue> nodesToWrite =
+                [new WriteValue { NodeId = node.NodeId, AttributeId = Attributes.Value, Value = new DataValue(value) }];
             await nm.WriteAsync(
                 caller.Operation,
-                [new WriteValue { NodeId = node.NodeId, AttributeId = Attributes.Value, Value = new DataValue(value) }],
+                nodesToWrite,
+                NodeOperationState.Create(nodesToWrite),
                 errors).ConfigureAwait(false);
             return errors[0];
         }

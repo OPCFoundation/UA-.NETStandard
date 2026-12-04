@@ -291,7 +291,7 @@ namespace Opc.Ua.Server.Tests
                     new RequestHeader(), null, RequestType.Write, RequestLifetime.None, identity);
                 var errors = new ServiceResult[count];
 
-                nodeManager.Write(context, [.. nodesToWrite], errors);
+                nodeManager.Write(context, [.. nodesToWrite], new NodeOperationState[count], errors);
 
                 foreach (ServiceResult error in errors)
                 {
@@ -362,7 +362,7 @@ namespace Opc.Ua.Server.Tests
                     new RequestHeader(), null, RequestType.Write, RequestLifetime.None, identity);
                 var errors = new ServiceResult[count];
 
-                nodeManager.Write(context, [.. nodesToWrite], errors);
+                nodeManager.Write(context, [.. nodesToWrite], new NodeOperationState[count], errors);
 
                 Assert.That(actionTimes, Has.Count.EqualTo(count));
                 Assert.That(actionTimes, Has.All.LessThan(firstReportDone),

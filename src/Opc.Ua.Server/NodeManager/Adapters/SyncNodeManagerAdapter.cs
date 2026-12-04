@@ -170,9 +170,15 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public void Read(OperationContext context, double maxAge, ArrayOf<ReadValueId> nodesToRead, IList<DataValue> values, IList<ServiceResult> errors)
+        public void Read(
+            OperationContext context,
+            double maxAge,
+            ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
+            IList<DataValue> values,
+            IList<ServiceResult> errors)
         {
-            m_nodeManager.ReadAsync(context, maxAge, nodesToRead, values, errors).AsTask().GetAwaiter().GetResult();
+            m_nodeManager.ReadAsync(context, maxAge, nodesToRead, states, values, errors).AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
@@ -190,9 +196,9 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public void Write(OperationContext context, ArrayOf<WriteValue> nodesToWrite, IList<ServiceResult> errors)
+        public void Write(OperationContext context, ArrayOf<WriteValue> nodesToWrite, NodeOperationState[] states, IList<ServiceResult> errors)
         {
-            m_nodeManager.WriteAsync(context, nodesToWrite, errors).AsTask().GetAwaiter().GetResult();
+            m_nodeManager.WriteAsync(context, nodesToWrite, states, errors).AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>

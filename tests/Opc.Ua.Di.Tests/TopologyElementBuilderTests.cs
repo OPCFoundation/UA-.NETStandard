@@ -304,7 +304,7 @@ namespace Opc.Ua.Di.Tests
                 RequestType.Read,
                 RequestLifetime.None);
 
-            await m_manager.ReadAsync(
+            NodeOperationState[] states = await m_manager.ReadAsync(
                 context,
                 0,
                 nodesToRead,
@@ -315,7 +315,7 @@ namespace Opc.Ua.Di.Tests
             {
                 for (int ii = 0; ii < nodesToRead.Count; ii++)
                 {
-                    Assert.That(nodesToRead[ii].Processed, Is.True);
+                    Assert.That(states[ii].Processed, Is.True);
                 }
                 Assert.That(errors, Has.All.Matches<ServiceResult>(ServiceResult.IsGood));
                 Assert.That(values, Has.All.Matches<DataValue>(

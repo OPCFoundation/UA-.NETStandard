@@ -2999,7 +2999,7 @@ builder.Node("Buffers/UInt32")
                     StatusCodes.BadFilterNotAllowed));
         }
 
-        if (!request.Request.ItemToMonitor.ParsedIndexRange.IsNull)
+        if (!string.IsNullOrEmpty(request.Request.ItemToMonitor.IndexRange))
         {
             return new ValueTask<MonitoredItemCreateDecision>(
                 MonitoredItemCreateDecision.Refuse(

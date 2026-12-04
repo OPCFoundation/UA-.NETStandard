@@ -4018,12 +4018,16 @@ namespace Opc.Ua.Client
 
                     MonitoredItemOptions options = monitoredItem.State;
                     // build item request.
-                    var request = new MonitoredItemCreateRequest();
-
-                    request.ItemToMonitor.NodeId = monitoredItem.ResolvedNodeId;
-                    request.ItemToMonitor.AttributeId = options.AttributeId;
-                    request.ItemToMonitor.IndexRange = options.IndexRange;
-                    request.ItemToMonitor.DataEncoding = options.Encoding;
+                    var request = new MonitoredItemCreateRequest
+                    {
+                        ItemToMonitor = new ReadValueId
+                        {
+                            NodeId = monitoredItem.ResolvedNodeId,
+                            AttributeId = options.AttributeId,
+                            IndexRange = options.IndexRange,
+                            DataEncoding = options.Encoding
+                        }
+                    };
 
                     request.MonitoringMode = options.MonitoringMode;
 

@@ -113,7 +113,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             using var context = new OperationContext(
                                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-                            Assert.That(() => manager.Read(context, 0, [], [], []),
+                            Assert.That(() => manager.Read(context, 0, [], [], [], []),
                                 Throws.TypeOf<ObjectDisposedException>());
                         }
                         finally
@@ -207,6 +207,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ServiceResult[] errors = [ServiceResult.Good];
                     manager.Read(context, 0,
                         [new ReadValueId { NodeId = manager.RetainedNode.NodeId, AttributeId = Attributes.Value }],
+                        new NodeOperationState[1],
                         values, errors);
                     Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                     Assert.That(values[0].WrappedValue, Is.EqualTo(new Variant(1)));
@@ -290,6 +291,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ServiceResult[] errors = [ServiceResult.Good];
                     manager.Read(context, 0,
                         [new ReadValueId { NodeId = manager.RetainedNode.NodeId, AttributeId = Attributes.Value }],
+                        new NodeOperationState[1],
                         values, errors);
                     manager.RetainedNode.OnSimpleReadValue = null;
                     Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -324,7 +326,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                         ExecutionContext.Run(capturedContext, _ =>
                         {
-                            Assert.That(() => manager.Read(context, 0, [], [], []),
+                            Assert.That(() => manager.Read(context, 0, [], [], [], []),
                                 Throws.TypeOf<ObjectDisposedException>());
                             Assert.That(manager.Find(manager.RetainedNode.NodeId), Is.Null);
                             Assert.That(
@@ -380,7 +382,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(manager.DisposalCalls, Is.EqualTo(1));
                     Assert.That(manager.RetainedNodes, Is.Zero);
                     monitoredItems.Verify(value => value.Dispose(), Times.Once);
-                    Assert.That(() => manager.Read(context, 0, [], [], []),
+                    Assert.That(() => manager.Read(context, 0, [], [], [], []),
                         Throws.TypeOf<ObjectDisposedException>());
                 }
                 finally
@@ -475,6 +477,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                                     NodeId = manager.RetainedNode.NodeId,
                                     AttributeId = Attributes.Value
                                 }],
+                                new NodeOperationState[1],
                                 values, errors);
                         }
                     }
@@ -492,7 +495,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(manager.RetainedNodes, Is.EqualTo(1));
                     monitoredItems.Verify(value => value.Dispose(), Times.Never);
                     await Task.Run(() =>
-                        Assert.That(() => manager.Read(context, 0, [], [], []),
+                        Assert.That(() => manager.Read(context, 0, [], [], [], []),
                             Throws.TypeOf<ObjectDisposedException>()))
                         .WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 }
@@ -623,6 +626,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 manager.Read(context, 0,
                     [new ReadValueId { NodeId = manager.RetainedNode.NodeId, AttributeId = Attributes.Value }],
+                    new NodeOperationState[1],
                     values, errors);
                 Assert.That(disposal, Is.Not.Null);
                 await disposal.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -741,10 +745,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             switch (operationName)
             {
                 case "Read":
-                    manager.Read(context, 0, [], [], []);
+                    manager.Read(context, 0, [], [], [], []);
                     break;
                 case "Write":
-                    manager.Write(context, [], []);
+                    manager.Write(context, [], [], []);
                     break;
                 case "HistoryRead":
                     manager.HistoryRead(
