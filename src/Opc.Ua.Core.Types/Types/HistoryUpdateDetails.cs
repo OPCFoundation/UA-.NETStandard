@@ -19,11 +19,6 @@ namespace Opc.Ua
         public object Handle { get; set; }
 
         /// <summary>
-        /// Whether the value has been processed.
-        /// </summary>
-        public bool Processed { get; set; }
-
-        /// <summary>
         /// Validates a HistoryUpdateDetails parameter.
         /// </summary>
         public static ServiceResult? Validate(HistoryUpdateDetails valueId)
