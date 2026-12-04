@@ -225,11 +225,11 @@ namespace Opc.Ua.Server
         /// Gets the current list of data change MonitoredItems.
         /// </summary>
         /// <remarks>
-        /// Whoever holds the dictionary can change it without <see cref="Add(IDataChangeMonitoredItem2)"/>
-        /// or <see cref="Remove(IDataChangeMonitoredItem2)"/>, so after the first access every change copies
+        /// Whoever holds the dictionary can change it without <see cref="Add(ISampledDataChangeMonitoredItem)"/>
+        /// or <see cref="Remove(ISampledDataChangeMonitoredItem)"/>, so after the first access every change copies
         /// the items instead of sharing the cached array.
         /// </remarks>
-        public ConcurrentDictionary<uint, IDataChangeMonitoredItem2> DataChangeMonitoredItems
+        public ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> DataChangeMonitoredItems
         {
             get
             {
@@ -250,7 +250,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets a data change item without exposing the dictionary.
         /// </summary>
-        internal bool TryGetDataChangeItem(uint id, [NotNullWhen(true)] out IDataChangeMonitoredItem2? item)
+        internal bool TryGetDataChangeItem(uint id, [NotNullWhen(true)] out ISampledDataChangeMonitoredItem? item)
         {
             return m_dataChangeMonitoredItems.TryGetValue(id, out item);
         }
@@ -341,7 +341,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="datachangeItem">The monitored item.</param>
         /// <exception cref="ObjectDisposedException">The monitored node has been disposed.</exception>
-        public void Add(IDataChangeMonitoredItem2 datachangeItem)
+        public void Add(ISampledDataChangeMonitoredItem datachangeItem)
         {
             lock (m_rebindLock)
             {
@@ -360,7 +360,7 @@ namespace Opc.Ua.Server
         /// Removes the specified data change monitored item.
         /// </summary>
         /// <param name="datachangeItem">The monitored item.</param>
-        public void Remove(IDataChangeMonitoredItem2 datachangeItem)
+        public void Remove(ISampledDataChangeMonitoredItem datachangeItem)
         {
             lock (m_rebindLock)
             {
@@ -384,7 +384,7 @@ namespace Opc.Ua.Server
         /// <param name="source">The exact source node whose semantics changed.</param>
         /// <param name="item">The monitored item that must be resampled.</param>
         /// <returns><c>true</c> when the current lifecycle owns and queued the request.</returns>
-        public bool TryQueueSemanticResample(NodeState source, IDataChangeMonitoredItem2 item)
+        public bool TryQueueSemanticResample(NodeState source, ISampledDataChangeMonitoredItem item)
         {
             if (source == null || item == null)
             {
@@ -396,7 +396,7 @@ namespace Opc.Ua.Server
                 if (m_disposed ||
                     m_draining ||
                     !ReferenceEquals(source, Node) ||
-                    !m_dataChangeMonitoredItems.TryGetValue(item.Id, out IDataChangeMonitoredItem2? current) ||
+                    !m_dataChangeMonitoredItems.TryGetValue(item.Id, out ISampledDataChangeMonitoredItem? current) ||
                     !ReferenceEquals(current, item))
                 {
                     return false;
@@ -626,7 +626,7 @@ namespace Opc.Ua.Server
             {
                 NodeManagerGenerationReference? reference;
                 NodeBinding binding;
-                KeyValuePair<uint, IDataChangeMonitoredItem2>[] dataChangeItems;
+                KeyValuePair<uint, ISampledDataChangeMonitoredItem>[] dataChangeItems;
                 KeyValuePair<uint, IEventMonitoredItem>[] eventItems;
                 lock (m_rebindLock)
                 {
@@ -646,7 +646,7 @@ namespace Opc.Ua.Server
                     dataChangeItems = m_dataChangeMonitoredItems.ToArray();
                     eventItems = m_eventMonitoredItems.ToArray();
                 }
-                foreach (KeyValuePair<uint, IDataChangeMonitoredItem2> entry in dataChangeItems)
+                foreach (KeyValuePair<uint, ISampledDataChangeMonitoredItem> entry in dataChangeItems)
                 {
                     InvalidateDeletedSource(entry.Key, entry.Value, binding, reference, isEvent: false);
                 }
@@ -669,7 +669,7 @@ namespace Opc.Ua.Server
                     return;
                 }
                 DataChangeItemSet itemSet = GetDataChangeItemSet();
-                KeyValuePair<uint, IDataChangeMonitoredItem2>[] monitoredItems = itemSet.Items;
+                KeyValuePair<uint, ISampledDataChangeMonitoredItem>[] monitoredItems = itemSet.Items;
                 // Read each monitored attribute once, without any index range or data encoding;
                 // each monitored item applies its own range/encoding in ProcessDataChangeSnapshotAsync.
                 // The Value attribute has its own slot, so a value change allocates no lookup.
@@ -703,10 +703,10 @@ namespace Opc.Ua.Server
                             custom.HasValueReadAuthorization(variable))))
                 {
                     ServerSystemContext serverContext = GetSubscriberContextTemplate();
-                    foreach (KeyValuePair<uint, IDataChangeMonitoredItem2> kvp in monitoredItems)
+                    foreach (KeyValuePair<uint, ISampledDataChangeMonitoredItem> kvp in monitoredItems)
                     {
                         if (kvp.Value.AttributeId != Attributes.Value ||
-                            kvp.Value is MonitoredItem { UsesExternalValueSource: true })
+                            (kvp.Value.MonitoredItemType & MonitoredItemTypeMask.ExternalValueSource) != 0)
                         {
                             continue;
                         }
@@ -1156,7 +1156,7 @@ namespace Opc.Ua.Server
                 for (int itemIndex = 0; itemIndex < delivery.ItemCount; itemIndex++)
                 {
                     EventItemDelivery item = m_eventDeliveries[delivery.Offset + itemIndex];
-                    if (item.Item is MonitoredItem monitoredItem &&
+                    if (MonitoredItemBinding.TryGet(item.Item, out IMonitoredItemGenerationBinding? monitoredItem) &&
                         !monitoredItem.IsBoundToGeneration(generation))
                     {
                         (deferredItems ??= []).Add(item);
@@ -1262,7 +1262,7 @@ namespace Opc.Ua.Server
                     sourceEmission is
                     { Generation.Gate.State: not NodeManagerGenerationState.Live } &&
                     !IsInCurrentGeneration(item) &&
-                    item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true })
+                    !item.IsSourceUnavailable)
                 {
                     continue;
                 }
@@ -1279,9 +1279,9 @@ namespace Opc.Ua.Server
                     Array.Resize(ref m_eventDeliveries, Math.Max(16, (offset + count) * 2));
                 }
 
-                MonitoredItem.SharedEventEvaluation? evaluation = evaluations.Get(
+                EventMonitoredItem.SharedEventEvaluation? evaluation = evaluations.Get(
                     item,
-                    out MonitoredItem.SharedEventFilterKey? key);
+                    out EventMonitoredItem.SharedEventFilterKey? key);
                 m_eventDeliveries[offset + count++] = new EventItemDelivery(item, key, evaluation);
             }
             return count;
@@ -1604,8 +1604,8 @@ namespace Opc.Ua.Server
         {
             public EventItemDelivery(
                 IEventMonitoredItem item,
-                MonitoredItem.SharedEventFilterKey? key,
-                MonitoredItem.SharedEventEvaluation? evaluation)
+                EventMonitoredItem.SharedEventFilterKey? key,
+                EventMonitoredItem.SharedEventEvaluation? evaluation)
             {
                 Item = item;
                 Key = key;
@@ -1614,9 +1614,9 @@ namespace Opc.Ua.Server
 
             public IEventMonitoredItem Item { get; }
 
-            public MonitoredItem.SharedEventFilterKey? Key { get; }
+            public EventMonitoredItem.SharedEventFilterKey? Key { get; }
 
-            public MonitoredItem.SharedEventEvaluation? Evaluation { get; }
+            public EventMonitoredItem.SharedEventEvaluation? Evaluation { get; }
         }
 
         /// <summary>
@@ -1631,26 +1631,26 @@ namespace Opc.Ua.Server
             /// Returns the evaluation of the group <paramref name="item"/> belongs to, or
             /// <c>null</c> when the item evaluates the event itself.
             /// </summary>
-            public MonitoredItem.SharedEventEvaluation? Get(
+            public EventMonitoredItem.SharedEventEvaluation? Get(
                 IEventMonitoredItem item,
-                out MonitoredItem.SharedEventFilterKey? key)
+                out EventMonitoredItem.SharedEventFilterKey? key)
             {
-                key = (item as MonitoredItem)?.GetSharedEventFilterKey();
+                key = MonitoredItemFastPath.TryGetNative(item, out EventMonitoredItem? native) ? native.GetSharedEventFilterKey() : null;
                 if (key == null)
                 {
                     return null;
                 }
 
                 m_groups ??= [];
-                if (!m_groups.TryGetValue(key, out MonitoredItem.SharedEventEvaluation? evaluation))
+                if (!m_groups.TryGetValue(key, out EventMonitoredItem.SharedEventEvaluation? evaluation))
                 {
-                    evaluation = new MonitoredItem.SharedEventEvaluation();
+                    evaluation = new EventMonitoredItem.SharedEventEvaluation();
                     m_groups.Add(key, evaluation);
                 }
                 return evaluation;
             }
 
-            private Dictionary<MonitoredItem.SharedEventFilterKey, MonitoredItem.SharedEventEvaluation>? m_groups;
+            private Dictionary<EventMonitoredItem.SharedEventFilterKey, EventMonitoredItem.SharedEventEvaluation>? m_groups;
         }
 
         /// <summary>
@@ -1663,8 +1663,8 @@ namespace Opc.Ua.Server
             NodeId sourceNodeId,
             EventSourceLookup? sourceLookup,
             NodeManagerGeneration? sourceGeneration,
-            MonitoredItem.SharedEventFilterKey? key,
-            MonitoredItem.SharedEventEvaluation? evaluation,
+            EventMonitoredItem.SharedEventFilterKey? key,
+            EventMonitoredItem.SharedEventEvaluation? evaluation,
             CancellationToken cancellationToken)
         {
             if (target is AuditEventState || (target is InstanceStateSnapshot sn && sn.Handle is AuditEventState))
@@ -1686,7 +1686,7 @@ namespace Opc.Ua.Server
                 // An Uncertain verdict is not a denial, so it must not drop the event.
                 if (!ServiceResult.IsBad(validationResult))
                 {
-                    if (monitoredItem is MonitoredItem concreteItem)
+                    if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
                     {
                         concreteItem.QueueEventIfCurrent(
                             authorizationSession,
@@ -2077,17 +2077,17 @@ namespace Opc.Ua.Server
                 InvalidatePermissionCaches();
             }
 
-            foreach (KeyValuePair<uint, IDataChangeMonitoredItem2> kvp in snapshot.MonitoredItems)
+            foreach (KeyValuePair<uint, ISampledDataChangeMonitoredItem> kvp in snapshot.MonitoredItems)
             {
-                IDataChangeMonitoredItem2 monitoredItem = kvp.Value;
+                ISampledDataChangeMonitoredItem monitoredItem = kvp.Value;
                 if (snapshot.SourceEmission is
                     { Generation.Gate.State: not NodeManagerGenerationState.Live } &&
                     !IsInCurrentGeneration(monitoredItem) &&
-                    monitoredItem is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true })
+                    !monitoredItem.IsSourceUnavailable)
                 {
                     continue;
                 }
-                if (monitoredItem is MonitoredItem { UsesExternalValueSource: true })
+                if ((monitoredItem.MonitoredItemType & MonitoredItemTypeMask.ExternalValueSource) != 0)
                 {
                     continue;
                 }
@@ -2112,7 +2112,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async Task ProcessDataChangeForItemAsync(
             DataChangeSnapshot snapshot,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken)
         {
             bool valueChanged = monitoredItem.AttributeId == Attributes.Value &&
@@ -2204,7 +2204,7 @@ namespace Opc.Ua.Server
             SemanticResample request,
             CancellationToken cancellationToken)
         {
-            IDataChangeMonitoredItem2 item = request.Item;
+            ISampledDataChangeMonitoredItem item = request.Item;
             if (!IsSemanticResampleCurrent(request))
             {
                 return;
@@ -2286,7 +2286,7 @@ namespace Opc.Ua.Server
                 return !m_disposed &&
                     ReferenceEquals(request.Source, Node) &&
                     IsInCurrentGeneration(request.Item) &&
-                    m_dataChangeMonitoredItems.TryGetValue(request.Item.Id, out IDataChangeMonitoredItem2? current) &&
+                    m_dataChangeMonitoredItems.TryGetValue(request.Item.Id, out ISampledDataChangeMonitoredItem? current) &&
                     ReferenceEquals(current, request.Item);
             }
         }
@@ -2296,7 +2296,7 @@ namespace Opc.Ua.Server
         /// instead of the item going silent.
         /// </summary>
         private void QueueError(
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             ServiceResult error,
             ServerSystemContext? context = null,
             MasterNodeManager.SourceEmissionAdmission? sourceEmission = null)
@@ -2330,7 +2330,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private ValueTask<(ServiceResult Result, ServerSystemContext Context)> GetDataChangePermissionAsync(
             DataChangeSnapshot snapshot,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             PermissionType permission,
             CancellationToken ct)
         {
@@ -2352,7 +2352,7 @@ namespace Opc.Ua.Server
         /// awaited here, so one recapture of the context and inputs covers the whole path.
         /// </summary>
         private bool TryGetCachedDataChangePermission(
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken ct,
             out ServiceResult? result,
             out ServerSystemContext? context)
@@ -2408,7 +2408,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async ValueTask<(ServiceResult Result, ServerSystemContext Context)> ValidateDataChangePermissionAsync(
             DataChangeSnapshot snapshot,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             PermissionType permission,
             CancellationToken ct)
         {
@@ -2491,10 +2491,10 @@ namespace Opc.Ua.Server
         public async ValueTask QueueValueAsync(
             ISystemContext context,
             NodeState node,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            if (monitoredItem is MonitoredItem { UsesExternalValueSource: true })
+            if ((monitoredItem.MonitoredItemType & MonitoredItemTypeMask.ExternalValueSource) != 0)
             {
                 return;
             }
@@ -2553,14 +2553,14 @@ namespace Opc.Ua.Server
         /// Preserves read authorization provenance through the final monitored-item enqueue.
         /// </summary>
         private static void QueueValueIfCurrent(
-            IDataChangeMonitoredItem2 item,
+            ISampledDataChangeMonitoredItem item,
             ServerSystemContext context,
             in DataValue value,
             ServiceResult? error,
             MasterNodeManager.SourceEmissionAdmission? sourceEmission = null,
             bool ignoreFilters = false)
         {
-            if (item is MonitoredItem concreteItem && context.OperationContext is OperationContext operation)
+            if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? concreteItem) && context.OperationContext is OperationContext operation)
             {
                 concreteItem.QueueValueIfCurrent(
                     operation, value, error, ignoreFilters, sourceEmission: sourceEmission);
@@ -2576,14 +2576,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Applies the monitored item's <see cref="IDataChangeMonitoredItem2.IndexRange"/> and
-        /// <see cref="IDataChangeMonitoredItem2.DataEncoding"/> to the raw snapshot value.
+        /// Applies the monitored item's <see cref="ISampledDataChangeMonitoredItem.IndexRange"/> and
+        /// <see cref="ISampledDataChangeMonitoredItem.DataEncoding"/> to the raw snapshot value.
         /// The snapshot <see cref="DataValue"/> is shared across items, so the <see cref="Variant"/>
         /// is cloned before transformation to avoid mutating the shared copy.
         /// </summary>
         private static DataValue ApplyRangeAndEncoding(
             ISystemContext context,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             in DataValue snapshotValue)
         {
             // Clone the Variant so we do not mutate the shared snapshot value.
@@ -2617,7 +2617,7 @@ namespace Opc.Ua.Server
         /// <param name="monitoredItem">The monitored item.</param>
         private static ServerSystemContext GetSubscriberContext(
             ServerSystemContext template,
-            IDataChangeMonitoredItem2 monitoredItem)
+            ISampledDataChangeMonitoredItem monitoredItem)
         {
             // CA2000: the shared context is owned by the session's entry and never disposed by callers.
 #pragma warning disable CA2000
@@ -2634,9 +2634,9 @@ namespace Opc.Ua.Server
         public void InvalidatePermissionCacheForSession(NodeId sessionId)
         {
             bool invalidated = false;
-            foreach (KeyValuePair<uint, IDataChangeMonitoredItem2> kvp in m_dataChangeMonitoredItems)
+            foreach (KeyValuePair<uint, ISampledDataChangeMonitoredItem> kvp in m_dataChangeMonitoredItems)
             {
-                IDataChangeMonitoredItem2 monitoredItem = kvp.Value;
+                ISampledDataChangeMonitoredItem monitoredItem = kvp.Value;
 
                 if (monitoredItem?.Session?.Id.Equals(sessionId) == true)
                 {
@@ -2687,7 +2687,7 @@ namespace Opc.Ua.Server
             NodeManagerGenerationReference generation,
             bool isEvent)
         {
-            if (monitoredItem is MonitoredItem concrete)
+            if (MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? concrete))
             {
                 if (concrete.TryMarkDeletedSource(
                     generation, this, binding, itemId, isEvent, out long sourceRevision,
@@ -2696,7 +2696,7 @@ namespace Opc.Ua.Server
                     concrete.QueueDeletedSourceStatus(sourceRevision, sourceGeneration, this, binding);
                 }
             }
-            else if (monitoredItem is IMonitoredItemGenerationBinding legacyBinding &&
+            else if (MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? legacyBinding) &&
                 IsCurrentDeletedSource(itemId, monitoredItem, binding, generation, isEvent))
             {
                 legacyBinding.Invalidate(terminal: false);
@@ -2731,7 +2731,7 @@ namespace Opc.Ua.Server
                     ReferenceEquals(currentEvent, monitoredItem) &&
                     ReferenceEquals(CaptureNodeBinding(), binding);
             }
-            return m_dataChangeMonitoredItems.TryGetValue(itemId, out IDataChangeMonitoredItem2? currentDataChange) &&
+            return m_dataChangeMonitoredItems.TryGetValue(itemId, out ISampledDataChangeMonitoredItem? currentDataChange) &&
                 ReferenceEquals(currentDataChange, monitoredItem) &&
                 ReferenceEquals(CaptureNodeBinding(), binding);
         }
@@ -2762,7 +2762,7 @@ namespace Opc.Ua.Server
 
         private bool IsInCurrentGeneration(IMonitoredItem monitoredItem)
         {
-            if (monitoredItem is not MonitoredItem { Generation: { } itemGeneration })
+            if (MonitoredItemBinding.Find(monitoredItem)?.Generation is not { } itemGeneration)
             {
                 return true;
             }
@@ -2901,14 +2901,14 @@ namespace Opc.Ua.Server
         /// </summary>
         private sealed class DataChangeItemSet
         {
-            public DataChangeItemSet(KeyValuePair<uint, IDataChangeMonitoredItem2>[] items)
+            public DataChangeItemSet(KeyValuePair<uint, ISampledDataChangeMonitoredItem>[] items)
             {
                 Items = items;
                 List<uint>? nonValueAttributeIds = null;
-                foreach (KeyValuePair<uint, IDataChangeMonitoredItem2> kvp in items)
+                foreach (KeyValuePair<uint, ISampledDataChangeMonitoredItem> kvp in items)
                 {
-                    IDataChangeMonitoredItem2 item = kvp.Value;
-                    if (item is MonitoredItem { UsesExternalValueSource: true })
+                    ISampledDataChangeMonitoredItem item = kvp.Value;
+                    if ((item.MonitoredItemType & MonitoredItemTypeMask.ExternalValueSource) != 0)
                     {
                         continue;
                     }
@@ -2927,7 +2927,7 @@ namespace Opc.Ua.Server
             /// <summary>
             /// The data change items.
             /// </summary>
-            public KeyValuePair<uint, IDataChangeMonitoredItem2>[] Items { get; }
+            public KeyValuePair<uint, ISampledDataChangeMonitoredItem>[] Items { get; }
 
             /// <summary>
             /// Whether an item sampled by the node monitors the Value attribute.
@@ -2982,8 +2982,8 @@ namespace Opc.Ua.Server
             }
         }
 
-        private readonly ConcurrentDictionary<uint, IDataChangeMonitoredItem2> m_dataChangeMonitoredItems =
-            CreateNodeDictionary<uint, IDataChangeMonitoredItem2>();
+        private readonly ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> m_dataChangeMonitoredItems =
+            CreateNodeDictionary<uint, ISampledDataChangeMonitoredItem>();
         private DataChangeItemSet? m_dataChangeItems;
         private bool m_dataChangeItemsExposed;
         private readonly ConcurrentDictionary<uint, IEventMonitoredItem> m_eventMonitoredItems =

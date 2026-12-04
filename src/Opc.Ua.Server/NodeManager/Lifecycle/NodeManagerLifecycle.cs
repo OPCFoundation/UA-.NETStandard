@@ -810,7 +810,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration generation = state.Registration.Identity;
             foreach (KeyValuePair<IMonitoredItem, ISubscription> entry in generation.MonitoredItems.ToArray())
             {
-                if (entry.Key is MonitoredItem native)
+                if (MonitoredItemBinding.TryGet(entry.Key, out IMonitoredItemGenerationBinding? native))
                 {
                     native.CompleteReadiness(generation);
                 }
@@ -1060,12 +1060,14 @@ namespace Opc.Ua.Server
             NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetRegistered(current);
             var ownedItems = new HashSet<IMonitoredItem>(generation.MonitoredItems.Keys.Where(item =>
                 (item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true }),
+                !item.IsSourceUnavailable),
                 MonitoredItemReferenceComparer.Instance);
             foreach (IMonitoredItem item in generation.CapturePendingSourceItems())
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                    item is IMonitoredItemGenerationBinding { IsRemoved: false, IsTerminal: false } binding &&
+                    !item.IsRemoved &&
+                    !item.IsTerminal &&
+                    MonitoredItemBinding.TryGet(item, out IMonitoredItemGenerationBinding? binding) &&
                     binding.CaptureSource().Generation is null &&
                     item.SubscriptionCallback is ISubscriptionMonitoredItemLifecycle subscription &&
                     subscription.ContainsMonitoredItem(item))
@@ -1177,7 +1179,7 @@ namespace Opc.Ua.Server
             foreach (IMonitoredItem item in generation.MonitoredItems.Keys)
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                    item is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true })
+                    !item.IsSourceUnavailable)
                 {
                     return true;
                 }
@@ -1641,7 +1643,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    var binding = monitoredItem as IMonitoredItemGenerationBinding;
+                    IMonitoredItemGenerationBinding? binding = MonitoredItemBinding.Find(monitoredItem);
                     if (binding is { IsRemoved: true } or { IsTerminal: true })
                     {
                         continue;
@@ -1758,14 +1760,14 @@ namespace Opc.Ua.Server
                     if (!m_reconciledItems.TryGetValue(monitoredItem, out long sourceRevision) ||
                         m_markedDeletedItems.Contains(monitoredItem) ||
                         !IsOwnedBySubscription(monitoredItem) ||
-                        monitoredItem is IMonitoredItemGenerationBinding { IsRemoved: true })
+                        monitoredItem.IsRemoved)
                     {
                         continue;
                     }
 
                     try
                     {
-                        ((IMonitoredItemGenerationBinding)monitoredItem).TryInvalidateSource(
+                        MonitoredItemBinding.Get(monitoredItem).TryInvalidateSource(
                             sourceRevision, m_terminal);
                         m_markedDeletedItems.Add(monitoredItem);
                     }

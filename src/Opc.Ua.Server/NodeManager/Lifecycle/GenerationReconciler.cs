@@ -752,7 +752,7 @@ namespace Opc.Ua.Server
             GenerationEventBindingRecord record,
             IEventMonitoredItem monitoredItem)
         {
-            if (monitoredItem is not IMonitoredItemGenerationBinding binding)
+            if (!MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
             {
                 return;
             }
@@ -802,7 +802,7 @@ namespace Opc.Ua.Server
                 record.Completion = null;
             }
             if (completeDeferredDisposal &&
-                monitoredItem is IMonitoredItemGenerationBinding binding)
+                MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
             {
                 binding.CompleteDeferredDisposal();
             }

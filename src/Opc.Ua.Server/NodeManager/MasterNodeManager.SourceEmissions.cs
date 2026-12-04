@@ -485,7 +485,7 @@ namespace Opc.Ua.Server
                     return owner is not null &&
                         nodeManager is not null &&
                         TryCaptureCore(
-                            owner, nodeManager, (item as MonitoredItem)?.Generation,
+                            owner, nodeManager, MonitoredItemBinding.Find(item)?.Generation,
                             item.MonitoringAllEvents, out emission);
                 }
                 finally
