@@ -94,7 +94,6 @@ namespace Opc.Ua.SourceGeneration
         public static string ListOfNodeIds => nameof(ListOfNodeIds);
         public static string ListOfOutputArguments => nameof(ListOfOutputArguments);
         public static string ListOfOutputArgumentsFromResult => nameof(ListOfOutputArgumentsFromResult);
-        public static string ListOfOutputDeclarations => nameof(ListOfOutputDeclarations);
         public static string ListOfProperties => nameof(ListOfProperties);
         public static string ListOfNonMandatoryChildren => nameof(ListOfNonMandatoryChildren);
         public static string ListOfRemoveChild => nameof(ListOfRemoveChild);
@@ -125,8 +124,6 @@ namespace Opc.Ua.SourceGeneration
             nameof(NodeSetImportFactoryProviderClassName);
         public static string Nillable => nameof(Nillable);
         public static string NodeClass => nameof(NodeClass);
-        public static string OnCallAsyncDeclaration => nameof(OnCallAsyncDeclaration);
-        public static string OnCallAsyncImplementation => nameof(OnCallAsyncImplementation);
         public static string OnCallDeclaration => nameof(OnCallDeclaration);
         public static string OnCallImplementation => nameof(OnCallImplementation);
         public static string Prefix => nameof(Prefix);
