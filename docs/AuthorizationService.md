@@ -219,8 +219,8 @@ The default `AuthorizationServiceManager` delegates to `InMemoryAccessTokenProvi
 
 The server-side `RequestAccessToken` handling is obsolete because
 Part 12 v1.05 replaced the one-shot exchange with `StartRequestToken` and
-`FinishRequestToken`; the obsolete client method
-`AuthorizationServiceClient.RequestAccessTokenAsync` was removed in 2.1. When a provider is configured, the service still
+`FinishRequestToken`. The client uses `StartRequestTokenAsync` and
+`FinishRequestTokenAsync`. When a provider is configured, the service still
 dispatches the wire method to
 `IAccessTokenProvider.RequestAccessTokenAsync` so v1.04 clients continue to
 work.

@@ -79,9 +79,7 @@ write failures report the actual path and error in Debug output.
 
 Ordinary `ILogger` event IDs, including source-generated class offsets, are
 identifiers rather than trace masks; their trace category comes from the log
-level. The `Utils.Trace(int traceMask, ...)` and `Utils.Log(int traceMask, ...)`
-APIs that carried an explicit category were removed in 2.1; log through an
-`ITelemetryContext` logger instead. For direct `ILogger` compatibility
+level. Log through an `ITelemetryContext` logger. For direct `ILogger` compatibility
 calls, an `EventId` whose number **and name** match a `Utils.TraceMasks` constant
 (for example, `new EventId(Utils.TraceMasks.ServiceDetail, "ServiceDetail")`)
 also selects that legacy category. A matching number alone does not.
@@ -667,9 +665,8 @@ A handful of static utilities still exist and take the telemetry
 context as an additional argument. These are progressively being
 removed:
 
-- `CertificateFactory.Create / CreateCertificate / CreateCertificateWith{,PEM}PrivateKey`
-  were removed in 2.1. Use `Certificate.FromRawData(...)`, the
-  `ICertificateFactory` / `ICertificateIssuer` interfaces, or their
+- Certificates are created and loaded through `Certificate.FromRawData(...)`,
+  the `ICertificateFactory` / `ICertificateIssuer` interfaces, or their
   `DefaultCertificateFactory.Instance` / `DefaultCertificateIssuer.Instance`
   singletons. See [CertificateManager](CertificateManager.md).
 - Any remaining public-static method that gained an `ITelemetryContext`

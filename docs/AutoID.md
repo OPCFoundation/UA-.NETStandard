@@ -273,8 +273,8 @@ receives the stand-alone runtime, so configuration code can be shared by both
 hosting paths. `Opc.Ua.AutoID.Server` references only the Machinery model for component
 identification. A stand-alone server loads only the DI and AutoID models.
 
-The obsolete `AddAutoIdToMachinery` alias was removed in 2.1. Use `AddAutoIdModel`
-and register owner configuration before dependent reader callbacks.
+Use `AddAutoIdModel` and register owner configuration before dependent reader
+callbacks.
 
 For a plain DI owner, use `AddOpcUaDi().AddAutoIdModel()` and
 `ConfigureAutoIdFor<DiNodeManager>`. The

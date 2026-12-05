@@ -199,7 +199,7 @@ Pass each returned `ITransportWaitingConnection` to the session factory for the 
 
 `StartServiceAsync` validates and prepares the complete listener set before it changes a running service. If activation fails after existing listeners have stopped, the manager recreates and reopens the previous configuration. Cancellation cleans partially initialized candidates and either preserves or restores the prior service. Use `await manager.StopServiceAsync(...)` for an explicit stop and `await manager.DisposeAsync()` (or `await using`) for teardown.
 
-The obsolete synchronous `StartService` and `RegisterWaitingConnection` APIs were removed in 2.1; use `StartServiceAsync` and `RegisterWaitingConnectionAsync`. The synchronous `Dispose` remains as a compatibility wrapper for `using`-based callers and may block a caller thread; prefer `DisposeAsync`.
+Start the service and register waiting connections with `StartServiceAsync` and `RegisterWaitingConnectionAsync`. The synchronous `Dispose` remains as a compatibility wrapper for `using`-based callers and may block a caller thread; prefer `DisposeAsync`.
 
 ## Server-side dependency injection
 

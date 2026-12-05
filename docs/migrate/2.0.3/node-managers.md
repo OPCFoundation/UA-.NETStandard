@@ -212,7 +212,7 @@ wrapped address-space construction and runtime edits in `lock (Lock) { … }`.
 - Service operations are serialized where they must be: writes through an
   awaitable write semaphore, monitored-item management through its own
   semaphore. See
-  [Locking strategy](../../AsyncServerSupport.md#locking-strategy-vs-customnodemanager2).
+  [Locking strategy](../../AsyncServerSupport.md#locking-strategy).
 
 So when porting:
 

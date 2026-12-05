@@ -177,8 +177,7 @@ Once the type system is loaded, reading complex type values is straightforward:
 NodeId nodeId = NodeId.Parse("ns=2;s=MyCustomStructVariable");
 DataValue dataValue = await session.ReadValueAsync(nodeId);
 
-// The value is automatically decoded to a .NET type
-// Note: DataValue.Value was removed in 2.1. Use WrappedValue (Variant) instead.
+// The value is automatically decoded to a .NET type in WrappedValue (Variant)
 if (dataValue.WrappedValue.TryGetValue(out ExtensionObject extensionObject))
 {
     // Access the structured data

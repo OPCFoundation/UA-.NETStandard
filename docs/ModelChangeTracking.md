@@ -553,9 +553,7 @@ every event. The cache is invalidated when:
 If you publish events via your own helper that pushes directly into a
 list of `IEventMonitoredItem`, use
 `EventManager.ReportEventAsync(event, nodeManager, items, ct)` — it
-applies the same per-item permission gate before queueing. The legacy
-`EventManager.ReportEvent(IFilterTarget, IList<IEventMonitoredItem>)`
-overload, obsolete in 2.0 because it bypassed the gate, was removed in 2.1.
+applies the same per-item permission gate before queueing.
 
 ### The `Affected` array is NOT filtered
 

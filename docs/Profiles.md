@@ -285,8 +285,7 @@ canonical URI string before claiming a facet):
 - **Complex Types** — Custom structures and enumerations; see
   [Complex Types](ComplexTypes.md).
 - **Async server NodeManagers** — TAP-based `AsyncCustomNodeManager` is the
-  base for custom NodeManagers; the synchronous `CustomNodeManager2` was
-  removed in 2.1. See [Async Server Support](AsyncServerSupport.md).
+  base for custom NodeManagers. See [Async Server Support](AsyncServerSupport.md).
 - **Session-less invocation** (Part 4 §6.3) - opt-in invocation of the permitted
   service sets through the existing identity/authorization pipeline; this does
   not enable session-less subscriptions. See [Session-less invocation](SessionlessInvocation.md).

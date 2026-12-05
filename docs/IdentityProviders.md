@@ -56,7 +56,7 @@ servers register `IUserTokenAuthenticator` instances directly.
   - [Encrypted token secret size limits](#encrypted-token-secret-size-limits)
 - [How-to: server-side authentication](#how-to-server-side-authentication)
 - [How-to: client-side provider selection](#how-to-client-side-provider-selection)
-- [How-to: migrate from `SessionManager.ImpersonateUser`](#how-to-migrate-from-sessionmanagerimpersonateuser)
+- [How-to: validate a user token type](#how-to-validate-a-user-token-type)
   - [1. Implement an authenticator for that token type](#1-implement-an-authenticator-for-that-token-type)
   - [2. Register via dependency injection or the server registry](#2-register-via-dependency-injection-or-the-server-registry)
 - [Implementing your own provider](#implementing-your-own-provider)
@@ -959,13 +959,9 @@ without encryption. Prefer an encrypted policy whenever the device offers one,
 and enable this only where the network traffic is encrypted in some other
 manner, such as a VPN.
 
-## How-to: migrate from `SessionManager.ImpersonateUser`
+## How-to: validate a user token type
 
-The event was marked `[Obsolete]` in 2.0 and removed in 2.1. Move
-validation into one `IUserTokenAuthenticator` per token type. For the
-legacy event code and the full migration table, see the
-[2.0 version of this guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/IdentityProviders.md#how-to-migrate-from-sessionmanagerimpersonateuser)
-and [Removed obsolete API](MigrationGuide.md#removed-obsolete-api).
+The server validates each user token type with one `IUserTokenAuthenticator`.
 
 ### 1. Implement an authenticator for that token type
 

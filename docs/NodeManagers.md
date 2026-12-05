@@ -179,9 +179,7 @@ await builder.Build().RunAsync();
 `AddOpcUa()` registers a `ServiceProviderTelemetryContext` that adapts
 the host's `ILoggerFactory` to `ITelemetryContext` — no separate logging
 pipeline is required. `IOpcUaServerBuilder.AddNodeManager<T>()` registers
-an `IAsyncNodeManagerFactory`. The synchronous `AddSyncNodeManager<T>()` and
-`INodeManagerFactory` were removed in 2.1 (see
-[the node manager migration notes](migrate/2.0.3/node-managers.md)). For advanced configuration (custom security
+an `IAsyncNodeManagerFactory`. For advanced configuration (custom security
 policies, additional builder calls), set `OpcUaServerOptions.ConfigureBuilder`.
 
 That's the whole server. The Boiler version is in
@@ -362,24 +360,20 @@ manager as a normal startup factory and ignore the provider.
 monitoring, and synchronization infrastructure. For application models, prefer
 source-generated managers or an application-owned `AsyncCustomNodeManager`.
 
-> [!WARNING]
-> In 2.1, `CustomNodeManager2`, `INodeManagerFactory`, `AsyncNodeManagerAdapter`, and the
-> master and server members that register or return synchronous node managers were removed.
-> The synchronous `INodeManager`, `INodeManager2` and `INodeManager3` interfaces remain only as
-> the `[Obsolete]` view returned by `IAsyncNodeManager.SyncNodeManager`. Mentions of
-> `CustomNodeManager2` elsewhere in this guide describe the 2.0 behavior. See
-> [Migrating to the asynchronous node manager API](migrate/2.0.3/node-managers.md).
+> [!NOTE]
+> The synchronous `INodeManager`, `INodeManager2` and `INodeManager3` interfaces exist only as
+> the `[Obsolete]` view returned by `IAsyncNodeManager.SyncNodeManager`.
 
 ### Storage and data structures
 
-| Concern | CoreNodeManager / AsyncCustomNodeManager | CustomNodeManager2 (2.0) |
-| :--- | :--- | :--- |
-| Nodes | `NodeState` instances indexed by `PredefinedNodes` | `NodeState` instances indexed by `PredefinedNodes` |
-| Service handles | Validated `NodeHandle` objects | Validated `NodeHandle` objects |
-| Namespace ownership | Core owns built-in routes; application managers declare their namespaces | Application managers declare their namespaces |
-| Synchronization | Awaitable manager operations and privately synchronized node state | Synchronous manager operations and privately synchronized node state |
+| Concern | CoreNodeManager / AsyncCustomNodeManager |
+| :--- | :--- |
+| Nodes | `NodeState` instances indexed by `PredefinedNodes` |
+| Service handles | Validated `NodeHandle` objects |
+| Namespace ownership | Core owns built-in routes; application managers declare their namespaces |
+| Synchronization | Awaitable manager operations and privately synchronized node state |
 
-Neither design exposes a node's internal lock. Follow the
+The manager does not expose a node's internal lock. Follow the
 [threading contract](#threading-contract-for-nodes-and-browsers), not an external
 `lock (node)`.
 
@@ -704,8 +698,8 @@ browsing needs.
 An **`INodeBrowser` is single-consumer.** It performs no synchronization of its own and belongs
 to whoever created it. Where a browser outlives a single service call — the instance parked in a
 continuation point for `BrowseNext` — its owner serializes access to it: `AsyncCustomNodeManager`
-does so through the continuation point's `BrowserContext`. A derived browser must not add locking of its own; `NodeBrowser` no longer
-exposes one to inherit (see [migration](migrate/2.0.x/node-states.md)).
+does so through the continuation point's `BrowserContext`. A derived browser must not add locking of its own; `NodeBrowser` does not
+expose one to inherit.
 
 An **`INodeBrowser` is iterated through `NextAsync`** by the async server paths. `Next()` and
 `NextAsync(CancellationToken)` drain the same sequence, and the default `NextAsync` simply wraps
@@ -873,7 +867,6 @@ namespaces and other candidate contributions remain private and are discarded on
 Restarting with the same declarations reproduces their order. Runtime additions reserve nothing
 in the serving namespace table until publication, including their declared namespace strings.
 
-The preconstructed-manager constructors, obsolete in 2.0, are no longer public in 2.1.
 Preconstructed applications cannot be registered at startup: their construction cannot be
 retroactively isolated from the serving metadata. Register a factory instead:
 
@@ -1056,8 +1049,8 @@ Derived `MasterNodeManager` instances override
 dispatcher passes the operation's context, so an override that calls the base
 implementation resolves against the caller's pinned routing image and readiness.
 The context-free `IMasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)`
-is no longer an override point in 2.1; it calls the context overload with a null
-context, which resolves on the live routing image.
+is not an override point; it calls the context overload with a null context,
+which resolves on the live routing image.
 
 The direct `NodeManagerReadinessScopeTests` controls verify exact-generation
 authority and collection of the completed initializer's server and generation.
@@ -1078,29 +1071,27 @@ Each declaration carries a `// Ambient (<disposition>): <reason>` comment that
 matches its row.
 
 Explicit parameters or context objects replace an ambient slot wherever the
-call chain is internal. Where a released contract sat between the code that sets
-a slot and the code that reads it, the contract gained an overload that carries
-the state, the old member became `[Obsolete]` in 2.0, and the slot was removed.
-2.1 removed those members, except the context-free `ISessionContinuationPoints`
-history save and restore methods, which remain obsolete and lose the guarantee
-the slot provided; see the migration guide. The `Removal` column records one of
-these dispositions:
+call chain is internal. Where a public contract sits between the code that sets
+the state and the code that reads it, the contract carries the state explicitly.
+The exception is the context-free `ISessionContinuationPoints` history save and
+restore methods: they are obsolete and do not get the request attribution described
+below. The `Removal` column records one of these dispositions:
 
 | Disposition | Meaning | Slots |
 | --- | --- | --- |
 | keep | The slot serves a public callback, event, extension point or re-entrant API that the server does not plan to change | operation admission, `DisposeAsyncCore` admission, permission-read snapshot, push certificate rotation collector, NodeVersion guard, user-change attribution, restored-queue staging, event propagation, `AmbientMessageContext` |
 | reference | The field holds another field's slot | `NodeManagerAmbientScope<T>` |
 
-These slots were removed, together with their replacements:
+This state is passed explicitly instead of through an ambient slot:
 
-| Removed slot | Explicit replacement | Former member (obsolete in 2.0, removed in 2.1 unless noted) |
-| --- | --- | --- |
-| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` | `ISessionContinuationPoints.SaveHistory[Async]`, `RestoreHistory[Async]` (still present, obsolete) |
-| `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` | `AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)` |
-| All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` | the old `SubscribeToEventsAsync` hook, `IAsyncNodeManager.SubscribeToAllEventsAsync` |
-| Legacy virtual lookup context | `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` | `MasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)` as an override point |
-| Session-close callback permit | the `OperationContext` passed to `SessionClosingAsync` carries the permit | none; context-free re-entry no longer borrows the closing admission |
-| Namespace getter decision window | a route-preparation thread marker (the getter is synchronous) | none |
+| State | Explicit carrier |
+| --- | --- |
+| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` |
+| `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` |
+| All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` |
+| Virtual lookup context | `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
+| Session-close callback permit | the `OperationContext` passed to `SessionClosingAsync`; context-free re-entry does not borrow the closing admission |
+| Namespace getter decision window | a route-preparation thread marker (the getter is synchronous) |
 
 One session can carry several concurrent HistoryRead requests. A saved or
 restored history continuation point must therefore be attributed to its
@@ -1322,8 +1313,7 @@ protected system slots are rejected before factories run. `Reload` and
 `Replace` name the same operation. Their default transition mode is `Migrate`;
 see [reload modes](#reload-modes) for monitored-item behavior.
 
-Use an `IAsyncNodeManagerFactory` for candidates. The synchronous factory
-adapter `LifecycleChangeExtensions.AsAsync` was removed in 2.1.
+Use an `IAsyncNodeManagerFactory` for candidates.
 
 A factory that captures state from the generation it succeeds can implement
 `IRegistrationBoundNodeManagerFactory`. Its `ExpectedRegistration` names that
@@ -2526,8 +2516,7 @@ namespace (legacy MSBuild mode) or the user class's namespace
     namespace or swap in a manager subclass.
 
 `StandardServer.AddNodeManager` takes an `IAsyncNodeManagerFactory`, so the
-generated async factory binds to it directly. The `INodeManagerFactory`
-overload (obsolete since 2.0.3) was removed in 2.1.
+generated async factory binds to it directly.
 
 #### The generated activation pipeline
 
@@ -2867,8 +2856,8 @@ The builder exposes:
 `INodeManagerBuilder.NodeManager` is typed as `IAsyncNodeManager`. Cast it
 to your concrete manager type if you need direct access.
 `builder.NodeManager.SyncNodeManager` still returns the synchronous
-`INodeManager` facade for legacy interop, but `INodeManager` is obsolete
-since 2.0.3; prefer the asynchronous members.
+`INodeManager` facade for legacy interop, but `INodeManager` is obsolete;
+prefer the asynchronous members.
 
 Ordinary `Node(...)` / `Variable(...)` resolution happens **once**
 during `CreateAddressSpaceAsync`, against the in-memory predefined-node

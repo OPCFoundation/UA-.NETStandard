@@ -19,7 +19,6 @@ to enable it on a server built with this stack.
   - [Anonymous requests and the channel](#anonymous-requests-and-the-channel)
 - [Answers without the feature](#answers-without-the-feature)
 - [Limiting concurrent requests](#limiting-concurrent-requests)
-- [The removed handler](#the-removed-handler)
 - [Calling the server](#calling-the-server)
 
 ## Which Services
@@ -180,14 +179,6 @@ services.AddOpcUa()
   accept (see [Which Services](#which-services)), are not counted.
 - The limits are read for every request, so changing the options applies to the
   next request. Requests that run keep their place.
-
-## The removed handler
-
-The obsolete `ISessionManager.ValidateSessionLessRequest` event was removed
-in 2.1. Register an `IUserTokenAuthenticator` for the issued JWT token type
-instead (`services.AddIdentityAuthenticator<T>()` or
-`IdentityRegistry.Register(...)`); see [IdentityProviders.md](IdentityProviders.md),
-and enable the feature with `AddSessionlessInvocation`.
 
 ## Calling the server
 
