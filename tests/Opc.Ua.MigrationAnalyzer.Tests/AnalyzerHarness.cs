@@ -58,8 +58,26 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
                 return [];
             }
             return [.. Directory.EnumerateFiles(runtimeDir, "*.dll")
-                .Where(IsBclAssembly)
+                .Where(p => IsBclAssembly(p) && IsAssemblyFile(p))
                 .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))];
+        }
+
+        // The .NET Framework directory also holds native DLLs whose names start with
+        // System (System.EnterpriseServices.Wrapper / .Thunk); referencing them fails
+        // the compilation with CS0009 / CS1509.
+        private static bool IsAssemblyFile(string path)
+        {
+            try
+            {
+                using FileStream stream = File.OpenRead(path);
+                using var reader = new System.Reflection.PortableExecutable.PEReader(stream);
+                return reader.HasMetadata &&
+                    System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(reader).IsAssembly;
+            }
+            catch (BadImageFormatException)
+            {
+                return false;
+            }
         }
 
         private static bool IsBclAssembly(string path)
