@@ -54,8 +54,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             OperationalModeEnum mode = ToIntentOperationalMode(source);
             intentController.OperationalMode.Value = mode;
-            if (intentController.OperationalMode.OnReadValueAsync == null &&
-                intentController.OperationalMode.OnSimpleReadValueAsync == null)
+            if (intentController.OperationalMode.ValueSource is not CallbackValueSource { Read: not null })
             {
                 RoboticsBuilderUtilities.BindRead(
                     intentController.OperationalMode,

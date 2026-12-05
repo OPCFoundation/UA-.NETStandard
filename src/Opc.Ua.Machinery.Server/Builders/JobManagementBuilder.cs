@@ -203,7 +203,7 @@ namespace Opc.Ua.Machinery.Server.Builders
             m_binder.InitializeOrderVariables(
                 control,
                 m_catalog?.MaxDownloadableJobOrders ?? 0);
-            control.JobOrderList!.OnSimpleReadValue = ReadJobOrderList;
+            control.JobOrderList!.ValueSource = VariableValueSource.Callback(ReadJobOrderList);
             m_jobOrderList = control.JobOrderList;
 
             IIsa95JobResponseProviderV2? responseProvider = m_boundResponseProvider;
@@ -223,7 +223,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                 if (State.JobOrderResults.JobOrderResponseList is { } responseList)
                 {
                     responseList.Value = [];
-                    responseList.OnSimpleReadValue = ReadJobOrderResponseList;
+                    responseList.ValueSource = VariableValueSource.Callback(ReadJobOrderResponseList);
                     m_jobResponseList = responseList;
                 }
             }
@@ -513,8 +513,8 @@ namespace Opc.Ua.Machinery.Server.Builders
         }
 
         private ServiceResult ReadJobOrderList(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             ArrayOf<V2.ISA95JobOrderAndStateDataType> snapshot;
@@ -577,8 +577,8 @@ namespace Opc.Ua.Machinery.Server.Builders
         }
 
         private ServiceResult ReadJobOrderResponseList(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             ArrayOf<V2.ISA95JobResponseDataType> snapshot;

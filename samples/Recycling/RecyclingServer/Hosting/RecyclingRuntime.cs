@@ -128,24 +128,24 @@ namespace Opc.Ua.Recycling
                         throw new InvalidOperationException("Coordinator model was not loaded.");
                 state.LineId!.Value = m_options.LineId;
                 BindReads(state.State!, state.Available!);
-                state.Execute!.OnCallAsync = async (callContext, _, _, command, ct) =>
+                state.Execute!.OnCall = async (callContext, _, _, command) =>
                 {
                     RecyclingCommandOutcome outcome = await Coordinator.ExecuteAsync(
-                        m_authorization.Resolve(callContext),
+                        m_authorization.Resolve(callContext.SystemContext),
                         RecyclingModelMapping.FromWire(command),
-                        ct).ConfigureAwait(false);
+                        callContext.CancellationToken).ConfigureAwait(false);
                     return new ExecuteCommandMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
                         Outcome = RecyclingModelMapping.ToWire(outcome)
                     };
                 };
-                state.ReadSnapshot!.OnCallAsync = (callContext, _, _, ct) =>
-                    ReadSnapshotAsync(callContext, ct);
-                state.ReadGenealogy!.OnCallAsync = (callContext, _, _, afterId, maximum, ct) =>
+                state.ReadSnapshot!.OnCall = (callContext, _, _) =>
+                    ReadSnapshotAsync(callContext.SystemContext, callContext.CancellationToken);
+                state.ReadGenealogy!.OnCall = (callContext, _, _, afterId, maximum) =>
                 {
-                    m_authorization.Resolve(callContext);
-                    ct.ThrowIfCancellationRequested();
+                    m_authorization.Resolve(callContext.SystemContext);
+                    callContext.CancellationToken.ThrowIfCancellationRequested();
                     return new ValueTask<ReadGenealogyMethodStateResult>(new ReadGenealogyMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
@@ -162,11 +162,11 @@ namespace Opc.Ua.Recycling
                 state.Process!.Value = (ProcessEnum)m_options.Process;
                 state.CompanionBindingsComplete!.Value = m_adapter.CompanionBindingsComplete;
                 BindReads(state.State!, state.Available!);
-                state.ReadSnapshot!.OnCallAsync = (callContext, _, _, ct) =>
-                    ReadSnapshotAsync(callContext, ct);
-                state.ForwardCommand!.OnCallAsync = async (callContext, _, _, command, ct) =>
+                state.ReadSnapshot!.OnCall = (callContext, _, _) =>
+                    ReadSnapshotAsync(callContext.SystemContext, callContext.CancellationToken);
+                state.ForwardCommand!.OnCall = async (callContext, _, _, command) =>
                 {
-                    RecyclingPrincipal user = m_authorization.Resolve(callContext);
+                    RecyclingPrincipal user = m_authorization.Resolve(callContext.SystemContext);
                     RecyclingCommand request = RecyclingModelMapping.FromWire(command);
                     if (user.Access is not (RecyclingAccess.Operator or RecyclingAccess.SimulatorAdministrator) ||
                         request.Process != m_options.Process ||
@@ -177,7 +177,8 @@ namespace Opc.Ua.Recycling
                             StatusCodes.BadUserAccessDenied,
                             "A view forwards only authorized controls for its own process.");
                     }
-                    RecyclingCommandOutcome outcome = await m_forwarder.ForwardAsync(user, request, ct)
+                    RecyclingCommandOutcome outcome = await m_forwarder
+                        .ForwardAsync(user, request, callContext.CancellationToken)
                         .ConfigureAwait(false);
                     return new ExecuteCommandMethodStateResult
                     {
@@ -476,14 +477,13 @@ namespace Opc.Ua.Recycling
             snapshot.UserAccessLevel = AccessLevels.CurrentRead;
             snapshot.OnReadUserAccessLevel = ReadUserAccessLevel;
             snapshot.MinimumSamplingInterval = 100;
-            snapshot.OnReadValueAsync = (_, _, indexRange, encoding, ct) =>
+            snapshot.ValueSource = new CallbackValueSource((context, _, request) =>
             {
-                ct.ThrowIfCancellationRequested();
-                if (!indexRange.IsNull || !encoding.IsNull)
+                context.CancellationToken.ThrowIfCancellationRequested();
+                if (!request.IndexRange.IsNull || !request.DataEncoding.IsNull)
                 {
-                    return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                        new ServiceResult(StatusCodes.BadDataEncodingUnsupported),
-                        Variant.Null, StatusCodes.BadDataEncodingUnsupported, DateTimeUtc.MinValue));
+                    return new ValueTask<ValueReadResult>(
+                        ValueReadResult.FromError(StatusCodes.BadDataEncodingUnsupported));
                 }
                 ProjectionFrame? frame = Volatile.Read(ref m_projection);
                 StatusCode status = m_options.Role == RecyclingHostRole.ProcessView &&
@@ -494,24 +494,23 @@ namespace Opc.Ua.Recycling
                     : m_options.Role == RecyclingHostRole.ProcessView && StatusCode.IsBad(MembershipStatusCode)
                         ? MembershipStatusCode
                         : StatusCodes.BadNoCommunication;
-                return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                    ServiceResult.Good,
+                return new ValueTask<ValueReadResult>(new ValueReadResult(
                     frame == null ? Variant.Null : Variant.FromStructure(frame.Wire),
                     status,
                     frame?.Snapshot.SourceTimestampUtc ?? DateTime.UnixEpoch));
-            };
+            });
             available.AccessLevel = AccessLevels.CurrentRead;
             available.UserAccessLevel = AccessLevels.CurrentRead;
             available.OnReadUserAccessLevel = ReadUserAccessLevel;
             available.MinimumSamplingInterval = 100;
-            available.OnReadValueAsync = (_, _, _, _, ct) =>
+            available.ValueSource = new CallbackValueSource((context, _, _) =>
             {
-                ct.ThrowIfCancellationRequested();
+                context.CancellationToken.ThrowIfCancellationRequested();
                 ProjectionFrame? frame = Volatile.Read(ref m_projection);
-                return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                    ServiceResult.Good, Variant.From(IsAvailable), StatusCodes.Good,
+                return new ValueTask<ValueReadResult>(new ValueReadResult(
+                    Variant.From(IsAvailable), StatusCodes.Good,
                     frame?.Snapshot.SourceTimestampUtc ?? DateTime.UnixEpoch));
-            };
+            });
         }
 
         private ServiceResult ReadUserAccessLevel(ISystemContext context, NodeState _, ref byte value)

@@ -139,9 +139,9 @@ namespace Opc.Ua.LADS.Server
                 .AddDeviceProgramRunId(context)
                 .AddCurrentProgramTemplate(context);
             ResetActiveProgram();
-            active.CurrentRuntime!.OnSimpleReadValue = ReadCurrentRuntime;
-            active.CurrentStepRuntime!.OnSimpleReadValue = ReadCurrentStepRuntime;
-            active.CurrentPauseTime!.OnSimpleReadValue = ReadCurrentPauseTime;
+            active.CurrentRuntime!.ValueSource = VariableValueSource.Callback(ReadCurrentRuntime);
+            active.CurrentStepRuntime!.ValueSource = VariableValueSource.Callback(ReadCurrentStepRuntime);
+            active.CurrentPauseTime!.ValueSource = VariableValueSource.Callback(ReadCurrentPauseTime);
         }
 
         /// <inheritdoc/>
@@ -1641,7 +1641,7 @@ namespace Opc.Ua.LADS.Server
         /// <summary>
         /// Computes processing time on read without a polling task.
         /// </summary>
-        private ServiceResult ReadCurrentRuntime(ISystemContext context, NodeState node, ref Variant value)
+        private ServiceResult ReadCurrentRuntime(NodeCallbackContext context, BaseVariableState node, ref Variant value)
         {
             if (ActiveRun is LadsProgramRun run)
             {
@@ -1653,7 +1653,7 @@ namespace Opc.Ua.LADS.Server
         /// <summary>
         /// Computes step processing time on read.
         /// </summary>
-        private ServiceResult ReadCurrentStepRuntime(ISystemContext context, NodeState node, ref Variant value)
+        private ServiceResult ReadCurrentStepRuntime(NodeCallbackContext context, BaseVariableState node, ref Variant value)
         {
             if (ActiveRun is LadsProgramRun run)
             {
@@ -1665,7 +1665,7 @@ namespace Opc.Ua.LADS.Server
         /// <summary>
         /// Computes accumulated pause time on read.
         /// </summary>
-        private ServiceResult ReadCurrentPauseTime(ISystemContext context, NodeState node, ref Variant value)
+        private ServiceResult ReadCurrentPauseTime(NodeCallbackContext context, BaseVariableState node, ref Variant value)
         {
             if (ActiveRun is LadsProgramRun run)
             {

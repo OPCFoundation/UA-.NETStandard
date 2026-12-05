@@ -866,8 +866,7 @@ namespace Opc.Ua.WotCon.Server.Assets
             foreach (KeyValuePair<NodeId, (BaseDataVariableState Variable, WotPropertyTag _)> kv in entry.Properties)
             {
                 BaseDataVariableState variable = kv.Value.Variable;
-                variable.OnSimpleReadValueAsync = null;
-                variable.OnSimpleWriteValueAsync = null;
+                variable.ValueSource = VariableValueSource.Stored;
                 variable.StatusCode = StatusCodes.BadNodeIdUnknown;
                 entry.Asset.RemoveReference(variable.ReferenceTypeId, isInverse: false, variable.NodeId);
                 variable.RemoveReference(variable.ReferenceTypeId, isInverse: true, entry.Asset.NodeId);
@@ -879,7 +878,7 @@ namespace Opc.Ua.WotCon.Server.Assets
             foreach (KeyValuePair<NodeId, (MethodState Method, WotActionTag _)> kv in entry.Actions)
             {
                 MethodState method = kv.Value.Method;
-                method.OnCallMethod2Async = null;
+                method.OnCall = null;
                 method.Executable = false;
                 method.UserExecutable = false;
                 entry.Asset.RemoveReference(method.ReferenceTypeId, isInverse: false, method.NodeId);
@@ -962,20 +961,19 @@ namespace Opc.Ua.WotCon.Server.Assets
             {
                 variable.Value = Variant.Null;
                 variable.StatusCode = StatusCodes.BadConfigurationError;
-                variable.OnSimpleReadValueAsync = static (_, _, _) =>
-                    new ValueTask<AttributeSimpleReadResult>(
-                        new AttributeSimpleReadResult(StatusCodes.BadConfigurationError, Variant.Null));
+                variable.ValueSource = new CallbackValueSource(static (_, _, _) =>
+                    new ValueTask<ValueReadResult>(
+                        new ValueReadResult(Variant.Null) { Result = StatusCodes.BadConfigurationError }));
             }
             else
             {
                 variable.Value = TypeInfo.GetDefaultVariantValue(variable.DataType, variable.ValueRank);
-                variable.OnSimpleReadValueAsync = (_, _, ct) =>
-                    ReadFromProviderAsync(entry, tag, ct);
-                if (!property.ReadOnly)
-                {
-                    variable.OnSimpleWriteValueAsync = (_, _, value, ct) =>
-                        WriteToProviderAsync(entry, tag, value, ct);
-                }
+                variable.ValueSource = new CallbackValueSource(
+                    (context, _, _) => ReadFromProviderAsync(entry, tag, context.CancellationToken),
+                    property.ReadOnly
+                        ? null
+                        : (context, _, request) =>
+                            WriteToProviderAsync(entry, tag, request.Value, context.CancellationToken));
             }
 
             m_manager.AddAssetInteractionNode(variable);
@@ -1061,14 +1059,8 @@ namespace Opc.Ua.WotCon.Server.Assets
                 action.ConditionAction,
                 action.ActsOn);
 
-            method.OnCallMethod2Async = (
-                _,
-                _,
-                _,
-                inputArguments,
-                outputArguments,
-                ct) =>
-                InvokeActionAsync(entry, tag, inputArguments, outputArguments, ct);
+            method.OnCall = (context, call) =>
+                InvokeActionAsync(entry, tag, call.InputArguments, call.OutputArguments, context.CancellationToken);
 
             m_manager.AddAssetInteractionNode(method);
             entry.Actions[nodeId] = (method, tag);
@@ -1391,7 +1383,7 @@ namespace Opc.Ua.WotCon.Server.Assets
             entry.Asset.ReportEvent(context, e);
         }
 
-        private async ValueTask<AttributeSimpleReadResult> ReadFromProviderAsync(
+        private async ValueTask<ValueReadResult> ReadFromProviderAsync(
             AssetEntry entry,
             WotPropertyTag tag,
             CancellationToken ct)
@@ -1399,19 +1391,18 @@ namespace Opc.Ua.WotCon.Server.Assets
             IWotAssetProvider? provider = entry.Provider;
             if (provider == null)
             {
-                return new AttributeSimpleReadResult(StatusCodes.BadNotConnected, Variant.Null);
+                return new ValueReadResult(Variant.Null) { Result = StatusCodes.BadNotConnected };
             }
             try
             {
                 (ServiceResult status, Variant value) = await provider.ReadAsync(tag, ct).ConfigureAwait(false);
-                return new AttributeSimpleReadResult(status, value);
+                return new ValueReadResult(value) { Result = status };
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 m_logger.ReadFailed(ex, entry.Name, tag.Name);
-                return new AttributeSimpleReadResult(
-                    ToClientStatus(ex, StatusCodes.BadCommunicationError, "Asset property read"),
-                    Variant.Null);
+                return ValueReadResult.FromError(
+                    ToClientStatus(ex, StatusCodes.BadCommunicationError, "Asset property read"));
             }
         }
 
@@ -1443,7 +1434,7 @@ namespace Opc.Ua.WotCon.Server.Assets
             AssetEntry entry,
             WotActionTag tag,
             ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments,
+            Variant[] outputArguments,
             CancellationToken ct)
         {
             IWotAssetProvider? provider = entry.Provider;
@@ -1463,10 +1454,9 @@ namespace Opc.Ua.WotCon.Server.Assets
                 ServiceResult status = await provider.InvokeActionAsync(
                     tag, inputCopy, outputBuffer, ct).ConfigureAwait(false);
 
-                outputArguments.Clear();
-                for (int i = 0; i < outputBuffer.Length; i++)
+                for (int i = 0; i < outputBuffer.Length && i < outputArguments.Length; i++)
                 {
-                    outputArguments.Add(outputBuffer[i]);
+                    outputArguments[i] = outputBuffer[i];
                 }
                 return status;
             }

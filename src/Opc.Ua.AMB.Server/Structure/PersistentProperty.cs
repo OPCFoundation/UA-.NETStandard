@@ -240,16 +240,18 @@ namespace Opc.Ua.AMB.Server.Structure
                 variable.UserAccessLevel |= AccessLevels.CurrentReadOrWrite;
             }
             var binding = new PersistentProperty(variable, store, productInstanceUri, name, codec, maxLength, logger);
-            variable.OnSimpleWriteValueAsync = binding.OnWriteAsync;
+            variable.ValueSource = new CallbackValueSource(null, binding.OnWriteAsync);
             return binding;
         }
 
         private async ValueTask<AttributeWriteResult> OnWriteAsync(
-            ISystemContext context,
-            NodeState node,
-            Variant value,
-            CancellationToken cancellationToken)
+            NodeCallbackContext callContext,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
+            ISystemContext context = callContext.SystemContext;
+            Variant value = request.Value;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             if (!m_codec.TryEncode(value, out string? text))
             {
                 return new AttributeWriteResult(StatusCodes.BadTypeMismatch);

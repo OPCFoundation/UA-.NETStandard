@@ -83,9 +83,11 @@ namespace Opc.Ua.ECM.Server
                     Di.BrowseNames.Lock, context.NamespaceUris.GetIndexOrAppend(Di.Namespaces.OpcUaDi)));
                 Required(Standby.Lock).BindToLockService(Standby.NodeId, exclusiveAccess);
             }
-            Required(Standby.PauseTime).OnSimpleWriteValueAsync = WritePauseTimeAsync;
-            Required(Standby.StartPause).OnCallAsync = async (caller, method, objectId, pauseTime, ct) =>
+            Required(Standby.PauseTime).ValueSource = new CallbackValueSource(null, WritePauseTimeAsync);
+            Required(Standby.StartPause).OnCall = async (callContext, method, objectId, pauseTime) =>
             {
+                ISystemContext caller = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
                 EcmControlResult result = await ExecuteAsync(
                     caller, EcmPowerOperation.StartPause, pauseTime, 0, ct).ConfigureAwait(false);
                 return new StartPauseMethodStateResult
@@ -98,8 +100,10 @@ namespace Opc.Ua.ECM.Server
                     ReturnCode = result.ReturnCode.GetValueOrDefault()
                 };
             };
-            Required(Standby.SwitchToEnergySavingMode).OnCallAsync = async (caller, method, objectId, modeId, ct) =>
+            Required(Standby.SwitchToEnergySavingMode).OnCall = async (callContext, method, objectId, modeId) =>
             {
+                ISystemContext caller = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
                 EcmControlResult result = await ExecuteAsync(
                     caller, EcmPowerOperation.SwitchMode, 0, modeId, ct).ConfigureAwait(false);
                 return new SwitchToEnergySavingModeMethodStateResult
@@ -112,8 +116,10 @@ namespace Opc.Ua.ECM.Server
                     ReturnCode = result.ReturnCode.GetValueOrDefault()
                 };
             };
-            Required(Standby.EndPause).OnCallAsync = async (caller, method, objectId, ct) =>
+            Required(Standby.EndPause).OnCall = async (callContext, method, objectId) =>
             {
+                ISystemContext caller = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
                 EcmControlResult result = await ExecuteAsync(
                     caller, EcmPowerOperation.EndPause, 0, 0, ct).ConfigureAwait(false);
                 return new EndPauseMethodStateResult
@@ -125,8 +131,10 @@ namespace Opc.Ua.ECM.Server
             };
             if (PowerOff != null && wolProvider != null)
             {
-                Required(PowerOff.SwitchOffWOL).OnCallAsync = async (caller, method, objectId, ct) =>
+                Required(PowerOff.SwitchOffWOL).OnCall = async (callContext, method, objectId) =>
                 {
+                    ISystemContext caller = callContext.SystemContext;
+                    CancellationToken ct = callContext.CancellationToken;
                     EcmControlResult result = await ExecuteAsync(
                         caller, EcmPowerOperation.SwitchOffWol, 0, 0, ct).ConfigureAwait(false);
                     return new SwitchOffWOLMethodStateResult
@@ -227,13 +235,13 @@ namespace Opc.Ua.ECM.Server
         /// </summary>
         private void RemoveCallbacks()
         {
-            Required(Standby.PauseTime).OnSimpleWriteValueAsync = null;
-            Required(Standby.StartPause).OnCallAsync = null;
-            Required(Standby.EndPause).OnCallAsync = null;
-            Required(Standby.SwitchToEnergySavingMode).OnCallAsync = null;
+            Required(Standby.PauseTime).ValueSource = VariableValueSource.Stored;
+            Required(Standby.StartPause).OnCall = null;
+            Required(Standby.EndPause).OnCall = null;
+            Required(Standby.SwitchToEnergySavingMode).OnCall = null;
             if (PowerOff != null)
             {
-                Required(PowerOff.SwitchOffWOL).OnCallAsync = null;
+                Required(PowerOff.SwitchOffWOL).OnCall = null;
             }
         }
 
@@ -241,11 +249,13 @@ namespace Opc.Ua.ECM.Server
         /// Sends PauseTime writes through the same provider and authorization pipeline as methods.
         /// </summary>
         private async ValueTask<AttributeWriteResult> WritePauseTimeAsync(
-            ISystemContext caller,
-            NodeState node,
-            Variant value,
-            CancellationToken cancellationToken)
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
+            ISystemContext caller = context.SystemContext;
+            Variant value = request.Value;
+            CancellationToken cancellationToken = context.CancellationToken;
             if (!value.TryGetValue(out double pauseTime))
             {
                 return new AttributeWriteResult(StatusCodes.BadTypeMismatch);

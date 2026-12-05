@@ -288,7 +288,7 @@ namespace Quickstarts.ReferenceServer
             node.ClearChangeMasks(SystemContext, false);
         }
 
-        private ServiceResult OnWriteInterval(ISystemContext context, NodeState node, ref Variant value)
+        private ServiceResult OnWriteInterval(NodeCallbackContext context, BaseVariableState node, ref Variant value)
         {
             try
             {

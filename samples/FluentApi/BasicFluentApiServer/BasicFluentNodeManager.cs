@@ -38,7 +38,7 @@ namespace BasicFluentApiServer
 
             builder
                 .AddMethod("Add", devices.NodeId)
-                .OnCall(OnAdd)
+                .OnCall(MethodCall.FromSync(OnAdd))
                 .AddInputArguments(args => args
                     .Add(arg => arg
                         .WithName("a")
@@ -60,7 +60,7 @@ namespace BasicFluentApiServer
 
             builder
                 .AddMethod("Multiply", devices.NodeId)
-                .OnCall(OnMultiply)
+                .OnCall(MethodCall.FromSync(OnMultiply))
                 .AddInputArguments(
                     arg => arg
                         .WithName("a")
@@ -83,13 +83,10 @@ namespace BasicFluentApiServer
             return default;
         }
 
-        private ServiceResult OnAdd(
-            ISystemContext context,
-            MethodState method,
-            NodeId oid,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        private ServiceResult OnAdd(NodeCallbackContext context, MethodCall call)
         {
+            ArrayOf<Variant> inputArguments = call.InputArguments;
+            Variant[] outputArguments = call.OutputArguments;
             if (inputArguments.Count < 2 ||
                 !inputArguments[0].TryGetValue(out int a) ||
                 !inputArguments[1].TryGetValue(out int b))
@@ -109,18 +106,15 @@ namespace BasicFluentApiServer
             lastResult.Timestamp = DateTime.UtcNow;
             lastResult.StatusCode = StatusCodes.Good;
 
-            lastResult.ClearChangeMasks(context, false);
+            lastResult.ClearChangeMasks(context.SystemContext, false);
 
             return ServiceResult.Good;
         }
 
-        private ServiceResult OnMultiply(
-            ISystemContext context,
-            MethodState method,
-            NodeId oid,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        private ServiceResult OnMultiply(NodeCallbackContext context, MethodCall call)
         {
+            ArrayOf<Variant> inputArguments = call.InputArguments;
+            Variant[] outputArguments = call.OutputArguments;
             if (inputArguments.Count < 2 ||
                 !inputArguments[0].TryGetValue(out int a) ||
                 !inputArguments[1].TryGetValue(out int b))
@@ -140,14 +134,14 @@ namespace BasicFluentApiServer
             lastResult.Timestamp = DateTime.UtcNow;
             lastResult.StatusCode = StatusCodes.Good;
 
-            lastResult.ClearChangeMasks(context, false);
+            lastResult.ClearChangeMasks(context.SystemContext, false);
 
             return ServiceResult.Good;
         }
 
         private ServiceResult OnWriteLastResult(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             try

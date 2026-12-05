@@ -148,19 +148,27 @@ namespace Opc.Ua.AutoID.Server
                         (variable.Parent == Device.RuntimeParameters &&
                             SupportsReaderParameter(variable.BrowseName.Name))))
                 {
-                    variable.OnWriteValueAsync = async (context, node, range, value, ct) =>
+                    variable.ValueSource = new CallbackValueSource(null, async (context, node, request) =>
                     {
-                        if (!range.IsNull)
+                        if (!request.IndexRange.IsNull)
                         {
                             return new AttributeWriteResult(StatusCodes.BadIndexRangeInvalid);
                         }
-                        ServiceResult result = await WriteParameterAsync(variable, value, ct).ConfigureAwait(false);
+                        ServiceResult result = await WriteParameterAsync(variable, request.Value, context.CancellationToken)
+                            .ConfigureAwait(false);
                         return new AttributeWriteResult(result) { SuppressCacheUpdate = true };
+                    })
+                    {
+                        SupportsIndexRangeWrites = true
                     };
                 }
             }
-            Device.ScanActive?.OnWriteValueAsync = async (context, node, range, value, ct) =>
+            Device.ScanActive?.ValueSource = new CallbackValueSource(null, async (callContext, node, request) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
+                NumericRange range = request.IndexRange;
+                Variant value = request.Value;
                 if (!range.IsNull || !value.TryGetValue(out bool active))
                 {
                     return new AttributeWriteResult(range.IsNull
@@ -198,6 +206,9 @@ namespace Opc.Ua.AutoID.Server
                 {
                     m_operations.Exit();
                 }
+            })
+            {
+                SupportsIndexRangeWrites = true
             };
         }
 

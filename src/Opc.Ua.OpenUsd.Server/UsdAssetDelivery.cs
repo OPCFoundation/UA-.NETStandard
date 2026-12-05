@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.XRegistry;
@@ -326,42 +327,46 @@ namespace Opc.Ua.OpenUsd.Server
                 m_bytes = bytes;
             }
 
-            public ServiceResult OnOpen(ISystemContext context, MethodState method,
-                NodeId objectId, byte mode, ref uint fileHandle)
+            public ValueTask<OpenMethodStateResult> OnOpen(NodeCallbackContext context, OpenMethodState method,
+                NodeId objectId, byte mode)
             {
                 // Part 5 Open mode: bit 0 = Read. Reject write/append/erase (this is read-only).
                 if ((mode & 0x01) == 0 || (mode & 0x06) != 0)
                 {
-                    fileHandle = 0;
-                    return ServiceResult.Create(StatusCodes.BadInvalidArgument,
-                        "This file is read-only; open with Read mode only.");
+                    return new ValueTask<OpenMethodStateResult>(ServiceResult.Create(StatusCodes.BadInvalidArgument,
+                        "This file is read-only; open with Read mode only."));
                 }
+                uint fileHandle;
                 lock (m_gate)
                 {
                     if (m_positions.Count >= MaxConcurrentHandles)
                     {
-                        fileHandle = 0;
-                        return ServiceResult.Create(StatusCodes.BadTooManyOperations,
-                            "Too many concurrent file handles.");
+                        return new ValueTask<OpenMethodStateResult>(ServiceResult.Create(
+                            StatusCodes.BadTooManyOperations,
+                            "Too many concurrent file handles."));
                     }
                     fileHandle = ++m_nextHandle;
                     m_positions[fileHandle] = 0;
                 }
-                return ServiceResult.Good;
+                return new ValueTask<OpenMethodStateResult>(
+                    new OpenMethodStateResult { ServiceResult = ServiceResult.Good, FileHandle = fileHandle });
             }
 
-            public ServiceResult OnRead(ISystemContext context, MethodState method,
-                NodeId objectId, uint fileHandle, int length, ref ByteString data)
+            public ValueTask<ReadMethodStateResult> OnRead(NodeCallbackContext context, ReadMethodState method,
+                NodeId objectId, uint fileHandle, int length)
             {
                 if (length < 0)
                 {
-                    return ServiceResult.Create(StatusCodes.BadInvalidArgument, "Negative length.");
+                    return new ValueTask<ReadMethodStateResult>(
+                        ServiceResult.Create(StatusCodes.BadInvalidArgument, "Negative length."));
                 }
+                ByteString data;
                 lock (m_gate)
                 {
                     if (!m_positions.TryGetValue(fileHandle, out long pos))
                     {
-                        return ServiceResult.Create(StatusCodes.BadInvalidState, "File handle not open.");
+                        return new ValueTask<ReadMethodStateResult>(
+                            ServiceResult.Create(StatusCodes.BadInvalidState, "File handle not open."));
                     }
                     long remaining = m_bytes.Length - pos;
                     int n = (int)Math.Max(0, Math.Min(length, remaining));
@@ -370,45 +375,50 @@ namespace Opc.Ua.OpenUsd.Server
                     m_positions[fileHandle] = pos + n;
                     data = (ByteString)buffer;
                 }
-                return ServiceResult.Good;
+                return new ValueTask<ReadMethodStateResult>(
+                    new ReadMethodStateResult { ServiceResult = ServiceResult.Good, Data = data });
             }
 
-            public ServiceResult OnClose(ISystemContext context, MethodState method,
+            public ValueTask<CloseMethodStateResult> OnClose(NodeCallbackContext context, CloseMethodState method,
                 NodeId objectId, uint fileHandle)
             {
                 lock (m_gate)
                 {
                     m_positions.Remove(fileHandle);
                 }
-                return ServiceResult.Good;
+                return new ValueTask<CloseMethodStateResult>(ServiceResult.Good);
             }
 
-            public ServiceResult OnGetPosition(ISystemContext context, MethodState method,
-                NodeId objectId, uint fileHandle, ref ulong position)
+            public ValueTask<GetPositionMethodStateResult> OnGetPosition(NodeCallbackContext context,
+                GetPositionMethodState method, NodeId objectId, uint fileHandle)
             {
+                ulong position;
                 lock (m_gate)
                 {
                     if (!m_positions.TryGetValue(fileHandle, out long pos))
                     {
-                        return ServiceResult.Create(StatusCodes.BadInvalidState, "File handle not open.");
+                        return new ValueTask<GetPositionMethodStateResult>(
+                            ServiceResult.Create(StatusCodes.BadInvalidState, "File handle not open."));
                     }
                     position = (ulong)pos;
                 }
-                return ServiceResult.Good;
+                return new ValueTask<GetPositionMethodStateResult>(
+                    new GetPositionMethodStateResult { ServiceResult = ServiceResult.Good, Position = position });
             }
 
-            public ServiceResult OnSetPosition(ISystemContext context, MethodState method,
-                NodeId objectId, uint fileHandle, ulong position)
+            public ValueTask<SetPositionMethodStateResult> OnSetPosition(NodeCallbackContext context,
+                SetPositionMethodState method, NodeId objectId, uint fileHandle, ulong position)
             {
                 lock (m_gate)
                 {
                     if (!m_positions.ContainsKey(fileHandle))
                     {
-                        return ServiceResult.Create(StatusCodes.BadInvalidState, "File handle not open.");
+                        return new ValueTask<SetPositionMethodStateResult>(
+                            ServiceResult.Create(StatusCodes.BadInvalidState, "File handle not open."));
                     }
                     m_positions[fileHandle] = (long)Math.Min(position, (ulong)m_bytes.Length);
                 }
-                return ServiceResult.Good;
+                return new ValueTask<SetPositionMethodStateResult>(ServiceResult.Good);
             }
         }
     }

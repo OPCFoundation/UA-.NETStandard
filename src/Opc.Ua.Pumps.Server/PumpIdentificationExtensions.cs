@@ -112,10 +112,8 @@ namespace Opc.Ua.Pumps.Server
                 {
                     variables[i] = identification.Child(fields[i]) as BaseVariableState ??
                         throw new InvalidOperationException("The identification field is not a variable.");
-                    if (variables[i].OnSimpleWriteValueAsync is not null ||
-                        variables[i].OnSimpleWriteValue is not null ||
-                        variables[i].OnWriteValueAsync is not null ||
-                        variables[i].OnWriteValue is not null)
+                    if (variables[i].ValueSource is CallbackValueSource { Write: not null } or
+                        ExternalValueSource { Writable: true })
                     {
                         throw new InvalidOperationException("An identification field is already bound.");
                     }
@@ -150,7 +148,7 @@ namespace Opc.Ua.Pumps.Server
                 {
                     for (int i = 0; i < fields.Length; i++)
                     {
-                        variables[i].OnSimpleWriteValueAsync = null;
+                        variables[i].ValueSource = VariableValueSource.Stored;
                         variables[i].WrappedValue = previous[i].WrappedValue;
                         variables[i].StatusCode = previous[i].StatusCode;
                         variables[i].Timestamp = previous[i].SourceTimestamp;

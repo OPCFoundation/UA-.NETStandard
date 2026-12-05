@@ -56,27 +56,20 @@ namespace Opc.Ua.GranulateDrying.Server
                     m_current.Values.Add(variable.NodeId, waiting);
                     variable.StatusCode = waiting.StatusCode;
                     variable.Timestamp = waiting.SourceTimestamp;
-                    variable.OnReadValueAsync = (_, _, range, encoding, ct) =>
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        return new ValueTask<AttributeReadResult>(ReadValue(binding, range, encoding));
-                    };
-                    variable.OnReadValue = (ISystemContext _, NodeState _, NumericRange range,
-                        QualifiedName encoding, ref Variant value,
-                        ref StatusCode quality, ref DateTimeUtc timestamp) =>
-                    {
-                        AttributeReadResult result = ReadValue(binding, range, encoding);
-                        value = result.Value;
-                        quality = result.StatusCode;
-                        timestamp = result.SourceTimestamp;
-                        return result.Result;
-                    };
-                    variable.OnReadUserAccessLevel = ReadUserAccessLevel;
+                    ValueWriteCallback? write = null;
                     if ((variable.AccessLevel & AccessLevels.CurrentWrite) != 0)
                     {
-                        variable.OnSimpleWriteValueAsync = (context, _, value, ct) =>
-                            WriteValueAsync(context, binding, value, ct);
+                        write = (context, _, request) =>
+                            WriteValueAsync(context.SystemContext, binding, request.Value, context.CancellationToken);
                     }
+                    variable.ValueSource = new CallbackValueSource(
+                        (context, _, request) =>
+                        {
+                            context.CancellationToken.ThrowIfCancellationRequested();
+                            return new ValueTask<ValueReadResult>(ReadValue(binding, request.DataEncoding));
+                        },
+                        write);
+                    variable.OnReadUserAccessLevel = ReadUserAccessLevel;
                     if (variable is not FiniteStateVariableState and not FiniteTransitionVariableState)
                     {
                         continue;
@@ -89,18 +82,16 @@ namespace Opc.Ua.GranulateDrying.Server
         /// <summary>
         /// Returns the immutable commit, not the cache that UA's successful write pipeline may overwrite.
         /// </summary>
-        private AttributeReadResult ReadValue(ValueBinding binding, NumericRange range, QualifiedName encoding)
+        private ValueReadResult ReadValue(ValueBinding binding, QualifiedName encoding)
         {
             DataValue committed = Volatile.Read(ref m_current).Values[binding.Node.NodeId];
             if (!encoding.IsNull)
             {
-                return new AttributeReadResult(
-                    StatusCodes.BadDataEncodingUnsupported, Variant.Null,
-                    StatusCodes.BadDataEncodingUnsupported, committed.SourceTimestamp);
+                return ValueReadResult.FromError(StatusCodes.BadDataEncodingUnsupported);
             }
+            // The variable applies the index range to the copy.
             Variant value = CoreUtils.Clone(committed.WrappedValue);
-            StatusCode result = range.IsNull ? StatusCodes.Good : range.ApplyRange(ref value);
-            return new AttributeReadResult(result, value, committed.StatusCode, committed.SourceTimestamp);
+            return new ValueReadResult(value, committed.StatusCode, committed.SourceTimestamp);
         }
 
         /// <summary>

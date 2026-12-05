@@ -13,7 +13,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
     /// to the OPC 10000-21 <c>DeviceRegistrarAdminType</c>
     /// method children — <c>RegisterTickets</c> and
     /// <c>UnregisterTickets</c>. Uses
-    /// <see cref="MethodState.OnCallMethod2Async"/> so the extension works
+    /// <see cref="MethodState.OnCall"/> so the extension works
     /// against any concrete state derived from
     /// <see cref="BaseObjectState"/> that carries the expected
     /// method children.
@@ -66,14 +66,15 @@ namespace Opc.Ua.Gds.Server.Onboarding
 
             ITicketStore capturedStore = store;
 
-            register.OnCallMethod2Async = (ctx, m, objectId, inputs, outputs, ct) =>
-                HasRegistrarAdminRole(ctx)
-                    ? HandleRegisterAsync(capturedStore, validator, inputs, outputs, ct)
+            register.OnCall = (ctx, call) =>
+                HasRegistrarAdminRole(ctx.SystemContext)
+                    ? HandleRegisterAsync(
+                        capturedStore, validator, call.InputArguments, call.OutputArguments, ctx.CancellationToken)
                     : new ValueTask<ServiceResult>(RegistrarAdminRequired());
 
-            unregister.OnCallMethod2Async = (ctx, m, objectId, inputs, outputs, ct) =>
-                HasRegistrarAdminRole(ctx)
-                    ? HandleUnregisterAsync(capturedStore, inputs, outputs, ct)
+            unregister.OnCall = (ctx, call) =>
+                HasRegistrarAdminRole(ctx.SystemContext)
+                    ? HandleUnregisterAsync(capturedStore, call.InputArguments, call.OutputArguments, ctx.CancellationToken)
                     : new ValueTask<ServiceResult>(RegistrarAdminRequired());
         }
 
@@ -106,7 +107,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             ITicketStore store,
             IOnboardingTicketValidator? validator,
             ArrayOf<Variant> inputs,
-            List<Variant> outputs,
+            Variant[] outputs,
             CancellationToken cancellationToken)
         {
             if (inputs.Count < 1)
@@ -121,7 +122,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 return StatusCodes.BadTypeMismatch;
             }
-            if (outputs.Count < 1)
+            if (outputs.Length < 1)
             {
                 return StatusCodes.BadUnexpectedError;
             }
@@ -176,7 +177,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
         private static async ValueTask<ServiceResult> HandleUnregisterAsync(
             ITicketStore store,
             ArrayOf<Variant> inputs,
-            List<Variant> outputs,
+            Variant[] outputs,
             CancellationToken cancellationToken)
         {
             if (inputs.Count < 1)
@@ -191,7 +192,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 return StatusCodes.BadTypeMismatch;
             }
-            if (outputs.Count < 1)
+            if (outputs.Length < 1)
             {
                 return StatusCodes.BadUnexpectedError;
             }

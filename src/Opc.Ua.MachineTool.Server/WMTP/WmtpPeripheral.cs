@@ -410,6 +410,14 @@ namespace Opc.Ua.MachineTool.Server
         }
 
         /// <summary>
+        /// Extracts wire caller identity from a method call context.
+        /// </summary>
+        internal WmtpRequest Request(NodeCallbackContext context)
+        {
+            return Request(context.SystemContext);
+        }
+
+        /// <summary>
         /// Rejects refused or uncertain provider acceptance, without publishing proposed state.
         /// </summary>
         internal static void CheckAcceptance(StatusCode result)
@@ -427,34 +435,34 @@ namespace Opc.Ua.MachineTool.Server
         {
             if (Nodes.SwitchCalibrationMode != null)
             {
-                Nodes.SwitchCalibrationMode.OnCallAsync = async (context, _, _, mode, token) =>
+                Nodes.SwitchCalibrationMode.OnCall = async (context, _, _, mode) =>
                 {
-                    await SetCalibrationAsync(mode, Request(context), token).ConfigureAwait(false);
+                    await SetCalibrationAsync(mode, Request(context), context.CancellationToken).ConfigureAwait(false);
                     return new SwitchCalibrationModeMethodStateResult { ServiceResult = ServiceResult.Good };
                 };
             }
             if (Nodes.SetDeviceTime != null)
             {
-                Nodes.SetDeviceTime.OnCallAsync = async (context, _, _, time, zone, token) =>
+                Nodes.SetDeviceTime.OnCall = async (context, _, _, time, zone) =>
                 {
-                    await SetDeviceTimeAsync(time, zone, Request(context), token).ConfigureAwait(false);
+                    await SetDeviceTimeAsync(time, zone, Request(context), context.CancellationToken).ConfigureAwait(false);
                     return new SetDeviceTimeMethodStateResult { ServiceResult = ServiceResult.Good };
                 };
             }
             if (Nodes.UpdateFirmware != null)
             {
-                Nodes.UpdateFirmware.OnCallAsync = async (context, _, _, bytes, token) =>
+                Nodes.UpdateFirmware.OnCall = async (context, _, _, bytes) =>
                 {
-                    await TransferAsync(WmtpTransferKind.Firmware, bytes.ToByteString(), Request(context), token)
+                    await TransferAsync(WmtpTransferKind.Firmware, bytes.ToByteString(), Request(context), context.CancellationToken)
                         .ConfigureAwait(false);
                     return new UpdateFirmwareMethodStateResult { ServiceResult = ServiceResult.Good };
                 };
             }
             if (Nodes.SendLicenseData != null)
             {
-                Nodes.SendLicenseData.OnCallAsync = async (context, _, _, bytes, token) =>
+                Nodes.SendLicenseData.OnCall = async (context, _, _, bytes) =>
                 {
-                    await TransferAsync(WmtpTransferKind.License, bytes.ToByteString(), Request(context), token)
+                    await TransferAsync(WmtpTransferKind.License, bytes.ToByteString(), Request(context), context.CancellationToken)
                         .ConfigureAwait(false);
                     return new SendLicenseDataMethodStateResult { ServiceResult = ServiceResult.Good };
                 };
