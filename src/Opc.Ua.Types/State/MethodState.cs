@@ -178,31 +178,66 @@ namespace Opc.Ua
         public NodeAttributeEventHandler<bool>? OnWriteUserExecutable;
 
         /// <summary>
-        /// Raised when the method is called.
+        /// The binding of the method: invoked with the checked inputs and default outputs
+        /// of a call (<see cref="MethodCall"/>).
         /// </summary>
-        public GenericMethodCalledEventHandler? OnCallMethod;
+        /// <remarks>
+        /// The one binding of a method. Generated method types expose a typed binding of
+        /// the same name that sets this one.
+        /// </remarks>
+        public MethodCallHandler? OnCall { get; set; }
 
         /// <summary>
-        /// Raised when the method is called.
+        /// Whether <see cref="OnCall"/> holds the built-in binding of the type that owns
+        /// the method (see <see cref="MarkOnCallAsDefault"/>).
         /// </summary>
-        public GenericMethodCalledEventHandler2? OnCallMethod2;
+        /// <remarks>
+        /// A built-in binding, such as the Enable method of a condition, may be replaced by
+        /// an application binding; an application binding is not replaced by the built-in
+        /// one when the owning type initializes again.
+        /// </remarks>
+        public bool HasDefaultOnCall => OnCall?.Target is DefaultCallBinding;
 
         /// <summary>
-        /// Raised when the method is called.
-        /// Takes a Task delegate to allow for asynchronous processing.
-        /// Only works if the server / node managers supports async method calls.
+        /// Whether the built-in binding of the owning type may be installed: the method has
+        /// no binding, or only a built-in one.
         /// </summary>
-        public GenericMethodCalledEventHandler2Async? OnCallMethod2Async;
+        public bool CanBindDefaultOnCall => OnCall == null || HasDefaultOnCall;
 
         /// <summary>
-        /// Processes an asynchronous call and returns ordered input diagnostics
-        /// as well as the operation result and outputs.
+        /// Marks the current <see cref="OnCall"/> binding as the built-in binding of the type
+        /// that owns the method, so that an application binding may replace it.
         /// </summary>
-        public MethodCalledWithResultEventHandlerAsync? OnCallMethodWithResultAsync;
+        public void MarkOnCallAsDefault()
+        {
+            MethodCallHandler? handler = OnCall;
+            if (handler != null && handler.Target is not DefaultCallBinding)
+            {
+                OnCall = new DefaultCallBinding(handler).InvokeAsync;
+            }
+        }
 
         /// <summary>
-        /// Raised before an asynchronous call returns without invoking its handler because
-        /// executability or input validation failed. Synchronous calls do not invoke this callback.
+        /// A built-in binding; the delegate target marks it as such.
+        /// </summary>
+        private sealed class DefaultCallBinding
+        {
+            public DefaultCallBinding(MethodCallHandler handler)
+            {
+                m_handler = handler;
+            }
+
+            public ValueTask<ServiceResult> InvokeAsync(NodeCallbackContext context, MethodCall call)
+            {
+                return m_handler(context, call);
+            }
+
+            private readonly MethodCallHandler m_handler;
+        }
+
+        /// <summary>
+        /// Raised before a call returns without invoking its binding because executability
+        /// or input validation failed.
         /// </summary>
         public MethodCallValidationFailedEventHandler? OnCallValidationFailedAsync;
 
@@ -631,71 +666,12 @@ namespace Opc.Ua
         /// <param name="outputArguments">The output arguments.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The result of the method call.</returns>
-        public virtual ValueTask<ServiceResult> CallAsync(
+        public virtual async ValueTask<ServiceResult> CallAsync(
             ISystemContext context,
             NodeId objectId,
             ArrayOf<Variant> inputArguments,
             IList<ServiceResult> argumentErrors,
             IList<Variant> outputArguments,
-            CancellationToken cancellationToken = default)
-        {
-            return CallInternalSyncOrAsync(
-                context,
-                objectId,
-                inputArguments,
-                argumentErrors,
-                outputArguments,
-                sync: false,
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Invokes the methods and returns the output parameters.
-        /// </summary>
-        /// <param name="context">The context to use.</param>
-        /// <param name="objectId">The object being called.</param>
-        /// <param name="inputArguments">The input arguments.</param>
-        /// <param name="argumentErrors">Any errors for the input arguments.</param>
-        /// <param name="outputArguments">The output arguments.</param>
-        /// <returns>The result of the method call.</returns>
-        public virtual ServiceResult Call(
-            ISystemContext context,
-            NodeId objectId,
-            ArrayOf<Variant> inputArguments,
-            IList<ServiceResult> argumentErrors,
-            IList<Variant> outputArguments)
-        {
-            // safe to access result directly as sync = true
-#pragma warning disable CA2012 // Use ValueTasks correctly
-            ValueTask<ServiceResult> syncResult = CallInternalSyncOrAsync(
-                context,
-                objectId,
-                inputArguments,
-                argumentErrors,
-                outputArguments,
-                sync: true);
-#pragma warning restore CA2012 // Use ValueTasks correctly
-            return syncResult.Result;
-        }
-
-        /// <summary>
-        /// Invokes the methods and returns the output parameters.
-        /// </summary>
-        /// <param name="context">The context to use.</param>
-        /// <param name="objectId">The object being called.</param>
-        /// <param name="inputArguments">The input arguments.</param>
-        /// <param name="argumentErrors">Any errors for the input arguments.</param>
-        /// <param name="outputArguments">The output arguments.</param>
-        /// <param name="sync">If the method shall execute synchronously.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns>The result of the method call.</returns>
-        protected virtual async ValueTask<ServiceResult> CallInternalSyncOrAsync(
-            ISystemContext context,
-            NodeId objectId,
-            ArrayOf<Variant> inputArguments,
-            IList<ServiceResult> argumentErrors,
-            IList<Variant> outputArguments,
-            bool sync,
             CancellationToken cancellationToken = default)
         {
             // check if executable.
@@ -705,7 +681,7 @@ namespace Opc.Ua
             if (executable.TryGetValue(out bool exec) && !exec)
             {
                 return await ReportValidationFailureAsync(
-                    context, objectId, inputArguments, StatusCodes.BadNotExecutable, sync, cancellationToken)
+                    context, objectId, inputArguments, StatusCodes.BadNotExecutable, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -716,12 +692,9 @@ namespace Opc.Ua
             if (userExecutable.TryGetValue(out bool userExec) && !userExec)
             {
                 return await ReportValidationFailureAsync(
-                    context, objectId, inputArguments, StatusCodes.BadUserAccessDenied, sync, cancellationToken)
+                    context, objectId, inputArguments, StatusCodes.BadUserAccessDenied, cancellationToken)
                     .ConfigureAwait(false);
             }
-
-            // validate input arguments.
-            var inputs = new List<Variant>();
 
             // check for too few or too many arguments.
             int expectedCount = 0;
@@ -741,19 +714,20 @@ namespace Opc.Ua
                     expectedInputArguments!.Value) > inputArguments.Count)
             {
                 return await ReportValidationFailureAsync(
-                    context, objectId, inputArguments, StatusCodes.BadArgumentsMissing, sync, cancellationToken)
+                    context, objectId, inputArguments, StatusCodes.BadArgumentsMissing, cancellationToken)
                     .ConfigureAwait(false);
             }
 
             if (expectedCount < inputArguments.Count)
             {
                 return await ReportValidationFailureAsync(
-                    context, objectId, inputArguments, StatusCodes.BadTooManyArguments, sync, cancellationToken)
+                    context, objectId, inputArguments, StatusCodes.BadTooManyArguments, cancellationToken)
                     .ConfigureAwait(false);
             }
 
-            // validate individual arguements.
+            // validate individual arguments.
             bool error = false;
+            var inputs = new Variant[expectedCount];
 
             for (int ii = 0; ii < inputArguments.Count; ii++)
             {
@@ -767,7 +741,7 @@ namespace Opc.Ua
                     error = true;
                 }
 
-                inputs.Add(inputArguments[ii]);
+                inputs[ii] = inputArguments[ii];
                 argumentErrors.Add(argumentError);
             }
 
@@ -775,94 +749,61 @@ namespace Opc.Ua
             if (error)
             {
                 await ReportValidationFailureAsync(
-                    context, objectId, inputArguments, StatusCodes.BadInvalidArgument, sync, cancellationToken)
+                    context, objectId, inputArguments, StatusCodes.BadInvalidArgument, cancellationToken)
                     .ConfigureAwait(false);
                 return ServiceResult.Good;
             }
 
-            // omitted optional arguments are passed to the handler as null
-            // values so it always receives one entry per declared argument.
-            while (inputs.Count < expectedCount)
-            {
-                inputs.Add(Variant.Null);
-            }
+            // omitted optional arguments are passed to the binding as null values so it
+            // always receives one entry per declared argument (the array is initialized
+            // with null values).
 
             // set output arguments to default values.
-            var outputs = new List<Variant>();
-
             PropertyState<ArrayOf<Argument>>? expectedOutputArguments = OutputArguments;
+            Variant[] outputs = [];
 
             if (expectedOutputArguments != null)
             {
                 ArrayOf<Argument> arguments = expectedOutputArguments.Value;
+                outputs = new Variant[arguments.Count];
                 for (int ii = 0; ii < arguments.Count; ii++)
                 {
-                    outputs.Add(GetArgumentDefaultValue(context, arguments[ii]));
+                    outputs[ii] = GetArgumentDefaultValue(context, arguments[ii]);
                 }
             }
+
+            var call = new MethodCall(this, objectId, ArrayOf.Wrapped(inputs), outputs);
 
             // invoke method.
             ServiceResult result;
             try
             {
-                if (sync && OnCallMethodWithResultAsync is not null)
-                {
-                    return new ServiceResult(StatusCodes.BadNotSupported);
-                }
-                if (sync)
-                {
-                    result = Call(context, objectId, inputs, outputs);
-                }
-                else if (OnCallMethodWithResultAsync is { } complete)
-                {
-                    MethodInvocationResult invocation = await complete(
-                        context, this, objectId, inputArguments, cancellationToken).ConfigureAwait(false);
-                    if (invocation is null)
-                    {
-                        return ServiceResult.Create(
-                            StatusCodes.BadUnexpectedError, "The Method returned no invocation result.");
-                    }
-                    if (invocation.InputArgumentResults.Count != 0 &&
-                        invocation.InputArgumentResults.Count != inputArguments.Count)
-                    {
-                        return ServiceResult.Create(
-                            StatusCodes.BadUnexpectedError, "The Method returned an incomplete input-result array.");
-                    }
-                    if (ServiceResult.IsGoodOrUncertain(invocation.OperationResult) &&
-                        invocation.OutputArguments.Count != outputs.Count)
-                    {
-                        return ServiceResult.Create(
-                            StatusCodes.BadUnexpectedError, "The Method returned an incomplete output array.");
-                    }
-                    argumentErrors.Clear();
-                    foreach (ServiceResult argumentResult in invocation.InputArgumentResults)
-                    {
-                        argumentErrors.Add(argumentResult);
-                    }
-                    outputs.Clear();
-                    foreach (Variant output in invocation.OutputArguments)
-                    {
-                        outputs.Add(output);
-                    }
-                    result = invocation.OperationResult;
-                }
-                else
-                {
-                    result = await CallAsync(context, objectId, inputs, outputs, cancellationToken)
-                        .ConfigureAwait(false);
-                }
+                result = await CallAsync(new NodeCallbackContext(context, cancellationToken), call)
+                    .ConfigureAwait(false) ?? ServiceResult.Good;
             }
             catch (Exception e)
             {
                 result = new ServiceResult(e);
             }
 
+            // per-argument results replace the validation results.
+            if (call.InputArgumentResults is { } inputResults)
+            {
+                argumentErrors.Clear();
+                for (int ii = 0; ii < inputArguments.Count && ii < inputResults.Length; ii++)
+                {
+                    argumentErrors.Add(inputResults[ii]);
+                }
+            }
+
             // copy out arguments.
             if (ServiceResult.IsGoodOrUncertain(result))
             {
-                for (int ii = 0; ii < outputs.Count; ii++)
+                // a method without declared outputs may have replaced the array.
+                Variant[] returned = call.OutputArguments;
+                for (int ii = 0; ii < returned.Length; ii++)
                 {
-                    outputArguments.Add(outputs[ii]);
+                    outputArguments.Add(returned[ii]);
                 }
             }
 
@@ -983,93 +924,30 @@ namespace Opc.Ua
         private static readonly NodeId s_hasOptionalInputArgumentDescription = new(131u);
 
         /// <summary>
-        /// Invokes the method, returns the result and output argument.
+        /// Invokes the method after its inputs were checked: calls <see cref="OnCall"/>.
         /// </summary>
-        protected virtual ServiceResult Call(
-            ISystemContext context,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        /// <remarks>
+        /// A method type of its own overrides this method instead of setting
+        /// <see cref="OnCall"/>.
+        /// </remarks>
+        /// <param name="context">The context of the call.</param>
+        /// <param name="call">The call, with checked inputs and default outputs.</param>
+        /// <returns>The result of the call.</returns>
+        protected virtual ValueTask<ServiceResult> CallAsync(NodeCallbackContext context, MethodCall call)
         {
-            return Call(context, default, inputArguments, outputArguments);
-        }
+            MethodCallHandler? onCall = OnCall;
 
-        /// <summary>
-        /// Invokes the method, returns the result and output argument.
-        /// </summary>
-        protected virtual ValueTask<ServiceResult> CallAsync(
-            ISystemContext context,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments,
-            CancellationToken cancellationToken = default)
-        {
-            return CallAsync(context, default, inputArguments, outputArguments, cancellationToken);
-        }
-
-        /// <summary>
-        /// Invokes the method, returns the result and output argument.
-        /// </summary>
-        /// <param name="context">The current context.</param>
-        /// <param name="objectId">The id of the object.</param>
-        /// <param name="inputArguments">The input arguments which have been already validated.</param>
-        /// <param name="outputArguments">The output arguments which have initialized with thier default values.</param>
-        protected virtual ServiceResult Call(
-            ISystemContext context,
-            NodeId objectId,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
-        {
-            GenericMethodCalledEventHandler2? onCallMethod2 = OnCallMethod2;
-
-            if (onCallMethod2 != null)
+            if (onCall != null)
             {
-                return onCallMethod2(context, this, objectId, inputArguments, outputArguments);
-            }
-
-            GenericMethodCalledEventHandler? onCallMethod = OnCallMethod;
-
-            if (onCallMethod != null)
-            {
-                return onCallMethod(context, this, inputArguments, outputArguments);
+                return onCall(context, call);
             }
 
             if (Executable && UserExecutable)
             {
-                return StatusCodes.BadNotImplemented;
+                return new ValueTask<ServiceResult>(StatusCodes.BadNotImplemented);
             }
 
-            return StatusCodes.BadUserAccessDenied;
-        }
-
-        /// <summary>
-        /// Asynchonously invokes the method, returns the result and output argument.
-        /// </summary>
-        /// <param name="context">The current context.</param>
-        /// <param name="objectId">The id of the object.</param>
-        /// <param name="inputArguments">The input arguments which have been already validated.</param>
-        /// <param name="outputArguments">The output arguments which have initialized with thier default values.</param>
-        /// <param name="cancellationToken">The cancellation token</param>
-        /// <returns></returns>
-        protected virtual async ValueTask<ServiceResult> CallAsync(
-            ISystemContext context,
-            NodeId objectId,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments,
-            CancellationToken cancellationToken = default)
-        {
-            GenericMethodCalledEventHandler2Async? onCallMethod2Async = OnCallMethod2Async;
-
-            if (onCallMethod2Async != null)
-            {
-                return await onCallMethod2Async(
-                    context,
-                    this,
-                    objectId,
-                    inputArguments,
-                    outputArguments,
-                    cancellationToken).ConfigureAwait(false);
-            }
-
-            return Call(context, objectId, inputArguments, outputArguments);
+            return new ValueTask<ServiceResult>(StatusCodes.BadUserAccessDenied);
         }
 
         /// <summary>
@@ -1144,11 +1022,10 @@ namespace Opc.Ua
             NodeId objectId,
             ArrayOf<Variant> inputArguments,
             ServiceResult error,
-            bool sync,
             CancellationToken cancellationToken)
         {
             MethodCallValidationFailedEventHandler? handler = OnCallValidationFailedAsync;
-            if (!sync && handler != null)
+            if (handler != null)
             {
                 try
                 {
@@ -1206,34 +1083,4 @@ namespace Opc.Ua
         ArrayOf<Variant> inputArguments,
         ServiceResult error,
         CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Used to process a method call.
-    /// </summary>
-    public delegate ServiceResult GenericMethodCalledEventHandler(
-        ISystemContext context,
-        MethodState method,
-        ArrayOf<Variant> inputArguments,
-        List<Variant> outputArguments);
-
-    /// <summary>
-    /// Used to process a method call.
-    /// </summary>
-    public delegate ServiceResult GenericMethodCalledEventHandler2(
-        ISystemContext context,
-        MethodState method,
-        NodeId objectId,
-        ArrayOf<Variant> inputArguments,
-        List<Variant> outputArguments);
-
-    /// <summary>
-    /// Used to process a method call.
-    /// </summary>
-    public delegate ValueTask<ServiceResult> GenericMethodCalledEventHandler2Async(
-        ISystemContext context,
-        MethodState method,
-        NodeId objectId,
-        ArrayOf<Variant> inputArguments,
-        List<Variant> outputArguments,
-        CancellationToken cancellationToken = default);
 }
