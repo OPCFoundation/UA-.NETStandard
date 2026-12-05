@@ -77,7 +77,7 @@ table; loading a single sub-doc keeps the context window small.
 - [Migration Guide landing page](../../MigrationGuide.md) — index across
   all versions, including the small `1.05.377` → `1.05.378` and
   `1.04` → `1.05` legacy notes.
-- [What's New in 2.0](../../WhatsNewIn2.0.md) — narrative tour of the
+- [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md) — narrative tour of the
   2.0 changes, grouped by theme and layer.
 - [Profiles](../../Profiles.md) — facet / profile coverage of the 2.0
   release.

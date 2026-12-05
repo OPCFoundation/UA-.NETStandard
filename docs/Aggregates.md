@@ -107,7 +107,7 @@ extremum returns `Bad_NoData`; the separate Minimum2/Maximum2 families also cons
 > **Migration note:** in earlier builds the server default used `TreatUncertainAsBad = false`. Clients that
 > require the old behaviour should send an explicit `AggregateConfiguration` with
 > `TreatUncertainAsBad = false` rather than relying on `UseServerCapabilitiesDefaults`. See the
-> [Migration Guide](MigrationGuide.md).
+> [Migration Guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md).
 
 `AggregateManager.MinimumProcessingInterval` bounds the smallest interval the server will accept.
 
@@ -168,4 +168,4 @@ Call `session.Historian().GetServerCapabilitiesAsync(...)` to discover supported
 
 - OPC 10000-13 (Aggregates) v1.05.07: https://reference.opcfoundation.org/Core/Part13/v105/docs/
 - [Historical Access (Part 11)](HistoricalAccess.md)
-- [Migration Guide](MigrationGuide.md)
+- [Migration Guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md)
