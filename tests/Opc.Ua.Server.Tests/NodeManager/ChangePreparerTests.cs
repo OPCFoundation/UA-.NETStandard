@@ -17,55 +17,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed class ChangePreparerTests
     {
         /// <summary>
-        /// A custom facade resolves candidate metadata only after its exact staging claim is accepted.
-        /// </summary>
-        /// <remarks>
-        /// MasterNodeManager uses this lookup to capture a private candidate's external references and to
-        /// skip removing serving namespace registrations and references during private rollback. A manager
-        /// bound to the serving server has no staging server, so rollback still cleans its live entries.
-        /// </remarks>
-        [Test]
-        public async Task GetServerResolvesCandidateThroughCustomFacadeAsync()
-        {
-            Mock<IServerInternal> server = CreateServer();
-            await using ChangePreparer.StagingServer staging = new ChangePreparer(server.Object).CreateServer();
-            await using var candidate = new StagedManager(staging, kStagedNamespaceUri);
-            await using var serving = new StagedManager(server.Object, kBaseNamespaceUri);
-            var candidateFacade = new Mock<IAsyncNodeManager>();
-            candidateFacade.SetupGet(value => value.SyncNodeManager).Returns(candidate.SyncNodeManager);
-            var servingFacade = new Mock<IAsyncNodeManager>();
-            servingFacade.SetupGet(value => value.SyncNodeManager).Returns(serving.SyncNodeManager);
-            Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.Null,
-                "Sharing a resource does not claim another logical facade's staging metadata.");
-            staging.Attach(candidateFacade.Object);
-            await using ChangePreparer.StagingServer rejected = new ChangePreparer(server.Object).CreateServer();
-            Assert.That(() => rejected.Attach(candidateFacade.Object),
-                Throws.TypeOf<NodeManagerAlreadyRegisteredException>());
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(ChangePreparer.GetServer(candidate), Is.SameAs(staging));
-                Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.SameAs(staging));
-                Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.Not.SameAs(rejected));
-                Assert.That(staging.IsStaging, Is.True);
-                Assert.That(staging.IsDetached, Is.False);
-                Assert.That(staging.NamespaceUris.GetIndex(kStagedNamespaceUri), Is.GreaterThanOrEqualTo(0));
-                Assert.That(server.Object.NamespaceUris.GetIndex(kStagedNamespaceUri), Is.EqualTo(-1));
-                Assert.That(ChangePreparer.GetServer(serving), Is.Null);
-                Assert.That(ChangePreparer.GetServer(servingFacade.Object), Is.Null);
-            });
-
-            ChangePreparer.Bind(candidateFacade.Object);
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(staging.IsStaging, Is.False);
-                Assert.That(ChangePreparer.GetServer(candidate), Is.SameAs(staging));
-                Assert.That(ChangePreparer.GetServer(candidateFacade.Object), Is.SameAs(staging));
-            });
-        }
-
-        /// <summary>
         /// Capturing empty metadata preserves the standard namespace and default encodeable types.
         /// </summary>
         [Test]

@@ -53,9 +53,7 @@ namespace Opc.Ua.Server.Fluent
         /// The node manager whose graph is being wired. Exposed to support
         /// rare cases that need direct access (e.g. registering a
         /// dynamically generated node) without breaking out of the fluent
-        /// chain. Use <see cref="IAsyncNodeManager.SyncNodeManager"/> to
-        /// obtain the synchronous <see cref="INodeManager"/> facade when
-        /// needed (e.g. when interacting with legacy callers).
+        /// chain.
         /// </summary>
         IAsyncNodeManager NodeManager { get; }
 

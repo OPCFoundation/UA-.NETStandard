@@ -360,10 +360,6 @@ manager as a normal startup factory and ignore the provider.
 monitoring, and synchronization infrastructure. For application models, prefer
 source-generated managers or an application-owned `AsyncCustomNodeManager`.
 
-> [!NOTE]
-> The synchronous `INodeManager`, `INodeManager2` and `INodeManager3` interfaces exist only as
-> the `[Obsolete]` view returned by `IAsyncNodeManager.SyncNodeManager`.
-
 ### Storage and data structures
 
 | Concern | CoreNodeManager / AsyncCustomNodeManager |
@@ -2855,9 +2851,6 @@ The builder exposes:
 
 `INodeManagerBuilder.NodeManager` is typed as `IAsyncNodeManager`. Cast it
 to your concrete manager type if you need direct access.
-`builder.NodeManager.SyncNodeManager` still returns the synchronous
-`INodeManager` facade for legacy interop, but `INodeManager` is obsolete;
-prefer the asynchronous members.
 
 Ordinary `Node(...)` / `Variable(...)` resolution happens **once**
 during `CreateAddressSpaceAsync`, against the in-memory predefined-node

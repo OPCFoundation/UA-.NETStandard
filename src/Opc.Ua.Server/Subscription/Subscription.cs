@@ -673,21 +673,7 @@ namespace Opc.Ua.Server
             IMonitoredItem monitoredItem,
             IAsyncNodeManager nodeManager)
         {
-            IAsyncNodeManager? monitoredItemOwner = monitoredItem.NodeManager;
-            if (monitoredItemOwner is null)
-            {
-                return false;
-            }
-            if (ReferenceEquals(monitoredItemOwner, nodeManager))
-            {
-                return true;
-            }
-
-            object? monitoredItemSync = monitoredItemOwner.SyncNodeManager;
-            object? nodeManagerSync = nodeManager.SyncNodeManager;
-            return monitoredItemSync is not null &&
-                nodeManagerSync is not null &&
-                ReferenceEquals(monitoredItemSync, nodeManagerSync);
+            return ReferenceEquals(monitoredItem.NodeManager, nodeManager);
         }
 
         /// <summary>

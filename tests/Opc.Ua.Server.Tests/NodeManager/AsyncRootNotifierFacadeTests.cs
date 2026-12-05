@@ -21,13 +21,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Publishes a root once and attaches the existing Server subscriber for direct and registered owners.
         /// </summary>
-        /// <param name="forwarded">Whether to register a custom forwarding facade.</param>
         /// <param name="initiallyRegistered">Whether the owner appears in the initial routing view.</param>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, true)]
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task DirectAndInitiallyRegisteredOwnersPublishRootsAndAttachExistingSubscribersAsync(
-            bool forwarded,
             bool initiallyRegistered)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
@@ -61,10 +58,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     false, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
                 IAsyncNodeManager registered = manager;
-                if (forwarded)
-                {
-                    registered = CreateForwardingFacade(manager);
-                }
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, initiallyRegistered ? [registered] : []);
                 Assert.That(master.IsPublishedNodeManager(registered), Is.EqualTo(initiallyRegistered));
@@ -150,36 +143,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Rejects ambiguous initial registrations instead of choosing one facade's generation ownership.
-        /// </summary>
-        [Test]
-        public async Task AmbiguousInitialFacadesDoNotChooseARootOwnerAsync()
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                await using var manager = new TestableAsyncCustomNodeManager(
-                    server.Object,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    false, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
-                IAsyncNodeManager first = CreateForwardingFacade(manager);
-                IAsyncNodeManager second = CreateForwardingFacade(manager);
-                using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
-                    server, [first, second]);
-
-                Assert.That(master.IsPublishedNodeManager(first), Is.True);
-                Assert.That(master.IsPublishedNodeManager(second), Is.True);
-                Assert.Throws<InvalidOperationException>(() => master.GetPublishedRootNotifierOwner(manager));
-            }
-        }
-
-        /// <summary>
         /// Creates the custom facade shape used by initial asynchronous registrations.
         /// </summary>
         private static IAsyncNodeManager CreateForwardingFacade(TestableAsyncCustomNodeManager manager)
         {
             var facade = new Mock<IAsyncNodeManager>();
-            facade.SetupGet(value => value.SyncNodeManager).Returns(manager.SyncNodeManager);
             facade.SetupGet(value => value.NamespaceUris).Returns(manager.NamespaceUris);
             return facade.Object;
         }

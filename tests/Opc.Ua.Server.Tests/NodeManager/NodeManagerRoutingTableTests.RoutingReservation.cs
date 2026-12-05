@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -109,8 +107,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             NodeManagerRoutingTable table = CreateTable(
                 out IAsyncNodeManager firstPermanent, out IAsyncNodeManager secondPermanent);
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager original = CreateManagerWithSync(synchronous);
+            IAsyncNodeManager original = CreateManager();
             IAsyncNodeManager writer = CreateManager();
             IAsyncNodeManager candidate = CreateManager();
             IAsyncNodeManager unrelatedHidden = CreateManager();

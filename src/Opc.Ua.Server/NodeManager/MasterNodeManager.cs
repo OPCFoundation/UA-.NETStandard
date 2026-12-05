@@ -2257,10 +2257,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal static IAsyncNodeManager GetReferenceOwnerIdentity(IAsyncNodeManager manager)
         {
-            IAsyncNodeManager identity = NodeManagerGenerationRegistry.GetIdentity(manager);
-            return identity.SyncNodeManager is SyncNodeManagerAdapter synchronous
-                ? NodeManagerGenerationRegistry.GetIdentity(synchronous.AsyncNodeManager)
-                : identity;
+            return NodeManagerGenerationRegistry.GetIdentity(manager);
         }
 
         async ValueTask IDynamicNodeManagerHost.AbortAsync(

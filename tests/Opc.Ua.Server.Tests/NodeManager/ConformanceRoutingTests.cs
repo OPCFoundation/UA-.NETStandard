@@ -81,62 +81,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A routed facade supplies its own contributions while its generation is admitted.
-        /// </summary>
-        [Test]
-        public async Task PublicationReadsRoutedFacadeInsteadOfPriorResourceOwnerAsync()
-        {
-            var routing = new NodeManagerRoutingTable();
-            var resource = new Mock<IAsyncNodeManager>();
-            Mock<IConformanceContributor> resourceContributor = resource.As<IConformanceContributor>();
-            resourceContributor.SetupGet(value => value.ConformanceUnits).Returns([new("Resource Unit")]);
-            resourceContributor.SetupGet(value => value.ServerProfiles).Returns(["urn:profile:resource"]);
-            var sync = new SyncNodeManagerAdapter(resource.Object);
-            resource.SetupGet(value => value.SyncNodeManager).Returns(sync);
-            _ = routing.Generations.GetOrCreate(resource.Object);
-
-            var facade = new Mock<IAsyncNodeManager>();
-            Mock<IConformanceContributor> facadeContributor = facade.As<IConformanceContributor>();
-            long unitsActiveCount = -1;
-            long profilesActiveCount = -1;
-            NodeManagerGeneration? routedGeneration = null;
-            facadeContributor.SetupGet(value => value.ConformanceUnits).Returns(() =>
-            {
-                unitsActiveCount = routedGeneration!.Gate.ActiveCount;
-                return [new QualifiedName("Facade Unit")];
-            });
-            facadeContributor.SetupGet(value => value.ServerProfiles).Returns(() =>
-            {
-                profilesActiveCount = routedGeneration!.Gate.ActiveCount;
-                return ["urn:profile:facade"];
-            });
-            facade.SetupGet(value => value.SyncNodeManager).Returns(sync);
-            routing.Add(facade.Object, [1]);
-            routedGeneration = routing.Revision.GetGeneration(facade.Object);
-
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
-            ArrayOf<string> publishedProfiles = default;
-            diagnostics.Setup(value => value.PublishConformanceUnitsAsync(
-                    It.IsAny<ArrayOf<QualifiedName>>(), It.IsAny<ArrayOf<string>>(), It.IsAny<CancellationToken>()))
-                .Callback<ArrayOf<QualifiedName>, ArrayOf<string>, CancellationToken>(
-                    (_, profiles, _) => publishedProfiles = profiles)
-                .Returns(default(ValueTask));
-            Mock<IServerInternal> server = CreateServer(routing, diagnostics.Object);
-            using var catalog = new ConformanceUnitsManager(server.Object);
-
-            await catalog.PublishAsync().ConfigureAwait(false);
-
-            Assert.That(catalog.IsSupported(new QualifiedName("Facade Unit")), Is.True);
-            Assert.That(catalog.IsSupported(new QualifiedName("Resource Unit")), Is.False);
-            Assert.That(publishedProfiles.ToArray(), Is.EqualTo(s_facadeProfiles));
-            Assert.That(unitsActiveCount, Is.GreaterThan(0));
-            Assert.That(profilesActiveCount, Is.GreaterThan(0));
-            Assert.That(routedGeneration.Gate.ActiveCount, Is.Zero);
-            resourceContributor.VerifyGet(value => value.ConformanceUnits, Times.Never);
-            resourceContributor.VerifyGet(value => value.ServerProfiles, Times.Never);
-        }
-
-        /// <summary>
         /// Creates a server whose batch host exposes the supplied routing table.
         /// </summary>
         /// <summary>
@@ -196,8 +140,5 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         /// <summary>The profiles exposed while both routed contributors are visible.</summary>
         private static readonly string[] s_visibleAndHiddenProfiles = ["urn:profile:visible", "urn:profile:hidden"];
-
-        /// <summary>The profile exposed by the routing facade.</summary>
-        private static readonly string[] s_facadeProfiles = ["urn:profile:facade"];
     }
 }

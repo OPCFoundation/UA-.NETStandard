@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -281,323 +278,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Custom resource facades retain distinct continuation owners until explicitly registered as aliases.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void SharedSynchronousFacadesRetainDistinctUnregisteredGenerations(bool standardAdapter)
-        {
-            INodeManager resource = CreateSynchronousResource();
-            IAsyncNodeManager owner = CreateResourceFacade(resource, standardAdapter);
-            IAsyncNodeManager alias = CreateResourceFacade(resource, false);
-
-            var registry = new NodeManagerGenerationRegistry();
-            NodeManagerGeneration generation = registry.GetOrCreate(owner);
-
-            NodeManagerGeneration aliased = registry.GetOrCreate(alias);
-
-            Assert.That(aliased, Is.Not.SameAs(generation));
-            Assert.That(aliased.NodeManager, Is.SameAs(alias));
-            Assert.That(NodeManagerGenerationRegistry.GetIdentity(alias),
-                Is.SameAs(NodeManagerGenerationRegistry.GetIdentity(owner)));
-            Assert.That(
-                registry.TryGet(
-                    (IAsyncNodeManager)resource, out NodeManagerGeneration? found),
-                Is.EqualTo(standardAdapter));
-            Assert.That(found, standardAdapter ? Is.SameAs(generation) : Is.Null);
-            Assert.That(generation.NodeManager, Is.SameAs(owner));
-            Assert.That(generation.Slot.Current, Is.SameAs(generation));
-            using var point = new ContinuationPoint { Manager = alias };
-            Assert.That(point.Manager, Is.SameAs(alias));
-        }
-
-        /// <summary>
-        /// An alias cannot register a resource whose generation is already retiring.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void RetiredResourceCannotBeRegisteredThroughAnotherFacade(bool standardAdapter)
-        {
-            INodeManager resource = CreateSynchronousResource();
-            IAsyncNodeManager owner = CreateResourceFacade(resource, standardAdapter);
-            IAsyncNodeManager alias = CreateResourceFacade(resource, false);
-            var registry = new NodeManagerGenerationRegistry();
-            NodeManagerGeneration generation = registry.GetOrCreate(owner);
-            generation.Gate.Retire();
-
-            Assert.That(
-                () => registry.CreateAddition(alias),
-                Throws.InvalidOperationException);
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-        }
-
-        /// <summary>
-        /// Prepared custom facades remain independent owners of a shared physical resource.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void PreparedResourceFacadesKeepExactGenerations(bool standardAdapter)
-        {
-            INodeManager resource = CreateSynchronousResource();
-            IAsyncNodeManager owner = CreateResourceFacade(resource, standardAdapter);
-            IAsyncNodeManager alias = CreateResourceFacade(resource, false);
-
-            var registry = new NodeManagerGenerationRegistry();
-            NodeManagerGeneration generation = registry.CreateAddition(owner);
-            NodeManagerGeneration aliased = registry.CreateAddition(alias);
-            var prepared = new PreparedNodeManager(alias, [], aliased);
-            ArgumentException? wrongOwner = Assert.Throws<ArgumentException>(
-                () => new PreparedNodeManager(alias, [], generation));
-
-            Assert.That(aliased, Is.Not.SameAs(generation));
-            Assert.That(prepared.Generation, Is.SameAs(aliased));
-            Assert.That(wrongOwner!.ParamName, Is.EqualTo("generation"));
-            Assert.That(aliased.Slot, Is.Not.SameAs(generation.Slot));
-            Assert.That(generation.NodeManager, Is.SameAs(owner));
-            Assert.That(aliased.NodeManager, Is.SameAs(alias));
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
-            Assert.That(aliased.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
-            Assert.That(registry.GetOrCreate(alias), Is.SameAs(aliased));
-            Assert.That(generation.ResourceOwnership, Is.SameAs(aliased.ResourceOwnership));
-        }
-
-        /// <summary>
-        /// An independent facade can replace another slot without changing an existing shared resource owner.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void IndependentFacadeCanReplaceUnrelatedSlotWhileResourceRemainsLive(bool standardAdapter)
-        {
-            INodeManager resource = CreateSynchronousResource();
-            IAsyncNodeManager owner = CreateResourceFacade(resource, standardAdapter);
-            IAsyncNodeManager alias = CreateResourceFacade(resource, false);
-            var registry = new NodeManagerGenerationRegistry();
-            NodeManagerGeneration generation = registry.GetOrCreate(owner);
-            NodeManagerGeneration unrelated = registry.GetOrCreate(
-                CreateResourceFacade(CreateSynchronousResource(), false));
-
-            NodeManagerGeneration replacement = registry.CreateReplacement(unrelated, alias);
-            Assert.That(replacement, Is.Not.SameAs(generation));
-            Assert.That(replacement.NodeManager, Is.SameAs(alias));
-            Assert.That(replacement.Slot, Is.SameAs(unrelated.Slot));
-            Assert.That(replacement.Number, Is.EqualTo(unrelated.Number + 1));
-            Assert.That(replacement.ResourceOwnership, Is.SameAs(generation.ResourceOwnership));
-            Assert.That(replacement.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-            Assert.That(generation.Slot.Current, Is.SameAs(generation));
-            Assert.That(unrelated.Slot.Current, Is.SameAs(unrelated));
-        }
-
-        /// <summary>
-        /// Independent facades retain shared producers and admissions in either retirement order.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task SharedFacadeRetirementWaitsForLiveOwnerAndAllAdmissionsAsync(bool retireSecondFirst)
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            using var reclaimer = new GenerationReclaimer();
-            var routing = new NodeManagerRoutingTable();
-            var resource = new Mock<INodeManager>();
-            resource.As<IDisposable>();
-            resource.As<IAsyncNodeManager>();
-            resource.SetupGet(value => value.NamespaceUris).Returns(s_sharedResourceNamespaceUris);
-            var first = new Mock<IAsyncNodeManager>();
-            var second = new Mock<IAsyncNodeManager>();
-            var producersStopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            int preparations = 0;
-            foreach (Mock<IAsyncNodeManager> manager in new[] { first, second })
-            {
-                manager.SetupGet(value => value.SyncNodeManager).Returns(resource.Object);
-                manager.As<IAsyncDisposable>();
-                manager.As<INodeManagerShutdown>().Setup(value => value.PrepareForShutdownAsync()).Returns(() =>
-                {
-                    if (Interlocked.Increment(ref preparations) == 2)
-                    {
-                        producersStopped.TrySetResult(true);
-                    }
-                    return default;
-                });
-            }
-            var server = new Mock<IServerInternal>();
-            var telemetry = new Mock<ITelemetryContext>();
-            telemetry.SetupGet(value => value.LoggerFactory).Returns(NullLoggerFactory.Instance);
-            server.SetupGet(value => value.Telemetry).Returns(telemetry.Object);
-            var host = new Mock<IDynamicNodeManagerHost>();
-            routing.Add(first.Object, [1]);
-            routing.Add(second.Object, [1]);
-            NodeManagerGeneration removed = routing.GetGeneration(retireSecondFirst ? second.Object : first.Object);
-            NodeManagerGeneration retained = routing.GetGeneration(retireSecondFirst ? first.Object : second.Object);
-            Assert.That(removed, Is.Not.SameAs(retained));
-            Assert.That(removed.ResourceOwnership, Is.SameAs(retained.ResourceOwnership));
-            Assert.That(retained.Gate.TryEnter(out GenerationGate.Lease? admission), Is.True);
-            var firstRetirement = new GenerationReclaimer.RetiredGeneration(
-                server.Object, host.Object, removed, [], needsDetachment: false);
-            var lastRetirement = new GenerationReclaimer.RetiredGeneration(
-                server.Object, host.Object, retained, [], needsDetachment: false);
-            try
-            {
-                routing.Remove(removed.NodeManager);
-                reclaimer.Enqueue([firstRetirement]);
-                reclaimer.Activate([firstRetirement]);
-                await reclaimer.ReclaimReadyAsync([firstRetirement]).AsTask().WaitAsync(timeout.Token)
-                    .ConfigureAwait(false);
-                Assert.That(firstRetirement.Retirement.IsCompleted, Is.False);
-                Assert.That(retained.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-                Assert.That(preparations, Is.Zero);
-                host.Verify(value => value.DestroyAddressSpaceAsync(
-                    It.IsAny<IAsyncNodeManager>(), It.IsAny<CancellationToken>()), Times.Never);
-                first.As<IAsyncDisposable>().Verify(value => value.DisposeAsync(), Times.Never);
-                second.As<IAsyncDisposable>().Verify(value => value.DisposeAsync(), Times.Never);
-
-                reclaimer.Schedule();
-                routing.Remove(retained.NodeManager);
-                reclaimer.Enqueue([lastRetirement]);
-                reclaimer.Activate([lastRetirement]);
-                Task completion = reclaimer.CompleteShutdownAsync(timeout.Token).AsTask();
-                await producersStopped.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                Assert.That(completion.IsCompleted, Is.False);
-                host.Verify(value => value.DestroyAddressSpaceAsync(
-                    It.IsAny<IAsyncNodeManager>(), It.IsAny<CancellationToken>()), Times.Never);
-                first.As<IAsyncDisposable>().Verify(value => value.DisposeAsync(), Times.Never);
-                second.As<IAsyncDisposable>().Verify(value => value.DisposeAsync(), Times.Never);
-                admission!.Dispose();
-                await completion.ConfigureAwait(false);
-                await Task.WhenAll(firstRetirement.Retirement, lastRetirement.Retirement).ConfigureAwait(false);
-                Assert.That(reclaimer.Count, Is.Zero);
-                Assert.That(removed.Gate.State, Is.EqualTo(NodeManagerGenerationState.Disposed));
-                Assert.That(retained.Gate.State, Is.EqualTo(NodeManagerGenerationState.Disposed));
-                first.As<IAsyncDisposable>().Verify(value => value.DisposeAsync(), Times.Once);
-                second.As<IAsyncDisposable>().Verify(value => value.DisposeAsync(), Times.Once);
-                first.As<INodeManagerShutdown>().Verify(value => value.PrepareForShutdownAsync(), Times.Once);
-                second.As<INodeManagerShutdown>().Verify(value => value.PrepareForShutdownAsync(), Times.Once);
-                host.Verify(value => value.DestroyAddressSpaceAsync(
-                    first.Object, It.IsAny<CancellationToken>()), Times.Once);
-                host.Verify(value => value.DestroyAddressSpaceAsync(
-                    second.Object, It.IsAny<CancellationToken>()), Times.Once);
-                resource.As<IDisposable>().Verify(value => value.Dispose(), Times.Never);
-                Assert.That(resource.Object.NamespaceUris, Is.EqualTo(s_sharedResourceNamespaceUris));
-                Assert.That(() => routing.Generations.CreateAddition(removed.NodeManager),
-                    Throws.InvalidOperationException);
-                Assert.That(() => routing.Generations.CreateAddition(retained.NodeManager),
-                    Throws.InvalidOperationException);
-            }
-            finally
-            {
-                admission?.Dispose();
-            }
-        }
-
-        /// <summary>
-        /// A borrowed physical resource keeps its tombstone, not the cleaned facade or generation.
-        /// </summary>
-        [Test]
-        public async Task CompletedFacadeReleasesPhysicalAssociationWithoutDroppingTombstoneAsync()
-        {
-            var registry = new NodeManagerGenerationRegistry();
-            (INodeManager resource, WeakReference<IAsyncNodeManager> facade,
-                WeakReference<NodeManagerGeneration> generation) = await CleanupBorrowingFacadeAsync(registry)
-                .ConfigureAwait(false);
-            await Task.Yield();
-            CollectGenerationTargets();
-            Assert.That(facade.TryGetTarget(out _), Is.False);
-            Assert.That(generation.TryGetTarget(out _), Is.False);
-            Assert.That(resource.NamespaceUris, Is.EqualTo(s_borrowedResourceNamespaceUris));
-            Mock.Get(resource).As<IDisposable>().Verify(value => value.Dispose(), Times.Never);
-            IAsyncNodeManager anotherFacade = CreateResourceFacade(resource, false);
-            Assert.That(() => registry.CreateAddition(anotherFacade),
-                Throws.InvalidOperationException);
-            Assert.That(() => registry.GetOrCreate((IAsyncNodeManager)resource),
-                Throws.InvalidOperationException);
-            GC.KeepAlive(resource);
-        }
-
-        /// <summary>
-        /// Physical cleanup waits for a sibling verifier and excludes new recovery until its exact attempt exits.
-        /// </summary>
-        [Test]
-        public async Task SharedPhysicalCleanupWaitsForSiblingRecoveryAdmissionAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            INodeManager resource = CreateSynchronousResource();
-            var registry = new NodeManagerGenerationRegistry();
-            NodeManagerGeneration first = registry.GetOrCreate(
-                CreateResourceFacade(resource, false));
-            NodeManagerGeneration second = registry.GetOrCreate(
-                CreateResourceFacade(resource, false));
-            Assert.That(second.CleanupRecoveryGate.TryEnter(out GenerationGate.Lease? verifier), Is.True);
-            first.Gate.Retire();
-            second.Gate.Retire();
-            Task<NodeManagerGenerationRegistry.ResourceLifetime.CleanupLease> pending =
-                first.ResourceOwnership.EnterCleanupAsync(first).AsTask();
-            try
-            {
-                Assert.That(pending.IsCompleted, Is.False);
-                Assert.That(second.CleanupRecoveryGate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-                Assert.That(first.ResourceOwnership.CleanupStarted, Is.True);
-                verifier!.Dispose();
-                using NodeManagerGenerationRegistry.ResourceLifetime.CleanupLease cleanup =
-                    await pending.WaitAsync(timeout.Token).ConfigureAwait(false);
-                Assert.That(second.CleanupRecoveryGate.TryEnter(out GenerationGate.Lease? denied), Is.False);
-                Assert.That(denied, Is.Null);
-                await cleanup.WaitForQuiescenceAsync().ConfigureAwait(false);
-                first.CleanupRecoveryGate.DisposeGeneration();
-                NodeManagerGenerationRegistry.CompleteCleanup(first);
-            }
-            finally
-            {
-                verifier?.Dispose();
-            }
-            Assert.That(second.CleanupRecoveryGate.TryEnter(out GenerationGate.Lease? recovery), Is.True);
-            recovery!.Dispose();
-            using NodeManagerGenerationRegistry.ResourceLifetime.CleanupLease finalCleanup =
-                await second.ResourceOwnership.EnterCleanupAsync(second).ConfigureAwait(false);
-            await finalCleanup.WaitForQuiescenceAsync().ConfigureAwait(false);
-            second.CleanupRecoveryGate.DisposeGeneration();
-            NodeManagerGenerationRegistry.CompleteCleanup(second);
-        }
-
-        /// <summary>
-        /// An accepted private factory result protects its resource before generation assignment consumes the claim.
-        /// </summary>
-        [Test]
-        public async Task AcceptedFactoryReservationProtectsResourceBeforeGenerationAssignmentAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            INodeManager resource = CreateSynchronousResource();
-            var registry = new NodeManagerGenerationRegistry();
-            NodeManagerGeneration original = registry.GetOrCreate(
-                CreateResourceFacade(resource, false));
-            IAsyncNodeManager candidate = CreateResourceFacade(resource, false);
-            registry.ReserveCandidate(candidate);
-            original.Gate.Retire();
-            Task<NodeManagerGenerationRegistry.ResourceLifetime.CleanupLease> pending =
-                original.ResourceOwnership.EnterCleanupAsync(original).AsTask();
-            Assert.That(pending.IsCompleted, Is.False);
-            Assert.That(original.ResourceOwnership.IsCleanupReady, Is.False);
-            Assert.That(original.ResourceOwnership.CleanupStarted, Is.False);
-            NodeManagerGeneration prepared = registry.CreateAddition(candidate);
-            Assert.That(prepared, Is.Not.SameAs(original));
-            Assert.That(prepared.NodeManager, Is.SameAs(candidate));
-            Assert.That(prepared.ResourceOwnership, Is.SameAs(original.ResourceOwnership));
-            Assert.That(prepared.Gate.State, Is.EqualTo(NodeManagerGenerationState.Prepared));
-            Assert.That(pending.IsCompleted, Is.False);
-            prepared.Gate.Abort();
-            using (NodeManagerGenerationRegistry.ResourceLifetime.CleanupLease cleanup =
-                await pending.WaitAsync(timeout.Token).ConfigureAwait(false))
-            {
-                await cleanup.WaitForQuiescenceAsync().ConfigureAwait(false);
-                original.CleanupRecoveryGate.DisposeGeneration();
-                NodeManagerGenerationRegistry.CompleteCleanup(original);
-            }
-            using NodeManagerGenerationRegistry.ResourceLifetime.CleanupLease finalCleanup =
-                await prepared.ResourceOwnership.EnterCleanupAsync(prepared).ConfigureAwait(false);
-            await finalCleanup.WaitForQuiescenceAsync().ConfigureAwait(false);
-            prepared.CleanupRecoveryGate.DisposeGeneration();
-            NodeManagerGenerationRegistry.CompleteCleanup(prepared);
-        }
-
-        /// <summary>
         /// Terminal synchronization disposal waits for an active cleanup lease and rejects its stale queued waiter.
         /// </summary>
         [Test]
@@ -640,7 +320,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public void GetRegisteredResolvesKnownOwnersAndRejectsUnknownManagersWithoutCreating()
         {
             var manager = new Mock<IAsyncNodeManager>();
-            manager.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(manager.Object));
             var unknown = new Mock<IAsyncNodeManager>();
 
             var registry = new NodeManagerGenerationRegistry();
@@ -657,16 +336,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Different synchronous resources never share a generation or slot.
+        /// Different managers never share a generation or slot.
         /// </summary>
         [Test]
-        public void UnrelatedResourcesHaveDifferentGenerationIdentities()
+        public void UnrelatedManagersHaveDifferentGenerationIdentities()
         {
             var registry = new NodeManagerGenerationRegistry();
-            NodeManagerGeneration first = registry.GetOrCreate(
-                CreateResourceFacade(CreateSynchronousResource(), false));
-            NodeManagerGeneration second = registry.GetOrCreate(
-                CreateResourceFacade(CreateSynchronousResource(), false));
+            NodeManagerGeneration first = registry.GetOrCreate(Mock.Of<IAsyncNodeManager>());
+            NodeManagerGeneration second = registry.GetOrCreate(Mock.Of<IAsyncNodeManager>());
 
             Assert.That(first, Is.Not.SameAs(second));
             Assert.That(first.Slot, Is.Not.SameAs(second.Slot));
@@ -1116,117 +793,37 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Registry and facade caches do not retain a resource after its last owner is released.
+        /// The registry does not retain a manager or its generation after its last owner is released.
         /// </summary>
         [Test]
-        public void ResourceIdentityCachesDoNotRetainUnownedFacades()
+        public void IdentityCachesDoNotRetainUnownedManagers()
         {
             var registry = new NodeManagerGenerationRegistry();
             (
-                WeakReference<IAsyncNodeManager> facade,
-                WeakReference<INodeManager> resource,
-                WeakReference<NodeManagerGeneration> generation) = CreateCollectibleResourceIdentity(registry);
+                WeakReference<IAsyncNodeManager> manager,
+                WeakReference<NodeManagerGeneration> generation) = CreateCollectibleIdentity(registry);
 
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
 
-            Assert.That(facade.TryGetTarget(out _), Is.False);
-            Assert.That(resource.TryGetTarget(out _), Is.False);
+            Assert.That(manager.TryGetTarget(out _), Is.False);
             Assert.That(generation.TryGetTarget(out _), Is.False);
             GC.KeepAlive(registry);
         }
 
         /// <summary>
-        /// One blocked facade getter does not prevent an unrelated resource from resolving its identity.
-        /// </summary>
-        [Test]
-        public async Task IdentityResolutionDoesNotSerializeUnrelatedResourceGettersAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            using var release = new ManualResetEventSlim();
-            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var blocked = new Mock<IAsyncNodeManager>();
-            blocked.SetupGet(value => value.SyncNodeManager).Returns(() =>
-            {
-                entered.TrySetResult(true);
-                release.Wait(timeout.Token);
-                return new SyncNodeManagerAdapter(blocked.Object);
-            });
-            Task<IAsyncNodeManager> first = Task.Factory.StartNew(
-                () => NodeManagerGenerationRegistry.GetIdentity(blocked.Object),
-                timeout.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            try
-            {
-                await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                IAsyncNodeManager unrelated = CreateResourceFacade(CreateSynchronousResource(), false);
-                Task<IAsyncNodeManager> second = Task.Factory.StartNew(
-                    () => NodeManagerGenerationRegistry.GetIdentity(unrelated),
-                    timeout.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                try
-                {
-                    IAsyncNodeManager resolved = await second.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                    Assert.That(resolved, Is.SameAs(unrelated.SyncNodeManager));
-                }
-                finally
-                {
-                    release.Set();
-                    await second.ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                release.Set();
-                await first.ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
-        /// Ends the resource owner's stack frame before checking weak identity cache ownership.
+        /// Ends the manager owner's stack frame before checking weak identity cache ownership.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static (
-            WeakReference<IAsyncNodeManager> Facade,
-            WeakReference<INodeManager> Resource,
-            WeakReference<NodeManagerGeneration> Generation) CreateCollectibleResourceIdentity(
+            WeakReference<IAsyncNodeManager> Manager,
+            WeakReference<NodeManagerGeneration> Generation) CreateCollectibleIdentity(
             NodeManagerGenerationRegistry registry)
         {
-            INodeManager resource = CreateSynchronousResource();
-            IAsyncNodeManager facade = CreateResourceFacade(resource, false);
-            NodeManagerGeneration generation = registry.GetOrCreate(facade);
-            return (new(facade), new(resource), new(generation));
-        }
-
-        /// <summary>
-        /// Completes exact private cleanup outside the frame that checks borrowed-resource retention.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static async Task<(INodeManager Resource, WeakReference<IAsyncNodeManager> Facade,
-            WeakReference<NodeManagerGeneration> Generation)> CleanupBorrowingFacadeAsync(
-            NodeManagerGenerationRegistry registry)
-        {
-            var resource = new Mock<INodeManager>();
-            resource.As<IDisposable>();
-            resource.As<IAsyncNodeManager>();
-            resource.SetupGet(value => value.NamespaceUris).Returns(s_borrowedResourceNamespaceUris);
-            var manager = new Mock<IAsyncNodeManager>();
-            manager.As<IDisposable>();
-            manager.SetupGet(value => value.SyncNodeManager).Returns(resource.Object);
-            NodeManagerGeneration generation = registry.CreateAddition(manager.Object);
-            var facadeReference = new WeakReference<IAsyncNodeManager>(manager.Object);
-            var generationReference = new WeakReference<NodeManagerGeneration>(generation);
-            generation.Gate.Abort();
-            using NodeManagerGenerationRegistry.ResourceLifetime.CleanupLease cleanup =
-                await generation.ResourceOwnership.EnterCleanupAsync(generation).ConfigureAwait(false);
-            await cleanup.WaitForQuiescenceAsync().ConfigureAwait(false);
-            bool disposed = false;
-            await NodeManagerCleanupRecovery.DisposeManagerAsync(manager.Object, generation, () => disposed = true)
-                .ConfigureAwait(false);
-            Assert.That(disposed, Is.True);
-            manager.As<IDisposable>().Verify(value => value.Dispose(), Times.Once);
-            generation.CleanupRecoveryGate.DisposeGeneration();
-            NodeManagerGenerationRegistry.CompleteCleanup(generation);
-            return (resource.Object, facadeReference, generationReference);
+            IAsyncNodeManager manager = Mock.Of<IAsyncNodeManager>();
+            NodeManagerGeneration generation = registry.GetOrCreate(manager);
+            return (new(manager), new(generation));
         }
 
         /// <summary>
@@ -1280,30 +877,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Creates the resource's own asynchronous face or a custom facade for the same synchronous resource.
-        /// </summary>
-        private static IAsyncNodeManager CreateResourceFacade(INodeManager resource, bool standardAdapter)
-        {
-            if (standardAdapter)
-            {
-                return (IAsyncNodeManager)resource;
-            }
-            var facade = new Mock<IAsyncNodeManager>();
-            facade.SetupGet(value => value.SyncNodeManager).Returns(resource);
-            return facade.Object;
-        }
-
-        /// <summary>
-        /// Creates a synchronous resource whose asynchronous face is its canonical resource identity.
-        /// </summary>
-        private static INodeManager CreateSynchronousResource()
-        {
-            var resource = new Mock<INodeManager>();
-            resource.As<IAsyncNodeManager>();
-            return resource.Object;
-        }
-
-        /// <summary>
         /// Creates an isolated generation in the requested initial state.
         /// </summary>
         private static NodeManagerGeneration CreateGeneration(
@@ -1322,14 +895,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private static Mock<IAsyncNodeManager> CreateNodeManager()
         {
             var manager = new Mock<IAsyncNodeManager>(MockBehavior.Strict);
-            manager.SetupGet(value => value.SyncNodeManager).Returns(new SyncNodeManagerAdapter(manager.Object));
             return manager;
         }
-
-        /// <summary>The usable namespace retained by the independent shared producer.</summary>
-        private static readonly string[] s_sharedResourceNamespaceUris = ["urn:shared-resource"];
-
-        /// <summary>The usable namespace retained by the independently borrowed resource.</summary>
-        private static readonly string[] s_borrowedResourceNamespaceUris = ["urn:borrowed-resource"];
     }
 }

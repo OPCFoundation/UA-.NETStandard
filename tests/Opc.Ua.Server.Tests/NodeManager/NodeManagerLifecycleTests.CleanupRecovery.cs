@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -989,64 +986,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 harness.Authorization.Allowed = true;
                 harness.State.DiscoveryFailure = null;
-                harness.Verifier.VerifyResource = null;
-                resource.FinishExternalCleanup();
-            }
-        }
-
-        /// <summary>
-        /// An unavailable resource getter does not hide a generation-owned failure or authorize its destruction.
-        /// </summary>
-        [Test]
-        [Category("NodeManagerLifecycle")]
-        [NoFixtureServer]
-        public async Task CleanupDiscoveryRetainsKnownParticipantsWhenResourceGetterFailsAsync()
-        {
-            await using CleanupRecoveryHarness harness = await CreateCleanupRecoveryHarnessAsync(
-                1, useSelfAdapter: true).ConfigureAwait(false);
-            var disposalFailure = new InvalidOperationException("The retained resource did not close.");
-            var getterFailure = new InvalidOperationException("A private resource getter failure.");
-            var resource = new RetiredConsumerProbe(disposalFailure);
-            Assert.That(() => resource.Dispose(), Throws.Exception.SameAs(disposalFailure));
-            bool released = false;
-            harness.Generation.RetainHistoryCleanupFailure(resource, disposalFailure, () =>
-            {
-                released = true;
-                return null;
-            });
-            INodeManager original = harness.Manager.Object.SyncNodeManager;
-            harness.Manager.SetupGet(manager => manager.SyncNodeManager).Throws(getterFailure);
-            try
-            {
-                NodeManagerCleanupDiscoveryResult result =
-                    await harness.Recovery.DiscoverDetailedAsync().ConfigureAwait(false);
-                Assert.That(result.Failures.Count, Is.EqualTo(2));
-                RetainedNodeManagerCleanupFailure retained = result.Failures.ToList().Single(
-                    failure => failure.Failure.ResourceKind == "HistoryContinuation");
-                Assert.That(result.Issues.Count, Is.EqualTo(1));
-                Assert.That(result.Issues[0].GenerationId, Is.EqualTo(harness.Generation.CleanupRecoveryId));
-                Assert.That(result.Issues[0].ParticipantId, Is.EqualTo(Guid.Empty));
-                Assert.That(result.Issues[0].Kind, Is.EqualTo(
-                    NodeManagerCleanupDiscoveryIssueKind.ParticipantUnavailable));
-
-                resource.FinishExternalCleanup();
-                harness.Verifier.VerifyResource = candidate =>
-                    candidate.TryGetDisposable(out IDisposable? exact) &&
-                    ReferenceEquals(exact, resource) &&
-                    resource.IsExternallyClosed;
-                NodeManagerCleanupPostConfirmationException? postFailure =
-                    await Assert.ThrowsAsync<NodeManagerCleanupPostConfirmationException>(
-                        async () => await harness.Recovery.ConfirmAsync(retained.Handle).ConfigureAwait(false))
-                        .ConfigureAwait(false);
-                Assert.That(postFailure!.InnerException, Is.SameAs(getterFailure));
-                Assert.That(harness.Verifier.LastSynchronousResource, Is.SameAs(resource));
-                Assert.That(released, Is.True);
-                Assert.That(resource.DisposeCount, Is.EqualTo(1));
-                harness.AssertNoPhysicalCleanup();
-            }
-            finally
-            {
-                harness.Manager.SetupGet(manager => manager.SyncNodeManager).Returns(original);
                 harness.Verifier.VerifyResource = null;
                 resource.FinishExternalCleanup();
             }
@@ -2712,8 +2651,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool deferConformance = false,
             bool useWriter = false,
             string? lateFailureStage = null,
-            bool preexistingFailure = false,
-            bool useSelfAdapter = false)
+            bool preexistingFailure = false)
         {
             var authorization = new CleanupRecoveryAuthorization();
             var verifier = new CleanupRecoveryVerifier();
@@ -2750,11 +2688,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ? manager.As<IConformanceContributor>()
                     : null;
                 INodeManagerCleanupParticipant participant = participantMock.Object;
-                if (useSelfAdapter)
-                {
-                    var synchronous = new SyncNodeManagerAdapter(manager.Object);
-                    manager.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                }
                 var state = new CleanupRecoveryParticipantState(failureCount, participant);
                 if (preexistingFailure)
                 {

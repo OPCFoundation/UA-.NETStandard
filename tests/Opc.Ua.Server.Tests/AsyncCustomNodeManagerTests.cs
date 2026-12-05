@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 // CA2000: test code; many disposables are ownership-transferred to test fixtures or short-lived,
 // making CA2000 noisy without a real leak risk. Disabled file-level for the suite.
 #pragma warning disable CA2000
@@ -179,7 +177,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(manager.NamespaceIndexes, Has.Count.EqualTo(1));
             Assert.That(manager.NamespaceUris, Contains.Item(m_testNamespaceUri));
             Assert.That(acnm.Logger, Is.EqualTo(m_mockLogger.Object));
-            Assert.That(manager.SyncNodeManager, Is.Not.Null);
             Assert.That(acnm.SystemContext.NodeIdFactory, Is.SameAs(acnm));
         }
 
@@ -5778,22 +5775,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(results[0].OutputArguments.Count, Is.EqualTo(1));
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(321));
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncRequests = new List<CallMethodRequest>
-            {
-                new() {
-                    ObjectId = parent.NodeId,
-                    MethodId = method.NodeId,
-                    InputArguments = []
-                }
-            };
-            var syncResults = new List<CallMethodResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-
-            syncManager.Call(operationContext, syncRequests, syncResults, syncErrors);
-
-            Assert.That(ServiceResult.IsGood(syncErrors[0]), Is.True);
         }
 
         /// <summary>
@@ -5877,17 +5858,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(42));
 
             // Also verify the sync path works
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncRequests = new List<CallMethodRequest>
-            {
-                new() { ObjectId = instance.NodeId, MethodId = typeMethod.NodeId, InputArguments = [] }
-            };
-            var syncResults = new List<CallMethodResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-            syncManager.Call(operationContext, syncRequests, syncResults, syncErrors);
-
-            Assert.That(ServiceResult.IsGood(syncErrors[0]), Is.True);
-            Assert.That(syncResults[0].OutputArguments[0].GetInt32(), Is.EqualTo(42));
         }
 
         /// <summary>
@@ -6214,12 +6184,6 @@ namespace Opc.Ua.Server.Tests
                 MethodState method = await manager.FindMethodStateAsync(operationContext, request).ConfigureAwait(false);
                 Assert.That(method, Is.Not.Null);
                 Assert.That(method.NodeId, Is.EqualTo(baseMethod.NodeId));
-
-                var syncNodeManager = manager.SyncNodeManager as INodeManager3;
-                Assert.That(syncNodeManager, Is.Not.Null);
-                MethodState syncMethod = syncNodeManager.FindMethodState(operationContext, request);
-                Assert.That(syncMethod, Is.Not.Null);
-                Assert.That(syncMethod.NodeId, Is.EqualTo(baseMethod.NodeId));
             }
             finally
             {
@@ -6321,17 +6285,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(99));
 
             // Verify the sync path too
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncRequests = new List<CallMethodRequest>
-            {
-                new() { ObjectId = instance.NodeId, MethodId = baseMethod.NodeId, InputArguments = [] }
-            };
-            var syncResults = new List<CallMethodResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-            syncManager.Call(operationContext, syncRequests, syncResults, syncErrors);
-
-            Assert.That(ServiceResult.IsGood(syncErrors[0]), Is.True);
-            Assert.That(syncResults[0].OutputArguments[0].GetInt32(), Is.EqualTo(99));
         }
 
         /// <summary>
@@ -6369,18 +6322,6 @@ namespace Opc.Ua.Server.Tests
             await manager.HistoryReadAsync(opContext, details, TimestampsToReturn.Source, false, nodesToRead, results, errors).ConfigureAwait(false);
 
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadHistoryOperationUnsupported));
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncNodesToRead = new List<HistoryReadValueId>
-            {
-                new() { NodeId = variable.NodeId }
-            };
-            var syncResults = new List<HistoryReadResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-
-            syncManager.HistoryRead(opContext, details, TimestampsToReturn.Source, false, syncNodesToRead, syncResults, syncErrors);
-
-            Assert.That(syncErrors[0].StatusCode, Is.EqualTo(StatusCodes.BadHistoryOperationUnsupported));
         }
 
         /// <summary>
@@ -6415,23 +6356,6 @@ namespace Opc.Ua.Server.Tests
             await manager.HistoryUpdateAsync(opContext, typeof(UpdateDataDetails), nodesToUpdate, results, errors).ConfigureAwait(false);
 
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadHistoryOperationUnsupported));
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncNodesToUpdate = new List<HistoryUpdateDetails>
-            {
-                new UpdateDataDetails
-                {
-                    NodeId = variable.NodeId,
-                    PerformInsertReplace = PerformUpdateType.Insert,
-                    UpdateValues = []
-                }
-            };
-            var syncResults = new List<HistoryUpdateResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-
-            syncManager.HistoryUpdate(opContext, typeof(UpdateDataDetails), syncNodesToUpdate, syncResults, syncErrors);
-
-            Assert.That(syncErrors[0].StatusCode, Is.EqualTo(StatusCodes.BadHistoryOperationUnsupported));
         }
 
         /// <summary>
@@ -6453,10 +6377,6 @@ namespace Opc.Ua.Server.Tests
             ServiceResult result = await manager.ConditionRefreshAsync(context, items).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            ServiceResult syncResult = syncManager.ConditionRefresh(context, items);
-            Assert.That(ServiceResult.IsGood(syncResult), Is.True);
         }
 
         /// <summary>
@@ -6472,10 +6392,6 @@ namespace Opc.Ua.Server.Tests
             ServiceResult result = await manager.SubscribeToEventsAsync(context, new object(), 1, monitoredItem, false).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            ServiceResult syncResult = syncManager.SubscribeToEvents(context, new object(), 1, monitoredItem, false);
-            Assert.That(syncResult.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
         }
 
         /// <summary>
@@ -6491,10 +6407,6 @@ namespace Opc.Ua.Server.Tests
             ServiceResult result = await manager.SubscribeToAllEventsAsync(context, 1, monitoredItem, false, null).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            ServiceResult syncResult = syncManager.SubscribeToAllEvents(context, 1, monitoredItem, false);
-            Assert.That(ServiceResult.IsGood(syncResult), Is.True);
         }
 
         /// <summary>
@@ -6581,28 +6493,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(processed[0], Is.True);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(monitoredItem.ResendDataRequested, Is.True);
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var secondItem = new TestEventMonitoredItem
-            {
-                NodeId = variable.NodeId,
-                ManagerHandle = new NodeHandle(variable.NodeId, variable),
-                Id = 2
-            };
-            var syncProcessed = new List<bool> { false };
-            var syncErrors = new List<ServiceResult> { null! };
-            var syncItems = new List<IMonitoredItem> { secondItem };
-
-            syncManager.TransferMonitoredItems(
-                operationContext,
-                true,
-                syncItems,
-                syncProcessed,
-                syncErrors,
-                new MonitoredItemTransferOptions());
-
-            Assert.That(syncProcessed[0], Is.True);
-            Assert.That(ServiceResult.IsGood(syncErrors[0]), Is.True);
         }
 
         /// <summary>
@@ -6615,9 +6505,6 @@ namespace Opc.Ua.Server.Tests
             var context = new OperationContext(new RequestHeader(), null, RequestType.CloseSession, RequestLifetime.None);
 
             await manager.SessionClosingAsync(context, new NodeId(10), true).ConfigureAwait(false);
-
-            var syncManager = (INodeManager2)manager.SyncNodeManager;
-            syncManager.SessionClosing(context, new NodeId(11), false);
         }
 
         /// <summary>
@@ -6631,10 +6518,6 @@ namespace Opc.Ua.Server.Tests
 
             bool result = await manager.IsNodeInViewAsync(context, ObjectIds.Server, new object()).ConfigureAwait(false);
             Assert.That(result, Is.False);
-
-            var syncManager = (INodeManager2)manager.SyncNodeManager;
-            bool syncResult = syncManager.IsNodeInView(context, ObjectIds.Server, new object());
-            Assert.That(syncResult, Is.False);
         }
 
         /// <summary>
@@ -6683,22 +6566,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(placeholderResult, Is.False);
 
             // The sync entry point answers from the same logic.
-            var syncManager = (INodeManager2)manager.SyncNodeManager;
-            Assert.That(syncManager.IsNodeInView(context, view.NodeId, handle), Is.True);
-
-            // Sub-classes customize view membership by overriding the protected virtual.
-            NodeState? nodeSeenByOverride = null;
-            manager.IsNodeInViewOverride = (overrideContext, overrideViewId, overrideNode) =>
-            {
-                Assert.That(overrideContext, Is.Not.Null);
-                Assert.That(overrideViewId, Is.EqualTo(view.NodeId));
-                nodeSeenByOverride = overrideNode;
-                return false;
-            };
-
-            bool overridden = await manager.IsNodeInViewAsync(context, view.NodeId, handle).ConfigureAwait(false);
-            Assert.That(overridden, Is.False);
-            Assert.That(nodeSeenByOverride, Is.SameAs(node));
         }
 
         /// <summary>
@@ -6747,13 +6614,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(metadata.AccessRestrictions, Is.EqualTo(AccessRestrictionType.SigningRequired));
             Assert.That(metadata.RolePermissions.IsNull, Is.False);
             Assert.That(metadata.UserRolePermissions.IsNull, Is.False);
-            var cache2 = new Dictionary<NodeId, Variant[]>
-            {
-                [node.NodeId] = []
-            };
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            NodeMetadata syncMetadata = syncManager.GetPermissionMetadata(opContext, handle, BrowseResultMask.All, cache2, true)!;
-            Assert.That(syncMetadata, Is.Not.Null);
         }
 
         /// <summary>

@@ -74,55 +74,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A propagated origin cannot authorize another custom facade merely through shared resource association.
-        /// </summary>
-        [Test]
-        public void SourceOriginRejectsAnotherFacadeButAcceptsItsOwnerAndResource()
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            {
-                var resource = new Mock<IAsyncNodeManager>();
-                var synchronous = new SyncNodeManagerAdapter(resource.Object);
-                resource.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                var owner = new Mock<IAsyncNodeManager>();
-                owner.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                var candidate = new Mock<IAsyncNodeManager>();
-                candidate.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-                using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [owner.Object]);
-                NodeManagerGeneration generation = master.Generations.GetOrCreate(owner.Object);
-                _ = master.Generations.CreateAddition(candidate.Object);
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    server.Object, owner.Object, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
-                using MasterNodeManager.SourceEmissionOrigin origin = parent!.Value.TransferToOrigin();
-                MasterNodeManager.SourceEmissionAdmission? ownerAdmission = null;
-                MasterNodeManager.SourceEmissionAdmission? rawAdmission = null;
-                MasterNodeManager.SourceEmissionAdmission? candidateAdmission = null;
-                try
-                {
-                    bool ownerAccepted = origin.TryCapture(
-                        master, owner.Object, generation.Reference, false, out ownerAdmission);
-                    bool rawAccepted = origin.TryCapture(
-                        master, resource.Object, generation.Reference, false, out rawAdmission);
-                    bool candidateAccepted = origin.TryCapture(
-                        master, candidate.Object, generation.Reference, false, out candidateAdmission);
-                    Assert.Multiple(() =>
-                    {
-                        Assert.That(ownerAccepted, Is.True);
-                        Assert.That(rawAccepted, Is.True);
-                        Assert.That(candidateAccepted, Is.False);
-                    });
-                }
-                finally
-                {
-                    ownerAdmission?.Dispose();
-                    rawAdmission?.Dispose();
-                    candidateAdmission?.Dispose();
-                }
-            }
-        }
-
-        /// <summary>
         /// An item capture admitted before revocation keeps its parent until the child joins the readiness drain.
         /// </summary>
         [TestCase(false)]
@@ -242,10 +193,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A failed source validation releases its capture claim and does not strand readiness or the gate.
+        /// A rejected source validation releases its capture claim and does not strand readiness or the gate.
         /// </summary>
         [Test]
-        public async Task FailedSourceValidationReleasesOriginCaptureClaimAsync()
+        public async Task RejectedSourceValidationReleasesOriginCaptureClaimAsync()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
@@ -257,13 +208,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(MasterNodeManager.TryCaptureSourceEmission(
                     server.Object, source, out MasterNodeManager.SourceEmissionAdmission? parent), Is.True);
                 using MasterNodeManager.SourceEmissionOrigin origin = parent!.Value.TransferToOrigin();
-                var failure = new InvalidOperationException("Source identity lookup failed.");
-                var other = new Mock<IAsyncNodeManager>();
-                other.SetupGet(value => value.SyncNodeManager).Throws(failure);
+                IAsyncNodeManager other = Mock.Of<IAsyncNodeManager>();
 
-                InvalidOperationException? actual = Assert.Throws<InvalidOperationException>(
-                    () => origin.TryCapture(master, other.Object, null, false, out _));
-                Assert.That(actual, Is.SameAs(failure));
+                Assert.That(origin.TryCapture(
+                    master, other, null, false, out MasterNodeManager.SourceEmissionAdmission? rejected), Is.False);
+                Assert.That(rejected, Is.Null);
+                Assert.That(generation.Gate.ActiveCount, Is.EqualTo(1));
                 origin.Dispose();
                 generation.ReadinessPending = false;
                 await generation.FlushDeferredEventsAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);

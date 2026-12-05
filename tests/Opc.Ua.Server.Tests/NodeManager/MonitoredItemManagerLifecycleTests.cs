@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -274,18 +272,18 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Forwarded owners release the same generation that was bound to the monitored item.
+        /// Published owners release the same generation that was bound to the monitored item.
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode, false)]
         [TestCase(ManagerPath.AsyncMonitoredNode, true)]
         [TestCase(ManagerPath.AsyncSamplingGroup, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, true)]
-        public async Task ForwardedOwnerReleasesItsBoundMonitoredSourceAsync(ManagerPath path, bool retire)
+        public async Task PublishedOwnerReleasesItsBoundMonitoredSourceAsync(ManagerPath path, bool retire)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             using (ManagerOwner owner = CreateManager(server.Object, path))
-            using (MasterNodeManager master = CreateForwardedMaster(
+            using (MasterNodeManager master = CreatePublishedMaster(
                 server, owner, out NodeManagerGeneration generation))
             {
                 var node = new BaseDataVariableState(null)
@@ -568,11 +566,8 @@ namespace Opc.Ua.Server.Tests
                 out MonitoredItemQueueFactory queueFactory);
             using (queueFactory)
             {
-                INodeManager resource = Mock.Of<INodeManager>();
                 var earlierManager = new Mock<IAsyncNodeManager>();
                 var manager = new Mock<IAsyncNodeManager>();
-                earlierManager.SetupGet(value => value.SyncNodeManager).Returns(resource);
-                manager.SetupGet(value => value.SyncNodeManager).Returns(resource);
                 NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server.Object);
                 NodeManagerGeneration predecessor =
                     generations.CreateAddition(Mock.Of<IAsyncNodeManager>());
@@ -602,7 +597,6 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(current.Number, Is.EqualTo(earlier.Number));
                     Assert.That(current, Is.Not.SameAs(earlier));
                     Assert.That(current.NodeManager, Is.Not.SameAs(earlier.NodeManager));
-                    Assert.That(current.ResourceOwnership, Is.SameAs(earlier.ResourceOwnership));
                     Assert.That(currentItem.Generation, Is.SameAs(current.Reference));
                     Assert.That(monitoredNode.Generation, Is.SameAs(current.Reference));
 
@@ -637,11 +631,8 @@ namespace Opc.Ua.Server.Tests
             using (queueFactory)
             using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
             {
-                INodeManager resource = Mock.Of<INodeManager>();
                 var earlierManager = new Mock<IAsyncNodeManager>();
                 var manager = new Mock<IAsyncNodeManager>();
-                earlierManager.SetupGet(value => value.SyncNodeManager).Returns(resource);
-                manager.SetupGet(value => value.SyncNodeManager).Returns(resource);
                 manager.Setup(value => value.ValidateRolePermissionsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
                     It.IsAny<CancellationToken>()))
@@ -675,7 +666,6 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(current.Number, Is.EqualTo(earlier.Number));
                     Assert.That(current, Is.Not.SameAs(earlier));
                     Assert.That(current.NodeManager, Is.Not.SameAs(earlier.NodeManager));
-                    Assert.That(current.ResourceOwnership, Is.SameAs(earlier.ResourceOwnership));
                     Assert.That(currentItem.Generation, Is.SameAs(current.Reference));
                     Assert.That(monitoredNode.Generation, Is.SameAs(current.Reference));
 
@@ -1129,16 +1119,16 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Failed forwarded-provider cleanup stays with the facade's generation and can be retried.
+        /// Failed published-provider cleanup stays with the owner's generation and can be retried.
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        public async Task ForwardedOwnerRetriesFailedEventSourceReleaseAsync(ManagerPath path)
+        public async Task PublishedOwnerRetriesFailedEventSourceReleaseAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             using (ManagerOwner owner = CreateManager(server.Object, path))
-            using (MasterNodeManager master = CreateForwardedMaster(
+            using (MasterNodeManager master = CreatePublishedMaster(
                 server, owner, out NodeManagerGeneration generation))
             {
                 var node = new BaseObjectState(null)
@@ -1461,79 +1451,6 @@ namespace Opc.Ua.Server.Tests
                 item.Dispose();
                 await generation.CompleteSourceReleasesAsync(null, CancellationToken.None).ConfigureAwait(false);
                 await generation.CompleteSourceReleasesAsync(null, CancellationToken.None).ConfigureAwait(false);
-                Assert.That(unsubscribes, Is.EqualTo(2));
-                Assert.That(generation.HasPendingSourceReleases, Is.False);
-            }
-        }
-
-        /// <summary>
-        /// Failed adoption retains cleanup on its bound generation when the current source route is ambiguous.
-        /// </summary>
-        [TestCase(ManagerPath.AsyncMonitoredNode)]
-        [TestCase(ManagerPath.AsyncSamplingGroup)]
-        public async Task FailedForwardedAdoptionRetainsCleanupAfterRoutingChangesAsync(ManagerPath path)
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            using (ManagerOwner owner = CreateManager(server.Object, path))
-            using (MasterNodeManager master = CreateForwardedMaster(
-                server, owner, out NodeManagerGeneration generation))
-            {
-                var resource = (IAsyncNodeManager)owner.Lifecycle;
-                var otherFacade = new Mock<IAsyncNodeManager>();
-                otherFacade.SetupGet(value => value.SyncNodeManager).Returns(resource.SyncNodeManager);
-                otherFacade.SetupGet(value => value.NamespaceUris).Returns(() => resource.NamespaceUris);
-                using MasterNodeManager ambiguousMaster = DeterministicServerMock.CreateMasterNodeManager(
-                    server, [generation.NodeManager, otherFacade.Object]);
-                Assert.That(ambiguousMaster.TryGetSourceGeneration(resource, out _), Is.False);
-                server.SetupGet(value => value.NodeManager).Returns(master);
-
-                var node = new BaseObjectState(null)
-                {
-                    NodeId = new NodeId("AmbiguousTargetProvider", owner.NamespaceIndex),
-                    BrowseName = new QualifiedName("AmbiguousTargetProvider", owner.NamespaceIndex),
-                    EventNotifier = EventNotifiers.SubscribeToEvents
-                };
-                node.CreateAsPredefinedNode(owner.SystemContext);
-                await owner.AddNodeAsync(node).ConfigureAwait(false);
-                using MonitoredItem item = CreateEventMonitoredItem(
-                    server.Object, Mock.Of<IAsyncNodeManager>(), new object(), node.NodeId);
-                ((IMonitoredItemGenerationBinding)item).ReleaseSource();
-                var adoption = new MonitoredItemAdoption(
-                    ((IMonitoredItemGenerationBinding)item).SourceRevision);
-                var adoptionFailure = new InvalidOperationException("Injected target-provider failure.");
-                var cleanupFailure = new InvalidOperationException("Injected target-provider cleanup failure.");
-                int unsubscribes = 0;
-                owner.SetEventSubscriptionCallback(unsubscribe =>
-                {
-                    if (!unsubscribe)
-                    {
-                        server.SetupGet(value => value.NodeManager).Returns(ambiguousMaster);
-                        throw adoptionFailure;
-                    }
-                    if (++unsubscribes == 1)
-                    {
-                        throw cleanupFailure;
-                    }
-                });
-
-                AggregateException? observed = await Assert.ThrowsAsync<AggregateException>(
-                    async () => await owner.Lifecycle.AdoptSourceAsync(item, adoption).ConfigureAwait(false))
-                    .ConfigureAwait(false);
-                Assert.Multiple(() =>
-                {
-                    Assert.That(observed!.InnerExceptions, Has.Count.EqualTo(2));
-                    Assert.That(observed.InnerExceptions[0], Is.SameAs(adoptionFailure));
-                    Assert.That(observed.InnerExceptions[1], Is.SameAs(cleanupFailure));
-                    Assert.That(adoption.Generation, Is.Null);
-                    Assert.That(generation.HasPendingSourceReleases, Is.True);
-                    Assert.That(owner.CaptureMonitoredItems(), Is.Empty);
-                    Assert.That(item.NodeManager, Is.Null);
-                });
-
-                item.Dispose();
-                ServiceResult retry = await owner.Lifecycle.ReleaseSourceAsync(item).ConfigureAwait(false);
-                Assert.That(retry.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(unsubscribes, Is.EqualTo(2));
                 Assert.That(generation.HasPendingSourceReleases, Is.False);
             }
@@ -4961,12 +4878,8 @@ namespace Opc.Ua.Server.Tests
                     routing);
                 server.SetupGet(value => value.NodeManager).Returns(master);
                 var resource = new Mock<IAsyncNodeManager>();
-                var sync = new SyncNodeManagerAdapter(resource.Object);
-                resource.SetupGet(value => value.SyncNodeManager).Returns(sync);
-                var facade = new Mock<IAsyncNodeManager>();
-                facade.SetupGet(value => value.SyncNodeManager).Returns(sync);
-                routing.Add(facade.Object, [1]);
-                NodeManagerGeneration generation = routing.Revision.GetGeneration(facade.Object);
+                routing.Add(resource.Object, [1]);
+                NodeManagerGeneration generation = routing.Revision.GetGeneration(resource.Object);
                 var node = new BaseDataVariableState(null)
                 {
                     NodeId = new NodeId("PinnedSamplingRestore", 1),
@@ -4983,7 +4896,7 @@ namespace Opc.Ua.Server.Tests
                 using var manager = new SamplingGroupMonitoredItemManager(resource.Object, server.Object, sampling);
                 sampling.RestoredCallback = _ =>
                 {
-                    routing.Remove(facade.Object);
+                    routing.Remove(resource.Object);
                     generation.Gate.Retire();
                 };
 
@@ -5498,19 +5411,16 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Publishes an owner through a forwarding facade over its underlying manager.
+        /// Publishes an owner directly in a routed master.
         /// </summary>
-        private static MasterNodeManager CreateForwardedMaster(
+        private static MasterNodeManager CreatePublishedMaster(
             Mock<IServerInternal> server,
             ManagerOwner owner,
             out NodeManagerGeneration generation)
         {
-            var resource = (IAsyncNodeManager)owner.Lifecycle;
-            var facade = new Mock<IAsyncNodeManager>();
-            facade.SetupGet(value => value.SyncNodeManager).Returns(resource.SyncNodeManager);
-            facade.SetupGet(value => value.NamespaceUris).Returns(() => resource.NamespaceUris);
-            MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [facade.Object]);
-            generation = master.Generations.GetOrCreate(facade.Object);
+            var manager = (IAsyncNodeManager)owner.Lifecycle;
+            MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [manager]);
+            generation = master.Generations.GetOrCreate(manager);
             return master;
         }
 

@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -90,8 +88,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 factory.Object, null!, false, _ => false, CancellationToken.None).ConfigureAwait(false);
             var resource = new Mock<IAsyncNodeManager>();
             resource.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
-            resource.SetupGet(value => value.SyncNodeManager)
-                .Returns(new SyncNodeManagerAdapter(resource.Object));
             NodeManagerGeneration raw = table.Generations.GetOrCreate(resource.Object);
             var failure = new InvalidOperationException("Historian retirement failed.");
             bool failRetirement = true;
@@ -135,8 +131,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     var facade = new Mock<IAsyncNodeManager>();
                     facade.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
-                    facade.SetupGet(value => value.SyncNodeManager)
-                        .Returns(new SyncNodeManagerAdapter(resource.Object));
                     NodeManagerGeneration facadeGeneration =
                         table.Generations.CreateAddition(facade.Object);
                     var preparedFacade = new PreparedNodeManager(facade.Object, [], facadeGeneration);
@@ -1014,37 +1008,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Opaque facades over one synchronous resource keep independent namespace and registration owners.
-        /// </summary>
-        [Test]
-        public void OpaqueSynchronousFacadesKeepIndependentNamespaceAndRegistrationOwners()
-        {
-            NodeManagerRoutingTable table = CreateTable(out _, out _);
-            INodeManager resource = Mock.Of<INodeManager>();
-            IAsyncNodeManager registered = CreateManagerWithSync(resource);
-            IAsyncNodeManager other = CreateManagerWithSync(resource);
-            table.Add(registered, BatchNamespaceIndexes);
-            table.Add(other, BatchNamespaceIndexes);
-            NodeManagerGeneration registeredGeneration = table.GetGeneration(registered);
-            NodeManagerGeneration otherGeneration = table.GetGeneration(other);
-            table.RegisterNamespace(3, other);
-            AssertSingleManagerRoute(table.NamespaceManagers, 3, other);
-
-            table.RemoveNamespaceManager(other);
-            AssertSingleManagerRoute(table.NamespaceManagers, 2, registered);
-            Assert.That(table.NamespaceManagers.ContainsKey(3), Is.False);
-            Assert.That(table.Contains(other), Is.True);
-            Assert.That(otherGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-
-            table.Remove(other);
-            Assert.That(table.Contains(other), Is.False);
-            Assert.That(table.Contains(registered), Is.True);
-            AssertSingleManagerRoute(table.NamespaceManagers, 2, registered);
-            Assert.That(registeredGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-            Assert.That(otherGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-        }
-
-        /// <summary>
         /// While one writer replaces a single lifecycle-managed slot with fresh exact generations
         /// (~200 times) and several readers loop concurrently, every
         /// individually captured manager-list snapshot (via <see cref="NodeManagerRoutingTable.GetEnumerator"/>)
@@ -1617,13 +1580,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 new TypeTable(new NamespaceTable()), (EncodeableFactory)EncodeableFactory.Create());
             routes.Reserve();
             routes.Publish();
-        }
-
-        private static IAsyncNodeManager CreateManagerWithSync(INodeManager syncNodeManager)
-        {
-            var manager = new Mock<IAsyncNodeManager>();
-            manager.Setup(m => m.SyncNodeManager).Returns(syncNodeManager);
-            return manager.Object;
         }
 
         private static void AssertManagerSnapshot(

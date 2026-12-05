@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -75,34 +73,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Sharing a physical manager does not make two custom facades the same retirement owner.
-        /// </summary>
-        [Test]
-        public void BatchRejectsDifferentCustomFacadeOverSameResource()
-        {
-            var table = new NodeManagerRoutingTable();
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager registered = CreateEqualRoutingManager(synchronous);
-            IAsyncNodeManager other = CreateEqualRoutingManager(synchronous);
-            table.Add(registered, BatchNamespaceIndexes);
-            NodeManagerGeneration generation = table.GetGeneration(registered);
-            NodeManagerRoutingTable.RoutingSnapshot before = table.Revision;
-            NodeManagerRoutingTable.PreparedRoutes? unexpected = null;
-            try
-            {
-                Assert.Throws<InvalidOperationException>(() => unexpected = PrepareExactOwnerBatch(table, [], [other]));
-            }
-            finally
-            {
-                unexpected?.Dispose();
-            }
-
-            Assert.That(table.Revision, Is.SameAs(before));
-            AssertSingleManagerRoute(table.NamespaceManagers, 2, registered);
-            Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-        }
-
-        /// <summary>
         /// A distinct equal candidate remains eligible for publication.
         /// </summary>
         [Test]
@@ -126,57 +96,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(ordered[1], Is.SameAs(candidate));
             Assert.That(table.GetGeneration(candidate), Is.SameAs(generation));
             Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-        }
-
-        /// <summary>
-        /// Publishing and retiring one shared facade preserves every other exact owner and namespace route.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void BatchSharedResourceFacadesKeepIndependentRoutesAndRetirement(bool registerRawResource)
-        {
-            var table = new NodeManagerRoutingTable();
-            var resource = new Mock<IAsyncNodeManager>();
-            var synchronous = new SyncNodeManagerAdapter(resource.Object);
-            resource.SetupGet(value => value.SyncNodeManager).Returns(synchronous);
-            IAsyncNodeManager first = CreateEqualRoutingManager(synchronous);
-            IAsyncNodeManager second = CreateEqualRoutingManager(synchronous);
-            if (registerRawResource)
-            {
-                table.Add(resource.Object, BatchNamespaceIndexes);
-            }
-            table.Add(first, BatchNamespaceIndexes);
-            NodeManagerGeneration original = table.GetGeneration(first);
-            NodeManagerGeneration added = table.Generations.CreateAddition(second);
-            var prepared = new PreparedNodeManager(second, [], added);
-            using (NodeManagerRoutingTable.PreparedRoutes publication = PrepareExactOwnerBatch(table, [prepared], []))
-            {
-                publication.Reserve();
-                publication.Publish();
-            }
-            Assert.That(table.GetGeneration(first), Is.SameAs(original));
-            Assert.That(table.GetGeneration(second), Is.SameAs(added));
-            Assert.That(added, Is.Not.SameAs(original));
-            Assert.That(table.NamespaceManagers[2], Has.Count.EqualTo(registerRawResource ? 3 : 2));
-            Assert.That(table.Revision.TryGetSourceGeneration(resource.Object, out _), Is.False);
-
-            using (NodeManagerRoutingTable.PreparedRoutes retirement = PrepareExactOwnerBatch(table, [], [first]))
-            {
-                retirement.Reserve();
-                retirement.Publish();
-            }
-            Assert.That(table.Contains(first), Is.False);
-            Assert.That(table.Contains(second), Is.True);
-            Assert.That(table.NamespaceManagers[2], Has.Count.EqualTo(registerRawResource ? 2 : 1));
-            Assert.That(table.NamespaceManagers[2][registerRawResource ? 1 : 0], Is.SameAs(second));
-            Assert.That(original.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-            Assert.That(added.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-            if (registerRawResource)
-            {
-                Assert.That(table.NamespaceManagers[2][0], Is.SameAs(resource.Object));
-                Assert.That(table.GetGeneration(resource.Object).Gate.State,
-                    Is.EqualTo(NodeManagerGenerationState.Live));
-            }
         }
 
         /// <summary>
@@ -328,12 +247,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Creates an equal-valued custom facade, optionally over a shared synchronous resource.
+        /// Creates an equal-valued custom node manager.
         /// </summary>
-        private static IAsyncNodeManager CreateEqualRoutingManager(INodeManager? resource = null)
+        private static IAsyncNodeManager CreateEqualRoutingManager()
         {
             var manager = new Mock<IAsyncNodeManager>();
-            manager.SetupGet(value => value.SyncNodeManager).Returns(resource ?? new Mock<INodeManager>().Object);
             manager.Setup(value => value.Equals(It.IsAny<object>()))
                 .Returns((object other) => other is IAsyncNodeManager candidate &&
                     s_equalRoutingManagers.TryGetValue(candidate, out _));

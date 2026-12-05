@@ -21,8 +21,6 @@ The server library provides these TAP features:
 - Task-based `RequestQueue` and `TransportListenerCallback`
 - Generated code and `MasterNodeManager` support Task-based operations.
 - The `IAsyncNodeManager` interface supports fully asynchronous node managers.
-- `SyncNodeManagerAdapter` exposes an asynchronous node manager through the
-  obsolete synchronous `INodeManager` view (`IAsyncNodeManager.SyncNodeManager`).
 
 Node managers derive from `AsyncCustomNodeManager` or use
 `FluentNodeManagerBase` / the `[NodeManager]` source generator. To move an
@@ -56,14 +54,9 @@ existing synchronous node manager, see the [Migration Guide](MigrationGuide.md).
 - The server supports fully asynchronous node managers that implement
   `IAsyncNodeManager`. Register one with
   `StandardServer.AddNodeManager(IAsyncNodeManagerFactory)` or, in a hosted
-  server, `IOpcUaServerBuilder.AddNodeManager<TFactory>()`.
-  `IAsyncNodeManager.SyncNodeManager` is still required, because the runtime
-  uses it for identity comparisons and the remaining legacy lookups.
-  `AsyncCustomNodeManager` provides it. A direct `IAsyncNodeManager`
-  implementation creates the adapter once with `this.ToSyncNodeManager()`
-  (`SyncNodeManagerAdapter`) in its constructor and returns that same
-  instance on every access; `ToSyncNodeManager()` creates a new adapter each
-  time it is called.
+  server, `IOpcUaServerBuilder.AddNodeManager<TFactory>()`. The runtime
+  identifies a node manager by its instance: a wrapper around another manager
+  is a separate manager.
 
 ## Async method calls
 
@@ -76,14 +69,8 @@ use `MethodState.OnCallMethod2Async`.
 ## AsyncCustomNodeManager
 
 `AsyncCustomNodeManager` is the recommended base class for building fully async, TAP-native node managers.
-It implements `IAsyncNodeManager` **directly**. This has two practical consequences:
-
-- All virtual methods are `async ValueTask`-returning from the start, so there is no boilerplate
-  wrapping of synchronous code inside `Task.Run` or similar helpers.
-- The `SyncNodeManager` property (required by `IAsyncNodeManager`) is satisfied automatically: the
-  constructor calls `this.ToSyncNodeManager()` and stores the resulting `INodeManager3` adapter.
-  Callers that still require an `INodeManager3` reference (e.g. legacy subscription code) use that
-  adapter; the node manager itself never needs to implement the synchronous interface.
+It implements `IAsyncNodeManager` **directly**, and all virtual methods are `async ValueTask`-returning,
+so there is no boilerplate wrapping of synchronous code inside `Task.Run` or similar helpers.
 
 ### Registering an AsyncCustomNodeManager
 

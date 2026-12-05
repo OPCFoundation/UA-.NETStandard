@@ -2520,70 +2520,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets whether a manager is the owner of its physical resource itself, or a transparent stack adapter of
-        /// that owner, rather than a custom facade over a resource another object owns.
+        /// Gets the resource identity of a manager: the manager itself.
         /// </summary>
-        /// <param name="nodeManager">The manager to test.</param>
-        /// <returns><c>true</c> when the manager normalizes to its canonical resource.</returns>
-        internal static bool IsResourceOwner(IAsyncNodeManager nodeManager)
-        {
-            return ReferenceEquals(
-                GetGenerationIdentity(nodeManager),
-                GetGenerationIdentity(GetIdentity(nodeManager)));
-        }
-
-        /// <summary>
-        /// Uses one resource identity for standard and custom facades without replacing the generation owner.
-        /// </summary>
-        /// <param name="nodeManager">The facade supplied by the owner.</param>
-        /// <returns>The canonical resource key.</returns>
+        /// <param name="nodeManager">The registered manager.</param>
+        /// <returns>The resource key, <paramref name="nodeManager"/>.</returns>
         internal static IAsyncNodeManager GetIdentity(IAsyncNodeManager nodeManager)
         {
-            return s_resourceIdentities.GetValue(nodeManager, static manager =>
-            {
-#pragma warning disable CS0618, UA0031 // A facade names its resource through the legacy SyncNodeManager view.
-                if (manager.SyncNodeManager is not { } resource)
-                {
-                    return manager;
-                }
-                if (resource is SyncNodeManagerAdapter synchronous)
-                {
-                    return ReferenceEquals(synchronous.AsyncNodeManager, manager)
-                        ? manager
-                        : GetIdentity(synchronous.AsyncNodeManager);
-                }
-                // Facades over one plain synchronous manager share the first facade as identity.
-                return resource as IAsyncNodeManager ?? GetSharedSyncIdentity(resource, manager);
-#pragma warning restore CS0618, UA0031
-            });
-        }
-
-        /// <summary>
-        /// Returns the live facade that first named a plain synchronous manager, or makes this one the identity.
-        /// </summary>
-        /// <remarks>
-        /// The facade is held weakly, so a caller that keeps the synchronous manager does not keep a released
-        /// candidate facade alive.
-        /// </remarks>
-        /// <param name="resource">The plain synchronous manager the facade exposes.</param>
-        /// <param name="manager">The facade asking for its identity.</param>
-        /// <returns>The identity shared by the live facades over <paramref name="resource"/>.</returns>
-#pragma warning disable CS0618, UA0031 // Plain synchronous managers still reach the runtime through SyncNodeManager.
-        private static IAsyncNodeManager GetSharedSyncIdentity(INodeManager resource, IAsyncNodeManager manager)
-#pragma warning restore CS0618, UA0031
-        {
-            lock (s_syncResourceIdentitiesLock)
-            {
-                WeakReference<IAsyncNodeManager> first = s_syncResourceIdentities.GetValue(
-                    resource,
-                    _ => new WeakReference<IAsyncNodeManager>(manager));
-                if (first.TryGetTarget(out IAsyncNodeManager? identity))
-                {
-                    return identity;
-                }
-                first.SetTarget(manager);
-                return manager;
-            }
+            return nodeManager;
         }
 
         /// <summary>
@@ -3236,32 +3179,6 @@ namespace Opc.Ua.Server
 
         /// <summary>Records whether any generation, resource or ownerless slot was handed out.</summary>
         private bool m_used;
-
-        /// <summary>
-        /// Fixes each facade's resource identity at its first lookup without extending its lifetime. This only
-        /// memoizes the stack adapters' normalization; it holds no generation or server state.
-        /// </summary>
-        /// <remarks>
-        /// Process-wide on purpose. The memo guarantees that a facade's <see cref="IAsyncNodeManager.SyncNodeManager"/>
-        /// getter, which is application code, runs once, during preparation and never after a publication
-        /// decision. The identity is a property of the facade object, not of a server. A per-server memo would have to be threaded through every static caller,
-        /// including the staging and validation paths, without isolating anything.
-        /// </remarks>
-#if NET8_0_OR_GREATER
-        private static readonly ConditionalWeakTable<IAsyncNodeManager, IAsyncNodeManager> s_resourceIdentities = [];
-#else
-        private static readonly ConditionalWeakTable<IAsyncNodeManager, IAsyncNodeManager> s_resourceIdentities =
-            new();
-#endif
-
-        /// <summary>The first live facade seen for each plain synchronous manager, the identity every facade over it shares.</summary>
-#pragma warning disable CS0618, UA0031 // Plain synchronous managers still reach the runtime through SyncNodeManager.
-        private static readonly ConditionalWeakTable<INodeManager, WeakReference<IAsyncNodeManager>> s_syncResourceIdentities =
-            new();
-#pragma warning restore CS0618, UA0031
-
-        /// <summary>Serializes reads and updates of <see cref="s_syncResourceIdentities"/>.</summary>
-        private static readonly Lock s_syncResourceIdentitiesLock = new();
 
         /// <summary>Serializes the cleanup of generations that no server registry associates.</summary>
         private static readonly Lock s_isolatedCleanupLock = new();

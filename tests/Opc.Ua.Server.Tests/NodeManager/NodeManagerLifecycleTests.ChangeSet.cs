@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -1179,10 +1177,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task AbortedCandidateRejectsSameResourceFactoryWithoutChangingSnapshotAsync()
         {
             await using var harness = new ChangeSetCleanupHarness();
-            var resource = new Mock<INodeManager>();
-            resource.As<IDisposable>();
             Mock<IAsyncNodeManager> candidate = CreateManager(kNamespaceUri);
-            candidate.SetupGet(value => value.SyncNodeManager).Returns(resource.Object);
             NodeManagerLifecycle lifecycle = harness.Lifecycle;
             long revision = lifecycle.Revision;
             NodeManagerRoutingTable.RoutingSnapshot routing =
@@ -1237,7 +1232,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(harness.Writer.ActiveOperationCount, Is.Zero);
                     candidate.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
                     candidate.As<IDisposable>().Verify(value => value.Dispose(), Times.Once);
-                    resource.As<IDisposable>().Verify(value => value.Dispose(), Times.Never);
                 }
             }
             finally
@@ -1250,25 +1244,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Private cleanup releases its candidate whether the caller retains the unit or its resource.
+        /// Private cleanup releases its candidate whether or not the caller retains the unit.
         /// </summary>
         /// <param name="retainPrepared">Whether the caller retains the disposed prepared unit.</param>
-        /// <param name="retainResource">Whether the caller retains the candidate's synchronous resource.</param>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public async Task DisposedPreparedUnitReleasesCandidateWithIndependentResourceAsync(
-            bool retainPrepared,
-            bool retainResource)
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DisposedPreparedUnitReleasesCandidateAsync(bool retainPrepared)
         {
             (IPreparedChanges? prepared,
                 WeakReference preparedReference,
                 WeakReference candidate,
-                WeakReference server,
-                WeakReference resource,
-                INodeManager? retainedResource) =
-                await DisposeBorrowedCandidateAndServerAsync(retainPrepared, retainResource).ConfigureAwait(false);
+                WeakReference server) =
+                await DisposeBorrowedCandidateAndServerAsync(retainPrepared).ConfigureAwait(false);
             await Task.Yield();
             try
             {
@@ -1276,8 +1263,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     attempt < 3 &&
                     (candidate.IsAlive ||
                         server.IsAlive ||
-                        (!retainPrepared && preparedReference.IsAlive) ||
-                        (!retainResource && resource.IsAlive));
+                        (!retainPrepared && preparedReference.IsAlive));
                     attempt++)
                 {
                     GC.Collect();
@@ -1291,8 +1277,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(server.IsAlive, Is.False);
                     Assert.That(preparedReference.IsAlive, Is.EqualTo(retainPrepared));
                     Assert.That(prepared is not null, Is.EqualTo(retainPrepared));
-                    Assert.That(resource.IsAlive, Is.EqualTo(retainResource));
-                    Assert.That(retainedResource is not null, Is.EqualTo(retainResource));
                     if (prepared is not null)
                     {
                         NodeManagerRegistrationSnapshot snapshot = prepared.Registrations[0];
@@ -1301,16 +1285,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(snapshot.TryGetNodeManager(out _), Is.False);
                         Assert.That(snapshot.TryGetRegistration(out _), Is.False);
                     }
-                    if (retainedResource is not null)
-                    {
-                        Assert.That(retainedResource.NamespaceUris, Does.Contain(kNamespaceUri));
-                        Mock.Get(retainedResource).As<IDisposable>().Verify(value => value.Dispose(), Times.Never);
-                    }
                 }
             }
             finally
             {
-                GC.KeepAlive(retainedResource);
                 GC.KeepAlive(prepared);
             }
         }
@@ -1746,21 +1724,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IPreparedChanges? Prepared,
             WeakReference PreparedReference,
             WeakReference Candidate,
-            WeakReference Server,
-            WeakReference Resource,
-            INodeManager? RetainedResource)> DisposeBorrowedCandidateAndServerAsync(
-            bool retainPrepared,
-            bool retainResource)
+            WeakReference Server)> DisposeBorrowedCandidateAndServerAsync(bool retainPrepared)
         {
             await using var harness = new ChangeSetCleanupHarness();
-            var resource = new Mock<INodeManager>();
-            resource.As<IDisposable>();
-            resource.SetupGet(value => value.NamespaceUris).Returns([kNamespaceUri]);
             Mock<IAsyncNodeManager> candidate = CreateManager(kNamespaceUri);
-            candidate.SetupGet(value => value.SyncNodeManager).Returns(resource.Object);
             var candidateReference = new WeakReference(candidate.Object);
             var serverReference = new WeakReference(harness.Data);
-            var resourceReference = new WeakReference(resource.Object);
             IPreparedChanges prepared = await harness.Lifecycle.PrepareAsync(
                 [LifecycleChange.Add(CreateFactory(candidate))]).ConfigureAwait(false);
             var preparedReference = new WeakReference(prepared);
@@ -1769,11 +1738,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(harness.Writer.ActiveOperationCount, Is.Zero);
             candidate.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
             candidate.As<IDisposable>().Verify(value => value.Dispose(), Times.Once);
-            resource.As<IDisposable>().Verify(value => value.Dispose(), Times.Never);
             harness.ReleaseHostRecorderReferences();
-            return (retainPrepared ? prepared : null, preparedReference, candidateReference, serverReference,
-                resourceReference,
-                retainResource ? resource.Object : null);
+            return (retainPrepared ? prepared : null, preparedReference, candidateReference, serverReference);
         }
 
         /// <summary>
@@ -2068,7 +2034,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var manager = new Mock<IAsyncNodeManager>();
             manager.As<IDisposable>();
             manager.SetupGet(value => value.NamespaceUris).Returns([namespaceUri]);
-            manager.SetupGet(value => value.SyncNodeManager).Returns(new Mock<INodeManager>().Object);
             manager.Setup(value => value.CreateAddressSpaceAsync(
                     It.IsAny<System.Collections.Generic.IDictionary<NodeId,
                         System.Collections.Generic.IList<IReference>>>(),

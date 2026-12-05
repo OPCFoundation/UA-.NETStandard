@@ -105,7 +105,7 @@ below.
 | Client | `DefaultSubscription`, `FastDataChangeCallback`, `FastEventCallback`, `FastKeepAliveCallback` | `new Subscription(telemetry) { … }`, `NotificationMessageHandler`, `PublishStatusChanged` | [Fast callbacks and DefaultSubscription](#migrating-from-the-classic-subscription-fast-callbacks-and-defaultsubscription) |
 | Client | `PublishSequenceNumbersToAcknowledge` | `ManagedSessionOptions.AcknowledgementProvider` | [PublishSequenceNumbersToAcknowledge](#migrating-from-the-publishsequencenumberstoacknowledge-event) |
 | Client | `ManagedSessionOptions.Identity` setter | `IdentityProvider`, `WithUserIdentity` | [identity](migrate/2.0.x/identity.md#managedsessionoptionsidentity--identityprovider) |
-| Node managers | `CustomNodeManager2`, `INodeManagerFactory`, `AsyncNodeManagerAdapter`, `ToAsyncNodeManager`, `AsAsync`, `AddSyncNodeManager`, `AddNodeManager(INodeManagerFactory)`, the sync factory members of `IStandardServer`, `FileSystemNodeManagerFactory.Create`, `ProgramNodeManagerFactory.Create` | `AsyncCustomNodeManager`, `IAsyncNodeManagerFactory`, `AddNodeManager(IAsyncNodeManagerFactory)`, `CreateAsync` | [node managers](migrate/2.0.3/node-managers.md#removed-in-21) |
+| Node managers | `CustomNodeManager2`, `INodeManager`, `INodeManager2`, `INodeManager3`, `IAsyncNodeManager.SyncNodeManager`, `SyncNodeManagerAdapter`, `ToSyncNodeManager`, `INodeManagerFactory`, `AsyncNodeManagerAdapter`, `ToAsyncNodeManager`, `AsAsync`, `AddSyncNodeManager`, `AddNodeManager(INodeManagerFactory)`, the sync factory members of `IStandardServer`, `FileSystemNodeManagerFactory.Create`, `ProgramNodeManagerFactory.Create` | `AsyncCustomNodeManager`, `IAsyncNodeManagerFactory`, `AddNodeManager(IAsyncNodeManagerFactory)`, `CreateAsync` | [node managers](migrate/2.0.3/node-managers.md#removed-in-21) |
 | Node managers | The obsolete `IMasterNodeManager` / `MasterNodeManager` members and constructors, the obsolete `AsyncCustomNodeManager` overloads, `EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` / `OnMonitoredNodeChanged`, the server `MonitoredItem` constructor | The asynchronous members, `AddPredefinedNodeAsync(PredefinedNodeRegistration)`, `SubscribeToEventsAsync(…, AllEventsRootChange)` | [Master node manager overloads](#master-node-manager-callback-and-lookup-overloads), [AddPredefinedNodeAsync](#addpredefinednodeasync-registration-overload), [event subscription](#event-subscription-overloads) |
 | Server | `ServerBase` sync hooks and `GetServiceContract`, `StandardServer.RegisterWithDiscoveryServer`, `Lock`, `ShutDownDelay`, `GetStatus`, sync `OnConfigurationChanged`, `ServerInternalData.Status`, `TransferListenerChannel` | The `*Async` hooks, `OnConfigurationChangedAsync`, `CurrentState`, `TransferListenerChannelAsync` | [startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks) |
 | Server | `ISessionManager.ImpersonateUser` and `ValidateSessionLessRequest` events and their argument types | `IUserTokenAuthenticator`, `AddSessionlessInvocation` | [identity](migrate/2.0.x/identity.md#sessionmanagerimpersonateuser--registry-authenticators), [session-less invocation](SessionlessInvocation.md) |
@@ -137,12 +137,18 @@ uses the replacements:
   subscription (the call returns Good). Asynchronous factories reserve their
   namespaces in registration order, as described in
   [Changed factories](migrate/2.0.3/node-managers.md#changed-factories).
+  The runtime identifies a node manager by its instance. A custom
+  `IAsyncNodeManager` that wraps another manager no longer shares that
+  manager's generation, cleanup or monitored-item ownership through
+  `SyncNodeManager`; it is a separate manager.
 - **Nonce length.** The process-wide minimum nonce length is fixed at 32
   bytes; set `SecurityConfiguration.NonceLength` per application instead.
 - **XML decoder.** `XmlDecoder.Options` is fixed at construction.
-- **JSON.** `NodeId`, `ExpandedNodeId` and `ExtensionObject` no longer carry a
-  `[JsonConstructor]`. Use the stack encoders, or a custom
-  `System.Text.Json` converter, to serialize them.
+- **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
+  carry a `[JsonConstructor]`: it was on the removed `object` constructors.
+  `System.Text.Json` could not round-trip these types before either (it threw
+  on deserialization or lost the value); it now returns default values. Use the
+  stack's `JsonEncoder` / `JsonDecoder`, or a custom converter.
 - **Malformed values.** A `Variant` whose payload does not match its
   `TypeInfo`, and an `ExtensionObject` with a body but no type id, can no
   longer be built through the public API.
@@ -154,7 +160,6 @@ still needs them:
 
 | Member | Why it stays |
 | --- | --- |
-| `INodeManager`, `INodeManager2`, `INodeManager3` | `IAsyncNodeManager.SyncNodeManager` returns them, and the runtime compares managers by that instance. See [What stays and why](migrate/2.0.3/node-managers.md#what-stays-and-why). |
 | `ISessionContinuationPoints.SaveHistory` / `RestoreHistory` without a context (and `…Async`) | A custom store created through `SessionManager.CreateSession` has no other way to persist history continuation points yet. |
 | GDS server `RequestAccessTokenAsync` (`IAccessTokenProvider`, `AuthorizationServiceManager`, `InMemoryAccessTokenProvider`) | The GDS serves the Part 12 `RequestAccessToken` method through it. |
 | `CertificateStoreType.RegisterCertificateStoreType` | It fills the store-type registry that `CertificateStoreIdentifier.OpenStore` uses. |

@@ -941,11 +941,6 @@ namespace Opc.Ua.Server
             {
                 participants.Add(asyncResource);
             }
-            if (resource.SyncNodeManager is INodeManagerCleanupParticipant syncResource &&
-                !participants.Any(item => ReferenceEquals(item, syncResource)))
-            {
-                participants.Add(syncResource);
-            }
             participants.Add(generation);
             return participants;
         }
@@ -971,11 +966,6 @@ namespace Opc.Ua.Server
                     !participants.Any(item => ReferenceEquals(item, asyncResource)))
                 {
                     participants.Add(asyncResource);
-                }
-                if (resource.SyncNodeManager is INodeManagerCleanupParticipant syncResource &&
-                    !participants.Any(item => ReferenceEquals(item, syncResource)))
-                {
-                    participants.Add(syncResource);
                 }
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
@@ -1030,11 +1020,6 @@ namespace Opc.Ua.Server
                 generation.GetCleanupParticipantId(asyncResource) == id)
             {
                 return asyncResource;
-            }
-            if (resource.SyncNodeManager is INodeManagerCleanupParticipant syncResource &&
-                generation.GetCleanupParticipantId(syncResource) == id)
-            {
-                return syncResource;
             }
             throw new InvalidOperationException("The cleanup participant is no longer retained.");
         }

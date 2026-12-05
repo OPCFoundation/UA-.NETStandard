@@ -71,7 +71,8 @@ runtime still needs the synchronous view of every manager:
 - Legacy lookups (`IMasterNodeManager.NodeManagers`,
   `GetManagerHandle(NodeId, out INodeManager?)`) return it.
 
-They go away together with `INodeManager`. Until then a direct
+They go away together with `INodeManager` in 2.1 (see
+[Removed in 2.1](#removed-in-21)). Until then a direct
 `IAsyncNodeManager` implementation still provides the property. Every access
 must return the **same** instance, because the runtime compares it by
 reference: create the adapter once in the constructor (as
@@ -401,20 +402,28 @@ still does not call `AddBehaviourToPredefinedNodeAsync` or overrides of
 
 ## Removed in 2.1
 
-2.1 removes everything in [What is deprecated](#what-is-deprecated) except
-`INodeManager`, `INodeManager2` and `INodeManager3`, which stay obsolete for
-the reason in [What stays and why](#what-stays-and-why). The synchronous
+2.1 removes everything in [What is deprecated](#what-is-deprecated), and with
+`INodeManager`, `INodeManager2` and `INodeManager3` also the synchronous view
+listed in [What stays and why](#what-stays-and-why):
+`IAsyncNodeManager.SyncNodeManager`, `SyncNodeManagerAdapter` and
+`ToSyncNodeManager`. A direct `IAsyncNodeManager` implementation deletes its
+`SyncNodeManager` property and the `ToSyncNodeManager()` field. The synchronous
 `MasterNodeManager` service methods, the constructors that take
 preconstructed managers, the obsolete `AsyncCustomNodeManager` overloads,
 `EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` /
 `OnMonitoredNodeChanged` and the obsolete server `MonitoredItem` constructor
-are removed too. Code that builds against 2.0.3 without `UA0031` warnings
-needs no change.
+are removed too. Apart from deleting the `SyncNodeManager` member (and any use
+of the protected `AsyncCustomNodeManager.m_syncNodeManager` field), code that
+builds against 2.0.3 without `UA0031` warnings needs no change.
 
-Two behaviours change with the adapters:
+Three behaviours change with the adapters:
 
 - An `IAsyncNodeManager` that does not implement
   `IAllEventsSubscriptionAsyncNodeManager` receives no all-events
   subscription; the master reports Good for it.
 - With no synchronous factories left, every factory reserves its namespaces
   in registration order (see [Changed factories](#changed-factories)).
+- The runtime identifies a node manager by its instance. A custom
+  `IAsyncNodeManager` that wraps another manager and returned that manager's
+  `SyncNodeManager` no longer shares its generation, cleanup or
+  monitored-item ownership; it is a separate manager.

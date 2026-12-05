@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -611,7 +609,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                     var manager = new Mock<IAsyncNodeManager>();
                     manager.Setup(value => value.NamespaceUris).Returns(["urn:Tests:InitialReadiness:Child"]);
-                    manager.Setup(value => value.SyncNodeManager).Returns(new Mock<INodeManager>().Object);
                     var factory = new Mock<IAsyncNodeManagerFactory>();
                     factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
                         It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))

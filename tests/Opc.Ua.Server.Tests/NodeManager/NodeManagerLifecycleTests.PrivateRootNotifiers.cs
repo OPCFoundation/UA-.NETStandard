@@ -74,7 +74,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 LifecycleRootNotifierNodeManager candidate = RequireLifecycleValue(factory.Manager);
                 IAsyncNodeManager registered = RequireLifecycleValue(factory.RegisteredManager);
                 var alternateFacade = new Mock<IAsyncNodeManager>();
-                alternateFacade.SetupGet(value => value.SyncNodeManager).Returns(candidate.SyncNodeManager);
                 IAsyncNodeManager alternate = alternateFacade.Object;
                 var lateRoot = new BaseObjectState(null)
                 {

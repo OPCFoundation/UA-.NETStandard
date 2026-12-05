@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the legacy SyncNodeManager face of asynchronous node managers.
-
 using System;
 using System.Linq;
 using System.Reflection;
@@ -231,39 +229,17 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void FindNodeManagersYieldsAManagerOnBothFacesOnce()
+        public void FindNodeManagersYieldsEveryRegisteredManager()
         {
             using ServerInternalData data = CreateServerInternalData();
+            var first = new Mock<IAsyncNodeManager>();
+            var second = new Mock<IAsyncNodeManager>();
 
-            // A manager that implements INodeManager is its own synchronous adapter, so
-            // the same instance appears on both faces.
-            var manager = new Mock<IAsyncNodeManager>();
-            INodeManager syncFace = manager.As<INodeManager>().Object;
-            manager.SetupGet(m => m.SyncNodeManager).Returns(syncFace);
-
-            data.SetNodeManager(CreateMasterNodeManager([manager.Object]));
+            data.SetNodeManager(CreateMasterNodeManager([first.Object, second.Object]));
 
             Assert.That(
                 data.FindNodeManagers<IAsyncNodeManager>().ToList(),
-                Is.EqualTo(new[] { manager.Object }).AsCollection);
-        }
-
-        [Test]
-        public void FindNodeManagersYieldsEveryDistinctManager()
-        {
-            using ServerInternalData data = CreateServerInternalData();
-            var asyncOnly = new Mock<IAsyncNodeManager>();
-            var facade = new Mock<IAsyncNodeManager>();
-            var syncManager = new Mock<INodeManager>();
-            IAsyncNodeManager syncAsAsync = syncManager.As<IAsyncNodeManager>().Object;
-            facade.SetupGet(m => m.SyncNodeManager).Returns(syncManager.Object);
-
-            data.SetNodeManager(
-                CreateMasterNodeManager([asyncOnly.Object, facade.Object]));
-
-            Assert.That(
-                data.FindNodeManagers<IAsyncNodeManager>().ToList(),
-                Is.EqualTo(new[] { asyncOnly.Object, facade.Object, syncAsAsync }).AsCollection);
+                Is.EqualTo(new[] { first.Object, second.Object }).AsCollection);
         }
 
         [Test]
