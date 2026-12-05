@@ -761,7 +761,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Reads an attribute at enqueue time via the async entry point: ReadAttributeAsync honors an
-        /// asynchronous value read handler (OnReadValueAsync) when one is registered and otherwise
+        /// asynchronous value source when one is registered and otherwise
         /// completes synchronously. The value is therefore materialised for this change before it is
         /// enqueued (strict enqueue-time snapshot) without blocking.
         /// </summary>

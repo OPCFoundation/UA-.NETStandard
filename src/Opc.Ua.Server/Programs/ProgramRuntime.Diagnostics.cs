@@ -41,7 +41,7 @@ namespace Opc.Ua.Server.Programs
             {
                 variable.AccessLevel = AccessLevels.CurrentRead;
                 variable.UserAccessLevel = AccessLevels.CurrentRead;
-                variable.OnSimpleReadValue = ReadDiagnosticValue;
+                variable.ValueSource = VariableValueSource.Callback(ReadDiagnosticValue);
             }
             var children = new List<BaseInstanceState>();
             node.GetChildren(m_context, children);
@@ -130,9 +130,9 @@ namespace Opc.Ua.Server.Programs
             return new ValueTask<ServiceResult>(AuthorizeDiagnosticRead(context));
         }
 
-        private ServiceResult ReadDiagnosticValue(ISystemContext context, NodeState node, ref Variant value)
+        private ServiceResult ReadDiagnosticValue(NodeCallbackContext context, BaseVariableState node, ref Variant value)
         {
-            ServiceResult result = AuthorizeDiagnosticRead(context);
+            ServiceResult result = AuthorizeDiagnosticRead(context.SystemContext);
             if (ServiceResult.IsBad(result))
             {
                 value = Variant.Null;

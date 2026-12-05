@@ -7,6 +7,17 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Server
 {
     /// <summary>
+    /// Refreshes the value of a diagnostics node before it is read.
+    /// </summary>
+    /// <param name="context">The context of the read.</param>
+    /// <param name="node">The diagnostics node.</param>
+    /// <param name="value">The value to update.</param>
+    public delegate ServiceResult DiagnosticsUpdateHandler(
+        ISystemContext context,
+        NodeState node,
+        ref Variant value);
+
+    /// <summary>
     /// A node manager the diagnostic information exposed by the server.
     /// </summary>
     public interface IDiagnosticsNodeManager : IAsyncNodeManager, INodeIdFactory
@@ -49,7 +60,7 @@ namespace Opc.Ua.Server
         ValueTask CreateServerDiagnosticsAsync(
             ServerSystemContext systemContext,
             ServerDiagnosticsSummaryDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             CancellationToken cancellationToken = default);
 
         /// <summary>
@@ -65,9 +76,9 @@ namespace Opc.Ua.Server
         ValueTask<NodeId> CreateSessionDiagnosticsAsync(
             ServerSystemContext systemContext,
             SessionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             SessionSecurityDiagnosticsDataType securityDiagnostics,
-            NodeValueSimpleEventHandler updateSecurityCallback,
+            DiagnosticsUpdateHandler updateSecurityCallback,
             CancellationToken cancellationToken = default);
 
         /// <summary>
@@ -76,7 +87,7 @@ namespace Opc.Ua.Server
         ValueTask<NodeId> CreateSubscriptionDiagnosticsAsync(
             ServerSystemContext systemContext,
             SubscriptionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             CancellationToken cancellationToken = default);
 
         /// <summary>

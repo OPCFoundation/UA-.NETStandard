@@ -694,15 +694,15 @@ namespace Opc.Ua.Server.AliasNames
                     addedChildren.Add(category.FindAliasVerbose!);
                 }
 
-                category.FindAliasVerbose!.OnCallAsync =
-                    (ctx, method, objId, pattern, refType, ct) =>
+                category.FindAliasVerbose!.OnCall =
+                    (ctx, method, objId, pattern, refType) =>
                         AliasNameMethodDispatcher.FindAliasVerboseAsync(
                             registry,
                             typeTree,
                             objId.IsNull ? categoryId : objId,
                             pattern,
                             refType,
-                            ct);
+                            ctx.CancellationToken);
             }
 
             if ((capabilities & AliasNameCapabilities.AddAliasesToCategory) != 0)
@@ -716,9 +716,9 @@ namespace Opc.Ua.Server.AliasNames
                     addedChildren.Add(category.AddAliasesToCategory!);
                 }
 
-                category.AddAliasesToCategory!.OnCallAsync =
-                    (ctx, method, objId, names, targets, servers, refType, ct) =>
-                        !authorize(ctx)
+                category.AddAliasesToCategory!.OnCall =
+                    (ctx, method, objId, names, targets, servers, refType) =>
+                        !authorize(ctx.SystemContext)
                             ? new ValueTask<AddAliasesToCategoryMethodStateResult>(
                                 new AddAliasesToCategoryMethodStateResult
                                 {
@@ -732,7 +732,7 @@ namespace Opc.Ua.Server.AliasNames
                                 targets,
                                 servers,
                                 refType,
-                                ct);
+                                ctx.CancellationToken);
             }
 
             if ((capabilities & AliasNameCapabilities.DeleteAliasesFromCategory) != 0)
@@ -746,9 +746,9 @@ namespace Opc.Ua.Server.AliasNames
                     addedChildren.Add(category.DeleteAliasesFromCategory!);
                 }
 
-                category.DeleteAliasesFromCategory!.OnCallAsync =
-                    (ctx, method, objId, names, targets, ct) =>
-                        !authorize(ctx)
+                category.DeleteAliasesFromCategory!.OnCall =
+                    (ctx, method, objId, names, targets) =>
+                        !authorize(ctx.SystemContext)
                             ? new ValueTask<DeleteAliasesFromCategoryMethodStateResult>(
                                 new DeleteAliasesFromCategoryMethodStateResult
                                 {
@@ -760,7 +760,7 @@ namespace Opc.Ua.Server.AliasNames
                                 objId.IsNull ? categoryId : objId,
                                 names,
                                 targets,
-                                ct);
+                                ctx.CancellationToken);
             }
 
             if ((capabilities & AliasNameCapabilities.LastChange) != 0)
@@ -802,14 +802,14 @@ namespace Opc.Ua.Server.AliasNames
             IAliasNameStoreRegistry registry,
             ITypeTable typeTree)
         {
-            category.FindAlias?.OnCallAsync = (ctx, method, objId, pattern, refType, ct) =>
+            category.FindAlias?.OnCall = (ctx, method, objId, pattern, refType) =>
                     AliasNameMethodDispatcher.FindAliasAsync(
                         registry,
                         typeTree,
                         objId.IsNull ? categoryId : objId,
                         pattern,
                         refType,
-                        ct);
+                        ctx.CancellationToken);
         }
 
         /// <summary>

@@ -5917,10 +5917,15 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
+            AttributeMiddleware[]? middleware = Volatile.Read(ref m_middleware);
 
             // The cache shares the nodes resolved for one operation with the others of the
             // request; created by the first validation.
             IDictionary<NodeId, NodeState>? operationCache = null;
+
+            // The Value reads of variables with an external source, read with one call of
+            // each provider after the other operations.
+            List<ExternalReadOperation>? externalReads = null;
 
             // a read whose values exceed the response byte budget fails as a whole, so the
             // remaining nodes are not read.
@@ -5939,48 +5944,7 @@ namespace Opc.Ua.Server
                 ServiceResult? error;
 
                 NodeState? node = GetOperationNode(operation.Handle);
-                if (node != null)
-                {
-                    // Capture the read time before dispatching to the node so a
-                    // value produced live during this read (its SourceTimestamp is
-                    // at or after this instant) can be told apart from a
-                    // stored/static value.
-                    DateTimeUtc readTime = DateTimeUtc.Now;
-
-                    // read the attribute value.
-                    (error, value) = await ReadConfigurationPermissionAttributeAsync(
-                        Server,
-                        node,
-                        systemContext,
-                        nodeToRead.AttributeId,
-                        nodeToRead.ParsedIndexRange,
-                        nodeToRead.DataEncoding,
-                        value,
-                        cancellationToken).ConfigureAwait(false);
-
-                    // Set timestamps after ReadAttribute. ServerTimestamp reflects
-                    // when the Server verified the value. A value whose
-                    // SourceTimestamp was produced as part of this read (e.g.
-                    // ServerStatus children) keeps ServerTimestamp aligned with
-                    // SourceTimestamp (issue #2771); a stored/static value is
-                    // verified now, so ServerTimestamp is stamped with the current
-                    // read time to keep it within the requested MaxAge.
-                    if (nodeToRead.AttributeId == Attributes.Value)
-                    {
-                        if (value.SourceTimestamp == DateTimeUtc.MinValue)
-                        {
-                            value = value.WithSourceTimestamp(readTime);
-                        }
-                        value = value.WithServerTimestamp(
-                            value.SourceTimestamp >= readTime ? value.SourceTimestamp : readTime);
-                    }
-                    else if (value.ServerTimestamp == DateTimeUtc.MinValue)
-                    {
-                        // For non-value attributes, only ServerTimestamp is relevant.
-                        value = value.WithServerTimestamp(readTime);
-                    }
-                }
-                else
+                if (node == null)
                 {
                     if (operation.Handle is not NodeHandle handle)
                     {
@@ -6000,20 +5964,59 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    // Async path — the default NodeState.ReadAttributeAsync re-takes
-                    // `lock(this)` around the synchronous fallback when no async
-                    // hook is set, so behaviour is preserved bit-for-bit. When a
-                    // BaseVariableState async hook is set the lock is dropped on
-                    // the await, allowing true async I/O.
-                    (error, value) = await ReadConfigurationPermissionAttributeAsync(
-                        Server,
-                        source,
-                        systemContext,
-                        nodeToRead.AttributeId,
-                        nodeToRead.ParsedIndexRange,
-                        nodeToRead.DataEncoding,
-                        value,
-                        cancellationToken).ConfigureAwait(false);
+                    // the value of a validated node is read without stamping its timestamps.
+                    (error, value) = await ReadNodeAttributeAsync(
+                        systemContext, middleware, source, nodeToRead, value, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    // Capture the read time before dispatching to the node so a
+                    // value produced live during this read (its SourceTimestamp is
+                    // at or after this instant) can be told apart from a
+                    // stored/static value.
+                    DateTimeUtc readTime = DateTimeUtc.Now;
+
+                    if (nodeToRead.AttributeId == Attributes.Value &&
+                        node is BaseVariableState { ValueSource: ExternalValueSource external } variable &&
+                        variable.Middleware.Count == 0)
+                    {
+                        // checked now, read with the other values of the provider below.
+                        var access = new AttributeAccess(
+                            new NodeCallbackContext(systemContext, cancellationToken),
+                            variable,
+                            Attributes.Value,
+                            nodeToRead.ParsedIndexRange,
+                            nodeToRead.DataEncoding);
+                        ServiceResult? denied = middleware != null
+                            ? AttributeMiddlewarePipeline.OnReading(middleware, access)
+                            : null;
+                        denied ??= variable.CheckValueReadable(systemContext);
+                        if (denied == null)
+                        {
+                            (externalReads ??= []).Add(new ExternalReadOperation(
+                                ii,
+                                readTime,
+                                external,
+                                variable.CreateValueReadRequest(
+                                    nodeToRead.ParsedIndexRange, nodeToRead.DataEncoding),
+                                access));
+                            continue;
+                        }
+                        ServiceResult deniedResult = denied;
+                        value = value.WithStatus(deniedResult.StatusCode);
+                        AttributeMiddlewarePipeline.OnRead(middleware, access, ref value, ref deniedResult);
+                        error = deniedResult;
+                    }
+                    else
+                    {
+                        // read the attribute value.
+                        (error, value) = await ReadNodeAttributeAsync(
+                            systemContext, middleware, node, nodeToRead, value, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+
+                    value = StampReadTimestamps(nodeToRead.AttributeId, value, readTime);
                 }
 
                 operation.SetResult(value, error);
@@ -6033,7 +6036,273 @@ namespace Opc.Ua.Server
                     }
                 }
             }
+
+            if (externalReads != null)
+            {
+                await ReadExternalValuesAsync(
+                    systemContext,
+                    middleware,
+                    operations,
+                    externalReads,
+                    responseBytesLeft >= 0 ? responseBytesLeft - responseBytes : -1,
+                    cancellationToken).ConfigureAwait(false);
+            }
         }
+
+        /// <summary>
+        /// Reads one attribute of a node through the middleware of the node manager.
+        /// </summary>
+        private ValueTask<(ServiceResult Result, DataValue Value)> ReadNodeAttributeAsync(
+            ServerSystemContext systemContext,
+            AttributeMiddleware[]? middleware,
+            NodeState node,
+            ReadValueId nodeToRead,
+            DataValue value,
+            CancellationToken cancellationToken)
+        {
+            if (middleware == null)
+            {
+                return ReadConfigurationPermissionAttributeAsync(
+                    Server,
+                    node,
+                    systemContext,
+                    nodeToRead.AttributeId,
+                    nodeToRead.ParsedIndexRange,
+                    nodeToRead.DataEncoding,
+                    value,
+                    cancellationToken);
+            }
+            return ReadNodeAttributeWithMiddlewareAsync(
+                systemContext, middleware, node, nodeToRead, value, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads one attribute of a node between the phases of the node manager middleware.
+        /// </summary>
+        private async ValueTask<(ServiceResult Result, DataValue Value)> ReadNodeAttributeWithMiddlewareAsync(
+            ServerSystemContext systemContext,
+            AttributeMiddleware[] middleware,
+            NodeState node,
+            ReadValueId nodeToRead,
+            DataValue value,
+            CancellationToken cancellationToken)
+        {
+            var access = new AttributeAccess(
+                new NodeCallbackContext(systemContext, cancellationToken),
+                node,
+                nodeToRead.AttributeId,
+                nodeToRead.ParsedIndexRange,
+                nodeToRead.DataEncoding);
+            ServiceResult? result = AttributeMiddlewarePipeline.OnReading(middleware, access);
+            if (result != null)
+            {
+                value = value.WithWrappedValue(Variant.Null).WithStatus(result.StatusCode);
+            }
+            else
+            {
+                (result, value) = await ReadConfigurationPermissionAttributeAsync(
+                    Server,
+                    node,
+                    systemContext,
+                    nodeToRead.AttributeId,
+                    nodeToRead.ParsedIndexRange,
+                    nodeToRead.DataEncoding,
+                    value,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            result ??= ServiceResult.Good;
+            AttributeMiddlewarePipeline.OnRead(middleware, access, ref value, ref result);
+            return (result, value);
+        }
+
+        /// <summary>
+        /// Sets the timestamps of a value read from an in-memory node.
+        /// </summary>
+        /// <remarks>
+        /// ServerTimestamp reflects when the Server verified the value. A value whose
+        /// SourceTimestamp was produced as part of this read (e.g. ServerStatus children)
+        /// keeps ServerTimestamp aligned with SourceTimestamp (issue #2771); a
+        /// stored/static value is verified now, so ServerTimestamp is stamped with the
+        /// current read time to keep it within the requested MaxAge.
+        /// </remarks>
+        private static DataValue StampReadTimestamps(uint attributeId, DataValue value, DateTimeUtc readTime)
+        {
+            if (attributeId == Attributes.Value)
+            {
+                if (value.SourceTimestamp == DateTimeUtc.MinValue)
+                {
+                    value = value.WithSourceTimestamp(readTime);
+                }
+                return value.WithServerTimestamp(
+                    value.SourceTimestamp >= readTime ? value.SourceTimestamp : readTime);
+            }
+            if (value.ServerTimestamp == DateTimeUtc.MinValue)
+            {
+                // For non-value attributes, only ServerTimestamp is relevant.
+                return value.WithServerTimestamp(readTime);
+            }
+            return value;
+        }
+
+        /// <summary>
+        /// Reads the values of the variables with an external source with one call of each
+        /// provider, and completes their operations in request order.
+        /// </summary>
+        private async ValueTask ReadExternalValuesAsync(
+            ServerSystemContext systemContext,
+            AttributeMiddleware[]? middleware,
+            ReadOnlyMemory<ReadOperation> operations,
+            List<ExternalReadOperation> externalReads,
+            long responseBytesLeft,
+            CancellationToken cancellationToken)
+        {
+            var callbackContext = new NodeCallbackContext(systemContext, cancellationToken);
+            var results = new ValueReadResult[externalReads.Count];
+            var done = new bool[externalReads.Count];
+            for (int ii = 0; ii < externalReads.Count; ii++)
+            {
+                if (done[ii])
+                {
+                    continue;
+                }
+
+                // the reads of one provider, in request order.
+                IExternalValueProvider provider = externalReads[ii].Source.Provider;
+                var indexes = new List<int>();
+                for (int jj = ii; jj < externalReads.Count; jj++)
+                {
+                    if (!done[jj] && ReferenceEquals(externalReads[jj].Source.Provider, provider))
+                    {
+                        indexes.Add(jj);
+                        done[jj] = true;
+                    }
+                }
+
+                var batch = new ExternalValueRead[indexes.Count];
+                for (int jj = 0; jj < batch.Length; jj++)
+                {
+                    ExternalReadOperation read = externalReads[indexes[jj]];
+                    batch[jj] = new ExternalValueRead(
+                        (BaseVariableState)read.Access.Node, read.Source.Address, read.Request);
+                }
+
+                try
+                {
+                    await provider.ReadAsync(callbackContext, batch).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException ||
+                    !cancellationToken.IsCancellationRequested)
+                {
+                    ServiceResult error = ServiceResult.Create(
+                        e, StatusCodes.BadUnexpectedError, "Failed to read the external values.");
+                    for (int jj = 0; jj < batch.Length; jj++)
+                    {
+                        batch[jj].Result = ValueReadResult.FromError(error);
+                    }
+                }
+
+                for (int jj = 0; jj < batch.Length; jj++)
+                {
+                    results[indexes[jj]] = batch[jj].Result;
+                }
+            }
+
+            long responseBytes = 0;
+            for (int ii = 0; ii < externalReads.Count; ii++)
+            {
+                ExternalReadOperation read = externalReads[ii];
+                var variable = (BaseVariableState)read.Access.Node;
+                (ServiceResult error, DataValue value) = variable.CompleteValueRead(
+                    systemContext, read.Request, results[ii], new DataValue());
+                AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
+                value = StampReadTimestamps(Attributes.Value, value, read.ReadTime);
+
+                ReadOperation operation = operations.Span[read.Index];
+                operation.SetResult(value, error);
+
+                if (responseBytesLeft >= 0)
+                {
+                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
+                    if (responseBytes > responseBytesLeft)
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// A Value read of a variable with an external source, deferred to the batch of
+        /// its provider.
+        /// </summary>
+        private readonly record struct ExternalReadOperation(
+            int Index,
+            DateTimeUtc ReadTime,
+            ExternalValueSource Source,
+            ValueReadRequest Request,
+            AttributeAccess Access);
+
+        /// <summary>
+        /// Adds a middleware to the attribute pipeline of the nodes of this node manager.
+        /// It runs on the Read and Write services, outside the middleware of the node, after
+        /// the middleware added before it. The pipeline starts with
+        /// <see cref="InstrumentRangeMiddleware"/>.
+        /// </summary>
+        /// <param name="middleware">The middleware.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="middleware"/> is <c>null</c>.</exception>
+        public void UseMiddleware(AttributeMiddleware middleware)
+        {
+            if (middleware == null)
+            {
+                throw new ArgumentNullException(nameof(middleware));
+            }
+            AttributeMiddleware[]? current;
+            do
+            {
+                current = Volatile.Read(ref m_middleware);
+            }
+            while (Interlocked.CompareExchange(
+                ref m_middleware,
+                AttributeMiddlewarePipeline.Append(current, middleware),
+                current) != current);
+        }
+
+        /// <summary>
+        /// Removes a middleware from the attribute pipeline of the node manager.
+        /// </summary>
+        /// <param name="middleware">The middleware.</param>
+        /// <returns><c>true</c> if the middleware was removed.</returns>
+        public bool RemoveMiddleware(AttributeMiddleware middleware)
+        {
+            AttributeMiddleware[]? current;
+            AttributeMiddleware[]? updated;
+            do
+            {
+                current = Volatile.Read(ref m_middleware);
+                if (current == null || Array.IndexOf(current, middleware) < 0)
+                {
+                    return false;
+                }
+                updated = [.. current.Where(m => !ReferenceEquals(m, middleware))];
+                if (updated.Length == 0)
+                {
+                    updated = null;
+                }
+            }
+            while (Interlocked.CompareExchange(ref m_middleware, updated, current) != current);
+            return true;
+        }
+
+        /// <summary>
+        /// The middleware of the node manager, in the order it runs.
+        /// </summary>
+        public IReadOnlyList<AttributeMiddleware> Middleware =>
+            (IReadOnlyList<AttributeMiddleware>?)Volatile.Read(ref m_middleware) ?? [];
+
+        /// <summary>
+        /// The attribute pipeline of the node manager; <c>null</c> when empty.
+        /// </summary>
+        private AttributeMiddleware[]? m_middleware = [InstrumentRangeMiddleware.Instance];
 
         /// <summary>
         /// Returns the node of an operation handle the dispatcher routed to this node
@@ -6244,6 +6513,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
+            AttributeMiddleware[]? middleware = Volatile.Read(ref m_middleware);
 
             // The cache shares the nodes resolved for one operation with the others of the
             // request; created by the first validation.
@@ -6266,97 +6536,90 @@ namespace Opc.Ua.Server
                     }
 
                     NodeState? node = GetOperationNode(operation.Handle);
-                    if (node != null)
+                    if (node == null)
                     {
-                        operation.SetError(await WriteNodeAsync(systemContext, nodeToWrite, node, cancellationToken)
-                            .ConfigureAwait(false));
-                        continue;
+                        if (operation.Handle is not NodeHandle handle)
+                        {
+                            continue;
+                        }
+
+                        // validates the node and writes the value to the underlying system.
+                        (NodeState? source, ServiceResult? error) = await ValidateNodeForOperationAsync(
+                            systemContext,
+                            handle,
+                            operationCache ??= new Dictionary<NodeId, NodeState>(),
+                            cancellationToken).ConfigureAwait(false);
+
+                        if (source == null)
+                        {
+                            operation.SetError(error ?? StatusCodes.BadNodeIdUnknown);
+                            continue;
+                        }
+                        node = source;
                     }
 
-                    if (operation.Handle is not NodeHandle handle)
+                    // the middleware of the node manager runs around the write.
+                    DataValue valueToWrite = nodeToWrite.Value;
+                    AttributeAccess access = default;
+                    if (middleware != null)
                     {
-                        continue;
+                        access = new AttributeAccess(
+                            new NodeCallbackContext(systemContext, cancellationToken),
+                            node,
+                            nodeToWrite.AttributeId,
+                            nodeToWrite.ParsedIndexRange,
+                            QualifiedName.Null);
+                        ServiceResult? rejected = AttributeMiddlewarePipeline.OnWriting(
+                            middleware, access, ref valueToWrite);
+                        if (rejected != null)
+                        {
+                            AttributeMiddlewarePipeline.OnWritten(middleware, access, valueToWrite, rejected);
+                            operation.SetError(rejected);
+                            continue;
+                        }
                     }
 
-                    // validates the node and writes the value to the underlying system.
-                    (NodeState? source, ServiceResult? error) = await ValidateNodeForOperationAsync(
-                        systemContext,
-                        handle,
-                        operationCache ??= new Dictionary<NodeId, NodeState>(),
-                        cancellationToken).ConfigureAwait(false);
-
-                    if (source == null)
+                    ServiceResult? result;
+                    if (GetOperationNode(operation.Handle) != null)
                     {
-                        operation.SetError(error ?? StatusCodes.BadNodeIdUnknown);
-                        continue;
+                        result = await WriteNodeAsync(systemContext, nodeToWrite, valueToWrite, node, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        // Async path — see ReadAsync for the locking rationale.
+                        result = await node.WriteAttributeAsync(
+                            systemContext,
+                            nodeToWrite.AttributeId,
+                            nodeToWrite.ParsedIndexRange,
+                            valueToWrite,
+                            cancellationToken).ConfigureAwait(false);
+
+                        // updates to source finished - report changes to monitored items.
+                        await node.ClearChangeMasksAsync(systemContext, false, cancellationToken)
+                            .ConfigureAwait(false);
                     }
 
-                    // Async path — see ReadAsync for the locking rationale.
-                    operation.SetError(await source.WriteAttributeAsync(
-                        systemContext,
-                        nodeToWrite.AttributeId,
-                        nodeToWrite.ParsedIndexRange,
-                        nodeToWrite.Value,
-                        cancellationToken).ConfigureAwait(false));
-
-                    // updates to source finished - report changes to monitored items.
-                    await source.ClearChangeMasksAsync(systemContext, false, cancellationToken)
-                        .ConfigureAwait(false);
+                    AttributeMiddlewarePipeline.OnWritten(middleware, access, valueToWrite, result ?? ServiceResult.Good);
+                    operation.SetError(result);
                 }
             }
         }
 
         /// <summary>
-        /// Writes one attribute of an in-memory node: checks the InstrumentRange of an
-        /// AnalogItem, merges an OptionSet, audits the write and reports semantic and value
-        /// changes.
+        /// Writes one attribute of an in-memory node: merges an OptionSet, audits the
+        /// write and reports semantic and value changes. The middleware of the node
+        /// manager (with the InstrumentRange check of an AnalogItem) ran before.
         /// </summary>
         /// <returns>The result of the write.</returns>
         private async ValueTask<ServiceResult?> WriteNodeAsync(
             ServerSystemContext systemContext,
             WriteValue nodeToWrite,
+            DataValue valueToWrite,
             NodeState node,
             CancellationToken cancellationToken)
         {
-            // check if the node is AnalogItem and the values are outside the InstrumentRange.
-            if (nodeToWrite.AttributeId == Attributes.Value &&
-                node is AnalogItemState analogItemState &&
-                analogItemState.InstrumentRange != null)
-            {
-                try
-                {
-                    Variant doubleVariant = nodeToWrite.Value.WrappedValue
-                       .ConvertTo(BuiltInType.Double);
-                    if (doubleVariant.TypeInfo.IsArray)
-                    {
-                        foreach (double newValue in doubleVariant.GetDoubleArray())
-                        {
-                            if (newValue > analogItemState.InstrumentRange.Value.High ||
-                                newValue < analogItemState.InstrumentRange.Value.Low)
-                            {
-                                return StatusCodes.BadOutOfRange;
-                            }
-                        }
-                    }
-                    // a null value has nothing to check (GetDouble would yield 0.0).
-                    else if (!doubleVariant.IsNull)
-                    {
-                        double newValue = doubleVariant.GetDouble();
-                        if (newValue > analogItemState.InstrumentRange.Value.High ||
-                            newValue < analogItemState.InstrumentRange.Value.Low)
-                        {
-                            return StatusCodes.BadOutOfRange;
-                        }
-                    }
-                }
-                catch
-                {
-                    //skip the InstrumentRange check if the transformation isn't possible.
-                }
-            }
-
             // an OptionSet write is validated and merged with the stored bits (Part 3 8.40).
-            DataValue valueToWrite = nodeToWrite.Value;
             if (nodeToWrite.AttributeId == Attributes.Value &&
                 node is BaseVariableState variableToWrite)
             {

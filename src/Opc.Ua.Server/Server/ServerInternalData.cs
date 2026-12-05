@@ -1930,10 +1930,10 @@ namespace Opc.Ua.Server
             default_SupportedTransportProfiles.Value = "uadp";
 
             // setup callbacks for dynamic values.
-            serverObject.NamespaceArray!.OnSimpleReadValue = OnReadNamespaceArray;
+            serverObject.NamespaceArray!.ValueSource = VariableValueSource.Callback(OnReadNamespaceArray);
             serverObject.NamespaceArray.MinimumSamplingInterval = 1000;
 
-            serverObject.ServerArray!.OnSimpleReadValue = OnReadServerArray;
+            serverObject.ServerArray!.ValueSource = VariableValueSource.Callback(OnReadServerArray);
             serverObject.ServerArray.MinimumSamplingInterval = 1000;
 
             // UrisVersion starts at the startup time (Part 5 §6.3.1, Part 4 §7.43) and is raised
@@ -1942,7 +1942,7 @@ namespace Opc.Ua.Server
             // change no caller reported as well.
             if (serverObject.UrisVersion is { } urisVersion)
             {
-                urisVersion.OnSimpleReadValue = OnReadUrisVersion;
+                urisVersion.ValueSource = VariableValueSource.Callback(OnReadUrisVersion);
                 urisVersion.MinimumSamplingInterval = 1000;
                 ServerUrisVersion.Update(this);
             }
@@ -1954,10 +1954,9 @@ namespace Opc.Ua.Server
                 .CurrentReadOrWrite;
             serverObject.ServerDiagnostics.EnabledFlag.OnReadUserAccessLevel
                 = OnReadDiagnosticsEnabledFlagUserAccessLevel;
-            serverObject.ServerDiagnostics.EnabledFlag.OnSimpleReadValue
-                = OnReadDiagnosticsEnabledFlag;
-            serverObject.ServerDiagnostics.EnabledFlag.OnSimpleWriteValueAsync
-                = OnWriteDiagnosticsEnabledFlagAsync;
+            serverObject.ServerDiagnostics.EnabledFlag.ValueSource = new CallbackValueSource(
+                CallbackValueSource.FromHandlers(OnReadDiagnosticsEnabledFlag).Read,
+                OnWriteDiagnosticsEnabledFlagAsync);
             serverObject.ServerDiagnostics.EnabledFlag.MinimumSamplingInterval = 1000;
 
             // initialize status.
@@ -2057,8 +2056,7 @@ namespace Opc.Ua.Server
 
             Auditing = m_configuration.ServerConfiguration.AuditingEnabled;
             PropertyState<bool>? auditing = serverObject.Auditing;
-            auditing!.OnSimpleWriteValue += OnWriteAuditing;
-            auditing.OnSimpleReadValue += OnReadAuditing;
+            auditing!.ValueSource = VariableValueSource.Callback(OnReadAuditing, OnWriteAuditing);
             auditing.Value = Auditing;
             auditing.AccessLevel = AccessLevels.CurrentRead;
             auditing.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
@@ -2066,7 +2064,7 @@ namespace Opc.Ua.Server
 
             // Wire RoleManager into the well-known role nodes per Part 18 §4.
             // The binding upgrades RoleSet to the typed RoleSetState proxy,
-            // wires typed OnCallAsync delegates on each Role's method-state
+            // wires typed OnCall delegates on each Role's method-state
             // children, applies the SecurityAdmin + SignAndEncrypt
             // authorization gate, and raises RoleMappingRuleChangedAuditEvent
             // on every successful mutation.
@@ -2129,8 +2127,8 @@ namespace Opc.Ua.Server
         /// Returns a copy of the namespace array.
         /// </summary>
         private ServiceResult OnReadNamespaceArray(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             value = NamespaceUris.ToArrayOf();
@@ -2141,8 +2139,8 @@ namespace Opc.Ua.Server
         /// Returns a copy of the server array.
         /// </summary>
         private ServiceResult OnReadServerArray(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             value = ServerUris.ToArrayOf();
@@ -2153,8 +2151,8 @@ namespace Opc.Ua.Server
         /// Returns the UrisVersion, raised first when a table changed since the last update.
         /// </summary>
         private ServiceResult OnReadUrisVersion(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             ServerUrisVersion.Update(this);
@@ -2166,8 +2164,8 @@ namespace Opc.Ua.Server
         /// Returns Diagnostics.EnabledFlag
         /// </summary>
         private ServiceResult OnReadDiagnosticsEnabledFlag(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             value = DiagnosticsNodeManager.DiagnosticsEnabled;
@@ -2178,12 +2176,11 @@ namespace Opc.Ua.Server
         /// Sets the Diagnostics.EnabledFlag
         /// </summary>
         private async ValueTask<AttributeWriteResult> OnWriteDiagnosticsEnabledFlagAsync(
-            ISystemContext context,
-            NodeState node,
-            Variant value,
-            CancellationToken cancellationToken)
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
-            if (!value.TryGetValue(out bool enabled))
+            if (!request.Value.TryGetValue(out bool enabled))
             {
                 return new AttributeWriteResult(StatusCodes.BadTypeMismatch);
             }
@@ -2191,7 +2188,7 @@ namespace Opc.Ua.Server
             await DiagnosticsNodeManager.SetDiagnosticsEnabledAsync(
                 DefaultSystemContext,
                 enabled,
-                cancellationToken).ConfigureAwait(false);
+                context.CancellationToken).ConfigureAwait(false);
 
             return new AttributeWriteResult(ServiceResult.Good);
         }
@@ -2226,8 +2223,8 @@ namespace Opc.Ua.Server
         /// Updates the Server.Auditing flag.
         /// </summary>
         private ServiceResult OnWriteAuditing(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             // Variant is no IConvertible: Convert.ToBoolean(object) threw here.
@@ -2243,8 +2240,8 @@ namespace Opc.Ua.Server
         /// Reads the Server.Auditing flag.
         /// </summary>
         private ServiceResult OnReadAuditing(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext context,
+            BaseVariableState node,
             ref Variant value)
         {
             value = Auditing;
