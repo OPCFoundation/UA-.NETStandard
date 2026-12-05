@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -120,10 +121,30 @@ namespace Opc.Ua.Server
         /// Acquires transferable mutation ownership. Application callbacks other than a durable decision
         /// must suspend or relinquish this ownership.
         /// </summary>
-        internal async ValueTask<Mutation> BeginMutationAsync(CancellationToken cancellationToken)
+        internal ValueTask<Mutation> BeginMutationAsync(CancellationToken cancellationToken)
         {
+            return BeginMutationAsync(null, null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Acquires transferable mutation ownership and, once it is released, records the wait for
+        /// it and the hold of it in <paramref name="metrics"/> under the <paramref name="operation"/> tag.
+        /// </summary>
+        internal async ValueTask<Mutation> BeginMutationAsync(
+            NodeManagerMetrics? metrics,
+            string? operation,
+            CancellationToken cancellationToken)
+        {
+            if (metrics is null || operation is null)
+            {
+                await m_mutation.WaitAsync(cancellationToken).ConfigureAwait(false);
+                return new Mutation(this);
+            }
+            long start = Stopwatch.GetTimestamp();
             await m_mutation.WaitAsync(cancellationToken).ConfigureAwait(false);
-            return new Mutation(this);
+            // both durations are recorded on release, once the mutation is no longer held: listener
+            // callbacks run synchronously and must not run while lifecycle work waits on the mutation
+            return new Mutation(this, metrics, operation, start, Stopwatch.GetTimestamp());
         }
 
         /// <summary>
@@ -388,7 +409,12 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Transferable mutation ownership that can end without releasing operation admission.
         /// </summary>
-        internal sealed class Mutation(LifecycleWriter owner) : IDisposable
+        internal sealed class Mutation(
+            LifecycleWriter owner,
+            NodeManagerMetrics? metrics = null,
+            string? operation = null,
+            long start = 0,
+            long acquired = 0) : IDisposable
         {
             /// <summary>
             /// Opens a decision window without binding it to the caller's execution context.
@@ -470,7 +496,12 @@ namespace Opc.Ua.Server
                 if (m_held)
                 {
                     m_held = false;
+                    long released = Stopwatch.GetTimestamp();
                     owner.m_mutation.Release();
+                    if (metrics is not null && operation is not null)
+                    {
+                        metrics.RecordMutation(operation, start, acquired, released);
+                    }
                 }
             }
 

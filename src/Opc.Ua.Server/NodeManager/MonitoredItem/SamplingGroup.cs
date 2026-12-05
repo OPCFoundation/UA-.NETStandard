@@ -65,6 +65,7 @@ namespace Opc.Ua.Server
             TimeProvider? timeProvider)
         {
             m_server = server ?? throw new ArgumentNullException(nameof(server));
+            m_metrics = NodeManagerMetrics.Of(server);
             m_timeProvider = timeProvider
                 ?? (server as ITimeProviderProvider)?.TimeProvider
                 ?? TimeProvider.System;
@@ -800,7 +801,7 @@ namespace Opc.Ua.Server
             [NotNullWhen(true)] out ServiceResult? result)
         {
             result = null;
-            return verdict.Read != null &&
+            bool reused = verdict.Read != null &&
                 ReferenceEquals(verdict.ReadNode, node) &&
                 verdict.Epoch == PermissionEpoch &&
                 IsCurrentOwner(item, context) &&
@@ -809,6 +810,11 @@ namespace Opc.Ua.Server
                 MonitoredReadVerdict.TryReuse(
                     verdict.Read, m_server, m_nodeManager, node, item.AttributeId,
                     MonitoredReadInputs.Capture(item.Session, node), out result);
+            if (reused)
+            {
+                m_metrics?.VerdictReused(NodeManagerMetrics.SampledPath);
+            }
+            return reused;
         }
 
         /// <summary>
@@ -841,6 +847,7 @@ namespace Opc.Ua.Server
                     long epoch = PermissionEpoch;
                     long identityGeneration = item.Session is Session
                         ? 0 : item.Session?.CaptureIdentityRefreshSnapshot().Generation ?? 0;
+                    m_metrics?.VerdictValidated(NodeManagerMetrics.SampledPath);
                     (ServiceResult result, MonitoredReadVerdict? verdict) = await MonitoredReadVerdict.ValidateAsync(
                         m_server, m_nodeManager, node, systemContext, item.AttributeId, inputs, cancellationToken)
                         .ConfigureAwait(false);
@@ -1715,6 +1722,7 @@ namespace Opc.Ua.Server
         private readonly ILogger m_logger;
         private readonly BackgroundTaskScope m_backgroundWork;
         private readonly IServerInternal m_server;
+        private readonly NodeManagerMetrics? m_metrics;
         private readonly TimeProvider m_timeProvider;
         private readonly IAsyncNodeManager m_nodeManager;
 

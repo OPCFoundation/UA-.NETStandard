@@ -716,7 +716,7 @@ to dial the wire.
 
 * [`Profiles.md`](Profiles.md) — supported profiles, security policies,
   message encodings.
-* [`MigrationGuide.md`](MigrationGuide.md) — note on the breaking
+* [`MigrationGuide.md`](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md) — note on the breaking
   removal of `IMessageSocket` and the new `IUaSCByteTransport`
   contract.
 * OPC UA Part 6 §7.4 (HTTPS) / §7.5 (WebSockets) for the wire-format

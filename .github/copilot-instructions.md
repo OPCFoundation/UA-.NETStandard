@@ -65,7 +65,7 @@ This is the official OPC UA .NET Standard Stack from the OPC Foundation. It prov
 - DO NOT add new API that is not compatible with NativeAOT (needs suppression, annotation).
 - All new functionality added must wire into the DI infrastructure and be injectable.  Direct "create"/construct path should also be available as fallback.
 - Consider making new functionality available using a fluent API (and ideally integrated into the existing API if it can extend it).
-- Maintain compatibility with the previous version (1.5.378, master378 branch) in master, mark any replaced API with [Obsolete]. Already marked [Obsolete] API in 1.5.378 (master378) can be removed/replaced in master.
+- Maintain compatibility with the previous version (2.0, master20 branch) in master, mark any replaced API with [Obsolete]. API already marked [Obsolete] in a released 2.0.x version can be removed/replaced in master; note each removal in docs/MigrationGuide.md.
 - Use modern C# and .net and add a polyfill to Opc.Ua.Types/Polyfills if API is not available on older platforms.  
 - Use new "extension" keyword when you need to define "static" or "property" extensions. Use old style extension methods for the rest.
 - Pass `DataValue` values by ref when possible (use `in` for one way arguments). Adding `in` keyword is not considered a breaking change since the API can be invoked with and without ref.
@@ -161,7 +161,7 @@ This is the official OPC UA .NET Standard Stack from the OPC Foundation. It prov
 - Add a new doc in `docs/` when adding new features and link from `/docs/README.md`
 - Review all other docs for consistency and when needed, link the new doc from other docs.
 - When adding a NodeSet2 XML or model XML compiled by a source generator, if it represents or references an officially published OPC UA companion specification or specification part, update every affected location in [`docs/Profiles.md`](../docs/Profiles.md), including the overview, companion catalogue, related documentation and published-specification support matrix. Check the latest published version at <https://reference.opcfoundation.org/>, rate the implemented behavior and explain any partial support; generated types alone do not establish full runtime support.
-- When manual migration from 1.5.378 (master378) is required or code was marked [Obsolete], update migrationguide.md
+- When manual migration from 2.0 (master20) is required or code was marked [Obsolete], update docs/MigrationGuide.md (the 2.0 to 2.1 guide). 1.5.378 to 2.0 notes belong in docs/migrate/2.0.x and on master20.
 - Update `/README.md` for significant changes
 - Keep `NugetREADME.md` updated for package-related changes
 - Document breaking changes prominently

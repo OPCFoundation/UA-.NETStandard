@@ -9,7 +9,7 @@ reserve bandwidth.
 Run from the repository root with the .NET 10 SDK:
 
 ```powershell
-dotnet run --project samples\Network\NetworkModelSample -- 62588
+dotnet run --project samples\Network\NetworkModelSample --framework net10.0 -- 62588
 ```
 
 The optional argument selects the local endpoint port. The scenario rejects a

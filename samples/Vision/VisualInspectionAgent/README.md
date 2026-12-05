@@ -35,13 +35,13 @@ flowchart TD
 Start the cell first:
 
 ```powershell
-dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj -- --insecure
+dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- --insecure
 ```
 
 Then run the agent:
 
 ```powershell
-dotnet run --project samples\Vision\VisualInspectionAgent\VisualInspectionAgent.csproj -- --server opc.tcp://localhost:62865/VisualInspectionCell --insecure --mode scripted --cycles 3
+dotnet run --project samples\Vision\VisualInspectionAgent\VisualInspectionAgent.csproj --framework net10.0 -- --server opc.tcp://localhost:62865/VisualInspectionCell --insecure --mode scripted --cycles 3
 ```
 
 ## Options
