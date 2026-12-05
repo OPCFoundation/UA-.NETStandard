@@ -4,10 +4,12 @@
 using System;
 using System.Collections.Generic;
 using System.Formats.Cbor;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Enrollment;
@@ -16,6 +18,9 @@ using Fdo.Ownership;
 using Fdo.Rendezvous;
 using Fdo.Serialization;
 using Fdo.Transport.Http;
+using OnboardingClientSample;
+using Opc.Ua;
+using Opc.Ua.Security.Certificates;
 
 namespace FdoOnboarding
 {
@@ -29,9 +34,10 @@ namespace FdoOnboarding
         /// <summary>
         /// Creates per-run manufacturing, Owner and attestation keys. None are shared with the UA issuer.
         /// </summary>
-        public FdoBootstrap(Uri address, ushort protocolVersion)
+        public FdoBootstrap(Uri address, ushort protocolVersion, Uri? ownerAddress = null)
         {
             m_address = address;
+            m_ownerAddress = ownerAddress ?? address;
             m_protocolVersion = protocolVersion;
             using ECDsa rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var ca = new CertificateRequest("CN=Demo Attestation CA", rootKey, HashAlgorithmName.SHA256);
@@ -71,6 +77,37 @@ namespace FdoOnboarding
         /// </summary>
         public async Task<BootstrappedDevice> RunAsync(LoopbackFdoHost http, CancellationToken ct)
         {
+            var (credential, voucher) = await ProvisionAsync(http, ct).ConfigureAwait(false);
+            Uri deviceTarget = ReadTargets(credential, FdoRendezvousProtocol.DeviceLookup)
+                .Single(candidate => candidate.BaseAddress == m_address).BaseAddress;
+            var lookingUpDevice = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
+            {
+                ProtocolVersion = m_protocolVersion,
+                DeviceGuid = credential.DeviceGuid,
+                AttestationKey = DeviceKey,
+                MaxMessageSize = MaxMessageSize,
+                UseProvisionalPairedProfile = m_protocolVersion == 200
+            });
+            using FdoRendezvousServerSession lookupRole = CreateLookup();
+            using var lookup = FdoHttpServerSession.ForRendezvous(lookupRole, MaxMessageSize);
+            FdoDeviceRendezvousResult redirect = await http.RunAsync(lookup,
+                token => FdoHttp.RunDeviceRendezvousAsync(lookingUpDevice, deviceTarget, MaxMessageSize, token), ct)
+                .ConfigureAwait(false);
+            FdoRendezvousAddress candidate = redirect.CandidateAddress;
+            Require(candidate.Protocol == FdoRendezvousTransportProtocol.Http &&
+                candidate.Port == m_ownerAddress.Port &&
+                candidate.IpAddress is { } ip && new IPAddress(ip.Span).Equals(IPAddress.Loopback) &&
+                redirect.SignedRedirect.Span.SequenceEqual(m_registration!.SignedRedirect.Span),
+                "TO1 did not return the registered loopback Owner.");
+            return new BootstrappedDevice(credential, voucher, redirect);
+        }
+
+        /// <summary>
+        /// Performs synthetic manufacturing and Owner TO0 registration, without running Device TO1.
+        /// </summary>
+        internal async Task<(FdoDeviceInitializeCredential Credential, FdoTransferredOwnershipVoucher Voucher)>
+            ProvisionAsync(LoopbackFdoHost http, CancellationToken ct)
+        {
             using var di = new FdoManufacturerInitializeSession(new FdoManufacturerInitializeOptions
             {
                 ProtocolVersion = m_protocolVersion,
@@ -103,9 +140,6 @@ namespace FdoOnboarding
                 ReadTargets(credential, FdoRendezvousProtocol.OwnerRegistration).ToArray();
             Require(ownerTargets.Length == 1 && ownerTargets[0].BaseAddress.AbsoluteUri == "https://rvserver.local/",
                 "Unexpected Owner Rendezvous configuration.");
-            Uri deviceTarget = ReadTargets(credential, FdoRendezvousProtocol.DeviceLookup)
-                .Single(candidate => candidate.BaseAddress == m_address).BaseAddress;
-
             var registeringOwner = new FdoOwnerRendezvousSession(new FdoOwnerRendezvousOptions
             {
                 ProtocolVersion = m_protocolVersion,
@@ -118,7 +152,7 @@ namespace FdoOnboarding
                 DeviceRevocationMode = X509RevocationMode.NoCheck,
                 OwnerSigningKey = OwnerKey,
                 OwnerAddress = new FdoRendezvousAddress(IPAddress.Loopback.GetAddressBytes(), null,
-                    (ushort)m_address.Port, FdoRendezvousTransportProtocol.Http),
+                    (ushort)m_ownerAddress.Port, FdoRendezvousTransportProtocol.Http),
                 WaitSeconds = 120,
                 MaxMessageSize = MaxMessageSize,
                 UseProvisionalPairedProfile = m_protocolVersion == 200
@@ -130,26 +164,58 @@ namespace FdoOnboarding
                 token => FdoHttp.RunOwnerRendezvousAsync(registeringOwner, m_address, MaxMessageSize, token), ct)
                 .ConfigureAwait(false);
             Require(accepted > 0 && m_registration != null, "TO0 did not store an Owner registration.");
+            return (credential, voucher);
+        }
 
-            var lookingUpDevice = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
-            {
-                ProtocolVersion = m_protocolVersion,
-                DeviceGuid = credential.DeviceGuid,
-                AttestationKey = DeviceKey,
-                MaxMessageSize = MaxMessageSize,
-                UseProvisionalPairedProfile = m_protocolVersion == 200
-            });
-            using var lookupRole = CreateRendezvous(FdoRendezvousProtocol.DeviceLookup);
-            using var lookup = FdoHttpServerSession.ForRendezvous(lookupRole, MaxMessageSize);
-            FdoDeviceRendezvousResult redirect = await http.RunAsync(lookup,
-                token => FdoHttp.RunDeviceRendezvousAsync(lookingUpDevice, deviceTarget, MaxMessageSize, token), ct)
+        /// <summary>
+        /// Opens a fresh TO1 role over the retained TO0 registration.
+        /// </summary>
+        internal FdoRendezvousServerSession CreateLookup(ushort? version = null) =>
+            CreateRendezvous(FdoRendezvousProtocol.DeviceLookup, version);
+
+        /// <summary>
+        /// Writes synthetic initial DI output and the manufacturer's independent anchors into the sample stores.
+        /// </summary>
+        internal async Task<Fdo11SampleRecord> WriteInstalledRecordAsync(
+            FdoDeviceInitializeCredential credential, string root, ITelemetryContext telemetry, CancellationToken ct)
+        {
+            FdoManufacturerInitializeVoucher manufactured = m_voucher ??
+                throw new InvalidOperationException("The manufacturer did not retain the voucher.");
+            Require(credential.ProtocolVersion == 101 && ReferenceEquals(m_installed, credential),
+                "Only installed initial version-101 Device credentials can be exported.");
+            Directory.CreateDirectory(root);
+            string attestationStore = Path.Combine(root, "attestation");
+            using ICertificateStore store = new CertificateStoreIdentifier(
+                attestationStore, CertificateStoreType.Directory, noPrivateKeys: false)
+                .OpenStore(telemetry) ??
+                throw new InvalidOperationException("The demo attestation store is unavailable.");
+            using var publicLeaf = new Certificate(Attestation.Span);
+            using Certificate leaf = publicLeaf.CopyWithPrivateKey(DeviceKey);
+            await store.AddAsync(leaf, ct: ct).ConfigureAwait(false);
+            var digest = new CborWriter(CborConformanceMode.Canonical);
+            digest.WriteStartArray(2);
+            digest.WriteInt32(-16); // FDO Hash identifier for SHA-256.
+            digest.WriteByteString(SHA256.HashData(ManufacturerTrust.Span));
+            digest.WriteEndArray();
+            var record = new Fdo11SampleRecord(
+                Guid.NewGuid(), "initial-installed", "synthetic loopback DI", true,
+                credential.EncodedVoucherHeaderTag.ToArray(), manufactured.DeviceGuid.ToArray(),
+                digest.Encode(),
+                manufactured.EncodedDeviceCertificateChain.ToArray(), attestationStore, leaf.Thumbprint, "P-256",
+                Guid.NewGuid(), "HMAC-SHA-256", Endpoint(m_address), Endpoint(m_ownerAddress));
+            await File.WriteAllBytesAsync(Path.Combine(root, $"{record.SecretId:N}.hmac"), m_voucherSecret, ct)
                 .ConfigureAwait(false);
-            FdoRendezvousAddress candidate = redirect.CandidateAddress;
-            Require(candidate.Protocol == FdoRendezvousTransportProtocol.Http && candidate.Port == m_address.Port &&
-                candidate.IpAddress is { } ip && new IPAddress(ip.Span).Equals(IPAddress.Loopback) &&
-                redirect.SignedRedirect.Span.SequenceEqual(m_registration!.SignedRedirect.Span),
-                "TO1 did not return the registered loopback Owner.");
-            return new BootstrappedDevice(credential, voucher, redirect);
+            var manifest = new FileStream(Path.Combine(root, $"{record.RecordId:N}.json"),
+                FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
+            await using var manifestLifetime = manifest.ConfigureAwait(false);
+            await JsonSerializer.SerializeAsync(
+                manifest, record, Fdo11SampleRecordJsonContext.Default.Fdo11SampleRecord, ct).ConfigureAwait(false);
+            return record;
+
+            static Fdo11SampleEndpoint Endpoint(Uri address)
+            {
+                return new Fdo11SampleEndpoint(address.AbsoluteUri, IPAddress.Loopback.ToString(), null);
+            }
         }
 
         private IEnumerable<FdoRendezvousServerCandidate> ReadTargets(
@@ -258,18 +324,19 @@ namespace FdoOnboarding
         /// <summary>
         /// Constructs the paired Rendezvous role with only the locally provisioned manufacturing trust.
         /// </summary>
-        private FdoRendezvousServerSession CreateRendezvous(FdoRendezvousProtocol protocol)
+        private FdoRendezvousServerSession CreateRendezvous(FdoRendezvousProtocol protocol, ushort? version = null)
         {
+            ushort wireVersion = version ?? m_protocolVersion;
             return new FdoRendezvousServerSession(new FdoRendezvousServerOptions
             {
-                ProtocolVersion = m_protocolVersion,
+                ProtocolVersion = wireVersion,
                 TrustedManufacturerKey = ManufacturerTrust,
                 DeviceTrustAnchor = m_rootDer,
                 DeviceRevocationMode = X509RevocationMode.NoCheck,
                 RegistrationStore = this,
                 MaxWaitSeconds = 120,
                 MaxMessageSize = MaxMessageSize,
-                UseProvisionalPairedProfile = m_protocolVersion == 200
+                UseProvisionalPairedProfile = wireVersion == 200
             }, protocol);
         }
 
@@ -322,6 +389,7 @@ namespace FdoOnboarding
         private const uint RendezvousDirectiveHttp = 1;
         /// <summary>The sole permitted loopback endpoint for this run.</summary>
         private readonly Uri m_address;
+        private readonly Uri m_ownerAddress;
         private readonly ushort m_protocolVersion;
         /// <summary>The retained public attestation root certificate.</summary>
         private readonly byte[] m_rootDer;

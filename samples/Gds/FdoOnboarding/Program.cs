@@ -12,6 +12,8 @@ using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
 using Fdo.Enrollment;
+using Fdo.Initialization;
+using Fdo.Ownership;
 using Fdo.Transport.Http;
 using FdoOnboarding;
 using Microsoft.Extensions.DependencyInjection;
@@ -90,21 +92,49 @@ static bool TryReadMode(ReadOnlySpan<string> arguments, out ushort version, out 
 
 static async Task RunAsync(string root, int port, ushort version, bool replace, CancellationToken ct)
 {
+    LoopbackFdoHost http = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct)
+        .ConfigureAwait(false);
+    await using var httpLifetime = http.ConfigureAwait(false);
+    if (version == 101)
+    {
+        LoopbackFdoHost ownerHost = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct)
+            .ConfigureAwait(false);
+        await using var ownerLifetime = ownerHost.ConfigureAwait(false);
+        await RunWithHostsAsync(root, port, version, replace, http, ownerHost, ct).ConfigureAwait(false);
+    }
+    else
+    {
+        await RunWithHostsAsync(root, port, version, replace, http, null, ct).ConfigureAwait(false);
+    }
+}
+
+static async Task RunWithHostsAsync(
+    string root, int port, ushort version, bool replace, LoopbackFdoHost http,
+    LoopbackFdoHost? ownerHost, CancellationToken ct)
+{
     const string product = "urn:opcua:fdo-demo:product";
     const string applicationUri = "urn:opcua:fdo-demo:dca";
     const string deviceSubject = "CN=FDO Demo DCA";
     string devicePki = Path.Combine(root, "device");
     string registrarPki = Path.Combine(root, "registrar");
     var registrarUri = new UriBuilder("opc.tcp", IPAddress.Loopback.ToString(), port, "/FdoOnboarding").Uri;
-
-    LoopbackFdoHost http = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct)
-        .ConfigureAwait(false);
-    await using var httpLifetime = http.ConfigureAwait(false);
-    using var bootstrap = new FdoBootstrap(http.Address, version);
-    BootstrappedDevice initialized = await bootstrap.RunAsync(http, ct).ConfigureAwait(false);
+    using var bootstrap = new FdoBootstrap(http.Address, version, ownerHost?.Address);
+    BootstrappedDevice? initialized = null;
+    FdoDeviceInitializeCredential credential;
+    FdoTransferredOwnershipVoucher voucher;
+    if (version == 101)
+    {
+        (credential, voucher) = await bootstrap.ProvisionAsync(http, ct).ConfigureAwait(false);
+    }
+    else
+    {
+        initialized = await bootstrap.RunAsync(http, ct).ConfigureAwait(false);
+        credential = initialized.Credential;
+        voucher = initialized.Voucher;
+    }
     using ECDsa? owner2 = replace ? ECDsa.Create(ECCurve.NamedCurves.nistP256) : null;
-    using var replacement = owner2 == null ? null : new ReplacementDemo(root, initialized.Credential, owner2);
-    ByteString guid = ByteString.From(initialized.Credential.DeviceGuid.Span);
+    using var replacement = owner2 == null ? null : new ReplacementDemo(root, credential, owner2);
+    ByteString guid = ByteString.From(credential.DeviceGuid.Span);
     ByteString attestationPin = ByteString.From(SHA256.HashData(bootstrap.Attestation.Span));
 
     HostApplicationBuilder clientBuilder = CreateHostBuilder();
@@ -224,16 +254,29 @@ static async Task RunAsync(string root, int port, ushort version, bool replace, 
                 ? new FileFdoEnrollmentReceiptStore(Path.Combine(root, "device-journal"))
                 : null;
             var journal = deviceStore == null ? null : new FdoDeviceEnrollmentJournal(deviceStore);
-            FdoDeviceEnrollmentHandler deviceHandler = await FdoDeviceEnrollmentSetup.CreateHandlerAsync(
-                credentials, key.Certificate, authority, guid, csr, () => replacement?.RequireActivated(),
-                journal, ct).ConfigureAwait(false);
             using TrustListData previousPeers = await deviceCertificates
                 .ReadTrustListAsync(TrustListIdentifier.Peers, TrustListMasks.All, ct).ConfigureAwait(false);
-            ByteString enrolled = version == 101
-                ? await RunFdo11Async(http, bootstrap, initialized, policy, deviceHandler, csr, ct)
-                    .ConfigureAwait(false)
-                : await RunEnrollmentAsync(http, bootstrap, initialized, policy, deviceHandler, csr, replacement, ct)
+            ByteString enrolled;
+            if (ownerHost != null)
+            {
+                string provisioned = Path.Combine(root, "initial-provisioning");
+                Fdo11SampleRecord record = await bootstrap
+                    .WriteInstalledRecordAsync(credential, provisioned, telemetry, ct).ConfigureAwait(false);
+                var enrollment = new Fdo11InstalledDeviceEnrollment(
+                    new Fdo11SampleProvisioning(provisioned, telemetry));
+                enrolled = await RunFdo11Async(http, ownerHost, bootstrap, voucher, policy,
+                    (deviceGuid, token) => FdoDeviceEnrollmentSetup.CreateHandlerAsync(
+                        credentials, key.Certificate, authority, deviceGuid, csr, journal: journal, ct: token),
+                    enrollment, record.RecordId, csr, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                FdoDeviceEnrollmentHandler deviceHandler = await FdoDeviceEnrollmentSetup.CreateHandlerAsync(
+                    credentials, key.Certificate, authority, guid, csr, () => replacement?.RequireActivated(), ct: ct)
                     .ConfigureAwait(false);
+                enrolled = await RunEnrollmentAsync(http, bootstrap, initialized!, policy, deviceHandler, csr,
+                    replacement, ct).ConfigureAwait(false);
+            }
             using TrustListData currentPeers = await deviceCertificates
                 .ReadTrustListAsync(TrustListIdentifier.Peers, TrustListMasks.All, ct).ConfigureAwait(false);
             RequireSamePeerTrust(previousPeers, currentPeers);
@@ -258,8 +301,11 @@ static async Task RunAsync(string root, int port, ushort version, bool replace, 
                 Opc.Ua.Onboarding.ObjectIds.DeviceRegistrar, session.NamespaceUris);
             NodeId directoryNode = ExpandedNodeId.ToNodeId(Opc.Ua.Gds.ObjectIds.Directory, session.NamespaceUris);
             var registrar = new PullDcaRegistrar(registrarUri, registrarNode, directoryNode);
-            PullDcaExternalAuthenticationResult result = await client.Services.GetRequiredService<PullDcaWorkflow>()
-                .RunExternalAuthenticationAsync(registrar, [], cancellationToken: ct).ConfigureAwait(false);
+            int managerCount = version == 101
+                ? await FdoEnrollment.GetManagersAsync(session, enrolled, telemetry, ct).ConfigureAwait(false)
+                : (await client.Services.GetRequiredService<PullDcaWorkflow>()
+                    .RunExternalAuthenticationAsync(registrar, [], cancellationToken: ct)
+                    .ConfigureAwait(false)).Managers.Count;
             IDeviceRegistrarIdentityLifecycle lifecycle =
                 server.Services.GetRequiredService<IDeviceRegistrarIdentityLifecycle>();
             DeviceRegistrarIdentityCandidate? admitted = await lifecycle.FindCandidateByCertificateAsync(
@@ -269,7 +315,7 @@ static async Task RunAsync(string root, int port, ushort version, bool replace, 
                 throw new ServiceResultException(
                     StatusCodes.BadUserAccessDenied, "The authenticated registrar did not admit the enrolled Device.");
             }
-            Console.WriteLine($"FDO_ONBOARDING_COMPLETE managers={result.Managers.Count} protver={version}");
+            Console.WriteLine($"FDO_ONBOARDING_COMPLETE managers={managerCount} protver={version}");
         }
         finally
         {
@@ -283,21 +329,28 @@ static async Task RunAsync(string root, int port, ushort version, bool replace, 
 }
 
 static async Task<ByteString> RunFdo11Async(
-    LoopbackFdoHost http,
+    LoopbackFdoHost rendezvous,
+    LoopbackFdoHost ownerHost,
     FdoBootstrap bootstrap,
-    BootstrappedDevice initialized,
+    FdoTransferredOwnershipVoucher voucher,
     FdoRegistrarEnrollmentPolicy policy,
-    FdoDeviceEnrollmentHandler deviceHandler,
+    Func<ByteString, CancellationToken, ValueTask<FdoDeviceEnrollmentHandler>> beginEnrollment,
+    Fdo11InstalledDeviceEnrollment enrollment,
+    Guid recordId,
     ByteString csr,
     CancellationToken ct)
 {
     using var owner = new Fdo11OwnerEnrollment(
-        ByteString.From(initialized.Voucher.EncodedVoucher.Span), bootstrap.OwnerKey,
+        ByteString.From(voucher.EncodedVoucher.Span), bootstrap.OwnerKey,
         ByteString.From(bootstrap.ManufacturerTrust.Span), ByteString.From(bootstrap.AttestationRoot.Span),
         X509RevocationMode.NoCheck, policy, FdoBootstrap.MaxMessageSize);
-    var device = new Fdo11DeviceEnrollment(initialized.Credential, initialized.Redirect, bootstrap.DeviceKey,
-        new FdoDeviceMetadata("demo", "demo", "1", "opcua-dca", ":", "demo"), csr, deviceHandler);
-    return await http.RunAsync(owner, token => device.RunAsync(http.Address, ct: token), ct).ConfigureAwait(false);
+    using var lookupRole = bootstrap.CreateLookup();
+    using var lookup = FdoHttpServerSession.ForRendezvous(lookupRole, FdoBootstrap.MaxMessageSize);
+    var metadata = new FdoDeviceMetadata("demo", "demo", "1", "opcua-dca", ":", "demo");
+    return await rendezvous.RunAsync(lookup,
+        token => new ValueTask<ByteString>(ownerHost.RunAsync(owner,
+            ownerToken => enrollment.RunAsync(recordId, metadata, csr, beginEnrollment, ownerToken), token)), ct)
+        .ConfigureAwait(false);
 }
 
 static async Task<ByteString> RunEnrollmentAsync(

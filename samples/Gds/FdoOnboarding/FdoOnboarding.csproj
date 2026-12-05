@@ -17,6 +17,8 @@
     <ProjectReference Include="..\..\..\src\Opc.Ua.Gds.Fdo\Opc.Ua.Gds.Fdo.csproj" />
     <Compile Include="..\OnboardingClient\OnboardingDeviceCredentials.cs" Link="OnboardingDeviceCredentials.cs" />
     <Compile Include="..\OnboardingClient\FdoDeviceEnrollmentSetup.cs" Link="FdoDeviceEnrollmentSetup.cs" />
+    <Compile Include="..\OnboardingClient\Fdo11SampleProvisioning.cs" Link="Fdo11SampleProvisioning.cs" />
+    <Compile Include="..\OnboardingClient\FdoEnrollment.cs" Link="FdoEnrollment.cs" />
     <Compile Include="..\OnboardingDevice\DevicePullJournal.cs" Link="DevicePullJournal.cs" />
     <Compile Include="..\OnboardingRegistrar\PullRegistrarPolicy.cs" Link="PullRegistrarPolicy.cs" />
     <Compile Include="..\OnboardingRegistrar\PushRegistrarCheckpointFiles.cs" Link="PushRegistrarCheckpointFiles.cs" />

@@ -99,6 +99,7 @@ namespace Opc.Ua.Tools.Tests
                 // Depends on the prerelease Fdo package (NU5104 on a stable root).
                 ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo.Debug", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.FdoExtra", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.Gds.Server", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.PubSub", false),
                 // The general MCP host and its non-family extensions must
@@ -1726,6 +1727,9 @@ namespace Opc.Ua.Tools.Tests
                 ("OPCFoundation.NetStandard.Opc.Ua.XRegistry.Debug", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.XRegistry.Client.Debug", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.WotCon", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo.Debug", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Server", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings.Mqtt", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.WotCon.Debug", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings.Mqtt.Debug", true),
