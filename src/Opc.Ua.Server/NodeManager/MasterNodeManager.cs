@@ -2637,7 +2637,7 @@ namespace Opc.Ua.Server
             foreach (IMonitoredItem monitoredItem in monitoredItems)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var itemLifecycle = (IMonitoredItemGenerationBinding)monitoredItem;
+                IMonitoredItemGenerationBinding itemLifecycle = MonitoredItemBinding.Get(monitoredItem);
                 long sourceRevision = itemLifecycle.SourceRevision;
                 if (unresolvedOnly &&
                     (!itemLifecycle.IsSourceUnavailable ||
@@ -2667,7 +2667,7 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                var binding = (IMonitoredItemGenerationBinding)monitoredItem;
+                IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(monitoredItem);
                 var adoption = new MonitoredItemAdoption(unresolvedOnly ? sourceRevision : binding.SourceRevision);
                 ServiceResult attachResult;
                 try

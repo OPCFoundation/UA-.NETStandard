@@ -49,7 +49,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IsDetached = true,
                 RestoredDataChangeQueue = queue
             };
-            using var item = new MonitoredItem(server, stored);
+            using var item = new DataChangeMonitoredItem(server, stored);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
             var binding = (IMonitoredItemGenerationBinding)item;

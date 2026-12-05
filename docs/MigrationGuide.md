@@ -18,6 +18,7 @@ migrations, is
 
 - [General principles](#general-principles)
 - [Migrating from 2.0 to 2.1](#migrating-from-20-to-21)
+  - [Server monitored items](#server-monitored-items)
   - [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
 - [Per-version migration index](#per-version-migration-index)
 - [2.0 topics on release/2.0](#20-topics-on-release20)
@@ -75,6 +76,67 @@ ready for them:
 
 2.1 also makes most NodeManager lifecycle types internal; see
 [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21).
+
+### Server monitored items
+
+The server `MonitoredItem` is now an abstract base with two sealed
+implementations: `DataChangeMonitoredItem` and `EventMonitoredItem`. The
+interfaces changed so that the server no longer tests the type of an item.
+These changes are breaking for code that creates, subclasses, implements or
+mocks server monitored items:
+
+| Before (2.0) | After (2.1) |
+| --- | --- |
+| `new MonitoredItem(...)` | `MonitoredItem.Create(...)`, which picks the kind from the filter (an `EventFilter` creates an `EventMonitoredItem`), or the constructor of the sealed type. |
+| Restore constructor of `MonitoredItem` | `MonitoredItem.Restore(server, nodeManager, handle, storedItem, timeProvider)`, which picks the kind from the stored type mask. |
+| Subclass of `MonitoredItem` that overrides `QueueValue` or `QueueEvent` | Not supported: `MonitoredItem` constructors are `private protected` and the overrides are gone. Call the public `QueueValue`/`QueueEvent` of the item. |
+| Obsolete `MonitoredItem` constructor overload that takes an `INodeManager` | Removed. Use `MonitoredItem.Create(...)`. |
+| `EventMonitoredItem` constructor | Its parameters changed. Prefer `MonitoredItem.Create(...)`. |
+| `MonitoredItemFactoryContext.CreatePushMonitoredItem()` returns `MonitoredItem` | Returns `DataChangeMonitoredItem`. |
+| `IDataChangeMonitoredItem2`, `IInitialValueMonitoredItem` | Merged into `ISampledDataChangeMonitoredItem`. |
+| `IReadySignalingMonitoredItem`, `IMonitoredItemTransferState` | Removed. Their members are internal or on `IMonitoredItem`. |
+| `item is IEventMonitoredItem` and similar type tests | `item.EventItem` and `item.DataChangeItem`, which are `null` for the other kind. |
+| `Publish` overloads per kind | One `IMonitoredItem.Publish` for both kinds. |
+| `CanSendFilteredAlarm` | Internal. |
+| `OnMonitoredItemAttachedAsync` / `OnMonitoredItemDetachedAsync` take `ISampledDataChangeMonitoredItem` | Take `IMonitoredItem`. |
+
+Validation is stricter:
+
+- The `DataChangeMonitoredItem` constructor throws `ArgumentException` for an
+  `EventFilter`, and each restore constructor rejects a stored item of the
+  other kind.
+- `SamplingGroupManager` rejects items with an `EventFilter`. The service
+  dispatcher already sent every `EventFilter` request to the event path, so
+  only code that called it directly is affected.
+
+Custom `IMonitoredItem` implementations and test mocks must implement the new
+members of `IMonitoredItem`: the `EventItem` and `DataChangeItem` facets, the
+lifecycle flags, the ready-signal methods and the unified `Publish`.
+
+Node managers now release and adopt event items as well as data-change items
+when the source of an item moves between node managers. Before, these paths
+returned `Bad_NotSupported` for event items. That is why the attach and detach
+hooks take `IMonitoredItem`. An override that only handles data-change items
+uses `monitoredItem.DataChangeItem`:
+
+```csharp
+// 2.0
+protected override ValueTask OnMonitoredItemAttachedAsync(
+    ServerSystemContext context, NodeHandle handle,
+    ISampledDataChangeMonitoredItem monitoredItem, CancellationToken ct)
+
+// 2.1
+protected override ValueTask OnMonitoredItemAttachedAsync(
+    ServerSystemContext context, NodeHandle handle,
+    IMonitoredItem monitoredItem, CancellationToken ct)
+{
+    if (monitoredItem.DataChangeItem is { } dataItem)
+    {
+        // connect dataItem to the source
+    }
+    return default;
+}
+```
 
 When a change on `master` needs action from 2.0 users, add a section here
 (or a sub-doc under `migrate/2.1/` once there are several) that names the

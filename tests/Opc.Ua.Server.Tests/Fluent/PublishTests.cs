@@ -1348,15 +1348,15 @@ namespace Opc.Ua.Server.Tests.Fluent
             subscription.SetupGet(value => value.Session).Returns(session.Object);
             subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
             var filter = new EventFilter();
-            using var item = new MonitoredItem(
+            using var item = new EventMonitoredItem(
                 m_mockServer.Object, manager, new NodeHandle(), 1, 37,
                 new ReadValueId { NodeId = source.NodeId, AttributeId = Attributes.EventNotifier },
                 DiagnosticsMasks.None, TimestampsToReturn.Both, MonitoringMode.Reporting, 3,
-                filter, filter, null, 0, 10, true, 0)
+                filter, filter, 0, 10, true)
             {
                 SubscriptionCallback = subscription.Object
             };
-            var detachable = (IMonitoredItemGenerationBinding)item;
+            EventMonitoredItem detachable = item;
             var lifecycle = (INodeManagerMonitoredItemSource)manager;
             detachable.ReleaseSource();
             ServiceResult attached = await lifecycle.AdoptSourceAsync(item).ConfigureAwait(false);

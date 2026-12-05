@@ -29,12 +29,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using OperationContext context = CreateContext();
                 using var group = new SamplingGroup(
                     server.Object, nodeManager.Object, Rates(), context, 500);
-                using MonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 500);
+                using DataChangeMonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 500);
 
-                Assert.That(group.StartMonitoring(context, item), Is.True);
+                Assert.That(group.StartMonitoring(context, item.AsData()), Is.True);
                 item.SetSamplingInterval(1000);
 
-                Assert.That(group.ModifyMonitoring(context, item), Is.False);
+                Assert.That(group.ModifyMonitoring(context, item.AsData()), Is.False);
                 Assert.That(group.ApplyChanges(), Is.True, "the moved item must not be sampled by the old group");
             }
         }
@@ -53,15 +53,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using OperationContext context = CreateContext();
                 using var group = new SamplingGroup(
                     server.Object, nodeManager.Object, Rates(), context, 500);
-                using MonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 500);
+                using DataChangeMonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 500);
 
-                Assert.That(group.StartMonitoring(context, item), Is.True);
+                Assert.That(group.StartMonitoring(context, item.AsData()), Is.True);
                 item.SetSamplingInterval(450);
 
-                Assert.That(group.ModifyMonitoring(context, item), Is.True);
+                Assert.That(group.ModifyMonitoring(context, item.AsData()), Is.True);
                 Assert.That(item.SamplingInterval, Is.EqualTo(500));
                 Assert.That(group.ApplyChanges(), Is.False);
-                group.StopMonitoring(item);
+                group.StopMonitoring(item.AsData());
                 Assert.That(group.ApplyChanges(), Is.True);
             }
         }
@@ -81,19 +81,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using OperationContext context = CreateContext();
                 using var manager = new SamplingGroupManager(
                     server.Object, nodeManager.Object, 10, 10, Rates());
-                using MonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 100);
-                manager.StartMonitoring(context, item);
+                using DataChangeMonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 100);
+                manager.StartMonitoring(context, item.AsData());
                 manager.ApplyChanges();
 
                 item.SetSamplingInterval(500);
-                manager.ModifyMonitoring(context, item);
+                manager.ModifyMonitoring(context, item.AsData());
                 item.SetSamplingInterval(1000);
-                manager.ModifyMonitoring(context, item);
+                manager.ModifyMonitoring(context, item.AsData());
                 manager.ApplyChanges();
 
                 Assert.That(manager.SamplingGroupCount, Is.EqualTo(1), "the item must be sampled by one group only");
 
-                manager.StopMonitoring(item);
+                manager.StopMonitoring(item.AsData());
                 manager.ApplyChanges();
 
                 Assert.That(manager.SamplingGroupCount, Is.Zero, "no group may keep sampling the deleted item");
@@ -115,20 +115,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using OperationContext context = CreateContext();
                 using var manager = new SamplingGroupManager(
                     server.Object, nodeManager.Object, 10, 10, Rates());
-                using MonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 100);
-                manager.StartMonitoring(context, item);
+                using DataChangeMonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 100);
+                manager.StartMonitoring(context, item.AsData());
                 manager.ApplyChanges();
 
                 item.SetSamplingInterval(500);
-                manager.ModifyMonitoring(context, item);
+                manager.ModifyMonitoring(context, item.AsData());
                 item.SetSamplingInterval(100);
-                manager.ModifyMonitoring(context, item);
+                manager.ModifyMonitoring(context, item.AsData());
                 manager.ApplyChanges();
 
                 Assert.That(manager.SamplingGroupCount, Is.EqualTo(1), "the item must still be sampled");
                 Assert.That(item.SamplingInterval, Is.EqualTo(100));
 
-                manager.StopMonitoring(item);
+                manager.StopMonitoring(item.AsData());
                 manager.ApplyChanges();
 
                 Assert.That(manager.SamplingGroupCount, Is.Zero);
@@ -150,15 +150,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using OperationContext context = CreateContext();
                 using var manager = new SamplingGroupManager(
                     server.Object, nodeManager.Object, 100, 100, Rates());
-                using MonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 100, queueSize: 10);
-                manager.StartMonitoring(context, item);
+                using DataChangeMonitoredItem item = CreateItem(server.Object, nodeManager.Object, 1, 100, queueSize: 10);
+                manager.StartMonitoring(context, item.AsData());
                 manager.ApplyChanges();
                 Assert.That(item.QueueSize, Is.EqualTo(10));
 
                 ServiceResult result = manager.ModifyMonitoredItem(
                     context,
                     TimestampsToReturn.Both,
-                    item,
+                    item.AsData(),
                     new MonitoredItemModifyRequest
                     {
                         MonitoredItemId = item.Id,
@@ -177,7 +177,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(ServiceResult.IsGood(result), Is.True);
                 Assert.That(item.QueueSize, Is.EqualTo(1));
 
-                manager.StopMonitoring(item);
+                manager.StopMonitoring(item.AsData());
                 manager.ApplyChanges();
             }
         }
@@ -195,14 +195,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 new RequestHeader(), null!, RequestType.CreateMonitoredItems, RequestLifetime.None, session.Object);
         }
 
-        private static MonitoredItem CreateItem(
+        private static DataChangeMonitoredItem CreateItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
             uint id,
             double samplingInterval,
             uint queueSize = 1)
         {
-            return new MonitoredItem(
+            return new DataChangeMonitoredItem(
                 server,
                 nodeManager,
                 new NodeHandle(),

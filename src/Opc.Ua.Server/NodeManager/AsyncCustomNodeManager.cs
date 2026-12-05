@@ -1045,9 +1045,8 @@ namespace Opc.Ua.Server
             long sourceRevision,
             CancellationToken cancellationToken)
         {
-            if (monitoredItem is not ISampledDataChangeMonitoredItem sampledMonitoredItem ||
-                m_monitoredItemManager is not IMonitoredItemSourceManager lifecycle ||
-                monitoredItem is not IMonitoredItemGenerationBinding binding)
+            if (m_monitoredItemManager is not IMonitoredItemSourceManager lifecycle ||
+                !MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
             {
                 return StatusCodes.BadNotSupported;
             }
@@ -1058,7 +1057,7 @@ namespace Opc.Ua.Server
                 .CompleteSourceReleasesAsync(monitoredItem, cancellationToken).ConfigureAwait(false);
             return await ReleaseMonitoredItemSourceAsync(
                 context,
-                sampledMonitoredItem,
+                monitoredItem,
                 lifecycle,
                 sourceRevision,
                 cancellationToken).ConfigureAwait(false);
@@ -1082,7 +1081,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
-            if (monitoredItem is not IMonitoredItemGenerationBinding binding ||
+            if (!MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding) ||
                 m_monitoredItemManager is not IMonitoredItemSourceManager lifecycle)
             {
                 return StatusCodes.BadNotSupported;
@@ -1094,8 +1093,7 @@ namespace Opc.Ua.Server
                 adoption,
                 cancellationToken).ConfigureAwait(false);
             if (changed && ServiceResult.IsGood(result) &&
-                monitoredItem is ISampledDataChangeMonitoredItem sampled &&
-                sampled.ManagerHandle is NodeHandle handle)
+                monitoredItem.ManagerHandle is NodeHandle handle)
             {
                 ServerSystemContext context =
                     SystemContext.Copy(new OperationContext(monitoredItem));
@@ -1105,7 +1103,7 @@ namespace Opc.Ua.Server
                     await OnMonitoredItemAttachedAsync(
                         context,
                         handle,
-                        sampled,
+                        monitoredItem,
                         cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
@@ -1113,7 +1111,7 @@ namespace Opc.Ua.Server
                     try
                     {
                         ServiceResult release = await ReleaseMonitoredItemSourceAsync(
-                            context, sampled, lifecycle, sourceRevision, CancellationToken.None).ConfigureAwait(false);
+                            context, monitoredItem, lifecycle, sourceRevision, CancellationToken.None).ConfigureAwait(false);
                         if (ServiceResult.IsBad(release))
                         {
                             throw new ServiceResultException(release);
@@ -1136,7 +1134,7 @@ namespace Opc.Ua.Server
         protected virtual ValueTask OnMonitoredItemAttachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
             return default;
@@ -1148,7 +1146,7 @@ namespace Opc.Ua.Server
         protected virtual ValueTask OnMonitoredItemDetachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
             return default;
@@ -1162,8 +1160,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
-            if (monitoredItem is not ISampledDataChangeMonitoredItem sampledMonitoredItem ||
-                m_monitoredItemManager is not IMonitoredItemSourceManager)
+            if (m_monitoredItemManager is not IMonitoredItemSourceManager)
             {
                 return StatusCodes.BadNotSupported;
             }
@@ -1199,6 +1196,7 @@ namespace Opc.Ua.Server
                     : new ServiceResult(StatusCodes.BadNotSupported);
             }
 
+            ISampledDataChangeMonitoredItem sampledMonitoredItem = monitoredItem.DataChangeItem!;
             ServiceResult validationResult = await ValidateMonitoredItemForAttachAsync(
                 context,
                 handle,
@@ -1222,7 +1220,7 @@ namespace Opc.Ua.Server
 
         private async ValueTask<ServiceResult> ReleaseMonitoredItemSourceAsync(
             ServerSystemContext context,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             IMonitoredItemSourceManager lifecycle,
             long expectedSourceRevision,
             CancellationToken cancellationToken)
@@ -1234,7 +1232,7 @@ namespace Opc.Ua.Server
             bool providerReleased = true;
             bool restoredNative = false;
             long sourceRevision = 0;
-            var binding = (IMonitoredItemGenerationBinding)monitoredItem;
+            IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(monitoredItem);
             NodeManagerGeneration generation = MasterNodeManager.GetItemSourceGeneration(Server, this, binding);
             bool isEvent =
                 (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.Events) != 0;
@@ -1367,7 +1365,7 @@ namespace Opc.Ua.Server
         /// Detects a newer native binding that has assumed this generation's provider ownership.
         /// </summary>
         private async ValueTask<bool> HasNewerNativeSourceAsync(
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             IMonitoredItemGenerationBinding binding,
             NodeManagerGeneration generation,
             long sourceRevision)
@@ -1393,9 +1391,8 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
-            if (monitoredItem is not ISampledDataChangeMonitoredItem sampledMonitoredItem ||
-                m_monitoredItemManager is not IMonitoredItemSourceManager lifecycle ||
-                monitoredItem is not IMonitoredItemGenerationBinding binding)
+            if (m_monitoredItemManager is not IMonitoredItemSourceManager lifecycle ||
+                !MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
             {
                 return (StatusCodes.BadNotSupported, false);
             }
@@ -1423,6 +1420,7 @@ namespace Opc.Ua.Server
                 return (StatusCodes.BadNodeIdUnknown, false);
             }
 
+            ISampledDataChangeMonitoredItem? sampledMonitoredItem = monitoredItem.DataChangeItem;
             bool isEvent = (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.Events) != 0;
             bool externalValues =
                 (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.ExternalValueSource) != 0;
@@ -1440,7 +1438,7 @@ namespace Opc.Ua.Server
                 ServiceResult validationResult = await ValidateMonitoredItemForAttachAsync(
                     context,
                     handle,
-                    sampledMonitoredItem,
+                    sampledMonitoredItem!,
                     cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(validationResult))
                 {
@@ -1450,7 +1448,7 @@ namespace Opc.Ua.Server
                 if (!externalValues)
                 {
                     (readResult, initialValue) = await ReadMonitoredValueAsync(
-                        context, handle, sampledMonitoredItem, cancellationToken).ConfigureAwait(false);
+                        context, handle, sampledMonitoredItem!, cancellationToken).ConfigureAwait(false);
                     if (IsFatalInitialReadError(readResult))
                     {
                         return (readResult, false);
@@ -1470,7 +1468,7 @@ namespace Opc.Ua.Server
                     (result, changed) = lifecycle.AdoptSource(
                         context,
                         handle,
-                        sampledMonitoredItem,
+                        monitoredItem,
                         AddNodeToComponentCache,
                         RemoveNodeFromComponentCache,
                         sourceRevision,
@@ -1486,14 +1484,14 @@ namespace Opc.Ua.Server
                     {
                         if (!externalValues)
                         {
-                            if (sampledMonitoredItem is MonitoredItem concreteItem)
+                            if (MonitoredItemFastPath.TryGetNative(sampledMonitoredItem, out DataChangeMonitoredItem? concreteItem))
                             {
                                 concreteItem.QueueValueIfCurrent(
                                     operationContext, initialValue, readResult, ignoreFilters: true);
                             }
                             else
                             {
-                                sampledMonitoredItem.QueueValue(initialValue, readResult, true);
+                                sampledMonitoredItem!.QueueValue(initialValue, readResult, true);
                             }
                         }
                         return (result, changed);
@@ -1516,8 +1514,8 @@ namespace Opc.Ua.Server
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (binding.CaptureSource().Revision == boundRevision &&
-                        ReferenceEquals(sampledMonitoredItem.ManagerHandle, handle) &&
-                        ReferenceEquals(sampledMonitoredItem.NodeManager, this) &&
+                        ReferenceEquals(monitoredItem.ManagerHandle, handle) &&
+                        ReferenceEquals(monitoredItem.NodeManager, this) &&
                         MonitoredItems.TryGetValue(monitoredItem.Id, out IMonitoredItem? current) &&
                         ReferenceEquals(current, monitoredItem))
                     {
@@ -1533,8 +1531,8 @@ namespace Opc.Ua.Server
                 using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
                 {
                     if (binding.CaptureSource().Revision == boundRevision &&
-                        ReferenceEquals(sampledMonitoredItem.ManagerHandle, handle) &&
-                        ReferenceEquals(sampledMonitoredItem.NodeManager, this) &&
+                        ReferenceEquals(monitoredItem.ManagerHandle, handle) &&
+                        ReferenceEquals(monitoredItem.NodeManager, this) &&
                         MonitoredItems.TryGetValue(monitoredItem.Id, out IMonitoredItem? current) &&
                         ReferenceEquals(current, monitoredItem))
                     {
@@ -1542,7 +1540,7 @@ namespace Opc.Ua.Server
                         {
                             (ServiceResult detachResult, bool detached) = lifecycle.ReleaseSource(
                                 context,
-                                sampledMonitoredItem,
+                                monitoredItem,
                                 boundRevision,
                                 RemoveNodeFromComponentCache);
                             if (ServiceResult.IsBad(detachResult))
@@ -1583,7 +1581,7 @@ namespace Opc.Ua.Server
                         generation.RetainSourceRelease(monitoredItem, boundRevision, async _ =>
                         {
                             if (!await HasNewerNativeSourceAsync(
-                                sampledMonitoredItem, binding, generation, boundRevision).ConfigureAwait(false))
+                                monitoredItem, binding, generation, boundRevision).ConfigureAwait(false))
                             {
                                 await CompensateEventSubscriptionAsync(context, monitoredNode, true)
                                     .ConfigureAwait(false);
@@ -2466,7 +2464,7 @@ namespace Opc.Ua.Server
 
             foreach (MonitoredItemSourceRelease source in detachedItems)
             {
-                ((IMonitoredItemGenerationBinding)source.Item)
+                MonitoredItemBinding.Get(source.Item)
                     .TryInvalidateSource(source.Revision, terminal: false);
             }
 
@@ -2749,7 +2747,7 @@ namespace Opc.Ua.Server
                                     {
                                         if (!PredefinedNodes.ContainsKey(source.Item.NodeId))
                                         {
-                                            ((IMonitoredItemGenerationBinding)source.Item).TryInvalidateSource(
+                                            MonitoredItemBinding.Get(source.Item).TryInvalidateSource(
                                                 source.Revision, terminal: false);
                                         }
                                     }
@@ -3006,7 +3004,7 @@ namespace Opc.Ua.Server
 
             foreach (MonitoredItemSourceRelease source in detachedItems)
             {
-                ((IMonitoredItemGenerationBinding)source.Item)
+                MonitoredItemBinding.Get(source.Item)
                     .TryInvalidateSource(source.Revision, terminal: false);
             }
 
@@ -3098,7 +3096,7 @@ namespace Opc.Ua.Server
             detachedItems.Capacity = monitoredItems.Count;
             foreach (IMonitoredItem monitoredItem in monitoredItems)
             {
-                if (monitoredItem is not ISampledDataChangeMonitoredItem sampledItem)
+                if (!MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? itemBinding))
                 {
                     failure = new NotSupportedException(
                         "The monitored item does not support lifecycle transitions.");
@@ -3109,10 +3107,10 @@ namespace Opc.Ua.Server
                 {
                     ServerSystemContext itemContext =
                         SystemContext.Copy(new OperationContext(monitoredItem));
-                    long sourceRevision = ((IMonitoredItemGenerationBinding)monitoredItem).SourceRevision;
+                    long sourceRevision = itemBinding.SourceRevision;
                     ServiceResult result = await ReleaseMonitoredItemSourceAsync(
                         itemContext,
-                        sampledItem,
+                        monitoredItem,
                         lifecycle,
                         sourceRevision,
                         cancellationToken).ConfigureAwait(false);
@@ -3153,7 +3151,7 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    ((IMonitoredItemGenerationBinding)source.Item)
+                    MonitoredItemBinding.Get(source.Item)
                         .TryInvalidateSource(source.Revision, terminal: false);
                 }
             }
@@ -3179,7 +3177,7 @@ namespace Opc.Ua.Server
                 try
                 {
                     MonitoredItemSourceRelease source = monitoredItems[ii];
-                    if (((IMonitoredItemGenerationBinding)source.Item).SourceRevision != source.Revision)
+                    if (MonitoredItemBinding.Get(source.Item).SourceRevision != source.Revision)
                     {
                         continue;
                     }
@@ -6698,7 +6696,7 @@ namespace Opc.Ua.Server
 
             foreach (KeyValuePair<uint, IMonitoredItem> kvp in MonitoredItems)
             {
-                if (kvp.Value is not ISampledDataChangeMonitoredItem monitoredItem ||
+                if (kvp.Value.DataChangeItem is not { } monitoredItem ||
                     monitoredItem.AttributeId != Attributes.Value)
                 {
                     continue;
@@ -9706,7 +9704,7 @@ namespace Opc.Ua.Server
                     {
                         continue;
                     }
-                    if (monitoredItem is MonitoredItem concreteItem)
+                    if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
                     {
                         concreteItem.QueueEventIfCurrent(
                             context.Session, context.NotificationAuthorization, events[jj], null, null);
@@ -10236,7 +10234,7 @@ namespace Opc.Ua.Server
             try
             {
                 if (decision.QueueInitialValue &&
-                    dataChangeMonitoredItem is MonitoredItem { UsesExternalValueSource: true })
+                    (dataChangeMonitoredItem.MonitoredItemType & MonitoredItemTypeMask.ExternalValueSource) != 0)
                 {
                     using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
                     {
@@ -10289,18 +10287,15 @@ namespace Opc.Ua.Server
                         return (StatusCodes.BadMonitoredItemIdInvalid, filterResult, null);
                     }
 
-                    if (dataChangeMonitoredItem is IInitialValueMonitoredItem initialValueMonitoredItem)
+                    ServiceResult completion = dataChangeMonitoredItem.CompleteInitialValue();
+                    if (ServiceResult.IsBad(completion))
                     {
-                        ServiceResult completion = initialValueMonitoredItem.CompleteInitialValue();
-                        if (ServiceResult.IsBad(completion))
-                        {
-                            DeleteFailedMonitoredItem(
-                                context,
-                                handle,
-                                dataChangeMonitoredItem,
-                                componentCacheReferenceAdded);
-                            return (completion, filterResult, null);
-                        }
+                        DeleteFailedMonitoredItem(
+                            context,
+                            handle,
+                            dataChangeMonitoredItem,
+                            componentCacheReferenceAdded);
+                        return (completion, filterResult, null);
                     }
                     monitoredItem = dataChangeMonitoredItem;
 
@@ -10370,7 +10365,7 @@ namespace Opc.Ua.Server
             ReadInitialValueAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             MonitoringFilter? filter,
             CancellationToken cancellationToken = default)
         {
@@ -10572,7 +10567,7 @@ namespace Opc.Ua.Server
         private static (DataValue Value, ServiceResult Error)
             ApplyMonitoredItemRangeAndEncoding(
             ISystemContext context,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             in DataValue historicalValue)
         {
             Variant value = historicalValue.WrappedValue.Copy();
@@ -10604,7 +10599,7 @@ namespace Opc.Ua.Server
         private async ValueTask<InitialValueReadResult> ReadCurrentValueAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken)
         {
             (ServiceResult error, DataValue value) = await ReadMonitoredValueAsync(
@@ -10618,7 +10613,7 @@ namespace Opc.Ua.Server
         private async ValueTask<(ServiceResult, DataValue)> ReadMonitoredValueAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken)
         {
             var initialValue = new DataValue(
@@ -10701,7 +10696,7 @@ namespace Opc.Ua.Server
         private async ValueTask<ServiceResult> ValidateInitialValueRequestAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken)
         {
             (ServiceResult error, _) = await ReadMonitoredValueAsync(
@@ -10725,7 +10720,7 @@ namespace Opc.Ua.Server
         }
 
         private static InitialValueReadResult QueueInitialHistoryFailure(
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             DateTimeUtc serverTimestamp,
             ServiceResult error,
             bool failCreation = false)
@@ -10744,26 +10739,18 @@ namespace Opc.Ua.Server
         }
 
         private static void QueueInitialValue(
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             in DataValue value,
             ServiceResult? error,
             bool ignoreFilters,
             OperationContext? context = null)
         {
-            if (monitoredItem is MonitoredItem concreteItem && context != null)
+            if (MonitoredItemFastPath.TryGetNative(monitoredItem, out DataChangeMonitoredItem? concreteItem) && context != null)
             {
                 concreteItem.QueueValueIfCurrent(context, value, error, ignoreFilters, initialValue: true);
                 return;
             }
-            if (monitoredItem is IInitialValueMonitoredItem initialValueMonitoredItem)
-            {
-                initialValueMonitoredItem.QueueInitialValue(
-                    value,
-                    error,
-                    ignoreFilters);
-                return;
-            }
-            monitoredItem.QueueValue(value, error, ignoreFilters);
+            monitoredItem.QueueInitialValue(value, error, ignoreFilters);
         }
 
         /// <summary>
@@ -11219,7 +11206,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // check for valid monitored item.
-            var datachangeItem = monitoredItem as ISampledDataChangeMonitoredItem;
+            ISampledDataChangeMonitoredItem? datachangeItem = monitoredItem.DataChangeItem;
 
             // validate parameters.
             MonitoringParameters parameters = itemToModify.RequestedParameters;
@@ -11266,7 +11253,7 @@ namespace Opc.Ua.Server
             var aggregateFilter =
                 validateMonitoringFilterResult.FilterToUse as
                     ServerAggregateFilter;
-            var concreteItem = datachangeItem as MonitoredItem;
+            MonitoredItemFastPath.TryGetNative(datachangeItem, out DataChangeMonitoredItem? concreteItem);
             AggregationFilterHandler.Modification? preparation = null;
             bool prevalidationRegistered = false;
             bool initialValueCompleted = false;
@@ -11417,14 +11404,7 @@ namespace Opc.Ua.Server
         private ServiceResult CompleteInitialValuePriming(
             ISampledDataChangeMonitoredItem monitoredItem)
         {
-            if (monitoredItem is not
-                IInitialValueMonitoredItem initialValueMonitoredItem)
-            {
-                return ServiceResult.Good;
-            }
-
-            ServiceResult completion =
-                initialValueMonitoredItem.CompleteInitialValue();
+            ServiceResult completion = monitoredItem.CompleteInitialValue();
             if (ServiceResult.IsBad(completion))
             {
                 DateTimeUtc utcNow =
@@ -11551,7 +11531,7 @@ namespace Opc.Ua.Server
             NodeHandle handle,
             CancellationToken cancellationToken = default)
         {
-            var sampledDataChangeMonitoredItem = monitoredItem as ISampledDataChangeMonitoredItem;
+            ISampledDataChangeMonitoredItem? sampledDataChangeMonitoredItem = monitoredItem.DataChangeItem;
 
             StatusCode statusCode = m_monitoredItemManager.DeleteMonitoredItem(
                 context,
@@ -11778,7 +11758,7 @@ namespace Opc.Ua.Server
             NodeHandle handle,
             CancellationToken cancellationToken = default)
         {
-            if (monitoredItem is not ISampledDataChangeMonitoredItem sampledDataChangeMonitoredItem ||
+            if (monitoredItem.DataChangeItem is not { } sampledDataChangeMonitoredItem ||
                 !MonitoredItems.TryGetValue(monitoredItem.Id, out IMonitoredItem? current) ||
                 !ReferenceEquals(current, monitoredItem) ||
                 !ReferenceEquals(monitoredItem.ManagerHandle, handle))

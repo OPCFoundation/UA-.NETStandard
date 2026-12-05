@@ -281,7 +281,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 for (int i = 0; i < 2; i++)
                 {
-                    var item = new Mock<IEventMonitoredItem>();
+                    var item = new Mock<IEventMonitoredItem>().WithEventFacet();
                     item.SetupGet(value => value.Id).Returns((uint)i + 1);
                     item.SetupGet(value => value.NodeManager).Returns(m_owners[i + 1]);
                     item.SetupGet(value => value.ManagerHandle).Returns(new NodeHandle());

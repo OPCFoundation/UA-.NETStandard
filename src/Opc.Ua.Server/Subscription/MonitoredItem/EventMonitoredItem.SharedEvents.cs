@@ -19,7 +19,7 @@ namespace Opc.Ua.Server
     /// permission check, filtered retain, the queue (overflow, size) and the
     /// <see cref="EventFieldList"/> with the item's client handle.
     /// </remarks>
-    public partial class MonitoredItem
+    public sealed partial class EventMonitoredItem
     {
         /// <summary>
         /// Returns the key of the group of items that can share the evaluation of an event
@@ -108,7 +108,7 @@ namespace Opc.Ua.Server
         private readonly struct SharedEventScope
         {
             public SharedEventScope(
-                MonitoredItem item,
+                EventMonitoredItem item,
                 IFilterTarget instance,
                 SharedEventFilterKey key,
                 SharedEventEvaluation evaluation)
@@ -119,7 +119,7 @@ namespace Opc.Ua.Server
                 Evaluation = evaluation;
             }
 
-            public MonitoredItem? Item { get; }
+            public EventMonitoredItem? Item { get; }
 
             public IFilterTarget? Instance { get; }
 
@@ -135,16 +135,6 @@ namespace Opc.Ua.Server
         /// This item's source admission, carried through virtual queue calls while its lock is held.
         /// </summary>
         private NodeManagerGeneration? m_admittedSourceGeneration;
-
-        /// <summary>
-        /// This item's source-emission admission, carried through virtual value queue calls while its lock is held.
-        /// </summary>
-        private MasterNodeManager.SourceEmissionAdmission? m_admittedSourceEmission;
-
-        /// <summary>
-        /// Indicates that the current virtual value queue call carries an initial value.
-        /// </summary>
-        private bool m_admittedInitialValue;
 
         private SharedEventFilterKey? m_sharedEventFilterKey;
 
@@ -317,7 +307,7 @@ namespace Opc.Ua.Server
             /// node gave it before the evaluation was shared.
             /// </remarks>
             public Variant[] GetEventFields(
-                MonitoredItem item,
+                EventMonitoredItem item,
                 FilterContext context,
                 EventFilter filter,
                 IFilterTarget instance)

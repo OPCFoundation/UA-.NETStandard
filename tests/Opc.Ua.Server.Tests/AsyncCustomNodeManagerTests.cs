@@ -4746,7 +4746,7 @@ namespace Opc.Ua.Server.Tests
                         secondPage.Task);
                 });
             RegisterHistorian(variable, provider.Object);
-            monitoredItem.QueueValue(
+            monitoredItem.AsData().QueueValue(
                 new DataValue(
                     new Variant(99),
                     StatusCodes.Good,
@@ -4778,14 +4778,14 @@ namespace Opc.Ua.Server.Tests
                 TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             DateTime overlapTimestamp =
                 now.UtcDateTime.AddSeconds(-1.5);
-            monitoredItem.QueueValue(
+            monitoredItem.AsData().QueueValue(
                 new DataValue(
                     new Variant(2),
                     StatusCodes.Good,
                     overlapTimestamp,
                     overlapTimestamp),
                 ServiceResult.Good);
-            monitoredItem.QueueValue(
+            monitoredItem.AsData().QueueValue(
                 new DataValue(
                     new Variant(3),
                     StatusCodes.Good,
@@ -5070,8 +5070,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(ServiceResult.IsGood(retryError), Is.True);
             Assert.That(calculatorCount, Is.EqualTo(2));
-            _ = ((IInitialValueMonitoredItem)monitoredItem)
-                .CompleteInitialValue();
+            _ = monitoredItem.AsData().CompleteInitialValue();
         }
 
         /// <summary>
@@ -5137,7 +5136,7 @@ namespace Opc.Ua.Server.Tests
                 StatusCodes.Good,
                 now.UtcDateTime,
                 now.UtcDateTime);
-            monitoredItem.QueueValue(live, ServiceResult.Good);
+            monitoredItem.AsData().QueueValue(live, ServiceResult.Good);
             Queue<MonitoredItemNotification> notifications =
                 PublishDataValues(monitoredItem);
             Assert.That(ServiceResult.IsGood(error), Is.True);
@@ -5154,7 +5153,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(activeFilter.AggregateType, Is.EqualTo(aggregateId));
 
             calculator.Invocations.Clear();
-            monitoredItem.QueueValue(live, ServiceResult.Good);
+            monitoredItem.AsData().QueueValue(live, ServiceResult.Good);
             calculator.Verify(
                 value => value.QueueRawValue(
                     It.Is<DataValue>(
@@ -5238,7 +5237,7 @@ namespace Opc.Ua.Server.Tests
                 now.UtcDateTime.AddSeconds(-1));
             for (int ii = 0; ii <= 100_000; ii++)
             {
-                monitoredItem.QueueValue(live, ServiceResult.Good);
+                monitoredItem.AsData().QueueValue(live, ServiceResult.Good);
             }
             firstPage.SetResult(new HistorianPage<HistoricalDataValue>([]));
 
@@ -5260,7 +5259,7 @@ namespace Opc.Ua.Server.Tests
                 StatusCodes.Good,
                 now.UtcDateTime,
                 now.UtcDateTime);
-            monitoredItem.QueueValue(postOverflowLive, ServiceResult.Good);
+            monitoredItem.AsData().QueueValue(postOverflowLive, ServiceResult.Good);
             Assert.That(
                 PublishDataValues(monitoredItem)
                     .Select(value => value.Value.StatusCode.Code),
@@ -5283,7 +5282,7 @@ namespace Opc.Ua.Server.Tests
                     secondRequest).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(secondError), Is.True);
-            monitoredItem.QueueValue(live, ServiceResult.Good);
+            monitoredItem.AsData().QueueValue(live, ServiceResult.Good);
             calculator.Verify(
                 value => value.QueueRawValue(
                     It.Is<DataValue>(
@@ -5447,7 +5446,7 @@ namespace Opc.Ua.Server.Tests
                 StatusCodes.Good,
                 now.UtcDateTime.AddSeconds(-1),
                 now.UtcDateTime.AddSeconds(-1));
-            monitoredItem.QueueValue(live, ServiceResult.Good);
+            monitoredItem.AsData().QueueValue(live, ServiceResult.Good);
             cancellation.Cancel();
 
             await Assert.CatchAsync<OperationCanceledException>(
@@ -5605,7 +5604,7 @@ namespace Opc.Ua.Server.Tests
                 StatusCodes.Good,
                 now.UtcDateTime,
                 now.UtcDateTime);
-            monitoredItem.QueueValue(live, ServiceResult.Good);
+            monitoredItem.AsData().QueueValue(live, ServiceResult.Good);
 
             Assert.Multiple(() =>
             {
@@ -5698,14 +5697,14 @@ namespace Opc.Ua.Server.Tests
                 request).AsTask();
             await readStarted.Task.WaitAsync(
                 TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            monitoredItem.QueueValue(
+            monitoredItem.AsData().QueueValue(
                 new DataValue(
                     new Variant(3),
                     StatusCodes.Good,
                     now.UtcDateTime.AddSeconds(-2),
                     now.UtcDateTime.AddSeconds(-2)),
                 ServiceResult.Good);
-            monitoredItem.QueueValue(
+            monitoredItem.AsData().QueueValue(
                 new DataValue(
                     new Variant(4),
                     StatusCodes.Good,
@@ -5717,7 +5716,7 @@ namespace Opc.Ua.Server.Tests
             await Assert.ThrowsAsync<InvalidOperationException>(
                 async () => await modification.ConfigureAwait(false));
 
-            monitoredItem.QueueValue(
+            monitoredItem.AsData().QueueValue(
                 new DataValue(
                     new Variant(5),
                     StatusCodes.Good,
@@ -8983,7 +8982,7 @@ namespace Opc.Ua.Server.Tests
                     ])));
             RegisterHistorian(variable, provider.Object);
             var queued = new List<DataValue>();
-            Mock<IDataChangeMonitoredItem2> monitoredItem =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItem =
                 CreateInitialValueMonitoredItem(queued);
             var filter = new ServerAggregateFilter
             {
@@ -9056,7 +9055,7 @@ namespace Opc.Ua.Server.Tests
                 provider.As<IHistorianDataProvider>();
             m_historianRegistry.RegisterForNode(variable.NodeId, provider.Object);
             var queued = new List<DataValue>();
-            Mock<IDataChangeMonitoredItem2> monitoredItem =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItem =
                 CreateInitialValueMonitoredItem(queued);
             var filter = new ServerAggregateFilter
             {
@@ -9147,7 +9146,7 @@ namespace Opc.Ua.Server.Tests
                     ])));
             RegisterHistorian(variable, provider.Object);
             var queued = new List<DataValue>();
-            Mock<IDataChangeMonitoredItem2> monitoredItem =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItem =
                 CreateInitialValueMonitoredItem(
                     queued,
                     indexRange: new NumericRange(1));
@@ -9225,7 +9224,7 @@ namespace Opc.Ua.Server.Tests
             RegisterHistorian(variable, provider.Object);
             var queued = new List<DataValue>();
             var queuedErrors = new List<ServiceResult>();
-            Mock<IDataChangeMonitoredItem2> monitoredItem =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItem =
                 CreateInitialValueMonitoredItem(queued, queuedErrors);
             var filter = new ServerAggregateFilter
             {
@@ -9293,7 +9292,7 @@ namespace Opc.Ua.Server.Tests
             RegisterHistorian(variable, provider.Object);
             var queued = new List<DataValue>();
             var queuedErrors = new List<ServiceResult>();
-            Mock<IDataChangeMonitoredItem2> monitoredItem =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItem =
                 CreateInitialValueMonitoredItem(
                     queued,
                     queuedErrors,
@@ -9359,7 +9358,7 @@ namespace Opc.Ua.Server.Tests
                 provider.As<IHistorianDataProvider>();
             RegisterHistorian(variable, provider.Object);
             var queued = new List<DataValue>();
-            Mock<IDataChangeMonitoredItem2> monitoredItem =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItem =
                 CreateInitialValueMonitoredItem(
                     queued,
                     dataEncoding: new QualifiedName("InvalidEncoding"));
@@ -9420,7 +9419,7 @@ namespace Opc.Ua.Server.Tests
                 provider.As<IHistorianDataProvider>();
             RegisterHistorian(variable, provider.Object);
             var queued = new List<DataValue>();
-            Mock<IDataChangeMonitoredItem2> monitoredItem =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItem =
                 CreateInitialValueMonitoredItem(queued);
             var filter = new ServerAggregateFilter
             {
@@ -9474,7 +9473,7 @@ namespace Opc.Ua.Server.Tests
             DateTimeOffset now = new(2026, 9, 4, 8, 0, 0, TimeSpan.Zero);
             m_timeProvider.SetUtcNow(now);
             var queued = new List<DataValue>();
-            Mock<IDataChangeMonitoredItem2> monitoredItem =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItem =
                 CreateInitialValueMonitoredItem(queued);
             var filter = new ServerAggregateFilter
             {
@@ -9536,7 +9535,7 @@ namespace Opc.Ua.Server.Tests
             RegisterHistorian(variable, provider.Object);
             var queued = new List<DataValue>();
             var queuedErrors = new List<ServiceResult>();
-            Mock<IDataChangeMonitoredItem2> monitoredItem =
+            Mock<ISampledDataChangeMonitoredItem> monitoredItem =
                 CreateInitialValueMonitoredItem(queued, queuedErrors);
             var filter = new ServerAggregateFilter
             {
@@ -9793,7 +9792,7 @@ namespace Opc.Ua.Server.Tests
             var notifications = new Queue<MonitoredItemNotification>();
             var diagnostics = new Queue<DiagnosticInfo>();
             var createdItem = (MonitoredItem)monitoredItems[0];
-            _ = createdItem.Publish(
+            _ = createdItem.AsData().Publish(
                 new OperationContext(
                     new RequestHeader(),
                     null,
@@ -9910,7 +9909,7 @@ namespace Opc.Ua.Server.Tests
                 await readStarted.Task.ConfigureAwait(false);
                 Assert.That(manager.MonitoredItems, Has.Count.EqualTo(1));
                 var monitoredItem =
-                    (IDataChangeMonitoredItem2)manager.MonitoredItems.Single().Value;
+                    (ISampledDataChangeMonitoredItem)manager.MonitoredItems.Single().Value;
                 var liveValue = new DataValue(
                     new Variant(100),
                     StatusCodes.Good,
@@ -10847,7 +10846,7 @@ namespace Opc.Ua.Server.Tests
         {
             var notifications = new Queue<MonitoredItemNotification>();
             var diagnostics = new Queue<DiagnosticInfo>();
-            _ = monitoredItem.Publish(
+            _ = monitoredItem.AsData().Publish(
                 new OperationContext(monitoredItem),
                 notifications,
                 diagnostics,
@@ -10977,14 +10976,14 @@ namespace Opc.Ua.Server.Tests
             m_historianRegistry.RegisterForNode(variable.NodeId, provider);
         }
 
-        private static Mock<IDataChangeMonitoredItem2>
+        private static Mock<ISampledDataChangeMonitoredItem>
             CreateInitialValueMonitoredItem(
                 List<DataValue> queued,
                 List<ServiceResult>? queuedErrors = null,
                 NumericRange indexRange = default,
                 QualifiedName dataEncoding = default)
         {
-            var monitoredItem = new Mock<IDataChangeMonitoredItem2>();
+            var monitoredItem = new Mock<ISampledDataChangeMonitoredItem>();
             monitoredItem.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
             monitoredItem
                 .SetupGet(value => value.IndexRange)
@@ -10996,6 +10995,17 @@ namespace Opc.Ua.Server.Tests
                     : dataEncoding);
             monitoredItem
                 .Setup(value => value.QueueValue(
+                    It.Ref<DataValue>.IsAny,
+                    It.IsAny<ServiceResult>(),
+                    It.IsAny<bool>()))
+                .Callback(new QueueValueCallback(
+                    (in value, error, _) =>
+                    {
+                        queued.Add(value);
+                        queuedErrors?.Add(error);
+                    }));
+            monitoredItem
+                .Setup(value => value.QueueInitialValue(
                     It.Ref<DataValue>.IsAny,
                     It.IsAny<ServiceResult>(),
                     It.IsAny<bool>()))
@@ -11420,7 +11430,7 @@ namespace Opc.Ua.Server.Tests
         protected override ValueTask OnMonitoredItemAttachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
             return MonitoredItemAttachedCallback?.Invoke(cancellationToken) ??
@@ -11431,7 +11441,7 @@ namespace Opc.Ua.Server.Tests
         protected override ValueTask OnMonitoredItemDetachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref m_detachedNotificationCount);
@@ -11624,7 +11634,7 @@ namespace Opc.Ua.Server.Tests
         public async ValueTask<ServiceResult> ReadInitialValuePublicAsync(
             ServerSystemContext context,
             NodeHandle handle,
-            IDataChangeMonitoredItem2 monitoredItem,
+            ISampledDataChangeMonitoredItem monitoredItem,
             MonitoringFilter filter,
             CancellationToken cancellationToken = default)
         {
@@ -11859,6 +11869,62 @@ namespace Opc.Ua.Server.Tests
         /// Gets or sets the event filter supplied for the scenario.
         /// </summary>
         public EventFilter EventFilter { get; set; } = new EventFilter();
+
+        /// <inheritdoc/>
+        public IEventMonitoredItem? EventItem => this;
+
+        /// <inheritdoc/>
+        public ISampledDataChangeMonitoredItem? DataChangeItem => null;
+
+        /// <inheritdoc/>
+        public bool IsSourceUnavailable { get; set; }
+
+        /// <inheritdoc/>
+        public bool IsDeleted { get; set; }
+
+        /// <inheritdoc/>
+        public bool IsTerminal { get; set; }
+
+        /// <inheritdoc/>
+        public bool IsRemoved { get; set; }
+
+        /// <inheritdoc/>
+        public bool IsDisposed { get; set; }
+
+        /// <inheritdoc/>
+        public bool IsReadySignaling => false;
+
+        /// <inheritdoc/>
+        public bool HasPendingNotifications => QueuedEvents.Count > 0;
+
+        /// <inheritdoc/>
+        public bool TryAcquireReadySignal()
+        {
+            return false;
+        }
+
+        /// <inheritdoc/>
+        public void ReleaseReadySignal()
+        {
+        }
+
+        /// <inheritdoc/>
+        public bool SetTriggered()
+        {
+            return false;
+        }
+
+        /// <inheritdoc/>
+        public bool Publish(
+            OperationContext context,
+            Queue<MonitoredItemNotification> dataChanges,
+            Queue<DiagnosticInfo> dataChangeDiagnostics,
+            Queue<QueuedEvent> events,
+            uint maxNotificationsPerPublish,
+            ILogger logger)
+        {
+            return Publish(context, events, maxNotificationsPerPublish);
+        }
 
         /// <summary>
         /// Completes disposal without resource work because the event stub owns no disposable resources.

@@ -706,7 +706,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             static DataValue Publish(MonitoredItem item, OperationContext context)
             {
                 var values = new Queue<MonitoredItemNotification>();
-                item.Publish(context, values, new Queue<DiagnosticInfo>(), 1, NullLogger.Instance);
+                item.AsData().Publish(context, values, new Queue<DiagnosticInfo>(), 1, NullLogger.Instance);
                 Assert.That(values, Has.Count.EqualTo(1));
                 return values.Dequeue().Value;
             }
@@ -817,7 +817,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 session.SetupGet(value => value.Id).Returns(new NodeId(id, 1));
                 session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
                 session.SetupGet(value => value.EndpointDescription).Returns(endpoint);
-                var item = new Mock<IDataChangeMonitoredItem2>();
+                var item = new Mock<ISampledDataChangeMonitoredItem>();
                 item.SetupGet(value => value.Id).Returns(id);
                 item.SetupGet(value => value.NodeId).Returns(Node.NodeId);
                 item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
@@ -895,7 +895,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private sealed record Receiver(
             Mock<ISession> Session,
-            Mock<IDataChangeMonitoredItem2> Item,
+            Mock<ISampledDataChangeMonitoredItem> Item,
             EndpointDescription Endpoint,
             ConcurrentQueue<DataValue> Values);
 

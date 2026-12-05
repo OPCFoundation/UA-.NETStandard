@@ -42,7 +42,7 @@ namespace Opc.Ua.Server.Tests
 
             // not disposed on failure: with the defect a deadlocked thread holds the item lock.
 #pragma warning disable CA2000 // Dispose objects before losing scope
-            MonitoredItem item = CreateUnresolvedItem(telemetry, subscriptionLock, publishingIntervalRead);
+            DataChangeMonitoredItem item = CreateUnresolvedItem(telemetry, subscriptionLock, publishingIntervalRead);
 #pragma warning restore CA2000
 
             var request = new MonitoredItemModifyRequest
@@ -370,7 +370,7 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        private static MonitoredItem CreateUnresolvedItem(
+        private static DataChangeMonitoredItem CreateUnresolvedItem(
             ITelemetryContext telemetry,
             object subscriptionLock,
             ManualResetEventSlim publishingIntervalRead)
@@ -381,7 +381,7 @@ namespace Opc.Ua.Server.Tests
             server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
             server.Setup(s => s.MonitoredItemQueueFactory).Returns(new MonitoredItemQueueFactory(telemetry));
 
-            var item = new MonitoredItem(
+            var item = new DataChangeMonitoredItem(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -517,7 +517,7 @@ namespace Opc.Ua.Server.Tests
                 for (int ii = 0; ii < count; ii++)
                 {
                     uint id = m_nextId++;
-                    var item = new MonitoredItem(
+                    var item = new DataChangeMonitoredItem(
                         m_server.Object,
                         m_owner.Object,
                         new object(),

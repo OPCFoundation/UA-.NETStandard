@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Server
 {
@@ -79,6 +80,63 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         public EventFilter? EventFilter => item.EventFilter;
+
+        /// <inheritdoc/>
+        public IEventMonitoredItem? EventItem => this;
+
+        /// <inheritdoc/>
+        public ISampledDataChangeMonitoredItem? DataChangeItem => null;
+
+        /// <inheritdoc/>
+        public bool IsSourceUnavailable => item.IsSourceUnavailable;
+
+        /// <inheritdoc/>
+        public bool IsDeleted => item.IsDeleted;
+
+        /// <inheritdoc/>
+        public bool IsTerminal => item.IsTerminal;
+
+        /// <inheritdoc/>
+        public bool IsRemoved => item.IsRemoved;
+
+        /// <inheritdoc/>
+        public bool IsDisposed => item.IsDisposed;
+
+        /// <inheritdoc/>
+        public bool IsReadySignaling => item.IsReadySignaling;
+
+        /// <inheritdoc/>
+        public bool HasPendingNotifications => item.HasPendingNotifications;
+
+        /// <inheritdoc/>
+        public bool TryAcquireReadySignal()
+        {
+            return item.TryAcquireReadySignal();
+        }
+
+        /// <inheritdoc/>
+        public void ReleaseReadySignal()
+        {
+            item.ReleaseReadySignal();
+        }
+
+        /// <inheritdoc/>
+        public bool SetTriggered()
+        {
+            return item.SetTriggered();
+        }
+
+        /// <inheritdoc/>
+        public bool Publish(
+            OperationContext context,
+            Queue<MonitoredItemNotification> dataChanges,
+            Queue<DiagnosticInfo> dataChangeDiagnostics,
+            Queue<QueuedEvent> events,
+            uint maxNotificationsPerPublish,
+            ILogger logger)
+        {
+            return item.Publish(context, events, maxNotificationsPerPublish);
+        }
 
         /// <inheritdoc/>
         public void SetupResendDataTrigger()
@@ -161,7 +219,7 @@ namespace Opc.Ua.Server
                 return;
             }
             using var admission = emission;
-            if (item is MonitoredItem concrete)
+            if (MonitoredItemFastPath.TryGetNative(item, out EventMonitoredItem? concrete))
             {
                 concrete.QueueEventIfCurrent(
                     session, authorization, instance, null, null, emission?.Generation, bypassFilter);

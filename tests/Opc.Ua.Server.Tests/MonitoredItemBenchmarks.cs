@@ -130,7 +130,7 @@ namespace Opc.Ua.Server.Tests
 
             var nodeManagerMock = new Mock<IAsyncNodeManager>();
 
-            m_monitoredItem = new MonitoredItem(
+            m_monitoredItem = TestMonitoredItems.CreateEvent(
                 serverMock.Object,
                 nodeManagerMock.Object,
                 null!,
@@ -207,7 +207,7 @@ namespace Opc.Ua.Server.Tests
         {
             for (int i = 0; i < kIterations; i++)
             {
-                m_monitoredItem.QueueEvent(i % 2 == 0 ? m_event1 : m_event2);
+                m_monitoredItem.AsEvent().QueueEvent(i % 2 == 0 ? m_event1 : m_event2);
             }
         }
     }

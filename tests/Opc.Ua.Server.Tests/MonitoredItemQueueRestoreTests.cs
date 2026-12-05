@@ -49,7 +49,7 @@ namespace Opc.Ua.Server.Tests
             StoredMonitoredItem stored = CreateStoredItem();
             stored.RestoredDataChangeQueue = preHydrated;
 
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 new object(),
@@ -77,7 +77,7 @@ namespace Opc.Ua.Server.Tests
 
             StoredMonitoredItem stored = CreateStoredItem();
 
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 new object(),
@@ -132,7 +132,7 @@ namespace Opc.Ua.Server.Tests
                 stored.RestoredDataChangeQueue = preHydrated;
             }
 
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 new object(),
@@ -187,7 +187,7 @@ namespace Opc.Ua.Server.Tests
                 queueContainsError ? errorValue : new DataValue(Variant.From(7)),
                 queueContainsError ? stored.LastError : ServiceResult.Good);
             stored.RestoredDataChangeQueue = queue;
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 server.Object,
                 Mock.Of<IAsyncNodeManager>(),
                 new object(),
@@ -278,14 +278,14 @@ namespace Opc.Ua.Server.Tests
             MonitoredItem item;
             using (RestoredQueueStaging.Begin())
             {
-                item = new MonitoredItem(
+                item = new DataChangeMonitoredItem(
                     server.Object,
                     Mock.Of<IAsyncNodeManager>(),
                     new object(),
                     stored);
             }
             using MonitoredItem restoredItem = item;
-            item.QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
+            item.AsData().QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
             Assert.That(queue.Stored, Is.EqualTo(s_storedValue), "the staged queue keeps its stored contents");
 
             Task commit = Task.Run(item.CommitQueueRestore);
@@ -294,7 +294,7 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 Assert.That(queue.CommitStarted.Wait(TimeSpan.FromSeconds(30)), Is.True);
-                enqueue = Task.Run(() => item.QueueValue(new DataValue(Variant.From(3)), ServiceResult.Good));
+                enqueue = Task.Run(() => item.AsData().QueueValue(new DataValue(Variant.From(3)), ServiceResult.Good));
                 first = await Task.WhenAny(enqueue, Task.Delay(500)).ConfigureAwait(false);
             }
             finally
@@ -328,7 +328,7 @@ namespace Opc.Ua.Server.Tests
             queue.ResetQueue(10, false);
             queue.Enqueue(new DataValue(Variant.From(1)), ServiceResult.Good);
             stored.RestoredDataChangeQueue = queue;
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 server.Object,
                 Mock.Of<IAsyncNodeManager>(),
                 new object(),
@@ -347,12 +347,12 @@ namespace Opc.Ua.Server.Tests
         {
             StoredMonitoredItem initialState = CreateStoredItem(queueSize: queueSize);
             initialState.SamplingInterval = 0;
-            using var original = new MonitoredItem(
+            using var original = new DataChangeMonitoredItem(
                 server,
                 Mock.Of<IAsyncNodeManager>(),
                 new object(),
                 initialState);
-            ((IInitialValueMonitoredItem)original).QueueInitialValue(
+            original.QueueInitialValue(
                 failure,
                 new ServiceResult(failure.StatusCode),
                 ignoreFilters: true);

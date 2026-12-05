@@ -343,7 +343,7 @@ namespace Opc.Ua.Server.Tests
                 NodeId = new NodeId(1),
                 AttributeId = Attributes.Value
             };
-            var monitoredItem = new MonitoredItem(
+            var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 adapterA,
                 new object(),
@@ -879,7 +879,7 @@ namespace Opc.Ua.Server.Tests
         public async Task PublishMultipleTimesWithMaxMessageCountAsync()
         {
             using var subscription = new Subscription(m_serverMock.Object, m_sessionMock.Object, 1, 100, 1000, 10, 1, 0, true, 2);
-            var itemMock = new Mock<IDataChangeMonitoredItem2>();
+            var itemMock = new Mock<ISampledDataChangeMonitoredItem>().WithDataChangeFacet();
             itemMock.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
 
             var values = new List<MonitoredItemNotification>
@@ -1797,7 +1797,7 @@ namespace Opc.Ua.Server.Tests
             using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
             m_serverMock.Setup(server => server.MonitoredItemQueueFactory).Returns(queueFactory);
             var itemOwner = new Mock<IAsyncNodeManager>();
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
                 new object(),
@@ -1975,7 +1975,7 @@ namespace Opc.Ua.Server.Tests
             using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
             m_serverMock.Setup(server => server.MonitoredItemQueueFactory).Returns(queueFactory);
             var itemOwner = new Mock<IAsyncNodeManager>();
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
                 new object(),
@@ -2145,7 +2145,7 @@ namespace Opc.Ua.Server.Tests
             using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
             m_serverMock.Setup(server => server.MonitoredItemQueueFactory).Returns(queueFactory);
             var itemOwner = new Mock<IAsyncNodeManager>();
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
                 new object(),
@@ -2167,7 +2167,7 @@ namespace Opc.Ua.Server.Tests
                 queueSize: 10,
                 discardOldest: true,
                 sourceSamplingInterval: 1000);
-            using var linkedItem = new MonitoredItem(
+            using var linkedItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
                 new object(),
@@ -3776,7 +3776,7 @@ namespace Opc.Ua.Server.Tests
                         }
                         return pending.Count > 0;
                     });
-            return item;
+            return item.WithEventFacet();
         }
 
         private static Mock<IDataChangeMonitoredItem> CreateDataChangeMonitoredItem(
@@ -3824,7 +3824,7 @@ namespace Opc.Ua.Server.Tests
                         }
                         return pending.Count > 0;
                     });
-            return item;
+            return item.WithDataChangePublish();
         }
 
         private static readonly string[] s_deleteCleanupOrder = ["unregister", "dispose", "diagnostics"];

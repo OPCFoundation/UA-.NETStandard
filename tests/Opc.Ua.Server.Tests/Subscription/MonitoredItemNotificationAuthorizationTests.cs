@@ -31,13 +31,13 @@ namespace Opc.Ua.Server.Tests
         public void PublishDiscardsValuesQueuedBeforeGrantsChange()
         {
             using var harness = new Harness();
-            harness.Item.QueueValue(new DataValue(1), ServiceResult.Good);
-            harness.Item.QueueValue(new DataValue(2), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(1), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(2), ServiceResult.Good);
 
             harness.SetOperator(true);
 
             Assert.That(harness.Publish(), Is.Empty);
-            harness.Item.QueueValue(new DataValue(3), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(3), ServiceResult.Good);
             Assert.That(harness.Publish(), Is.EqualTo(new[] { new Variant(3) }));
         }
 
@@ -48,10 +48,10 @@ namespace Opc.Ua.Server.Tests
         public void QueueValueDiscardsValuesQueuedBeforeGrantsChange()
         {
             using var harness = new Harness();
-            harness.Item.QueueValue(new DataValue(1), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(1), ServiceResult.Good);
 
             harness.SetOperator(true);
-            harness.Item.QueueValue(new DataValue(2), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(2), ServiceResult.Good);
 
             Assert.That(harness.Publish(), Is.EqualTo(new[] { new Variant(2) }));
         }
@@ -63,7 +63,7 @@ namespace Opc.Ua.Server.Tests
         public void RevokedGrantDiscardsQueuedValues()
         {
             using var harness = new Harness(operatorRole: true);
-            harness.Item.QueueValue(new DataValue(1), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(1), ServiceResult.Good);
 
             harness.SetOperator(false);
 
@@ -77,11 +77,11 @@ namespace Opc.Ua.Server.Tests
         public void UnchangedGrantsKeepQueuedValues()
         {
             using var harness = new Harness();
-            harness.Item.QueueValue(new DataValue(1), ServiceResult.Good);
-            harness.Item.QueueValue(new DataValue(2), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(1), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(2), ServiceResult.Good);
 
             Assert.That(harness.Publish(), Is.EqualTo(new[] { new Variant(1), new Variant(2) }));
-            harness.Item.QueueValue(new DataValue(3), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(3), ServiceResult.Good);
             Assert.That(harness.Publish(), Is.EqualTo(new[] { new Variant(3) }));
         }
 
@@ -93,14 +93,14 @@ namespace Opc.Ua.Server.Tests
         public void SubscriptionCheckDiscardsValuesQueuedBeforeGrantsChange()
         {
             using var harness = new Harness();
-            harness.Item.QueueValue(new DataValue(1), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(1), ServiceResult.Good);
 
             harness.SetOperator(true);
             harness.Item.EnsureNotificationAuthorization();
 
             // the grants are unchanged since that check, so Publish itself discards nothing.
             Assert.That(harness.Publish(), Is.Empty);
-            harness.Item.QueueValue(new DataValue(2), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(2), ServiceResult.Good);
             Assert.That(harness.Publish(), Is.EqualTo(new[] { new Variant(2) }));
         }
 
@@ -112,7 +112,7 @@ namespace Opc.Ua.Server.Tests
         {
             using var harness = new Harness();
             harness.Item.SubscriptionCallback = null!;
-            harness.Item.QueueValue(new DataValue(1), ServiceResult.Good);
+            harness.Item.AsData().QueueValue(new DataValue(1), ServiceResult.Good);
 
             harness.SetOperator(true);
 
@@ -158,7 +158,7 @@ namespace Opc.Ua.Server.Tests
                 {
                     lock (gate)
                     {
-                        harness.Item.QueueValue(new DataValue(++next), ServiceResult.Good);
+                        harness.Item.AsData().QueueValue(new DataValue(++next), ServiceResult.Good);
                         lastQueued = next;
                         if (next > awaitedBoundary)
                         {
@@ -274,7 +274,7 @@ namespace Opc.Ua.Server.Tests
                 var clock = new FakeTimeProvider();
                 m_subscription = new Subscription(
                     server.Object, Session, 1, 100, 100, 10, 1, 0, true, 10, clock);
-                Item = new MonitoredItem(
+                Item = new DataChangeMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     null!,
@@ -299,7 +299,7 @@ namespace Opc.Ua.Server.Tests
                 };
             }
 
-            public MonitoredItem Item { get; }
+            public DataChangeMonitoredItem Item { get; }
 
             public ISession Session { get; }
 
@@ -318,7 +318,7 @@ namespace Opc.Ua.Server.Tests
             {
                 var notifications = new Queue<MonitoredItemNotification>();
                 using var context = new OperationContext(Session, DiagnosticsMasks.None);
-                Item.Publish(context, notifications, new Queue<DiagnosticInfo>(), uint.MaxValue, m_logger);
+                Item.AsData().Publish(context, notifications, new Queue<DiagnosticInfo>(), uint.MaxValue, m_logger);
                 return notifications.Select(notification => notification.Value.WrappedValue).ToList();
             }
 

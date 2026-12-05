@@ -247,7 +247,7 @@ namespace Opc.Ua.Server.Tests
 
             // a failed transfer sets up the resend and then rolls it back.
             scenario.Item(2).SetupResendDataTrigger();
-            ((IMonitoredItemTransferState)scenario.Item(2)).RestoreResendDataTrigger(false);
+            MonitoredItemBinding.Get(scenario.Item(2)).RestoreResendDataTrigger(false);
             scenario.Tick("rolled back");
             Assert.That(scenario.Trace[scenario.Trace.Count - 1], Does.Not.Contain("[none]"),
                 "a rolled-back resend must not be promoted");
@@ -370,7 +370,7 @@ namespace Opc.Ua.Server.Tests
                 var items = new List<IMonitoredItem>();
                 for (uint id = 1; id <= itemCount; id++)
                 {
-                    var item = new MonitoredItem(
+                    var item = new DataChangeMonitoredItem(
                         m_server.Object,
                         owner.Object,
                         new object(),
@@ -488,7 +488,7 @@ namespace Opc.Ua.Server.Tests
 
             public void Queue(uint id, int value)
             {
-                m_items[id].QueueValue(new DataValue(new Variant(value)), null);
+                m_items[id].AsData().QueueValue(new DataValue(new Variant(value)), null);
             }
 
             public async Task SetMonitoringModeAsync(MonitoringMode mode, uint id)

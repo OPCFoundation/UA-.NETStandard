@@ -175,7 +175,7 @@ namespace Opc.Ua.Server
                     // An Uncertain verdict is not a denial, so it must not drop the event.
                     if (!ServiceResult.IsBad(result))
                     {
-                        if (monitoredItem is MonitoredItem concreteItem)
+                        if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
                         {
                             concreteItem.QueueEventIfCurrent(
                                 authorizationSession, authorization, e, null, null);
@@ -237,7 +237,7 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    IEventMonitoredItem monitoredItem = new MonitoredItem(
+                    IEventMonitoredItem monitoredItem = new EventMonitoredItem(
                         m_server,
                         nodeManager,
                         handle,
@@ -250,11 +250,9 @@ namespace Opc.Ua.Server
                         itemToCreate.RequestedParameters.ClientHandle,
                         filter,
                         filter,
-                        null,
                         samplingInterval,
                         revisedQueueSize,
                         itemToCreate.RequestedParameters.DiscardOldest,
-                        MinimumSamplingIntervals.Continuous,
                         createDurable);
                     m_monitoredItems[monitoredItemId] = monitoredItem;
                     return monitoredItem;
@@ -283,7 +281,7 @@ namespace Opc.Ua.Server
                     storedMonitoredItem.QueueSize);
 
                 // create the monitored item.
-                var monitoredItem = new MonitoredItem(
+                var monitoredItem = new EventMonitoredItem(
                     m_server,
                     nodeManager,
                     handle,
@@ -291,7 +289,7 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    var binding = (IMonitoredItemGenerationBinding)monitoredItem;
+                    IMonitoredItemGenerationBinding binding = monitoredItem;
                     if (!binding.TryBindSource(binding.SourceRevision, nodeManager, handle, out _))
                     {
                         throw new InvalidOperationException(

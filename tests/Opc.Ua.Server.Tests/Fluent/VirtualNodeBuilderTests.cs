@@ -1826,7 +1826,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             item.SetupGet(value => value.MonitoringMode)
                 .Returns(MonitoringMode.Reporting);
             item.SetupGet(value => value.SamplingInterval).Returns(100);
-            return item;
+            return item.WithDataChangeFacet();
         }
 
         private sealed class TestVirtualManager : FluentNodeManagerBase
