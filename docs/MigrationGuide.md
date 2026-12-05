@@ -1792,8 +1792,9 @@ Code that caught `NodeManagerCleanupDeferredException` catches
 `InvalidOperationException`; the deferred cleanup stays with the server.
 
 There is no in-process recovery API for applications in 2.1. A retained
-cleanup failure lives only in process memory, so restarting the server
-clears it.
+cleanup failure lives only in process memory and survives an in-process
+server stop and start, because the hosted lifecycle keeps the owners that
+failed to dispose. Restart the server process to clear it.
 
 ### What stays public
 
