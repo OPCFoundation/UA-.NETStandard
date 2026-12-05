@@ -154,6 +154,8 @@ The time from the commit to `LifecycleResult.Retired` is tracked without blockin
 | Option | Default | Meaning |
 |---|---|---|
 | `--load` | 1 | 1: the write-driven subscription load of `sub` (`--sessions`, `--subs`, `--nodes`, `--pub`, `--write-interval`, `--writers`) runs as well. 0: no subscription load; `per-op` is then per lifecycle operation. |
+| `--write-interval` | 150 | The writer period of that load. It differs from `sub` (100) on purpose: with queue size 1 and a 100 ms publishing interval, two writes in one publishing cycle leave one notification, so equal periods alias by phase and delivery splits between about 70 % and 100 % from run to run. At 150 ms each cycle holds at most one write. |
+| `--meters` | 0 | 1: the server child listens to the node manager instruments and adds them to the `server:` line: `verdictSampledReused`/`Validated`/`Hit%` and `verdictReportedReused`/`Validated`/`Hit%` (cached exact-source read verdicts of sampled and reported monitored items: reused or computed again), and `lcMutationWaitMs.<op>`/`lcMutationHoldMs.<op>` (`count/p50/p99/max` of the wait for and hold of the lifecycle mutation by `prepare`, `commit`, `rebase`, `complete` and `migrate`). With it the server counts every verdict on a shared striped counter, so leave it off for cost measurements. Any scenario accepts it. |
 | `--readers` | 4 | Sessions reading `--read-nodes` (16) churned variables per Read in a closed loop. Node `k` belongs to manager `k % --read-managers` (default all managers), so one Read touches up to `--read-managers` managers. |
 | `--lc-monitor` | 1 | 1: one session monitors every churned variable with `--lc-sampling` (100) ms sampling. The runtime NodeSet managers have no sampling groups: their monitored items report on change only, so unchanged churned variables are never read again after the initial value. |
 | `--lc-polled` | 0 | N unchanged Int32 variables on a static manager with sampling groups (`LifecyclePolled.cs`), also monitored by the `--lc-monitor` session. A sampling group reads each of them every `--lc-sampling` ms and checks its cached read verdict (the sampled path). |
@@ -196,10 +198,12 @@ ServerLoadHarness.exe run --scenario lifecycle-reload --load 0 --readers 0 --lc-
 ServerLoadHarness.exe run --scenario lifecycle-reload --load 0 --readers 0 --lc-monitor 0 --lc-managers 16 --lc-interval 50 --lc-workers 4 --lc-abort-every 3 --lc-remove-every 0
 ```
 
-Lock waits during preparation (F3 in #4931) need a `--trace-profile contention` trace and the
-`frames` mode of the analyzer; the `contention=` count on the `server:` line counts every
-`Monitor`/`Lock` contention in the process. The baselines are in
-[results/lifecycle-baseline-2026-11-24.md](results/lifecycle-baseline-2026-11-24.md).
+How long each lifecycle operation waits for and holds the lifecycle mutation (F3 in #4931) is
+on the `server:` line with `--meters 1`. Lock waits inside preparation need a
+`--trace-profile contention` trace and the `frames` mode of the analyzer; the `contention=`
+count on the `server:` line counts every `Monitor`/`Lock` contention in the process. The baselines are in
+[results/lifecycle-baseline-2026-12-03.md](results/lifecycle-baseline-2026-12-03.md)
+(earlier: [2026-11-24](results/lifecycle-baseline-2026-11-24.md)).
 
 ## HistoryRead paging (`historyread-paging`)
 

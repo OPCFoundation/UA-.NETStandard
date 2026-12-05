@@ -3,6 +3,9 @@
 
 # NodeManager lifecycle baselines (2026-11-24)
 
+> Superseded by [the 2026-12-03 refresh](lifecycle-baseline-2026-12-03.md). Several defects reported
+> here are fixed on master since; the newer file says which PR moved each line.
+
 These are baselines for the NodeManager lifetime redesign follow-ups F3–F7 (#4931) and the
 #4869 delivery gate. They use the `lifecycle-reload` and `historyread-paging` scenarios and the
 `TraceAnalyzer frames` mode from [the perf README](../README.md).

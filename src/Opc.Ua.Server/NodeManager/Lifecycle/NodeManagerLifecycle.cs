@@ -378,6 +378,25 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Acquires the writer's mutation ownership and records the wait and hold under the
+        /// <paramref name="operation"/> tag in the serving server's node manager instruments.
+        /// </summary>
+        private ValueTask<LifecycleWriter.Mutation> BeginMutationAsync(string operation, CancellationToken ct)
+        {
+            NodeManagerMetrics? metrics;
+            try
+            {
+                metrics = NodeManagerMetrics.Of(m_server.CurrentInstance);
+            }
+            catch (ServiceResultException)
+            {
+                // the server is halted: nothing to record
+                metrics = null;
+            }
+            return m_writer.BeginMutationAsync(metrics, operation, ct);
+        }
+
+        /// <summary>
         /// Shares active preparation and retains success for this exact registration's shutdown retries.
         /// </summary>
         /// <param name="registration">The registration whose producers must stop.</param>
@@ -955,7 +974,7 @@ namespace Opc.Ua.Server
 
             NodeManagerGeneration target;
             int stripe;
-            using (await m_writer.BeginMutationAsync(CancellationToken.None).ConfigureAwait(false))
+            using (await BeginMutationAsync("migrate", CancellationToken.None).ConfigureAwait(false))
             {
                 NodeManagerSlot slot = retired.Generation.Slot;
                 if (slot.LateMigrationRevision != retired.LateMigrationRevision || slot.Current is not { } current)
@@ -1987,7 +2006,7 @@ namespace Opc.Ua.Server
                     throw new NotSupportedException("The server factory does not support prepared publication.");
                 }
                 m_reclaimer.RetryReady();
-                LifecycleWriter.Mutation mutation = await m_writer.BeginMutationAsync(cancellationToken)
+                LifecycleWriter.Mutation mutation = await BeginMutationAsync("prepare", cancellationToken)
                     .ConfigureAwait(false);
                 var admissions = new List<(NodeManagerGeneration Generation, int Stripe)>(changes.Count);
                 try
@@ -2443,7 +2462,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             LifecycleWriter.Mutation mutation =
-                await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                await BeginMutationAsync("complete", cancellationToken).ConfigureAwait(false);
             var retired = new List<RetiredGeneration>();
             bool releaseWriter = true;
             var failures = new List<Exception>();
@@ -2608,7 +2627,7 @@ namespace Opc.Ua.Server
                             }
                             acquiredAdmission = await batch.Host.AcquireCommitAdmissionAsync(
                                 batch.CallbackPermit, cancellationToken).ConfigureAwait(false);
-                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            mutation = await BeginMutationAsync("commit", cancellationToken).ConfigureAwait(false);
                             EnsurePublicationServer(batch.Server, batch.Host, batch.Initial, batch.Shutdown, readiness);
                             if (ReferenceEquals(batch.Host.RoutingRevision, batch.RoutingRevision))
                             {
@@ -2630,7 +2649,7 @@ namespace Opc.Ua.Server
                             {
                                 throw new NodeManagerRoutingConflictException(stale.Message, batch.RoutingRevision);
                             }
-                            mutation = await m_writer.BeginMutationAsync(cancellationToken).ConfigureAwait(false);
+                            mutation = await BeginMutationAsync("rebase", cancellationToken).ConfigureAwait(false);
                             RebaseOrReject(batch, stale.Message);
                         }
                         catch

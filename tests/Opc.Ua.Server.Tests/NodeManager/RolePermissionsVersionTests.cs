@@ -57,6 +57,35 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Verifies that a generated factory stores the declared role permissions of a new
+        /// instance (the SessionSecurityDiagnostics of each new session) without retiring the
+        /// cached verdicts of the server.
+        /// </summary>
+        [Test]
+        public void CreatingGeneratedInstanceKeepsVersion()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var context = new SystemContext(telemetry)
+            {
+                NamespaceUris = ServiceMessageContext.Create(telemetry).NamespaceUris
+            };
+            long version = NodeState.RolePermissionsVersion;
+
+            // the prototype that SessionDiagnosticsObjectState.Create initializes its children from.
+            SessionDiagnosticsObjectState prototype = context.CreateInstanceOfSessionDiagnosticsObjectType(
+                browseName: new QualifiedName("session", 1));
+
+            Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version));
+            Assert.That(prototype.SessionSecurityDiagnostics, Is.Not.Null);
+            Assert.That(prototype.SessionSecurityDiagnostics.RolePermissions.IsEmpty, Is.False);
+
+            var session = new SessionDiagnosticsObjectState(null);
+            session.Create(context, new NodeId("session", 1), new QualifiedName("session", 1), default, false);
+
+            Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version));
+        }
+
+        /// <summary>
         /// Verifies that changing the role permissions of a node still retires the cached
         /// verdicts.
         /// </summary>

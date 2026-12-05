@@ -48,7 +48,7 @@ graph TD
 Prerequisites: .NET 10 SDK.
 
 ```powershell
-dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj -- --insecure
+dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- --insecure
 ```
 
 The default endpoint is `opc.tcp://localhost:62865/VisualInspectionCell`.
@@ -80,7 +80,7 @@ For an owned, non-rendering qualification run, select a private PKI root and an
 unused loopback port, without `--insecure`:
 
 ```powershell
-dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj -- `
+dotnet run --project samples\Vision\VisualInspectionCell\VisualInspectionCell.csproj --framework net10.0 -- `
   --host 127.0.0.1 --port 62865 --pki-root D:\owned-vision-run\pki --run-seconds 120
 ```
 

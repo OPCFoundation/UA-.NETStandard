@@ -1705,7 +1705,7 @@ unchanged.
   `IServiceCollection`.
 - [Sessions](Sessions.md) — the central
   `IClientChannelManager` that packet capture decorates.
-- [Migration Guide](MigrationGuide.md) — previous releases used
+- [Migration Guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md) — previous releases used
   static `Utils.SetLogger` / `Utils.Trace*` instead of
   `ITelemetryContext`. The migration appendix lists every breaking
   change required to adopt the telemetry context.
