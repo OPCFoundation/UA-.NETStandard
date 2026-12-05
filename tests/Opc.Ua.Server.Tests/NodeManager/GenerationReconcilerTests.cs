@@ -34,8 +34,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 server.SetupGet(value => value.EventManager).Returns(events);
                 var sessionId = new NodeId("ReactivatedSession", 2);
-                IUserIdentity identity = new UserIdentity();
-                var replacementIdentity = new UserIdentity();
+                IUserIdentity identity = new UserIdentity("original", []);
+                var replacementIdentity = new UserIdentity("refreshed", []);
                 var original = new Mock<ISession>();
                 original.SetupGet(value => value.Id).Returns(sessionId);
                 original.SetupGet(value => value.Activated).Returns(true);
@@ -210,6 +210,61 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 unbound.Verify(value => value.SessionActivatedAsync(
                     It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
                 Assert.That(unboundGeneration.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(identity));
+            }
+        }
+
+        /// <summary>
+        /// Publication binding and reconciliation that run after an equivalent reactivation installed a new identity
+        /// object, but before its unchanged-identity notification, do not repeat the activation callback; the late
+        /// notification then refreshes the binding without a callback.
+        /// </summary>
+        [Test]
+        public async Task BindingBeforeUnchangedIdentityNotificationDoesNotRepeatActivationAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            using (var events = new EventManager(server.Object, 100, 100))
+            {
+                server.SetupGet(value => value.EventManager).Returns(events);
+                var sessionId = new NodeId("BindBeforeUnchanged", 2);
+                IUserIdentity identity = new UserIdentity("user", []);
+                IUserIdentity boundIdentity = identity;
+                var session = new Mock<ISession>();
+                session.SetupGet(value => value.Id).Returns(sessionId);
+                session.SetupGet(value => value.Activated).Returns(true);
+                session.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+                var sessions = new Mock<ISessionManager>();
+                sessions.Setup(value => value.GetSessions()).Returns([session.Object]);
+                server.SetupGet(value => value.SessionManager).Returns(sessions.Object);
+                var manager = new Mock<IAsyncNodeManager>();
+                var generation = new NodeManagerGeneration(
+                    new NodeManagerSlot(), 1, manager.Object, NodeManagerGenerationState.Live);
+                var reconciler = new GenerationReconciler(server.Object);
+                await reconciler.ActivateSessionAsync(generation, session.Object, CancellationToken.None)
+                    .ConfigureAwait(false);
+
+                // The reactivation installs an equivalent identity object; its notification has not run yet.
+                identity = new UserIdentity("user", []);
+                Assert.That(identity, Is.EqualTo(boundIdentity), "Precondition: the identities are equivalent.");
+                Assert.That(identity, Is.Not.SameAs(boundIdentity));
+
+                await reconciler.ReconcileAsync(
+                    generation, new GenerationReconciler.Bindings(), CancellationToken.None).ConfigureAwait(false);
+                await reconciler.BindAsync(generation, CancellationToken.None, [session.Object])
+                    .ConfigureAwait(false);
+
+                manager.Verify(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(boundIdentity),
+                    "Binding alone keeps the snapshot for the pending notification.");
+
+                await reconciler.ActivateSessionAsync(
+                    generation, session.Object, CancellationToken.None, unchangedIdentity: true)
+                    .ConfigureAwait(false);
+
+                manager.Verify(value => value.SessionActivatedAsync(
+                    It.IsAny<OperationContext>(), sessionId, It.IsAny<CancellationToken>()), Times.Once);
+                Assert.That(generation.SessionBindings[sessionId].Binding!.Identity, Is.SameAs(identity));
             }
         }
 

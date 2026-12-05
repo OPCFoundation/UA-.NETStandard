@@ -68,7 +68,7 @@ namespace Opc.Ua.Server
                     }
 
                     SessionBinding? binding = await ActivateSessionAsync(
-                        generation, session, cancellationToken).ConfigureAwait(false);
+                        generation, session, cancellationToken, bindOnly: true).ConfigureAwait(false);
                     if (binding is not null)
                     {
                         bindings.Sessions[session.Id] = binding;
@@ -141,7 +141,7 @@ namespace Opc.Ua.Server
                     if (current is not null)
                     {
                         SessionBinding? refreshed = await ActivateSessionAsync(
-                            generation, current, cancellationToken).ConfigureAwait(false);
+                            generation, current, cancellationToken, bindOnly: true).ConfigureAwait(false);
                         if (refreshed is not null)
                         {
                             bindings.Sessions[binding.Key] = refreshed;
@@ -348,11 +348,29 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <summary>
+        /// Binds a session to a generation, calling the manager's activation callback unless the generation is
+        /// already bound to the session with its current identity.
+        /// </summary>
+        /// <param name="generation">The generation to bind.</param>
+        /// <param name="session">The session to bind.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <param name="unchangedIdentity">
+        /// Whether this is the notification of an activation that kept the session's identity: a binding with an
+        /// equivalent identity is refreshed to the current identity object without a callback.
+        /// </param>
+        /// <param name="bindOnly">
+        /// Whether the caller only establishes bindings (publication and reconciliation) and delivers no activation:
+        /// a binding with an equivalent identity is kept as it is without a callback, so the pending notification of
+        /// that activation still decides whether a callback is due.
+        /// </param>
+        /// <returns>The binding, or <c>null</c> when the session could not be bound.</returns>
         internal async ValueTask<SessionBinding?> ActivateSessionAsync(
             NodeManagerGeneration generation,
             ISession session,
             CancellationToken cancellationToken,
-            bool unchangedIdentity = false)
+            bool unchangedIdentity = false,
+            bool bindOnly = false)
         {
             while (true)
             {
@@ -378,6 +396,13 @@ namespace Opc.Ua.Server
                         IUserIdentity currentIdentity = session.EffectiveIdentity;
                         if (ReferenceEquals(existing.Identity, currentIdentity))
                         {
+                            return existing;
+                        }
+                        if (bindOnly && existing.Identity.Equals(currentIdentity))
+                        {
+                            // An equivalent reactivation may have installed a new identity object whose notification
+                            // has not run yet. Binding alone does not deliver it: keep the snapshot, so that
+                            // notification refreshes it without a callback, or delivers a change it carries.
                             return existing;
                         }
                         if (unchangedIdentity && existing.Identity.Equals(currentIdentity))
