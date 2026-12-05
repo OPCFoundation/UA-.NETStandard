@@ -1046,11 +1046,8 @@ namespace Alarms
                     continue;
                 }
 
-                // find the method.
-                MethodState? method = await FindMethodStateAsync(
-                    context,
-                    methodToCall,
-                    cancellationToken).ConfigureAwait(false);
+                // the method the dispatcher resolved on the object of the call.
+                MethodState? method = operation.Method;
 
                 if (method == null)
                 {

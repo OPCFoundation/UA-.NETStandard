@@ -6081,39 +6081,287 @@ namespace Opc.Ua.Server.Tests
             return (objectType, typeMethod);
         }
 
-        private static async Task AssertCallWithRoleAsync(
+        private async Task AssertCallWithRoleAsync(
             ITestNodeManager manager,
             NodeId objectId,
             NodeId methodId,
             NodeId roleId,
             bool expectGood)
         {
+            using OperationContext operationContext = CreateRoleContext(roleId);
+
+            // the dispatcher checks the permissions of a client request before the node manager.
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            if (expectGood)
+            {
+                Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.StatusCode.ToString());
+            }
+            else
+            {
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            }
+        }
+
+        private static OperationContext CreateRoleContext(NodeId roleId)
+        {
             var identity = new Mock<IUserIdentity>();
             identity.Setup(i => i.GrantedRoleIds).Returns([roleId]);
-            var operationContext = new OperationContext(
+            return new OperationContext(
                 new RequestHeader(),
                 null,
                 RequestType.Call,
                 RequestLifetime.None,
                 identity.Object);
+        }
 
-            var requests = new List<CallMethodRequest>
+        /// <summary>
+        /// Calls a method through a master node manager that routes to the manager, as the
+        /// Call service does.
+        /// </summary>
+        private async Task<CallMethodResult> CallThroughMasterAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            CallMethodRequest request)
+        {
+            var factory = new Mock<IMainNodeManagerFactory>();
+            factory.Setup(value => value.CreateConfigurationNodeManager())
+                .Returns(CreateUnrestrictedConfigurationNodeManager().Object);
+            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
+                .Returns(new Mock<ICoreNodeManager>().Object);
+            m_mockServer.Setup(value => value.MainNodeManagerFactory).Returns(factory.Object);
+            using var master = new MasterNodeManager(m_mockServer.Object, m_configuration, null, [manager]);
+            m_mockServer.Setup(value => value.NodeManager).Returns(master);
+            (ArrayOf<CallMethodResult> results, _) = await master.CallAsync(context, [request])
+                .ConfigureAwait(false);
+            return results[0];
+        }
+
+        /// <summary>
+        /// OPC 10000-4 Table 61: an ObjectId that is not an Object or ObjectType is
+        /// Bad_NodeIdInvalid, also when the node has a method with the MethodId.
+        /// </summary>
+        [Test]
+        public async Task CallServiceOnVariableObjectIdIsBadNodeIdInvalidAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            var variable = new BaseDataVariableState(null);
+            variable.CreateAsPredefinedNode(context);
+            variable.NodeId = new NodeId("CallVariable", nsIdx);
+            variable.BrowseName = new QualifiedName("CallVariable", nsIdx);
+            variable.DataType = DataTypeIds.Int32;
+            variable.ValueRank = ValueRanks.Scalar;
+            int calls = 0;
+            MethodState method = CreateMethod(variable, "CallVariableMethod", nsIdx, () => calls++);
+            variable.AddChild(method);
+            await manager.AddNodeAsync(context, default, variable).ConfigureAwait(false);
+
+            using var operationContext = new OperationContext(
+                new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = variable.NodeId, MethodId = method.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+            Assert.That(calls, Is.Zero);
+        }
+
+        /// <summary>
+        /// OPC 10000-4 Table 59: with an ObjectType as ObjectId, only a Method without a
+        /// ModellingRule can be called; an instance declaration is Bad_MethodInvalid and its
+        /// handler does not run.
+        /// </summary>
+        [Test]
+        public async Task CallServiceOfModellingRuleDeclarationOnObjectTypeIsBadMethodInvalidAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            (BaseObjectTypeState objectType, MethodState typeMethod) = CreateTypeWithMethod(context, nsIdx);
+            typeMethod.ModellingRuleId = ObjectIds.ModellingRule_Mandatory;
+            int calls = 0;
+            typeMethod.OnCallMethod = (_, _, _, _) =>
             {
-                new() { ObjectId = objectId, MethodId = methodId, InputArguments = [] }
+                calls++;
+                return ServiceResult.Good;
             };
-            var results = new List<CallMethodResult> { null! };
-            var errors = new List<ServiceResult> { null! };
+            await manager.AddPredefinedNodeAsync(context, objectType).ConfigureAwait(false);
+            m_mockServer.Object.TypeTree.AddSubtype(objectType.NodeId, NodeId.Null);
 
-            await manager.CallAsync(operationContext, requests, results, errors).ConfigureAwait(false);
+            using var operationContext = new OperationContext(
+                new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = objectType.NodeId, MethodId = typeMethod.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
 
-            if (expectGood)
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
+            Assert.That(calls, Is.Zero);
+        }
+
+        /// <summary>
+        /// OPC 10000-4 Table 59: a Method of an ObjectType without a ModellingRule (a static
+        /// method of the type, such as ConditionRefresh) is called with the ObjectType as ObjectId.
+        /// </summary>
+        [Test]
+        public async Task CallServiceOfStaticObjectTypeMethodRunsItAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            (BaseObjectTypeState objectType, MethodState typeMethod) = CreateTypeWithMethod(context, nsIdx);
+            int calls = 0;
+            typeMethod.OnCallMethod = (_, _, _, _) =>
             {
-                Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
-            }
-            else
+                calls++;
+                return ServiceResult.Good;
+            };
+            await manager.AddPredefinedNodeAsync(context, objectType).ConfigureAwait(false);
+            m_mockServer.Object.TypeTree.AddSubtype(objectType.NodeId, NodeId.Null);
+
+            using var operationContext = new OperationContext(
+                new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = objectType.NodeId, MethodId = typeMethod.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.StatusCode.ToString());
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// The Call service resolves the object and the method of a call once: the node
+        /// manager executes the method it is handed without looking either up again.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CallServiceLooksUpObjectAndMethodOnceAsync(bool clientRequest)
+        {
+            using var manager = new LookupCountingNodeManager(
+                m_mockServer.Object, m_configuration, m_useSamplingGroups, m_mockLogger.Object, m_testNamespaceUri);
+            SetupMasterNodeManager(manager);
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            var parent = new BaseObjectState(null);
+            parent.CreateAsPredefinedNode(context);
+            parent.NodeId = new NodeId("LookupParent", nsIdx);
+            parent.BrowseName = new QualifiedName("LookupParent", nsIdx);
+            parent.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_AuthenticatedUser,
+                    Permissions = (uint)(PermissionType.Browse | PermissionType.Call)
+                }
+            ];
+            int calls = 0;
+            MethodState method = CreateMethod(parent, "LookupMethod", nsIdx, () => calls++);
+            parent.AddChild(method);
+            await manager.AddNodeAsync(context, default, parent).ConfigureAwait(false);
+            manager.ResetCounters();
+
+            using OperationContext operationContext = clientRequest
+                ? CreateRoleContext(ObjectIds.WellKnownRole_AuthenticatedUser)
+                : new OperationContext(new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = parent.NodeId, MethodId = method.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True, result.StatusCode.ToString());
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(manager.HandleLookups(parent.NodeId), Is.EqualTo(1), "object lookups");
+            Assert.That(manager.MethodLookups, Is.EqualTo(1), "method lookups");
+            Assert.That(manager.HandleLookups(method.NodeId), Is.LessThanOrEqualTo(1),
+                "the method node is resolved at most once, for its permissions");
+        }
+
+        /// <summary>
+        /// A Call denied by the RolePermissions of the object never reaches the node manager.
+        /// </summary>
+        [Test]
+        public async Task DeniedCallNeverReachesTheNodeManagerAsync()
+        {
+            using var manager = new LookupCountingNodeManager(
+                m_mockServer.Object, m_configuration, m_useSamplingGroups, m_mockLogger.Object, m_testNamespaceUri);
+            SetupMasterNodeManager(manager);
+            ServerSystemContext context = manager.SystemContext;
+            ushort nsIdx = manager.NamespaceIndexes[0];
+
+            var parent = new BaseObjectState(null);
+            parent.CreateAsPredefinedNode(context);
+            parent.NodeId = new NodeId("DeniedParent", nsIdx);
+            parent.BrowseName = new QualifiedName("DeniedParent", nsIdx);
+            parent.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_AuthenticatedUser,
+                    Permissions = (uint)PermissionType.Browse
+                }
+            ];
+            int calls = 0;
+            MethodState method = CreateMethod(parent, "DeniedMethod", nsIdx, () => calls++);
+            parent.AddChild(method);
+            await manager.AddNodeAsync(context, default, parent).ConfigureAwait(false);
+
+            using OperationContext operationContext = CreateRoleContext(ObjectIds.WellKnownRole_AuthenticatedUser);
+            CallMethodResult result = await CallThroughMasterAsync(
+                manager,
+                operationContext,
+                new CallMethodRequest { ObjectId = parent.NodeId, MethodId = method.NodeId, InputArguments = [] })
+                .ConfigureAwait(false);
+
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(manager.CallOperations, Is.Zero);
+            Assert.That(calls, Is.Zero);
+        }
+
+        private static MethodState CreateMethod(NodeState parent, string name, ushort nsIdx, Action onCall)
+        {
+            var method = new MethodState(parent)
             {
-                Assert.That(errors[0]?.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            }
+                NodeId = new NodeId(name, nsIdx),
+                BrowseName = new QualifiedName(name, nsIdx),
+                RolePermissions =
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_AuthenticatedUser,
+                        Permissions = (uint)(PermissionType.Browse | PermissionType.Call)
+                    }
+                ]
+            };
+            method.InputArguments = new PropertyState<ArrayOf<Argument>>.Implementation<StructureBuilder<Argument>>(method)
+            {
+                Value = []
+            };
+            method.OutputArguments = new PropertyState<ArrayOf<Argument>>.Implementation<StructureBuilder<Argument>>(method)
+            {
+                Value = []
+            };
+            method.OnCallMethod = (_, _, _, _) =>
+            {
+                onCall();
+                return ServiceResult.Good;
+            };
+            return method;
         }
 
         /// <summary>
@@ -6173,9 +6421,10 @@ namespace Opc.Ua.Server.Tests
                 };
                 var operationContext = new OperationContext(new RequestHeader(), null, RequestType.Call, RequestLifetime.None);
 
-                MethodState method = await manager.FindMethodStateAsync(operationContext, request).ConfigureAwait(false);
+                MethodState? method = await manager.FindMethodStateAsync(operationContext, request, null, instance)
+                    .ConfigureAwait(false);
                 Assert.That(method, Is.Not.Null);
-                Assert.That(method.NodeId, Is.EqualTo(baseMethod.NodeId));
+                Assert.That(method!.NodeId, Is.EqualTo(baseMethod.NodeId));
 
             }
             finally
@@ -11453,6 +11702,88 @@ namespace Opc.Ua.Server.Tests
             ApplyCount = 0;
             ModifyCount = 0;
         }
+    }
+
+    /// <summary>
+    /// Counts the handle lookups, the method lookups and the call operations of a node manager.
+    /// </summary>
+    internal sealed class LookupCountingNodeManager : TestableAsyncCustomNodeManager
+    {
+        /// <summary>
+        /// Creates the counting node manager.
+        /// </summary>
+        public LookupCountingNodeManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            bool useSamplingGroups,
+            ILogger logger,
+            params string[] namespaceUris)
+            : base(server, configuration, useSamplingGroups, logger, namespaceUris)
+        {
+        }
+
+        /// <summary>
+        /// The number of method lookups.
+        /// </summary>
+        public int MethodLookups => Volatile.Read(ref m_methodLookups);
+
+        /// <summary>
+        /// The number of call operations passed to the node manager.
+        /// </summary>
+        public int CallOperations => Volatile.Read(ref m_callOperations);
+
+        /// <summary>
+        /// The number of handle lookups of a node.
+        /// </summary>
+        public int HandleLookups(NodeId nodeId)
+        {
+            return m_handleLookups.TryGetValue(nodeId, out int count) ? count : 0;
+        }
+
+        /// <summary>
+        /// Resets the counters.
+        /// </summary>
+        public void ResetCounters()
+        {
+            m_handleLookups.Clear();
+            Volatile.Write(ref m_methodLookups, 0);
+            Volatile.Write(ref m_callOperations, 0);
+        }
+
+        /// <inheritdoc/>
+        public override ValueTask CallAsync(
+            OperationContext context,
+            ReadOnlyMemory<CallOperation> operations,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Add(ref m_callOperations, operations.Length);
+            return base.CallAsync(context, operations, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        protected override ValueTask<NodeHandle> GetManagerHandleAsync(
+            ServerSystemContext context,
+            NodeId nodeId,
+            IDictionary<NodeId, NodeState> cache,
+            CancellationToken cancellationToken = default)
+        {
+            m_handleLookups.AddOrUpdate(nodeId, 1, (_, count) => count + 1);
+            return base.GetManagerHandleAsync(context, nodeId, cache, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        protected override MethodState? FindMethodState(
+            ServerSystemContext context,
+            NodeState source,
+            CallMethodRequest methodToCall)
+        {
+            Interlocked.Increment(ref m_methodLookups);
+            return base.FindMethodState(context, source, methodToCall);
+        }
+
+        private readonly ConcurrentDictionary<NodeId, int> m_handleLookups = new();
+        private int m_methodLookups;
+        private int m_callOperations;
     }
 
     /// <summary>

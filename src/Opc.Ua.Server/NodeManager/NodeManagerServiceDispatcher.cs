@@ -2733,6 +2733,7 @@ namespace Opc.Ua.Server
             var errors = new ServiceResult[count];
             var handles = new NodeHandle?[count];
             var nodes = new NodeState?[count];
+            var methods = new MethodState?[count];
 
             PrepareValidationCache(
                 methodsToCall,
@@ -2752,7 +2753,7 @@ namespace Opc.Ua.Server
 
                     // validate and route the request: the object is resolved once and the
                     // permissions are checked on what was resolved.
-                    (ServiceResult error, IAsyncNodeManager? owner, NodeHandle? handle, NodeState? node) = await RouteCallAsync(
+                    (ServiceResult error, IAsyncNodeManager? owner, NodeHandle? handle, NodeState? node, MethodState? method) = await RouteCallAsync(
                         context,
                         methodsToCall[ii],
                         uniqueNodesReadAttributes,
@@ -2815,6 +2816,7 @@ namespace Opc.Ua.Server
 
                     handles[ii] = handle;
                     nodes[ii] = node;
+                    methods[ii] = method;
                     partition.Assign(ii, owner);
                 }
 
@@ -2822,7 +2824,10 @@ namespace Opc.Ua.Server
                 if (partition.RoutedCount != 0)
                 {
                     var batch = new OperationBatch<CallMethodRequest, CallMethodResult>(
-                        methodsToCall, handles, nodes, results, errors);
+                        methodsToCall, handles, nodes, results, errors)
+                    {
+                        Methods = methods
+                    };
                     operations = partition.RentOperations<CallOperation>();
                     partition.BeginPlacement();
                     for (int ii = 0; ii < count; ii++)
@@ -5034,7 +5039,7 @@ namespace Opc.Ua.Server
             bool permissionsOnly = false,
             CancellationToken cancellationToken = default)
         {
-            (ServiceResult error, _, _, _) = await RouteCallAsync(
+            (ServiceResult error, _, _, _, _) = await RouteCallAsync(
                     operationContext,
                     callMethodRequest,
                     uniqueNodesReadAttributes,
@@ -5062,12 +5067,15 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Validates and routes one call: resolves the owner of the object and the handle of
-        /// the object once, finds the method through the owner and, for a client request,
-        /// checks the Call permission on the object and on the method.
+        /// Validates and routes one call: resolves the owner and the object once, lets the owner
+        /// resolve the method on that object once and, for a client request, checks the Call
+        /// permission on the object and on the method.
         /// </summary>
-        /// <returns>The result, and on success the owner, the routed handle and the in-memory node.</returns>
-        private async ValueTask<(ServiceResult Error, IAsyncNodeManager? Owner, NodeHandle? Handle, NodeState? Node)> RouteCallAsync(
+        /// <returns>
+        /// The result, and on success the owner, the routed handle, the in-memory node and the
+        /// method the owner resolved (<c>null</c> when it found none).
+        /// </returns>
+        private async ValueTask<(ServiceResult Error, IAsyncNodeManager? Owner, NodeHandle? Handle, NodeState? Node, MethodState? Method)> RouteCallAsync(
             OperationContext context,
             CallMethodRequest callMethodRequest,
             Dictionary<NodeId, Variant[]>? uniqueNodesReadAttributes,
@@ -5077,26 +5085,26 @@ namespace Opc.Ua.Server
             // check for null structure.
             if (callMethodRequest == null)
             {
-                return (StatusCodes.BadStructureMissing, null, null, null);
+                return (StatusCodes.BadStructureMissing, null, null, null, null);
             }
 
             // check object id.
             if (callMethodRequest.ObjectId.IsNull)
             {
-                return (StatusCodes.BadNodeIdInvalid, null, null, null);
+                return (StatusCodes.BadNodeIdInvalid, null, null, null, null);
             }
 
             // check method id.
             if (callMethodRequest.MethodId.IsNull)
             {
-                return (StatusCodes.BadMethodInvalid, null, null, null);
+                return (StatusCodes.BadMethodInvalid, null, null, null, null);
             }
 
             // OPC 10000-9: AddComment, Acknowledge and Confirm called on the ConditionType
             // node instead of a condition fail with Bad_NodeIdInvalid (Mantis 5544/6944).
             if (IsConditionMethodOnConditionType(callMethodRequest))
             {
-                return (StatusCodes.BadNodeIdInvalid, null, null, null);
+                return (StatusCodes.BadNodeIdInvalid, null, null, null, null);
             }
 
             (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) =
@@ -5105,20 +5113,24 @@ namespace Opc.Ua.Server
 
             if (owner == null || (handle == null && node == null))
             {
-                return (StatusCodes.BadNodeIdUnknown, null, null, null);
+                return (StatusCodes.BadNodeIdUnknown, null, null, null, null);
             }
 
-            MethodState method;
+            MethodState? method;
             try
             {
+                // the owner resolves the method on the routed object without looking it up again,
+                // and rejects an object that cannot be the target of a call (Part 4 Table 61).
                 method = await owner.FindMethodStateAsync(
                     context,
                     callMethodRequest,
+                    handle,
+                    node,
                     cancellationToken).ConfigureAwait(false);
             }
             catch (ServiceResultException exception)
             {
-                return (new ServiceResult(exception), null, null, null);
+                return (new ServiceResult(exception), null, null, null, null);
             }
 
             if (method != null && IsClientRequest(context))
@@ -5140,7 +5152,7 @@ namespace Opc.Ua.Server
 
                 if (ServiceResult.IsBad(objectResult))
                 {
-                    return (objectResult, null, null, null);
+                    return (objectResult, null, null, null, null);
                 }
 
                 // check access rights and role permissions of the method that is
@@ -5156,11 +5168,11 @@ namespace Opc.Ua.Server
 
                 if (ServiceResult.IsBad(methodResult))
                 {
-                    return (methodResult, null, null, null);
+                    return (methodResult, null, null, null, null);
                 }
             }
 
-            return (ServiceResult.Good, owner, handle, node);
+            return (ServiceResult.Good, owner, handle, node, method);
         }
 
         /// <summary>

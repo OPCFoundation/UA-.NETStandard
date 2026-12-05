@@ -8288,75 +8288,119 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <summary>
-        /// Resolves the effective method for a call request.
-        /// </summary>
-        public virtual async ValueTask<MethodState> FindMethodStateAsync(
+        /// <inheritdoc/>
+        /// <remarks>
+        /// Validates <paramref name="objectHandle"/> when the routing did not resolve the in-memory
+        /// object, rejects an object that is not an Object or ObjectType with
+        /// <see cref="StatusCodes.BadNodeIdInvalid"/> and resolves the method with
+        /// <see cref="FindMethodState(ServerSystemContext, NodeState, CallMethodRequest)"/>.
+        /// </remarks>
+        public virtual async ValueTask<MethodState?> FindMethodStateAsync(
             OperationContext context,
             CallMethodRequest methodToCall,
+            NodeHandle? objectHandle,
+            NodeState? objectNode,
             CancellationToken cancellationToken = default)
         {
-            if (methodToCall == null || methodToCall.ObjectId.IsNull || methodToCall.MethodId.IsNull)
+            if (methodToCall == null || methodToCall.MethodId.IsNull)
             {
-                return null!;
+                return null;
             }
 
             ServerSystemContext systemContext = GetOperationSystemContext(context);
-            IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
-
-            NodeHandle? handle = await GetManagerHandleAsync(
-                systemContext,
-                methodToCall.ObjectId,
-                operationCache,
-                cancellationToken).ConfigureAwait(false);
-
-            if (handle == null)
+            NodeState? source = objectNode;
+            if (source == null && objectHandle != null)
             {
-                return null!;
+                source = objectHandle.Validated
+                    ? objectHandle.Node
+                    : await ValidateNodeAsync(
+                        systemContext,
+                        objectHandle,
+                        new Dictionary<NodeId, NodeState>(),
+                        cancellationToken).ConfigureAwait(false);
             }
-
-            NodeState? source = await ValidateNodeAsync(systemContext, handle, operationCache, cancellationToken).ConfigureAwait(false);
 
             if (source == null)
             {
-                return null!;
+                throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
             }
 
-            MethodState? method = source.FindMethod(systemContext, methodToCall.MethodId);
-
-            if (method != null)
+            // OPC 10000-4 Table 61: the ObjectId must be an Object or an ObjectType.
+            if (source.NodeClass is not NodeClass.Object and not NodeClass.ObjectType)
             {
-                return method;
+                throw new ServiceResultException(
+                    StatusCodes.BadNodeIdInvalid,
+                    "The ObjectId of a call must be an Object or an ObjectType.");
             }
 
-            bool referenceExists = source.ReferenceExists(
-                ReferenceTypeIds.HasComponent,
-                false,
-                methodToCall.MethodId);
+            return FindMethodState(systemContext, source, methodToCall);
+        }
 
-            if (referenceExists)
+        /// <summary>
+        /// Resolves the method a call executes on an Object or ObjectType of this node manager.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The result is the Method that is the HasComponent target of <paramref name="source"/>,
+        /// which decides the RolePermissions of the call (OPC 10000-4 §5.12.2.2): a MethodId that
+        /// names the declaration on the type definition of an Object resolves to the Method of the
+        /// Object with the same BrowseName.
+        /// </para>
+        /// <para>
+        /// OPC 10000-4 Table 59: on an ObjectType only a Method without a ModellingRule can be
+        /// called; an instance declaration (for example a Mandatory or Optional Method) is
+        /// rejected by returning <c>null</c>.
+        /// </para>
+        /// </remarks>
+        /// <param name="context">The system context of the call.</param>
+        /// <param name="source">The Object or ObjectType the method is called on.</param>
+        /// <param name="methodToCall">The call.</param>
+        /// <returns>The method, or <c>null</c> when <paramref name="source"/> has no such method.</returns>
+        protected virtual MethodState? FindMethodState(
+            ServerSystemContext context,
+            NodeState source,
+            CallMethodRequest methodToCall)
+        {
+            MethodState? method = source.FindMethod(context, methodToCall.MethodId);
+
+            if (method == null &&
+                source.ReferenceExists(ReferenceTypeIds.HasComponent, false, methodToCall.MethodId))
             {
                 method = FindPredefinedNode<MethodState>(methodToCall.MethodId);
             }
 
+            if (source.NodeClass == NodeClass.ObjectType)
+            {
+                return method != null && method.ModellingRuleId.IsNull ? method : null;
+            }
+
             if (method == null && source is BaseInstanceState instanceState)
             {
-                method = FindMethodInTypeHierarchy(systemContext, instanceState.TypeDefinitionId, methodToCall.MethodId);
+                method = FindMethodInTypeHierarchy(context, instanceState.TypeDefinitionId, methodToCall.MethodId);
                 if (method != null)
                 {
-                    method = FindObjectMethodForDeclaration(systemContext, source, method);
+                    method = FindObjectMethodForDeclaration(context, source, method);
                 }
             }
 
-            return method!;
+            return method;
         }
 
         /// <summary>
         /// Asynchronously calls a method defined on an object.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// Each operation carries the object and the method the dispatcher resolved
+        /// (<see cref="CallOperation.Node"/>, <see cref="CallOperation.Method"/>) and the
+        /// dispatcher already checked the Call permission of a client request, so the
+        /// operations are executed without another lookup or permission check. An operation
+        /// without a method is answered with <see cref="StatusCodes.BadMethodInvalid"/>.
+        /// </para>
+        /// <para>
         /// The call fails as a whole once its results exceed the response byte budget, so
         /// the remaining methods are not called.
+        /// </para>
         /// </remarks>
         public virtual async ValueTask CallAsync(
             OperationContext context,
@@ -8364,7 +8408,6 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
-            IDictionary<NodeId, NodeState>? operationCache = null;
 
             for (int ii = 0; ii < operations.Length; ii++)
             {
@@ -8375,70 +8418,15 @@ namespace Opc.Ua.Server
                 }
 
                 CallOperation operation = operations.Span[ii];
-                CallMethodRequest methodToCall = operation.Request;
-                NodeHandle? handle = GetOperationHandle(operation.Handle, operation.Node);
-                if (handle == null)
+                if (operation.Handle == null && operation.Node == null)
                 {
                     continue;
                 }
 
-                MethodState? method;
-                try
-                {
-                    // validate the source node.
-                    if (await ValidateNodeAsync(
-                            systemContext,
-                            handle,
-                            operationCache ??= new Dictionary<NodeId, NodeState>(),
-                            cancellationToken)
-                        .ConfigureAwait(false) == null)
-                    {
-                        operation.SetError(StatusCodes.BadNodeIdUnknown);
-                        continue;
-                    }
-
-                    method = await FindMethodStateAsync(
-                        context,
-                        methodToCall,
-                        cancellationToken).ConfigureAwait(false);
-                }
-                catch (ServiceResultException exception)
-                {
-                    operation.SetError(new ServiceResult(exception));
-                    continue;
-                }
-
+                MethodState? method = operation.Method;
                 if (method == null)
                 {
                     operation.SetError(StatusCodes.BadMethodInvalid);
-                    continue;
-                }
-
-                // Part 3 §8.55 Call: the Call permission is required on the Object
-                // passed as ObjectId and on the Method.
-                ServiceResult permission = await ValidateRolePermissionsAsync(
-                    context,
-                    methodToCall.ObjectId,
-                    PermissionType.Call,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (ServiceResult.IsBad(permission))
-                {
-                    operation.SetError(permission);
-                    continue;
-                }
-
-                // validate the role permissions for method to be executed,
-                // it may be a different MethodState that does not have the MethodId specified in the method call
-                permission = await ValidateRolePermissionsAsync(
-                    context,
-                    method.NodeId,
-                    PermissionType.Call,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (ServiceResult.IsBad(permission))
-                {
-                    operation.SetError(permission);
                     continue;
                 }
 
@@ -8446,7 +8434,7 @@ namespace Opc.Ua.Server
                 var result = new CallMethodResult();
                 operation.SetResult(result, await CallAsync(
                     systemContext,
-                    methodToCall,
+                    operation.Request,
                     method,
                     result,
                     cancellationToken).ConfigureAwait(false));

@@ -63,7 +63,8 @@ instances.
 
 Each operation struct exposes `Index` (the position in the request),
 `Request` (or `MonitoredItem`), `Handle` and `Node` (what routing resolved,
-where applicable; see [Handles are typed](#handles-are-typed)), the current outcome, and `SetResult` / `SetError` /
+where applicable; see [Handles are typed](#handles-are-typed)), for Call the
+resolved `Method`, the current outcome, and `SetResult` / `SetError` /
 `SetFilterResult`. Browse, TranslateBrowsePaths, ConditionRefresh, event
 subscriptions, `RestoreMonitoredItemsAsync` and node management keep their
 signatures apart from the handle types (see [Handles are typed](#handles-are-typed)).
@@ -166,7 +167,16 @@ exceeds `context.ResponseBytesRemaining`.
   `IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)>` (or the
   `HistoryUpdateOperation` equivalent) instead of the request list, the
   result and error lists and the handle list.
-- The per-method hook `CallAsync(ISystemContext, MethodState, …)` is
+- `FindMethodStateAsync(context, methodToCall)` is now
+  `FindMethodStateAsync(context, methodToCall, objectHandle, objectNode)` and
+  returns `MethodState?`: the dispatcher calls it once with the object it
+  already resolved. Override the new protected
+  `FindMethodState(ServerSystemContext, NodeState, CallMethodRequest)` to change
+  how a method is found on an object.
+- `CallAsync(context, operations)` executes `operation.Method` and no longer
+  looks up the object or the method or checks permissions itself; an
+  override reads `operation.Method` instead of calling `FindMethodStateAsync`.
+  The per-method hook `CallAsync(ISystemContext, MethodState, …)` is
   unchanged.
 
 ## Behaviour changes
@@ -179,4 +189,10 @@ exceeds `context.ResponseBytesRemaining`.
 - A Call is routed by its `ObjectId`. A manager no longer sees calls on
   objects owned by another manager (for example namespace 0 objects such as
   `Server`), so it cannot intercept them.
+- A Call whose `ObjectId` is not an Object or ObjectType fails with
+  `Bad_NodeIdInvalid` (OPC 10000-4 Table 61; it was `Bad_MethodInvalid`). A
+  Call with an ObjectType as `ObjectId` can only call a Method of the type
+  without a ModellingRule; calling an instance declaration on the type fails
+  with `Bad_MethodInvalid` (Table 59) instead of running the declaration's
+  handler.
 - Managers that own operations of the same request run concurrently.

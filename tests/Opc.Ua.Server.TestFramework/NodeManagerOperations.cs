@@ -69,15 +69,101 @@ namespace Opc.Ua.Server.TestFramework
             out CallMethodResult[] results,
             out ServiceResult[] errors)
         {
+            return CreateCall(requests, handles, null, out results, out errors);
+        }
+
+        /// <summary>
+        /// Creates call operations with the methods the routing resolved.
+        /// </summary>
+        public static CallOperation[] CreateCall(
+            ArrayOf<CallMethodRequest> requests,
+            NodeHandle?[] handles,
+            MethodState?[]? methods,
+            out CallMethodResult[] results,
+            out ServiceResult[] errors)
+        {
             results = new CallMethodResult[requests.Count];
             errors = CreateErrors(requests.Count, StatusCodes.BadNodeIdUnknown);
-            var batch = new OperationBatch<CallMethodRequest, CallMethodResult>(requests, handles, null, results, errors);
+            var batch = new OperationBatch<CallMethodRequest, CallMethodResult>(requests, handles, null, results, errors)
+            {
+                Methods = methods
+            };
             var operations = new CallOperation[requests.Count];
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 operations[ii] = new CallOperation(batch, ii);
             }
             return operations;
+        }
+
+        /// <summary>
+        /// Resolves the methods of calls on the objects of the handles with the node manager,
+        /// as the dispatcher does before it calls the node manager.
+        /// </summary>
+        /// <returns>
+        /// The methods by request index, and the result of a call whose resolution failed.
+        /// </returns>
+        public static async ValueTask<(MethodState?[] Methods, ServiceResult?[] Errors)> ResolveMethodsAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            ArrayOf<CallMethodRequest> requests,
+            NodeHandle?[] handles,
+            CancellationToken cancellationToken = default)
+        {
+            var methods = new MethodState?[requests.Count];
+            var errors = new ServiceResult?[requests.Count];
+            for (int ii = 0; ii < methods.Length; ii++)
+            {
+                if (handles[ii] == null)
+                {
+                    continue;
+                }
+                try
+                {
+                    methods[ii] = await manager.FindMethodStateAsync(
+                        context, requests[ii], handles[ii], null, cancellationToken).ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception)
+                {
+                    errors[ii] = new ServiceResult(exception);
+                }
+            }
+            return (methods, errors);
+        }
+
+        /// <summary>
+        /// Creates the call operations the dispatcher passes to the node manager: resolves the
+        /// objects and the methods with it and leaves out the calls it did not resolve.
+        /// </summary>
+        /// <returns>
+        /// The routed operations, and the results and errors of all calls by request index.
+        /// </returns>
+        public static async ValueTask<(CallOperation[] Operations, CallMethodResult[] Results, ServiceResult[] Errors)>
+            CreateRoutedCallAsync(
+                IAsyncNodeManager manager,
+                OperationContext context,
+                ArrayOf<CallMethodRequest> requests,
+                CancellationToken cancellationToken = default)
+        {
+            NodeHandle?[] handles = await ResolveHandlesAsync(
+                manager, Map(requests, r => r.ObjectId), cancellationToken).ConfigureAwait(false);
+            (MethodState?[] methods, ServiceResult?[] resolveErrors) = await ResolveMethodsAsync(
+                manager, context, requests, handles, cancellationToken).ConfigureAwait(false);
+            CallOperation[] all = CreateCall(
+                requests, handles, methods, out CallMethodResult[] results, out ServiceResult[] errors);
+            var routed = new List<CallOperation>(all.Length);
+            for (int ii = 0; ii < all.Length; ii++)
+            {
+                if (resolveErrors[ii] is { } error)
+                {
+                    errors[ii] = error;
+                }
+                else if (handles[ii] != null)
+                {
+                    routed.Add(all[ii]);
+                }
+            }
+            return (routed.ToArray(), results, errors);
         }
 
         /// <summary>
@@ -253,7 +339,7 @@ namespace Opc.Ua.Server.TestFramework
         }
 
         /// <summary>
-        /// Calls methods of the node manager, resolving the handles of the objects with it.
+        /// Calls methods of the node manager, resolving the objects and the methods with it.
         /// </summary>
         public static async ValueTask<(CallMethodResult[] Results, ServiceResult[] Errors)> CallAsync(
             IAsyncNodeManager manager,
@@ -261,10 +347,8 @@ namespace Opc.Ua.Server.TestFramework
             ArrayOf<CallMethodRequest> methodsToCall,
             CancellationToken cancellationToken = default)
         {
-            NodeHandle?[] handles = await ResolveHandlesAsync(
-                manager, Map(methodsToCall, r => r.ObjectId), cancellationToken).ConfigureAwait(false);
-            CallOperation[] operations = CreateCall(
-                methodsToCall, handles, out CallMethodResult[] results, out ServiceResult[] errors);
+            (CallOperation[] operations, CallMethodResult[] results, ServiceResult[] errors) =
+                await CreateRoutedCallAsync(manager, context, methodsToCall, cancellationToken).ConfigureAwait(false);
             await manager.CallAsync(context, operations, cancellationToken).ConfigureAwait(false);
             return (results, errors);
         }

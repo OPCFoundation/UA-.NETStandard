@@ -1235,8 +1235,9 @@ namespace Opc.Ua.Server.Tests
             harness.TargetMetadata.NodeClass = NodeClass.Method;
             harness.SetTargetPermissions(PermissionType.None);
             harness.SourceManager.Setup(manager => manager.FindMethodStateAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<CallMethodRequest>(), It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<MethodState>(new MethodState(null) { NodeId = harness.TargetNodeId }));
+                    It.IsAny<OperationContext>(), It.IsAny<CallMethodRequest>(),
+                    It.IsAny<NodeHandle?>(), It.IsAny<NodeState?>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<MethodState?>(new MethodState(null) { NodeId = harness.TargetNodeId }));
             using OperationContext context = harness.CreateIdentityContext(RequestType.Call, requestKind);
 
             (ArrayOf<CallMethodResult> results, _) = await harness.Sut.CallAsync(

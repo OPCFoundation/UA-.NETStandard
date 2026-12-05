@@ -4,7 +4,7 @@
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// One method call of a Call request, routed to the node manager that owns the object or method.
+    /// One method call of a Call request, routed to the node manager that owns the object.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -57,6 +57,18 @@ namespace Opc.Ua.Server
         /// <see cref="Node"/> is set.
         /// </summary>
         public NodeState? Node => m_batch.GetNode(m_index);
+
+        /// <summary>
+        /// The method the routing resolved for the call: the Method that is the HasComponent
+        /// target of the object, which can differ from the requested MethodId when the request
+        /// names the declaration of the type. <c>null</c> when the owner found no method for the
+        /// object.
+        /// </summary>
+        /// <remarks>
+        /// The dispatcher checked the Call permission of a client request on the object and on
+        /// this method before the node manager is called.
+        /// </remarks>
+        public MethodState? Method => m_batch.Methods?[m_index];
 
         /// <summary>
         /// The result of the call, or <c>null</c> until it is set.

@@ -611,11 +611,41 @@ namespace Opc.Ua.Server
         INodeIdFactory
     {
         /// <summary>
-        /// Resolves the effective <see cref="MethodState"/> for a call request.
+        /// Resolves the method a call executes on an object that was routed to this node manager.
         /// </summary>
-        ValueTask<MethodState> FindMethodStateAsync(
+        /// <remarks>
+        /// <para>
+        /// The dispatcher calls this once per call, with the object it already resolved, before
+        /// it checks permissions and passes the call to <c>CallAsync</c> as
+        /// <see cref="CallOperation.Method"/>. Do not look the object up again.
+        /// </para>
+        /// <para>
+        /// OPC 10000-4 §5.12.2: the object must be an Object or an ObjectType; throw a
+        /// <see cref="ServiceResultException"/> with <see cref="StatusCodes.BadNodeIdInvalid"/>
+        /// for any other node. The result is the Method that is the HasComponent target of the
+        /// object, also when the request names the declaration on the type definition. On an
+        /// ObjectType, only a Method without a ModellingRule can be called; return <c>null</c>
+        /// for an instance declaration. A thrown <see cref="ServiceResultException"/> is the
+        /// result of the call.
+        /// </para>
+        /// </remarks>
+        /// <param name="context">The context of the Call request.</param>
+        /// <param name="methodToCall">The call.</param>
+        /// <param name="objectHandle">
+        /// The handle of the object returned by <see cref="GetManagerHandleAsync"/>, or
+        /// <c>null</c> when <paramref name="objectNode"/> is the in-memory object.
+        /// </param>
+        /// <param name="objectNode">
+        /// The in-memory object the routing resolved, or <c>null</c> when
+        /// <paramref name="objectHandle"/> still has to be validated.
+        /// </param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The method, or <c>null</c> when the object has no such method.</returns>
+        ValueTask<MethodState?> FindMethodStateAsync(
             OperationContext context,
             CallMethodRequest methodToCall,
+            NodeHandle? objectHandle,
+            NodeState? objectNode,
             CancellationToken cancellationToken = default);
 
         /// <summary>

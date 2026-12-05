@@ -66,6 +66,12 @@ namespace Opc.Ua.Server
         public NodeState?[]? Nodes { get; }
 
         /// <summary>
+        /// The methods the routing resolved for the calls of a Call request, by request index;
+        /// <c>null</c> for the other services.
+        /// </summary>
+        public MethodState?[]? Methods { get; init; }
+
+        /// <summary>
         /// Gets the handle of an operation.
         /// </summary>
         /// <param name="index">The index of the operation in the request.</param>

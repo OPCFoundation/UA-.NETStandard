@@ -361,11 +361,22 @@ namespace Opc.Ua.Server.Tests.Fluent
                 await manager.CallAsync(context, requests, new CallMethodResult[4], errors).ConfigureAwait(false);
             }
 
+            // the object of a call is resolved once, so a resolver that only fails a second
+            // resolution does not fail the call.
+            Assert.That(badResolutions, Is.EqualTo(1));
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
             Assert.That(ServiceResult.IsGood(errors[1]), Is.True);
-            Assert.That(errors[2].StatusCode, Is.EqualTo(StatusCodes.BadCommunicationError));
             Assert.That(ServiceResult.IsGood(errors[3]), Is.True);
-            Assert.That(called, Is.EqualTo([good, good]));
+            if (failSecondResolution)
+            {
+                Assert.That(ServiceResult.IsGood(errors[2]), Is.True);
+                Assert.That(called, Is.EqualTo([good, bad, good]));
+            }
+            else
+            {
+                Assert.That(errors[2].StatusCode, Is.EqualTo(StatusCodes.BadCommunicationError));
+                Assert.That(called, Is.EqualTo([good, good]));
+            }
         }
 
         [TestCase(false)]

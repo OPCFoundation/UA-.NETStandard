@@ -283,6 +283,8 @@ Read, Write, Call, HistoryRead, HistoryUpdate and CreateMonitoredItems (data ite
 
 ModifyMonitoredItems, SetMonitoringMode, DeleteMonitoredItems and transfer are grouped by the manager each monitored item is bound to and passed as `MonitoredItemModifyOperation` / `MonitoredItemOperation` slices in the same way. Event monitored items stay with the master node manager.
 
+A Call is routed by its `ObjectId`, and the owner of the object resolves the method once with `FindMethodStateAsync(context, request, objectHandle, objectNode)`, which receives the object the routing already resolved. The rules of OPC 10000-4 §5.12.2 apply there: an `ObjectId` that is not an Object or ObjectType is `Bad_NodeIdInvalid` (Table 61); on an ObjectType only a Method without a ModellingRule can be called, so an instance declaration is `Bad_MethodInvalid` (Table 59); a `MethodId` that names the declaration on the type definition of an Object resolves to the Method of the Object with the same BrowseName. For a client request the dispatcher then checks the Call permission on the object and on that Method, and passes the call to the owner with `CallOperation.Method` set. `AsyncCustomNodeManager.CallAsync` executes `operation.Method` on `operation.Node` without another lookup or permission check, and answers an operation without a method with `Bad_MethodInvalid`. A manager that resolves its methods differently overrides `FindMethodState(ServerSystemContext, NodeState, CallMethodRequest)`. AddComment, Acknowledge and Confirm called on the ConditionType node itself are `Bad_NodeIdInvalid` before routing (OPC 10000-9).
+
 Browse, TranslateBrowsePaths, ConditionRefresh, event subscriptions, `RestoreMonitoredItemsAsync` and the node-management services keep their shapes: they already address one manager per node or are broadcasts by design.
 
 #### Implementer contract
@@ -305,7 +307,7 @@ ValueTask HistoryUpdateAsync(OperationContext context, Type detailsType,
 // SetMonitoringModeAsync and TransferMonitoredItemsAsync follow the same pattern.
 ```
 
-An operation is a small struct view of one request index. It exposes `Index`, `Request` (the `ReadValueId`, `WriteValue`, … of that index), `Handle` (the `NodeHandle` the owner returned from `GetManagerHandleAsync`, or `null` when the routing resolved the in-memory node directly), `Node` (that in-memory node, or the node of an already validated handle) and the current outcome, and has `SetResult` / `SetError` to write the outcome. At least one of `Handle` and `Node` is set.
+An operation is a small struct view of one request index. It exposes `Index`, `Request` (the `ReadValueId`, `WriteValue`, … of that index), `Handle` (the `NodeHandle` the owner returned from `GetManagerHandleAsync`, or `null` when the routing resolved the in-memory node directly), `Node` (that in-memory node, or the node of an already validated handle), for Call the resolved `Method`, and the current outcome, and has `SetResult` / `SetError` to write the outcome. At least one of `Handle` and `Node` is set.
 
 - Every operation passed is the manager's own. There is nothing to skip and nothing to claim.
 - For client requests, permissions were already checked by the dispatcher.

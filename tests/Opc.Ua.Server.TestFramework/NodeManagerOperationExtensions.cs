@@ -81,15 +81,16 @@ namespace Opc.Ua.Server.TestFramework
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            NodeHandle?[] handles = await ResolveAsync(manager, methodsToCall, r => r.ObjectId, cancellationToken)
-                .ConfigureAwait(false);
-            CallOperation[] operations = NodeManagerOperations.CreateCall(
-                methodsToCall, handles, out CallMethodResult[] callResults, out ServiceResult[] resultErrors);
+            (CallOperation[] operations, CallMethodResult[] callResults, ServiceResult[] resultErrors) =
+                await NodeManagerOperations.CreateRoutedCallAsync(manager, context, methodsToCall, cancellationToken)
+                    .ConfigureAwait(false);
             ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
             await manager.CallAsync(context, operations, cancellationToken).ConfigureAwait(false);
-            for (int ii = 0; ii < operations.Length; ii++)
+            for (int ii = 0; ii < resultErrors.Length; ii++)
             {
-                if (!ReferenceEquals(initial[ii], resultErrors[ii]))
+                // a call is answered when the manager set it, or when resolving its method failed.
+                if (!ReferenceEquals(initial[ii], resultErrors[ii]) ||
+                    initial[ii].StatusCode != StatusCodes.BadNodeIdUnknown)
                 {
                     if (callResults[ii] != null)
                     {
