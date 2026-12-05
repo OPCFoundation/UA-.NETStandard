@@ -275,13 +275,10 @@ namespace Opc.Ua.Server.Tests.Fluent
             // The handler must sit on the instance that ended up registered
             // under the id the builder handed back during Configure.
             var node = (BaseDataVariableState)manager.FindById(variableId);
-            Assert.That(node.OnSimpleReadValue, Is.Not.Null);
+            Assert.That(node.ValueSource, Is.InstanceOf<CallbackValueSource>());
 
-            var value = Variant.Null;
-            ServiceResult result = node.OnSimpleReadValue!(
-                manager.TestSystemContext,
-                node,
-                ref value);
+            (ServiceResult result, Variant value) = await node.InvokeValueReadAsync(
+                manager.TestSystemContext).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {

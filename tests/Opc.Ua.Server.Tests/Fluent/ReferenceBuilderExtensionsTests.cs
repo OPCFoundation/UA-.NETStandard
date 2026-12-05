@@ -373,7 +373,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 new QualifiedName("Group1", kNs));
 
             ServiceResultException ex = Assert.Throws<ServiceResultException>(
-                () => child.OnCall((_, _, _, _, _) => ServiceResult.Good))!;
+                () => child.OnCall((_, _) => new ValueTask<ServiceResult>(ServiceResult.Good)))!;
             Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadInvalidArgument));
         }
 
@@ -448,27 +448,18 @@ namespace Opc.Ua.Server.Tests.Fluent
             INodeBuilder<MethodState> methodBuilder = parent.Child<MethodState>(method.BrowseName);
 
             static ServiceResult read(
-                ISystemContext c,
-                NodeState n,
-                NumericRange range,
-                QualifiedName encoding,
-                ref Variant value,
-                ref StatusCode statusCode,
-                ref DateTimeUtc timestamp) =>
+                NodeCallbackContext c,
+                BaseVariableState n,
+                ref Variant value) =>
                 ServiceResult.Good;
             static ValueTask<AttributeWriteResult> writeAsync(
-                ISystemContext c,
-                NodeState n,
-                Variant value,
-                CancellationToken ct) =>
+                NodeCallbackContext c,
+                BaseVariableState n,
+                ValueWriteRequest request) =>
                 new(new AttributeWriteResult(ServiceResult.Good));
             static ValueTask<ServiceResult> callAsync(
-                ISystemContext c,
-                MethodState m,
-                NodeId objectId,
-                ArrayOf<Variant> inputArguments,
-                List<Variant> outputArguments,
-                CancellationToken ct) =>
+                NodeCallbackContext c,
+                MethodCall call) =>
                 new(ServiceResult.Good);
 
             variableBuilder.OnRead(read)
@@ -483,10 +474,11 @@ namespace Opc.Ua.Server.Tests.Fluent
             ServiceResultException ex = Assert.Throws<ServiceResultException>(
                 () => parent.AllowMultipleEventConsumers(enable: false))!;
 
-            Assert.That(variable.OnReadValue, Is.SameAs((NodeValueEventHandler)read));
-            Assert.That(variable.OnSimpleWriteValueAsync, Is.SameAs(
-                (NodeValueSimpleWriteEventHandlerAsync)writeAsync));
-            Assert.That(method.OnCallMethod2Async, Is.SameAs((GenericMethodCalledEventHandler2Async)callAsync));
+            Assert.That(variable.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            var source = (CallbackValueSource)variable.ValueSource;
+            Assert.That(source.Read, Is.Not.Null);
+            Assert.That(source.Write, Is.SameAs((ValueWriteCallback)writeAsync));
+            Assert.That(method.OnCall, Is.SameAs((MethodCallHandler)callAsync));
             Assert.That(parent.Node.OnReportEvent, Is.Not.Null);
             Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadConfigurationError));
         }

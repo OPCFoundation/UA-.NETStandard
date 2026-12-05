@@ -81,28 +81,24 @@ namespace Opc.Ua.Robotics.Server.Tests
                     });
                 }).ConfigureAwait(false);
 
-            await systemOperation.Machine.GetReady!.OnCallAsync!(
-                m_fixture.Manager.SystemContext,
+            await systemOperation.Machine.GetReady!.OnCall!(
+                new NodeCallbackContext(m_fixture.Manager.SystemContext),
                 systemOperation.Machine.GetReady,
-                systemOperation.State.NodeId,
-                CancellationToken.None).ConfigureAwait(false);
-            await systemOperation.Machine.Start!.OnCallAsync!(
-                m_fixture.Manager.SystemContext,
+                systemOperation.State.NodeId).ConfigureAwait(false);
+            await systemOperation.Machine.Start!.OnCall!(
+                new NodeCallbackContext(m_fixture.Manager.SystemContext),
                 systemOperation.Machine.Start,
-                systemOperation.State.NodeId,
-                CancellationToken.None).ConfigureAwait(false);
-            await systemOperation.Machine.Stop!.OnCallAsync!(
-                m_fixture.Manager.SystemContext,
+                systemOperation.State.NodeId).ConfigureAwait(false);
+            await systemOperation.Machine.Stop!.OnCall!(
+                new NodeCallbackContext(m_fixture.Manager.SystemContext),
                 systemOperation.Machine.Stop,
                 systemOperation.State.NodeId,
-                0,
-                CancellationToken.None).ConfigureAwait(false);
-            await taskOperation.Machine.LoadByName!.OnCallAsync!(
-                m_fixture.Manager.SystemContext,
+                0).ConfigureAwait(false);
+            await taskOperation.Machine.LoadByName!.OnCall!(
+                new NodeCallbackContext(m_fixture.Manager.SystemContext),
                 taskOperation.Machine.LoadByName,
                 taskOperation.State.NodeId,
-                "Program",
-                CancellationToken.None).ConfigureAwait(false);
+                "Program").ConfigureAwait(false);
 
             Assert.That(systemOperation.Machine.CurrentState!.Value.Text, Is.EqualTo("Ready"));
             Assert.That(
@@ -191,21 +187,19 @@ namespace Opc.Ua.Robotics.Server.Tests
             // GetReady is in flight and its handler is deliberately parked, so
             // the machine is still Idle. Without an interlock a second caller
             // passes the same guard and both handlers run against one machine.
-            Task<GetReadyMethodStateResult> getReady = systemOperation.Machine.GetReady!.OnCallAsync!(
-                m_fixture.Manager.SystemContext,
+            Task<GetReadyMethodStateResult> getReady = systemOperation.Machine.GetReady!.OnCall!(
+                new NodeCallbackContext(m_fixture.Manager.SystemContext),
                 systemOperation.Machine.GetReady,
-                systemOperation.State.NodeId,
-                CancellationToken.None).AsTask();
+                systemOperation.State.NodeId).AsTask();
             await handlerEntered.Task.ConfigureAwait(false);
 
             // Without an interlock this second call enters the handler and
             // parks on releaseHandler too, so the timeout is what turns the
             // regression into a failure rather than a hang.
-            GetReadyMethodStateResult concurrent = await systemOperation.Machine.GetReady!.OnCallAsync!(
-                m_fixture.Manager.SystemContext,
+            GetReadyMethodStateResult concurrent = await systemOperation.Machine.GetReady!.OnCall!(
+                new NodeCallbackContext(m_fixture.Manager.SystemContext),
                 systemOperation.Machine.GetReady,
-                systemOperation.State.NodeId,
-                CancellationToken.None)
+                systemOperation.State.NodeId)
                 .AsTask()
                 .WaitAsync(TimeSpan.FromSeconds(10))
                 .ConfigureAwait(false);

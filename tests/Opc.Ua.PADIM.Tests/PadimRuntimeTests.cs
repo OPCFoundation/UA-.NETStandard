@@ -359,8 +359,8 @@ namespace Opc.Ua.PADIM.Tests
             var analog = (AnalogSignalVariableState)value;
             await device.RegisterAsync();
             await binding.RefreshAsync();
-            await analog.SimulationState!.OnSimpleWriteValueAsync!(
-                device.Context, analog.SimulationState, Variant.From(true), CancellationToken.None);
+            await analog.SimulationState!.WriteThroughSourceAsync(
+                device.Context, Variant.From(true), CancellationToken.None);
             await binding.RefreshAsync();
             Assert.Multiple(() =>
             {
@@ -369,8 +369,8 @@ namespace Opc.Ua.PADIM.Tests
                 Assert.That(analog.ActualValue.StatusCode, Is.EqualTo(StatusCodes.UncertainSensorNotAccurate));
                 Assert.That(analog.ActualValue.Timestamp, Is.EqualTo(secondTime));
             });
-            await analog.SimulationState.OnSimpleWriteValueAsync!(
-                device.Context, analog.SimulationState, Variant.From(false), CancellationToken.None);
+            await analog.SimulationState!.WriteThroughSourceAsync(
+                device.Context, Variant.From(false), CancellationToken.None);
             Assert.Multiple(() =>
             {
                 Assert.That(value.WrappedValue, Is.EqualTo(Variant.From(12f)));
@@ -398,8 +398,8 @@ namespace Opc.Ua.PADIM.Tests
                 .WithDamping(provider.Object, writer.Object, authorizer.Object);
             BaseVariableState damping = ((AnalogSignalVariableState)value).Damping!;
             Assert.That(damping.WrappedValue, Is.EqualTo(Variant.From(1f)));
-            AttributeWriteResult rejected = await damping.OnSimpleWriteValueAsync!(
-                device.Context, damping, Variant.From(2f), CancellationToken.None);
+            AttributeWriteResult rejected = await damping.WriteThroughSourceAsync(
+                device.Context, Variant.From(2f), CancellationToken.None);
             Assert.Multiple(() =>
             {
                 Assert.That(rejected.Result.StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
@@ -434,8 +434,8 @@ namespace Opc.Ua.PADIM.Tests
                 .WithSimulation(Variant.From(99f), writer.Object, authorizer.Object);
             var analog = (AnalogSignalVariableState)value;
             await binding.RefreshAsync();
-            await analog.SimulationState!.OnSimpleWriteValueAsync!(
-                device.Context, analog.SimulationState, Variant.From(true), CancellationToken.None);
+            await analog.SimulationState!.WriteThroughSourceAsync(
+                device.Context, Variant.From(true), CancellationToken.None);
             DateTimeUtc simulatedTime = value.Timestamp;
 
             InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
@@ -453,8 +453,8 @@ namespace Opc.Ua.PADIM.Tests
             });
             await binding.RefreshAsync();
             Assert.That(value.WrappedValue, Is.EqualTo(Variant.From(99f)));
-            await analog.SimulationState.OnSimpleWriteValueAsync!(
-                device.Context, analog.SimulationState, Variant.From(false), CancellationToken.None);
+            await analog.SimulationState!.WriteThroughSourceAsync(
+                device.Context, Variant.From(false), CancellationToken.None);
             Assert.Multiple(() =>
             {
                 Assert.That(value.WrappedValue, Is.EqualTo(Variant.From(12f)));
@@ -1141,8 +1141,8 @@ namespace Opc.Ua.PADIM.Tests
                 await release.Task.ConfigureAwait(false);
             };
             Task<Task<AttributeWriteResult>> invocation = Task.Run<Task<AttributeWriteResult>>(
-                () => value.OnSimpleWriteValueAsync!(
-                    device.Context, value, Variant.From(42f), cancellation.Token).AsTask());
+                () => value.WriteThroughSourceAsync(
+                    device.Context, Variant.From(42f), cancellation.Token).AsTask());
             Task<AttributeWriteResult>? write = null;
             try
             {
@@ -1204,8 +1204,8 @@ namespace Opc.Ua.PADIM.Tests
                 await release.Task.ConfigureAwait(false);
             };
             Task<Task<AttributeWriteResult>> invocation = Task.Run<Task<AttributeWriteResult>>(
-                () => simulationState.OnSimpleWriteValueAsync!(
-                    device.Context, simulationState, Variant.From(true), cancellation.Token).AsTask());
+                () => simulationState.WriteThroughSourceAsync(
+                    device.Context, Variant.From(true), cancellation.Token).AsTask());
             Task<AttributeWriteResult>? write = null;
             try
             {
@@ -1274,8 +1274,8 @@ namespace Opc.Ua.PADIM.Tests
                     .ReturnsAsync(providerStatus);
             }
             device.BindValue(value, "temperature", provider.Object).WithWrites(writer.Object, authorizer.Object);
-            AttributeWriteResult result = await value.OnSimpleWriteValueAsync!(
-                device.Context, value, Variant.From(99f), CancellationToken.None);
+            AttributeWriteResult result = await value.WriteThroughSourceAsync(
+                device.Context, Variant.From(99f), CancellationToken.None);
             bool accepted = allowed && StatusCode.IsGood(providerStatus);
             Assert.Multiple(() =>
             {
@@ -1308,8 +1308,8 @@ namespace Opc.Ua.PADIM.Tests
 
             Assert.Throws<ArgumentNullException>(() => binding.WithWrites(replacement.Object, null!));
 
-            AttributeWriteResult result = await value.OnSimpleWriteValueAsync!(
-                device.Context, value, Variant.From(42f), CancellationToken.None);
+            AttributeWriteResult result = await value.WriteThroughSourceAsync(
+                device.Context, Variant.From(42f), CancellationToken.None);
             Assert.That(result.Result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(value.WrappedValue, Is.EqualTo(Variant.From(42f)));
             original.Verify(p => p.WriteAsync("value", Variant.From(42f), It.IsAny<CancellationToken>()), Times.Once);
@@ -1343,8 +1343,8 @@ namespace Opc.Ua.PADIM.Tests
                     .ReturnsAsync(StatusCodes.Good);
             }
             device.WithFactoryReset(device.State.FactoryReset!, provider.Object, authorizer.Object);
-            ServiceResult result = await device.State.FactoryReset!.OnCallMethod2Async!(
-                device.Context, device.State.FactoryReset, device.State.NodeId,
+            ServiceResult result = await device.State.FactoryReset!.InvokeOnCallAsync(
+                device.Context, device.State.NodeId,
                 [Variant.From(mode)], [], CancellationToken.None);
             Assert.That(result.StatusCode, Is.EqualTo(valid ? StatusCodes.Good : StatusCodes.BadInvalidArgument));
             provider.VerifyAll();
@@ -1470,8 +1470,8 @@ namespace Opc.Ua.PADIM.Tests
             }
             device.WithAutoAdjustPositioner(signal, "position", provider.Object, authorizer.Object);
             MethodState method = signal.AutoAdjustPositioner!;
-            ServiceResult result = await method.OnCallMethod2Async!(
-                device.Context, method, signal.NodeId, [Variant.From(mode)], [], CancellationToken.None);
+            ServiceResult result = await method.InvokeOnCallAsync(
+                device.Context, signal.NodeId, [Variant.From(mode)], [], CancellationToken.None);
             Assert.That(result.StatusCode, Is.EqualTo(valid ? StatusCodes.Good : StatusCodes.BadInvalidArgument));
             provider.VerifyAll();
             authorizer.VerifyAll();
@@ -1490,8 +1490,8 @@ namespace Opc.Ua.PADIM.Tests
                 device.Context, It.IsAny<NodeId>(), "FactoryReset", It.IsAny<CancellationToken>())).ReturnsAsync(false);
             device.WithFactoryReset(provider.Object, authorizer.Object);
             MethodState method = device.State.FactoryReset!;
-            ServiceResult result = await method.OnCallMethod2Async!(
-                device.Context, method, device.State.NodeId, [Variant.From(1)], [], CancellationToken.None);
+            ServiceResult result = await method.InvokeOnCallAsync(
+                device.Context, device.State.NodeId, [Variant.From(1)], [], CancellationToken.None);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             provider.VerifyNoOtherCalls();
             authorizer.VerifyAll();
@@ -1632,8 +1632,8 @@ namespace Opc.Ua.PADIM.Tests
                 Assert.That(entries.WrappedValue, Is.EqualTo(Variant.From((ArrayOf<NodeId>)[linear])));
             });
             writer.Verify(p => p.WriteAsync("actuator", Variant.From(0u), It.IsAny<CancellationToken>()), Times.Once);
-            AttributeWriteResult rejected = await actuator.OnSimpleWriteValueAsync!(
-                device.Context, actuator, Variant.From(3u), CancellationToken.None);
+            AttributeWriteResult rejected = await actuator.WriteThroughSourceAsync(
+                device.Context, Variant.From(3u), CancellationToken.None);
             Assert.That(rejected.Result.StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await binding.RefreshAsync());
@@ -1706,7 +1706,7 @@ namespace Opc.Ua.PADIM.Tests
             await device.RegisterAsync();
             await binding.RefreshAsync();
             var state = (BaseVariableState)value.FindChild(device.Context, ModelName("SimulationState"))!;
-            await state.OnSimpleWriteValueAsync!(device.Context, state, Variant.From(true), CancellationToken.None);
+            await state.WriteThroughSourceAsync(device.Context, Variant.From(true), CancellationToken.None);
             Assert.Multiple(() =>
             {
                 Assert.That(value.WrappedValue, Is.EqualTo(simulated));
@@ -1718,7 +1718,7 @@ namespace Opc.Ua.PADIM.Tests
                     Assert.That(multiState.ValueAsText!.Value.Text, Is.EqualTo("simulated"));
                 }
             });
-            await state.OnSimpleWriteValueAsync!(device.Context, state, Variant.From(false), CancellationToken.None);
+            await state.WriteThroughSourceAsync(device.Context, Variant.From(false), CancellationToken.None);
             Assert.Multiple(() =>
             {
                 Assert.That(value.WrappedValue, Is.EqualTo(actual));
@@ -1760,8 +1760,8 @@ namespace Opc.Ua.PADIM.Tests
             await binding.RefreshAsync();
             var parameter = (BaseVariableState)value.FindChild(device.Context, ModelName(member))!;
 
-            AttributeWriteResult result = await parameter.OnSimpleWriteValueAsync!(
-                device.Context, parameter, requested, CancellationToken.None);
+            AttributeWriteResult result = await parameter.WriteThroughSourceAsync(
+                device.Context, requested, CancellationToken.None);
 
             Assert.Multiple(() =>
             {
@@ -1809,8 +1809,8 @@ namespace Opc.Ua.PADIM.Tests
             await device.RefreshAsync();
             BaseVariableState language = device.State.DisplayLanguage!;
 
-            AttributeWriteResult result = await language.OnSimpleWriteValueAsync!(
-                device.Context, language, Variant.From("de-DE"), CancellationToken.None);
+            AttributeWriteResult result = await language.WriteThroughSourceAsync(
+                device.Context, Variant.From("de-DE"), CancellationToken.None);
 
             Assert.Multiple(() =>
             {

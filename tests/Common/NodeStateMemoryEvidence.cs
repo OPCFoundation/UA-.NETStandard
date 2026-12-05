@@ -191,6 +191,16 @@ namespace Opc.Ua.Tests
                 foreach (FieldInfo field in type.GetFields(
                     BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                 {
+                    // the one value source of a variable (null = stored value) is the Value slot.
+                    if (typeof(VariableValueSource).IsAssignableFrom(field.FieldType))
+                    {
+                        if (field.GetValue(node) is not null)
+                        {
+                            slots++;
+                            groups.Add("Value");
+                        }
+                        continue;
+                    }
                     if (!typeof(Delegate).IsAssignableFrom(field.FieldType) || field.GetValue(node) is not Delegate)
                     {
                         continue;
@@ -199,9 +209,6 @@ namespace Opc.Ua.Tests
                     string group = field.Name switch
                     {
                         "StateChanged" or "StateChangedAsync" or "EventReported" => "EventSubscription",
-                        "OnSimpleReadValue" or "OnSimpleWriteValue" or "OnReadValue" or "OnWriteValue" or
-                        "OnReadValueAsync" or "OnWriteValueAsync" or "OnSimpleReadValueAsync" or
-                        "OnSimpleWriteValueAsync" => "Value",
                         _ when type == typeof(NodeState) =>
                             field.Name.StartsWith("OnRead", StringComparison.Ordinal) ||
                             field.Name.StartsWith("OnWrite", StringComparison.Ordinal) ? "BaseAttribute" : "Behavior",

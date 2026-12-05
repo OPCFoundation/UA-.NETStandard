@@ -98,8 +98,8 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
                 It.IsAny<PlasticsRubberRequestContext>(), It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             await using var binding = new ProductionControlBinding(node, m_context, provider.Object, AllowAccess());
-            SetWatchDogTimeMethodStateResult set = await node.SetWatchDogTime!.OnCallAsync!(
-                m_context, node.SetWatchDogTime, node.NodeId, seconds, CancellationToken.None).ConfigureAwait(false);
+            SetWatchDogTimeMethodStateResult set = await node.SetWatchDogTime!.OnCall!(
+                new NodeCallbackContext(m_context), node.SetWatchDogTime, node.NodeId, seconds).ConfigureAwait(false);
             ServiceResult reset = await node.ResetWatchDog!.CallAsync(
                 m_context, node.NodeId, [], [], []).ConfigureAwait(false);
             Assert.That(set.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -118,8 +118,8 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             node.AddSetWatchDogTime(m_context);
             var provider = new Mock<IProductionControlProvider>(MockBehavior.Strict);
             await using var binding = new ProductionControlBinding(node, m_context, provider.Object, AllowAccess());
-            SetWatchDogTimeMethodStateResult result = await node.SetWatchDogTime!.OnCallAsync!(
-                m_context, node.SetWatchDogTime, node.NodeId, -2, CancellationToken.None).ConfigureAwait(false);
+            SetWatchDogTimeMethodStateResult result = await node.SetWatchDogTime!.OnCall!(
+                new NodeCallbackContext(m_context), node.SetWatchDogTime, node.NodeId, -2).ConfigureAwait(false);
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
             provider.VerifyNoOtherCalls();
         }
@@ -205,8 +205,8 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
                 It.IsAny<PlasticsRubberRequestContext>(), time, zone, It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             await using var binding = new MachineConfigurationBinding(node, m_context, provider.Object, AllowAccess());
-            SetMachineTimeMethodStateResult result = await node.SetMachineTime!.OnCallAsync!(
-                m_context, node.SetMachineTime, node.NodeId, time, zone, CancellationToken.None).ConfigureAwait(false);
+            SetMachineTimeMethodStateResult result = await node.SetMachineTime!.OnCall!(
+                new NodeCallbackContext(m_context), node.SetMachineTime, node.NodeId, time, zone).ConfigureAwait(false);
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(node.TimeZoneOffset!.Value, Is.SameAs(zone));
             provider.VerifyAll();
@@ -229,8 +229,8 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
                 .Returns(new ValueTask<ByteString>(ByteString.From(new byte[length])));
             await using var binding = new MachineConfigurationBinding(node, m_context, provider.Object,
                 AllowAccess(), 4);
-            GetPageMethodStateResult result = await node.GetPage!.OnCallAsync!(
-                m_context, node.GetPage, node.NodeId, "page", CancellationToken.None).ConfigureAwait(false);
+            GetPageMethodStateResult result = await node.GetPage!.OnCall!(
+                new NodeCallbackContext(m_context), node.GetPage, node.NodeId, "page").ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.EqualTo(accepted));
             if (accepted)
             {

@@ -164,8 +164,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NamespaceUris = new NamespaceTable(),
                 ServerUris = new StringTable()
             };
-            RemoveUserMethodStateResult result = await state.RemoveUser!.OnCallAsync!(
-                context, state.RemoveUser, state.NodeId, "bob", CancellationToken.None).ConfigureAwait(false);
+            RemoveUserMethodStateResult result = await state.RemoveUser!.OnCall!(
+                new NodeCallbackContext(context),
+                state.RemoveUser, state.NodeId, "bob").ConfigureAwait(false);
             return result.ServiceResult;
         }
 

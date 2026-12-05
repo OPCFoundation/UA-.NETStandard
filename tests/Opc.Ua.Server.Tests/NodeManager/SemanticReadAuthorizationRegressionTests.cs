@@ -61,11 +61,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 UserAccessLevel = AccessLevels.CurrentRead,
                 RolePermissions = harness.Node.RolePermissions
             };
-            replacement.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
+            replacement.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
             {
                 replacementReads++;
                 return ServiceResult.Good;
-            };
+            });
             harness.Asynchronous.ReplaceLookup(replacement);
 
             await harness.WriteRangeAsync(200).ConfigureAwait(false);
@@ -303,11 +303,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await Asynchronous.RegisterAsync(Node).ConfigureAwait(false);
                 Item = await CreateItemAsync(m_session).ConfigureAwait(false);
                 Assert.That(PublishSingle().WrappedValue.GetInt32(), Is.EqualTo(42));
-                Node.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
+                Node.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                 {
                     ValueReads++;
                     return ServiceResult.Good;
-                };
+                });
             }
 
             /// <summary>

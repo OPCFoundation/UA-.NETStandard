@@ -818,11 +818,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             device.IsSingleton = PropertyState<bool>.With<VariantBuilder>(device);
             device.RequestTickets = new RequestTicketsMethodState(device);
             device.BindToRuntime(Context(), runtime.Object);
-            var outputs = new List<Variant> { default };
+            var outputs = new Variant[] { default };
             MethodState method = device.RequestTickets;
 
-            ServiceResult result = await method.OnCallMethod2Async!(
-                Context(), method, device.NodeId, [], outputs, default).ConfigureAwait(false);
+            ServiceResult result = await method.OnCall!(
+                new NodeCallbackContext(Context()),
+                new MethodCall(method, device.NodeId, [], outputs)).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(device.IsSingleton.Value, Is.True);
@@ -855,8 +856,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             device.BindToRuntime(context, runtime.Object);
             MethodState method = device.SetRegistrarEndpoints;
 
-            ServiceResult result = await method.OnCallMethod2Async!(
-                context, method, device.NodeId, [Variant.FromStructure(registrars)], [], default).ConfigureAwait(false);
+            ServiceResult result = await method.OnCall!(
+                new NodeCallbackContext(context),
+                new MethodCall(method, device.NodeId, [Variant.FromStructure(registrars)], [])).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(method.RolePermissions.Count, Is.EqualTo(1));
@@ -893,8 +895,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             MethodState method = device.SetRegistrarEndpoints;
             ArrayOf<Variant> inputs = Enumerable.Repeat(Variant.From(42), count).ToArrayOf();
 
-            ServiceResult result = await method.OnCallMethod2Async!(
-                Context(), method, device.NodeId, inputs, [], default).ConfigureAwait(false);
+            ServiceResult result = await method.OnCall!(
+                new NodeCallbackContext(Context()),
+                new MethodCall(method, device.NodeId, inputs, [])).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(status));
             runtime.Verify(r => r.SetRegistrarEndpointsAsync(

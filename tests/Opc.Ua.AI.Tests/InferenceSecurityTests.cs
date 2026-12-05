@@ -83,7 +83,7 @@ namespace Opc.Ua.AI.Tests
             FileState request = transfer.Request!;
             uint writeHandle = Open(owner, request, 6);
             Assert.That(
-                request.Write!.OnCall!(
+                FileMethodCalls.Invoke(request.Write!,
                     owner.Context, request.Write, request.NodeId, writeHandle, Bytes(RequestPayload)).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
 
@@ -96,7 +96,7 @@ namespace Opc.Ua.AI.Tests
                 foreach (byte mode in new byte[] { 1, 6 })
                 {
                     uint deniedHandle = 0;
-                    ServiceResult denied = file.Open!.OnCall!(
+                    ServiceResult denied = FileMethodCalls.Invoke(file.Open!,
                         other.Context, file.Open, file.NodeId, mode, ref deniedHandle);
                     Assert.Multiple(() =>
                     {
@@ -110,29 +110,29 @@ namespace Opc.Ua.AI.Tests
             ulong position = 0;
             Assert.Multiple(() =>
             {
-                Assert.That(request.Read!.OnCall!(
+                Assert.That(FileMethodCalls.Invoke(request.Read!,
                     other.Context, request.Read, request.NodeId, writeHandle, 4096, ref deniedBytes).StatusCode,
                     Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(deniedBytes.IsEmpty, Is.True);
-                Assert.That(request.Write!.OnCall!(
+                Assert.That(FileMethodCalls.Invoke(request.Write!,
                     other.Context, request.Write, request.NodeId, writeHandle, Bytes("replacement")).StatusCode,
                     Is.EqualTo(StatusCodes.BadUserAccessDenied));
-                Assert.That(request.SetPosition!.OnCall!(
+                Assert.That(FileMethodCalls.Invoke(request.SetPosition!,
                     other.Context, request.SetPosition, request.NodeId, writeHandle, 0).StatusCode,
                     Is.EqualTo(StatusCodes.BadUserAccessDenied));
-                Assert.That(request.GetPosition!.OnCall!(
+                Assert.That(FileMethodCalls.Invoke(request.GetPosition!,
                     other.Context, request.GetPosition, request.NodeId, writeHandle, ref position).StatusCode,
                     Is.EqualTo(StatusCodes.BadUserAccessDenied));
-                Assert.That(request.Close!.OnCall!(
+                Assert.That(FileMethodCalls.Invoke(request.Close!,
                     other.Context, request.Close, request.NodeId, writeHandle).StatusCode,
                     Is.EqualTo(StatusCodes.BadUserAccessDenied));
             });
 
-            ExecuteMethodStateResult refused = await transfer.Execute!.OnCallAsync!(
-                other.Context, transfer.Execute, transfer.NodeId, CancellationToken.None).ConfigureAwait(false);
-            ServiceResult abortRefused = await transfer.Abort!.OnCallMethod2Async!(
-                other.Context, transfer.Abort, transfer.NodeId, [], [],
-                CancellationToken.None).ConfigureAwait(false);
+            ExecuteMethodStateResult refused = await transfer.Execute!.OnCall!(
+                new NodeCallbackContext(other.Context, CancellationToken.None), transfer.Execute, transfer.NodeId).ConfigureAwait(false);
+            ServiceResult abortRefused = await transfer.Abort!.OnCall!(
+                new NodeCallbackContext(other.Context, CancellationToken.None),
+                new MethodCall(transfer.Abort, transfer.NodeId, [], [])).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(refused.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -141,18 +141,18 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(backend.InvocationCount, Is.Zero);
                 Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Building));
                 Assert.That(nm.IndexedNode(transfer.NodeId), Is.SameAs(transfer));
-                Assert.That(request.GetPosition!.OnCall!(
+                Assert.That(FileMethodCalls.Invoke(request.GetPosition!,
                     owner.Context, request.GetPosition, request.NodeId, writeHandle, ref position).StatusCode,
                     Is.EqualTo(StatusCodes.Good));
                 Assert.That(position, Is.EqualTo((ulong)Encoding.UTF8.GetByteCount(RequestPayload)));
                 Assert.That(Read(owner, request), Is.EqualTo(RequestPayload));
             });
-            Assert.That(request.Close!.OnCall!(
+            Assert.That(FileMethodCalls.Invoke(request.Close!,
                 owner.Context, request.Close, request.NodeId, writeHandle).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
 
-            ExecuteMethodStateResult executed = await transfer.Execute.OnCallAsync!(
-                owner.Context, transfer.Execute, transfer.NodeId, CancellationToken.None).ConfigureAwait(false);
+            ExecuteMethodStateResult executed = await transfer.Execute.OnCall!(
+                new NodeCallbackContext(owner.Context, CancellationToken.None), transfer.Execute, transfer.NodeId).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(executed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -165,13 +165,13 @@ namespace Opc.Ua.AI.Tests
             });
             await AssertTreeDeniedAsync(nm, other, transfer).ConfigureAwait(false);
             uint responseHandle = 0;
-            Assert.That(transfer.Response!.Open!.OnCall!(
+            Assert.That(FileMethodCalls.Invoke(transfer.Response!.Open!,
                 other.Context, transfer.Response.Open, transfer.Response.NodeId, 1, ref responseHandle).StatusCode,
                 Is.EqualTo(StatusCodes.BadUserAccessDenied));
 
-            ServiceResult aborted = await transfer.Abort.OnCallMethod2Async!(
-                owner.Context, transfer.Abort, transfer.NodeId, [], [],
-                CancellationToken.None).ConfigureAwait(false);
+            ServiceResult aborted = await transfer.Abort.OnCall!(
+                new NodeCallbackContext(owner.Context, CancellationToken.None),
+                new MethodCall(transfer.Abort, transfer.NodeId, [], [])).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(aborted.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -212,8 +212,8 @@ namespace Opc.Ua.AI.Tests
                 }
             ];
 
-            ExecuteMethodStateResult denied = await transfer.Execute!.OnCallAsync!(
-                owner.Context, transfer.Execute, transfer.NodeId, CancellationToken.None).ConfigureAwait(false);
+            ExecuteMethodStateResult denied = await transfer.Execute!.OnCall!(
+                new NodeCallbackContext(owner.Context, CancellationToken.None), transfer.Execute, transfer.NodeId).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -224,8 +224,8 @@ namespace Opc.Ua.AI.Tests
             });
 
             restricted.RolePermissions = original;
-            ExecuteMethodStateResult accepted = await transfer.Execute.OnCallAsync!(
-                owner.Context, transfer.Execute, transfer.NodeId, CancellationToken.None).ConfigureAwait(false);
+            ExecuteMethodStateResult accepted = await transfer.Execute.OnCall!(
+                new NodeCallbackContext(owner.Context, CancellationToken.None), transfer.Execute, transfer.NodeId).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(accepted.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -259,8 +259,8 @@ namespace Opc.Ua.AI.Tests
                 deployment.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
             }
 
-            ExecuteMethodStateResult denied = await transfer.Execute!.OnCallAsync!(
-                owner.Context, transfer.Execute, transfer.NodeId, CancellationToken.None).ConfigureAwait(false);
+            ExecuteMethodStateResult denied = await transfer.Execute!.OnCall!(
+                new NodeCallbackContext(owner.Context, CancellationToken.None), transfer.Execute, transfer.NodeId).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(executable
@@ -506,8 +506,8 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(result.NodeId, Is.Not.EqualTo(declaration.NodeId));
             });
             Upload(owner, transfer.Request!, RequestPayload);
-            ExecuteMethodStateResult executed = await transfer.Execute!.OnCallAsync!(
-                owner.Context, transfer.Execute, transfer.NodeId, CancellationToken.None).ConfigureAwait(false);
+            ExecuteMethodStateResult executed = await transfer.Execute!.OnCall!(
+                new NodeCallbackContext(owner.Context, CancellationToken.None), transfer.Execute, transfer.NodeId).ConfigureAwait(false);
             DataValue responseType = await ReadAsync(nm, owner, result).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
@@ -578,19 +578,19 @@ namespace Opc.Ua.AI.Tests
             NodeId transferId;
             if (oversizeInvoke)
             {
-                InvokeMethodStateResult result = await deployment.Invoke!.OnCallAsync!(
-                    caller.Context, deployment.Invoke, deployment.NodeId, ByteString.From(new byte[InlineLimit + 1]),
-                    string.Empty, "application/json", [], 5000,
-                    CancellationToken.None).ConfigureAwait(false);
+                InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
+                    new NodeCallbackContext(caller.Context, CancellationToken.None),
+                    deployment.Invoke, deployment.NodeId, ByteString.From(new byte[InlineLimit + 1]),
+                    string.Empty, "application/json", [], 5000).ConfigureAwait(false);
                 Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(result.TransferRequired, Is.True);
                 transferId = result.Transfer;
             }
             else
             {
-                BeginTransferMethodStateResult result = await deployment.BeginTransfer!.OnCallAsync!(
-                    caller.Context, deployment.BeginTransfer, deployment.NodeId, "application/json", 1024,
-                    CancellationToken.None).ConfigureAwait(false);
+                BeginTransferMethodStateResult result = await deployment.BeginTransfer!.OnCall!(
+                    new NodeCallbackContext(caller.Context, CancellationToken.None),
+                    deployment.BeginTransfer, deployment.NodeId, "application/json", 1024).ConfigureAwait(false);
                 Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(result.Accepted, Is.True);
                 transferId = result.Transfer;
@@ -604,9 +604,9 @@ namespace Opc.Ua.AI.Tests
             ControlledInferenceBackend backend)
         {
             DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            InvokeAsyncMethodStateResult result = await deployment.InvokeAsync!.OnCallAsync!(
-                caller.Context, deployment.InvokeAsync, deployment.NodeId, Bytes(RequestPayload), string.Empty,
-                "application/json", [], CancellationToken.None).ConfigureAwait(false);
+            InvokeAsyncMethodStateResult result = await deployment.InvokeAsync!.OnCall!(
+                new NodeCallbackContext(caller.Context, CancellationToken.None), deployment.InvokeAsync, deployment.NodeId, Bytes(RequestPayload), string.Empty,
+                "application/json", []).ConfigureAwait(false);
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             InferenceJobState job = nm.FindPredefinedNode<InferenceJobState>(result.Job);
             var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -745,7 +745,7 @@ namespace Opc.Ua.AI.Tests
         private static uint Open(Caller caller, FileState file, byte mode)
         {
             uint handle = 0;
-            Assert.That(file.Open!.OnCall!(
+            Assert.That(FileMethodCalls.Invoke(file.Open!,
                 caller.Context, file.Open, file.NodeId, mode, ref handle).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
             return handle;
@@ -756,13 +756,13 @@ namespace Opc.Ua.AI.Tests
             uint handle = Open(caller, file, 6);
             try
             {
-                Assert.That(file.Write!.OnCall!(
+                Assert.That(FileMethodCalls.Invoke(file.Write!,
                     caller.Context, file.Write, file.NodeId, handle, Bytes(payload)).StatusCode,
                     Is.EqualTo(StatusCodes.Good));
             }
             finally
             {
-                file.Close!.OnCall!(caller.Context, file.Close, file.NodeId, handle);
+                FileMethodCalls.Invoke(file.Close!, caller.Context, file.Close, file.NodeId, handle);
             }
         }
 
@@ -772,14 +772,14 @@ namespace Opc.Ua.AI.Tests
             try
             {
                 ByteString data = ByteString.Empty;
-                Assert.That(file.Read!.OnCall!(
+                Assert.That(FileMethodCalls.Invoke(file.Read!,
                     caller.Context, file.Read, file.NodeId, handle, 4096, ref data).StatusCode,
                     Is.EqualTo(StatusCodes.Good));
                 return Encoding.UTF8.GetString(data.Span);
             }
             finally
             {
-                file.Close!.OnCall!(caller.Context, file.Close, file.NodeId, handle);
+                FileMethodCalls.Invoke(file.Close!, caller.Context, file.Close, file.NodeId, handle);
             }
         }
 

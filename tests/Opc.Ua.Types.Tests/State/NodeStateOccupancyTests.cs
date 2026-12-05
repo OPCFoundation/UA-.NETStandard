@@ -120,28 +120,27 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         /// <summary>
-        /// Simulates value-companion binding: only <see cref="BaseVariableState.OnReadValue"/>
-        /// and <see cref="BaseVariableState.OnWriteValue"/> are set.
+        /// Simulates value-companion binding: only <see cref="BaseVariableState.ValueSource"/>
+        /// is set (one callback source for read and write).
         /// </summary>
         [Test]
-        public void OnReadWriteValueOnlyTwoValueSlotsOccupied()
+        public void OnReadWriteValueOnlyOneValueSourceOccupied()
         {
             var node = new BaseDataVariableState(null)
             {
-                OnReadValue = s_noopReadValue,
-                OnWriteValue = s_noopWriteValue
+                ValueSource = s_noopValueSource
             };
             string row = BuildRow("ValueCompanion", node);
             m_rows.Add(row);
 
-            Assert.That(ValueNonNull(node), Is.EqualTo(2),
-                "Value companion: exactly 2 value callbacks expected.");
+            Assert.That(ValueNonNull(node), Is.EqualTo(1),
+                "Value companion: exactly 1 value source expected.");
             Assert.That(BehaviorNonNull(node), Is.Zero);
             Assert.That(VarAttrNonNull(node), Is.Zero);
         }
 
         /// <summary>
-        /// Simulates combined data-change + value-companion: three delegate slots.
+        /// Simulates combined data-change + value-companion: one behavior slot and one value source.
         /// </summary>
         [Test]
         public void DataChangeAndValueCallbacksThreeCallbackSlotsOccupied()
@@ -149,14 +148,13 @@ namespace Opc.Ua.Types.Tests.State
             var node = new BaseDataVariableState(null)
             {
                 OnStateChangedAsync = s_noopChangedAsync,
-                OnReadValue = s_noopReadValue,
-                OnWriteValue = s_noopWriteValue
+                ValueSource = s_noopValueSource
             };
             string row = BuildRow("DataChangeAndValue", node);
             m_rows.Add(row);
 
             Assert.That(BehaviorNonNull(node), Is.EqualTo(1));
-            Assert.That(ValueNonNull(node), Is.EqualTo(2));
+            Assert.That(ValueNonNull(node), Is.EqualTo(1));
             Assert.That(BaseAttrNonNull(node) + VarAttrNonNull(node), Is.Zero,
                 "Attribute callbacks must remain zero in combined monitoring scenario.");
         }
@@ -220,17 +218,17 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         /// <summary>
-        /// Sets all 24 variable-specific callbacks.
+        /// Sets the value source and all 16 variable-attribute callbacks.
         /// </summary>
         [Test]
-        public void AllVariableCallbacksTwentyFourVariableSlotsOccupied()
+        public void AllVariableCallbacksSeventeenVariableSlotsOccupied()
         {
             var node = new BaseDataVariableState(null);
             SetAllVariableCallbacks(node);
             string row = BuildRow("AllVariableCallbacks", node);
             m_rows.Add(row);
 
-            Assert.That(ValueNonNull(node), Is.EqualTo(8));
+            Assert.That(ValueNonNull(node), Is.EqualTo(1));
             Assert.That(VarAttrNonNull(node), Is.EqualTo(16));
         }
 
@@ -246,7 +244,7 @@ namespace Opc.Ua.Types.Tests.State
             SetAllVariableCallbacks(node);
             Assert.That(BehaviorNonNull(node), Is.EqualTo(10));
             Assert.That(BaseAttrNonNull(node), Is.EqualTo(20));
-            Assert.That(ValueNonNull(node), Is.EqualTo(8));
+            Assert.That(ValueNonNull(node), Is.EqualTo(1));
             Assert.That(VarAttrNonNull(node), Is.EqualTo(16));
             ClearAllCallbacks(node);
             string row = BuildRow("AllCallbacksCleared", node);
@@ -429,8 +427,8 @@ namespace Opc.Ua.Types.Tests.State
         }
 
         /// <summary>
-        /// Counts non-null variable value delegate fields (8 value-specific callbacks).
-        /// Returns 0 if node is not a <see cref="BaseVariableState"/>.
+        /// Counts the value source slot: 1 when the variable has a value source other than the
+        /// stored value. Returns 0 if node is not a <see cref="BaseVariableState"/>.
         /// </summary>
         private static int ValueNonNull(NodeState n)
         {
@@ -439,14 +437,7 @@ namespace Opc.Ua.Types.Tests.State
                 return 0;
             }
 
-            return B(v.OnSimpleReadValue) +
-                B(v.OnSimpleWriteValue) +
-                B(v.OnReadValue) +
-                B(v.OnWriteValue) +
-                B(v.OnReadValueAsync) +
-                B(v.OnSimpleReadValueAsync) +
-                B(v.OnWriteValueAsync) +
-                B(v.OnSimpleWriteValueAsync);
+            return v.ValueSource.Kind == ValueSourceKind.Stored ? 0 : 1;
         }
 
         /// <summary>
@@ -569,14 +560,7 @@ namespace Opc.Ua.Types.Tests.State
 
         private static void SetAllVariableCallbacks(BaseVariableState v)
         {
-            v.OnSimpleReadValue = NoopSimpleValue;
-            v.OnSimpleWriteValue = NoopSimpleValue;
-            v.OnReadValue = NoopFullValue;
-            v.OnWriteValue = NoopFullValue;
-            v.OnReadValueAsync = NoopReadValueAsync;
-            v.OnSimpleReadValueAsync = NoopSimpleReadValueAsync;
-            v.OnWriteValueAsync = NoopWriteValueAsync;
-            v.OnSimpleWriteValueAsync = NoopSimpleWriteValueAsync;
+            v.ValueSource = new CallbackValueSource(NoopReadValueAsync, NoopWriteValueAsync);
 
             v.OnReadDataType = NoopAttr;
             v.OnWriteDataType = NoopAttr;
@@ -635,14 +619,7 @@ namespace Opc.Ua.Types.Tests.State
                 return;
             }
 
-            v.OnSimpleReadValue = null;
-            v.OnSimpleWriteValue = null;
-            v.OnReadValue = null;
-            v.OnWriteValue = null;
-            v.OnReadValueAsync = null;
-            v.OnSimpleReadValueAsync = null;
-            v.OnWriteValueAsync = null;
-            v.OnSimpleWriteValueAsync = null;
+            v.ValueSource = VariableValueSource.Stored;
 
             v.OnReadDataType = null;
             v.OnWriteDataType = null;
@@ -676,50 +653,20 @@ namespace Opc.Ua.Types.Tests.State
             return default;
         }
 
-        private static ServiceResult NoopFullValue(
-            ISystemContext context, NodeState node,
-            NumericRange range, QualifiedName encoding,
-            ref Variant value, ref StatusCode statusCode, ref DateTimeUtc timestamp)
-        {
-            return ServiceResult.Good;
-        }
 
         private static ServiceResult NoopAttr<T>(ISystemContext context, NodeState node, ref T value)
         {
             return ServiceResult.Good;
         }
 
-        private static ServiceResult NoopSimpleValue(
-            ISystemContext context, NodeState node, ref Variant value)
+        private static ValueTask<ValueReadResult> NoopReadValueAsync(
+            NodeCallbackContext context, BaseVariableState node, ValueReadRequest request)
         {
-            return ServiceResult.Good;
-        }
-
-        private static ValueTask<AttributeReadResult> NoopReadValueAsync(
-            ISystemContext context, NodeState node,
-            NumericRange range, QualifiedName encoding, CancellationToken cancellationToken)
-        {
-            return new ValueTask<AttributeReadResult>(
-                new AttributeReadResult(ServiceResult.Good, default, default, default));
-        }
-
-        private static ValueTask<AttributeSimpleReadResult> NoopSimpleReadValueAsync(
-            ISystemContext context, NodeState node, CancellationToken cancellationToken)
-        {
-            return new ValueTask<AttributeSimpleReadResult>(
-                new AttributeSimpleReadResult(ServiceResult.Good, default));
+            return new ValueTask<ValueReadResult>(new ValueReadResult(request.CachedValue));
         }
 
         private static ValueTask<AttributeWriteResult> NoopWriteValueAsync(
-            ISystemContext context, NodeState node,
-            NumericRange range, Variant value, CancellationToken cancellationToken)
-        {
-            return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-        }
-
-        private static ValueTask<AttributeWriteResult> NoopSimpleWriteValueAsync(
-            ISystemContext context, NodeState node,
-            Variant value, CancellationToken cancellationToken)
+            NodeCallbackContext context, BaseVariableState node, ValueWriteRequest request)
         {
             return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
         }
@@ -749,8 +696,8 @@ namespace Opc.Ua.Types.Tests.State
             ?? throw new MissingFieldException(typeof(NodeState).FullName, "EventReported");
 
         private static readonly NodeStateChangedAsyncHandler s_noopChangedAsync = NoopChangedAsync;
-        private static readonly NodeValueEventHandler s_noopReadValue = NoopFullValue;
-        private static readonly NodeValueEventHandler s_noopWriteValue = NoopFullValue;
+        private static readonly CallbackValueSource s_noopValueSource =
+            new(NoopReadValueAsync, NoopWriteValueAsync);
         private readonly List<string> m_rows = [];
     }
 

@@ -350,9 +350,9 @@ namespace Opc.Ua.Vision.Tests
                 m_registry.AddSensor(registration);
                 var dispatcher = new VisionMethodDispatcher(m_registry, NullLogger.Instance);
                 dispatcher.AttachMediaMethods(SensorNodeId, media);
-                m_getClip = media.GetClip.OnCallAsync;
+                m_getClip = media.GetClip.OnCall;
                 Assert.That(m_getClip, Is.Not.Null,
-                    "AttachMediaMethods must wire an OnCallAsync handler onto GetClip.");
+                    "AttachMediaMethods must wire an OnCall handler onto GetClip.");
                 Media = media;
             }
 
@@ -368,19 +368,18 @@ namespace Opc.Ua.Vision.Tests
                 NodeId endpoint, string resultId, bool requestInline)
             {
                 return await m_getClip!(
-                    null!,
+                    TestCallContext.Create(),
                     Media.GetClip!,
                     SensorNodeId,
                     endpoint,
                     resultId,
                     DateTimeUtc.Now,
                     VisionClipFormatEnum.Png,
-                    requestInline,
-                    CancellationToken.None).ConfigureAwait(false);
+                    requestInline).ConfigureAwait(false);
             }
 
             private readonly VisionRegistry m_registry;
-            private readonly GetClipMethodStateMethodAsyncCallHandler? m_getClip;
+            private readonly GetClipMethodStateMethodCallHandler? m_getClip;
         }
     }
 }

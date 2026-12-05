@@ -100,11 +100,11 @@ namespace Opc.Ua.Server.Tests
             Assert.That(manager.Contains(manager.Method.NodeId), Is.True);
             Assert.That(manager.Plain.DataType, Is.EqualTo(DataTypeIds.Double));
             Assert.That(nodes, Has.Length.EqualTo(7), "Object, scalar, vector with X/Y/Z, method.");
-            var outputs = new List<Variant>();
-            ServiceResult callResult = await manager.Method.OnCallMethod2Async!(
-                manager.SystemContext, manager.Method, manager.Root.NodeId, default, outputs).ConfigureAwait(false);
+            var outputs = new Variant[1];
+            ServiceResult callResult = await manager.Method.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                new MethodCall(manager.Method, manager.Root.NodeId, default, outputs)).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(callResult), Is.True);
-            Assert.That(outputs, Has.Count.EqualTo(1));
             Assert.That(outputs[0].TryGetValue(out int methodValue), Is.True);
             Assert.That(methodValue, Is.EqualTo(7));
             Record("Registered");
@@ -114,12 +114,9 @@ namespace Opc.Ua.Server.Tests
             {
                 binding = new TestData.VectorVariableValue(
                     manager.Vector, new TestData.Vector { X = 1, Y = 2, Z = 3 }, null!);
-                Assert.That(NodeStateMemoryEvidence.CallbackGroups(manager.Vector), Is.EqualTo(("Value", 2)));
-                Variant value = default;
-                StatusCode status = default;
-                DateTimeUtc timestamp = default;
-                ServiceResult result = manager.Vector.X!.OnReadValue!(
-                    manager.SystemContext, manager.Vector.X, default, default, ref value, ref status, ref timestamp);
+                Assert.That(NodeStateMemoryEvidence.CallbackGroups(manager.Vector), Is.EqualTo(("Value", 1)));
+                (ServiceResult result, Variant value) = await manager.Vector.X!.InvokeValueReadAsync(
+                    manager.SystemContext).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result), Is.True);
                 Assert.That(value.TryGetValue(out double x), Is.True);
                 Assert.That(x, Is.EqualTo(1.0));
@@ -134,7 +131,7 @@ namespace Opc.Ua.Server.Tests
             monitored.Add(data.Object);
             eventSource.Add(events.Object);
             Assert.That(NodeStateMemoryEvidence.CallbackGroups(manager.Vector),
-                Is.EqualTo(companion ? ("Behavior+Value", 3) : ("Behavior", 1)));
+                Is.EqualTo(companion ? ("Behavior+Value", 2) : ("Behavior", 1)));
             Assert.That(NodeStateMemoryEvidence.CallbackGroups(manager.Root), Is.EqualTo(("Behavior", 1)));
             Assert.That(NodeStateMemoryEvidence.CallbackGroups(manager.Method), Is.EqualTo(("Method", 1)));
             Record("Monitored");
@@ -142,7 +139,7 @@ namespace Opc.Ua.Server.Tests
             monitored.Remove(data.Object);
             eventSource.Remove(events.Object);
             Assert.That(NodeStateMemoryEvidence.CallbackGroups(manager.Vector),
-                Is.EqualTo(companion ? ("Value", 2) : (string.Empty, 0)));
+                Is.EqualTo(companion ? ("Value", 1) : (string.Empty, 0)));
             Assert.That(NodeStateMemoryEvidence.CallbackGroups(manager.Root).Slots, Is.Zero);
             Record("Unsubscribed");
             await manager.RemoveAsync().ConfigureAwait(false);
@@ -193,9 +190,9 @@ namespace Opc.Ua.Server.Tests
                     SystemContext, Root, new QualifiedName("Vector", NamespaceIndexes[0]));
                 m_builder.Add(Vector, Root.NodeId);
                 INodeBuilder<MethodState> method = m_builder.AddMethod("Method", Root.NodeId);
-                method.OnCall(static (_, _, _, _, outputs, _) =>
+                method.OnCall(static (_, call) =>
                 {
-                    outputs.Add(Variant.From(7));
+                    call.OutputArguments[0] = Variant.From(7);
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
                 Method = method.Node;

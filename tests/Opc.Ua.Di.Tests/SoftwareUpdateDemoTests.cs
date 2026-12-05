@@ -48,13 +48,11 @@ namespace Opc.Ua.Di.Tests
                     Variant.From(hash)
                 ];
                 MethodState method = install.InstallSoftwarePackage!;
-                ServiceResult missing = await method.OnCallMethod2Async!(
+                ServiceResult missing = await method.InvokeOnCallAsync(
                     system,
-                    method,
                     install.NodeId,
                     input,
-                    new List<Variant>(),
-                    CancellationToken.None)
+                    new List<Variant>())
                     .ConfigureAwait(false);
                 Assert.That(missing.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
                 Assert.That(install.CurrentState!.Value.Text, Is.EqualTo("Error"));
@@ -71,25 +69,21 @@ namespace Opc.Ua.Di.Tests
                 Assert.That(install.CurrentState!.Value.Text, Is.EqualTo("Error"));
 
                 MethodState resume = install.Resume!;
-                ServiceResult resumed = await resume.OnCallMethod2Async!(
+                ServiceResult resumed = await resume.InvokeOnCallAsync(
                     system,
-                    resume,
                     install.NodeId,
                     ArrayOf<Variant>.Empty,
-                    new List<Variant>(),
-                    CancellationToken.None)
+                    new List<Variant>())
                     .ConfigureAwait(false);
                 Assert.That(resumed.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(install.CurrentState!.Value.Text, Is.EqualTo("Idle"));
                 Assert.That(install.LastTransition!.Value.Text, Is.EqualTo("ErrorToIdle"));
 
-                ServiceResult installed = await method.OnCallMethod2Async!(
+                ServiceResult installed = await method.InvokeOnCallAsync(
                     system,
-                    method,
                     install.NodeId,
                     input,
-                    new List<Variant>(),
-                    CancellationToken.None)
+                    new List<Variant>())
                     .ConfigureAwait(false);
                 Assert.That(installed.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(install.CurrentState!.Value.Text, Is.EqualTo("Idle"));
@@ -97,13 +91,11 @@ namespace Opc.Ua.Di.Tests
 
                 using var replacement = new MemoryStream(new byte[] { 99 });
                 await packages.AddAsync(staged, replacement).ConfigureAwait(false);
-                ServiceResult changed = await method.OnCallMethod2Async!(
+                ServiceResult changed = await method.InvokeOnCallAsync(
                     system,
-                    method,
                     install.NodeId,
                     input,
-                    new List<Variant>(),
-                    CancellationToken.None)
+                    new List<Variant>())
                     .ConfigureAwait(false);
                 Assert.That(changed.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
                 Assert.That(install.CurrentState!.Value.Text, Is.EqualTo("Error"));

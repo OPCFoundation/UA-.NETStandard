@@ -292,8 +292,11 @@ namespace Opc.Ua.Di.Tests
             });
             var outputs = new List<Variant>();
 
-            ServiceResult result = await method.OnCallMethod2Async!(
-                manager.SystemContext, method, installation.NodeId, inputs, outputs, CancellationToken.None)
+            ServiceResult result = await method.InvokeOnCallAsync(
+                manager.SystemContext,
+                installation.NodeId,
+                inputs,
+                outputs)
                 .ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.EqualTo(accepted));

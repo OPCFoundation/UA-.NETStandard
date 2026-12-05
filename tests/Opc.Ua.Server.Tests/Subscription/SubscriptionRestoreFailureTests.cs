@@ -757,12 +757,12 @@ namespace Opc.Ua.Server.Tests
                     .Setup(value => value.CreateSubscriptionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
                         It.IsAny<SubscriptionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((
                         ServerSystemContext _,
                         SubscriptionDiagnosticsDataType diagnostics,
-                        NodeValueSimpleEventHandler _,
+                        DiagnosticsUpdateHandler _,
                         CancellationToken _) =>
                         new ValueTask<NodeId>(new NodeId(diagnostics.SubscriptionId)));
                 server.SetupGet(value => value.DiagnosticsNodeManager).Returns(Diagnostics.Object);

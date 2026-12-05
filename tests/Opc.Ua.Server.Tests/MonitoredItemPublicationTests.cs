@@ -285,7 +285,7 @@ namespace Opc.Ua.Server.Tests
                 diagnostics.Setup(value => value.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>()))
+                    It.IsAny<DiagnosticsUpdateHandler>()))
                     .ReturnsAsync(new NodeId(1));
                 server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
                 m_aggregateManager = new AggregateManager(server.Object);

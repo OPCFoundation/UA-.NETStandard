@@ -44,11 +44,10 @@ namespace Opc.Ua.Robotics.Tests
                 await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                     .ConfigureAwait(false);
 
-                RequestControlMethodStateResult result = await runner.Controller!.RequestControl!.OnCallAsync!(
-                    manager.SystemContext,
+                RequestControlMethodStateResult result = await runner.Controller!.RequestControl!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
                     runner.Controller.RequestControl,
-                    runner.Controller.NodeId,
-                    CancellationToken.None).ConfigureAwait(false);
+                    runner.Controller.NodeId).ConfigureAwait(false);
 
                 Assert.Multiple(() =>
                 {
@@ -85,11 +84,10 @@ namespace Opc.Ua.Robotics.Tests
                         .Accepts<WaitIntentDataType>(),
                     cancellationToken).ConfigureAwait(false);
                 Controller = builder.State;
-                RequestControlMethodStateResult result = await Controller.RequestControl!.OnCallAsync!(
-                    context.Context,
+                RequestControlMethodStateResult result = await Controller.RequestControl!.OnCall!(
+                    new NodeCallbackContext(context.Context, cancellationToken),
                     Controller.RequestControl,
-                    Controller.NodeId,
-                    cancellationToken).ConfigureAwait(false);
+                    Controller.NodeId).ConfigureAwait(false);
                 GuardResult = result.ServiceResult;
             }
         }

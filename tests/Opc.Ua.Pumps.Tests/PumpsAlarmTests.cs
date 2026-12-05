@@ -80,8 +80,8 @@ namespace Opc.Ua.Pumps.Tests
                 Assert.That(
                     type.ReferenceExists(ReferenceTypeIds.GeneratesEvent, false, alarm.TypeDefinitionId), Is.True);
                 Assert.That(m_fixture.Manager.FindPredefinedNode(alarm.NodeId), Is.SameAs(alarm));
-                Assert.That(alarm.Enable!.OnCallMethod, Is.Not.Null);
-                Assert.That(alarm.Disable!.OnCallMethod, Is.Not.Null);
+                Assert.That(alarm.Enable!.OnCall, Is.Not.Null);
+                Assert.That(alarm.Disable!.OnCall, Is.Not.Null);
                 Assert.That(alarm.Acknowledge!.OnCall, Is.Not.Null);
             });
         }
@@ -119,9 +119,9 @@ namespace Opc.Ua.Pumps.Tests
             group.SetDiscrete(BrowseNames.BearingFault, false);
             await binding.EvaluateAsync();
             Assert.That(alarm.Retain.Value, Is.True, "inactive but unacknowledged conditions remain retained");
-            ServiceResult ack = alarm.Acknowledge!.OnCall!(
-                m_fixture.Manager.SystemContext, alarm.Acknowledge, alarm.NodeId,
-                alarm.EventId.Value, new LocalizedText("Acknowledged"));
+            ServiceResult ack = (await alarm.Acknowledge!.OnCall!(
+                new NodeCallbackContext(m_fixture.Manager.SystemContext), alarm.Acknowledge, alarm.NodeId,
+                alarm.EventId.Value, new LocalizedText("Acknowledged"))).ServiceResult;
             TwoStateVariableState ackedState = alarm.AckedState
                 ?? throw new AssertionException("The condition has no AckedState.");
             PropertyState<bool> ackedId = ackedState.Id

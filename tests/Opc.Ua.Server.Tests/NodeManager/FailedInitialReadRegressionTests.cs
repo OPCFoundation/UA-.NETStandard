@@ -148,7 +148,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Value = 1,
                     AccessLevel = AccessLevels.CurrentRead,
                     UserAccessLevel = AccessLevels.CurrentRead,
-                    OnSimpleReadValue = OnRead
+                    ValueSource = VariableValueSource.Callback(OnRead)
                 };
             }
 
@@ -256,7 +256,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Returns a fixed value with the status selected for the current initial-read scenario.
             /// </summary>
-            private ServiceResult OnRead(ISystemContext context, NodeState node, ref Variant value)
+            private ServiceResult OnRead(NodeCallbackContext context, BaseVariableState node, ref Variant value)
             {
                 value = new Variant(1);
                 return ReadStatus;

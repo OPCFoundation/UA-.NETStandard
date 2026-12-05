@@ -79,15 +79,16 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         [Test]
-        public void CauseMethodsAreBoundToTheMatchingCause()
+        public async Task CauseMethodsAreBoundToTheMatchingCauseAsync()
         {
             ProgramStateMachineState machine = CreateMachine(
                 out MethodState start, out _);
 
-            Assert.That(start.OnCallMethod, Is.Not.Null);
+            Assert.That(start.OnCall, Is.Not.Null);
 
-            ServiceResult result = start.OnCallMethod!(
-                m_context, start, inputArguments: default, outputArguments: []);
+            ServiceResult result = await start.OnCall!(
+                new NodeCallbackContext(m_context),
+                new MethodCall(start, machine.NodeId, default, [])).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True, $"Start must succeed: {result}");
             Assert.That(CurrentStateId(machine),
@@ -110,7 +111,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
             // The machine is in Ready, and Reset is a cause of Halted.
             Assert.Multiple(() =>
             {
-                Assert.That(reset.OnCallMethod, Is.Not.Null);
+                Assert.That(reset.OnCall, Is.Not.Null);
                 Assert.That(ReadAttribute(reset, Attributes.Executable), Is.False);
             });
 

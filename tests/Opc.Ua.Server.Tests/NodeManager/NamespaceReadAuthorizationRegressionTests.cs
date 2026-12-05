@@ -102,8 +102,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task SecurityR30ConfiguredPolicyReadOrDecodeFailureCannotBecomeNoneAsync(string failure)
         {
             await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
-            harness.Metadata.DefaultAccessRestrictions!.OnSimpleReadValue =
-                (ISystemContext _, NodeState _, ref Variant value) =>
+            harness.Metadata.DefaultAccessRestrictions!.ValueSource =
+                VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
                 {
                     switch (failure)
                     {
@@ -119,7 +119,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             throw new InvalidOperationException("deterministic policy callback failure");
                     }
                     return ServiceResult.Good;
-                };
+                });
 
             DataValue value = await harness.ReadAsync(MessageSecurityMode.SignAndEncrypt).ConfigureAwait(false);
 
@@ -143,13 +143,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
             ISession? observed = null;
-            harness.Metadata.DefaultAccessRestrictions!.OnSimpleReadValue =
-                (ISystemContext context, NodeState _, ref Variant value) =>
+            harness.Metadata.DefaultAccessRestrictions!.ValueSource =
+                VariableValueSource.Callback((NodeCallbackContext callbackContext, BaseVariableState _, ref Variant value) =>
                 {
+                    ISystemContext context = callbackContext.SystemContext;
                     observed = ((ServerSystemContext)context).OperationContext?.Session;
                     value = new Variant((ushort)AccessRestrictionType.SessionRequired);
                     return ServiceResult.Good;
-                };
+                });
             DataValue allowed = await harness.ReadAsync(MessageSecurityMode.None).ConfigureAwait(false);
             Assert.That(allowed.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(observed, Is.SameAs(harness.Session.Object));
@@ -181,11 +182,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 Manager = new ReadManager(server.Object);
-                Manager.Node.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
+                Manager.Node.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                 {
                     ValueReads++;
                     return ServiceResult.Good;
-                };
+                });
                 Metadata = new NamespaceMetadataState(null);
                 Metadata.AddDefaultAccessRestrictions(Manager.SystemContext);
                 DeterministicServerMock.SetNamespaceMetadata(server, Manager.NamespaceIndex, Metadata);

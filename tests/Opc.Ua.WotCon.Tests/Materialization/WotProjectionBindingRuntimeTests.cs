@@ -679,7 +679,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await factory.CreateAsync(
                 h.Builder, [WotProjectionBindingRuntimeTestHarness.Plan(form)]).ConfigureAwait(false);
 
-            Assert.That(h.ScalarVar.OnReadValueAsync, Is.Null);
+            Assert.That(h.ScalarVar.ValueSource, Is.SameAs(VariableValueSource.Stored));
             Assert.That(h.ChannelFactory.OpenCount, Is.Zero);
         }
 
@@ -855,7 +855,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await factory.CreateAsync(
                 h.Builder, [WotProjectionBindingRuntimeTestHarness.Plan(form)]).ConfigureAwait(false);
 
-            Assert.That(h.ScalarVar.OnReadValueAsync, Is.Null);
+            Assert.That(h.ScalarVar.ValueSource, Is.SameAs(VariableValueSource.Stored));
             Assert.That(h.ChannelFactory.OpenCount, Is.Zero);
         }
 

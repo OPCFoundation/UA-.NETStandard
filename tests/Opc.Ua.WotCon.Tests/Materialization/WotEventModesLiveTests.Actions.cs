@@ -242,10 +242,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     var acknowledgeable = (AcknowledgeableConditionState)condition;
                     AddCommentMethodState method = acknowledgeable.Acknowledge!;
                     method.OnCall = null;
-                    method.OnCallAsync = null;
                     methodId = method.NodeId;
-                    builder.Node(method.NodeId).OnCallWithResult(async (context, _, receiver, arguments, cancellation) =>
+                    builder.Node(method.NodeId).OnCall(async (callContext, call) =>
                     {
+                        ISystemContext context = callContext.SystemContext;
+                        CancellationToken cancellation = callContext.CancellationToken;
+                        NodeId receiver = call.ObjectId;
+                        ArrayOf<Variant> arguments = call.InputArguments;
                         cancellation.ThrowIfCancellationRequested();
                         if (arguments.Count != 2 ||
                             !arguments[0].TryGetValue(out ByteString eventId) ||
@@ -253,7 +256,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                             context is not ServerSystemContext serverContext ||
                             serverContext.SessionId is not NodeId sourceSessionId)
                         {
-                            return new MethodInvocationResult(StatusCodes.BadInvalidArgument);
+                            return call.Complete(new MethodInvocationResult(StatusCodes.BadInvalidArgument));
                         }
                         bool written = calls.TryWrite(new NativeConditionCall(
                             NodeId.ToExpandedNodeId(receiver, context.NamespaceUris),
@@ -262,8 +265,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         {
                             await beforeReturn(cancellation).ConfigureAwait(false);
                         }
-                        return new MethodInvocationResult(
-                            written ? StatusCodes.Good : StatusCodes.BadTooManyOperations);
+                        return call.Complete(new MethodInvocationResult(
+                            written ? StatusCodes.Good : StatusCodes.BadTooManyOperations));
                     });
                     return null;
                 }

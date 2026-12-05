@@ -477,10 +477,10 @@ namespace Opc.Ua.XRegistry.Tests
             reordered.Append(options.FederationTarget!.ServerUri);
             reordered.Append("urn:example:other");
             server.SetupGet(s => s.ServerUris).Returns(reordered);
-            Variant value = Variant.Null;
-            ServiceResult status = proxy.ExternalReference.OnSimpleReadValue!(
-                nm.SystemContext, proxy.ExternalReference, ref value);
-            Assert.That(value.TryGetValue(out ExpandedNodeId current), Is.True);
+            ValueReadResult read = await proxy.ExternalReference.ReadThroughSourceAsync(nm.SystemContext)
+                .ConfigureAwait(false);
+            ServiceResult status = read.Result ?? ServiceResult.Good;
+            Assert.That(read.Value.TryGetValue(out ExpandedNodeId current), Is.True);
 
             Assert.Multiple(() =>
             {
