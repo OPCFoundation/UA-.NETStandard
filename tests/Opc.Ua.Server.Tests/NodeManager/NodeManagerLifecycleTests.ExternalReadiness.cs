@@ -43,7 +43,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 publication = StartReadinessChangeAsync(
-                    ReadinessChange.ShadowReload, original, synchronousFactory: false, kGeneration2Value,
+                    ReadinessChange.ShadowReload, original, kGeneration2Value,
                     manager => manager.ReadinessCallback = async ct =>
                     {
                         Assert.That(ct.CanBeCanceled, Is.False);
@@ -167,7 +167,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task<LifecycleResult> publication = StartReadinessChangeAsync(
                 change,
                 original,
-                synchronousFactory: false,
                 kGeneration2Value,
                 manager =>
                 {

@@ -149,14 +149,15 @@ namespace Opc.Ua.Aot.Tests
             const uint queueSize = 10;
 
 #pragma warning disable CA2000 // Dispose objects before losing scope
-            var subscription = new Subscription(session.DefaultSubscription)
+            var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 DisplayName = "AotTest Subscription",
                 PublishingEnabled = true,
                 PublishingInterval = publishingInterval,
                 LifetimeCount = 0,
                 MinLifetimeInterval = 3,
-                KeepAliveCount = 5
+                KeepAliveCount = 5,
+                Priority = 255
             };
 #pragma warning restore CA2000 // Dispose objects before losing scope
 

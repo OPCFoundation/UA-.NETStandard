@@ -419,34 +419,6 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         }
 
         /// <summary>
-        /// Legacy callers cannot register unverified tickets.
-        /// </summary>
-        [Test]
-        public async Task LegacyBindingRejectsRegistrationWithoutValidator()
-        {
-            (SessionSystemContext context, DeviceRegistrarAdminState registrar) = CreateRegistrar();
-            var store = new Mock<ITicketStore>(MockBehavior.Strict);
-            var method = typeof(DeviceRegistrarAdminExtensions).GetMethod(
-                nameof(DeviceRegistrarAdminExtensions.BindToTicketStore), s_legacyBindingSignature) ??
-                throw new AssertionException("The legacy unvalidated binding overload is missing.");
-#if NETFRAMEWORK
-            var bind = (Action<BaseObjectState, ITicketStore>)method.CreateDelegate(
-                typeof(Action<BaseObjectState, ITicketStore>));
-#else
-            Action<BaseObjectState, ITicketStore> bind = method.CreateDelegate<Action<BaseObjectState, ITicketStore>>();
-#endif
-            bind(registrar, store.Object);
-            ArrayOf<string> tickets = ["ticket"];
-
-            (ServiceResult result, _, _) = await CallAsync(
-                registrar.RegisterTickets!, context, registrar.NodeId,
-                Variant.From(tickets)).ConfigureAwait(false);
-
-            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
-            store.VerifyNoOtherCalls();
-        }
-
-        /// <summary>
         /// Invalid tickets do not prevent independently valid inputs from being stored.
         /// </summary>
         [Test]
@@ -589,9 +561,6 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .ConfigureAwait(false);
             return (result, argumentErrors, outputs);
         }
-
-        /// <summary>The legacy binding intentionally omits the required ticket validator.</summary>
-        private static readonly Type[] s_legacyBindingSignature = [typeof(BaseObjectState), typeof(ITicketStore)];
     }
 
     internal static class AsyncEnumerableTestExtensions

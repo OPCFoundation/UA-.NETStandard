@@ -11,7 +11,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
     /// A <see cref="ReferenceServer"/> that hosts the coverage model through the
     /// fully <b>source-generated fluent node manager</b> pipeline. Unlike
     /// <see cref="CoverageTestSourceGenServer"/> (which composes the generated
-    /// nodes inside a hand-written <see cref="CustomNodeManager2"/>), this host
+    /// nodes inside a hand-written <see cref="AsyncCustomNodeManager"/>), this host
     /// registers the generated <see cref="CoverageTestFluentNodeManagerFactory"/>
     /// produced by the <c>[NodeManager]</c> attribute — the generator emits the
     /// entire manager, factory and fluent builder surface.

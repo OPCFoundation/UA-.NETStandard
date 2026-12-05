@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # KeyCredentialService Developer Guide
 
 OPC 10000-12 §8 defines the **KeyCredentialService**. A Global Discovery
@@ -201,7 +206,7 @@ Set the `KeyCredentialRequestStore` property on the
 or a custom server):
 
 ```csharp
-// In your INodeManagerFactory or server setup:
+// In your IAsyncNodeManagerFactory or server setup:
 var appNodeManager = new ApplicationsNodeManager(server, configuration, ...);
 appNodeManager.KeyCredentialRequestStore =
     new InMemoryKeyCredentialRequestStore(mySecretStore);

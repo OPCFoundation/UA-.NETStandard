@@ -644,7 +644,7 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <remarks>
         /// Hand-written managers that derive from
-        /// <see cref="CustomNodeManager2"/> rather than
+        /// <see cref="AsyncCustomNodeManager"/> rather than
         /// <see cref="FluentNodeManagerBase"/> leave this property
         /// <c>null</c>; the <c>Publish</c> extensions surface a
         /// targeted error in that case.
@@ -684,7 +684,7 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <remarks>
         /// Hand-written managers that derive from
-        /// <see cref="CustomNodeManager2"/> rather than
+        /// <see cref="AsyncCustomNodeManager"/> rather than
         /// <see cref="FluentNodeManagerBase"/> leave this property
         /// <c>null</c>; the <c>Simulation</c> extension surfaces a
         /// targeted error in that case.

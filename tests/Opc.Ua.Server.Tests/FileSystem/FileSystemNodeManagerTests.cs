@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -445,19 +443,6 @@ namespace Opc.Ua.Server.Tests.FileSystem
             Assert.That(
                 namespaces[0],
                 Is.EqualTo(FileSystemNodeManager.NamespaceUriBase + "/MyMount"));
-        }
-
-        [Test]
-        public void FactoryCreateReturnsSyncNodeManager()
-        {
-            Mock<IServerInternal> mockServer = DeterministicServerMock.Create(out _);
-            mockServer.Setup(s => s.Telemetry).Returns(m_telemetry);
-            var provider = new PhysicalFileSystemProvider(m_root, "MyMount");
-            var factory = new FileSystemNodeManagerFactory(provider);
-
-            INodeManager nodeManager = factory.Create(mockServer.Object, new ApplicationConfiguration());
-
-            Assert.That(nodeManager, Is.Not.Null);
         }
 
         [Test]

@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -26,9 +24,7 @@ namespace Opc.Ua.Server.Tests
         public enum ManagerPath
         {
             AsyncMonitoredNode,
-            AsyncSamplingGroup,
-            SyncAdapterMonitoredNode,
-            SyncAdapterSamplingGroup
+            AsyncSamplingGroup
         }
 
         /// <summary>
@@ -131,9 +127,7 @@ namespace Opc.Ua.Server.Tests
                             MaxDurableNotificationQueueSize = 8
                         }
                     },
-                    null,
-                    Array.Empty<IAsyncNodeManager>(),
-                    null);
+                    (string?)null);
                 server.SetupGet(value => value.NodeManager).Returns(master);
                 var node = new BaseDataVariableState(null)
                 {
@@ -278,98 +272,18 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Awaited legacy-manager edits recover only unresolved items in the same serving slot.
-        /// </summary>
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
-        public async Task LegacyRuntimeAdditionRecoversSameSlotItemAsync(ManagerPath path)
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            using (ManagerOwner owner = CreateManager(server.Object, path))
-            using (MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
-                server, [(IAsyncNodeManager)owner.Lifecycle]))
-            {
-                var node = new BaseDataVariableState(null)
-                {
-                    NodeId = new NodeId("LegacyRecovery", owner.NamespaceIndex),
-                    BrowseName = new QualifiedName("LegacyRecovery", owner.NamespaceIndex),
-                    DataType = DataTypeIds.Int32,
-                    Value = 42
-                };
-                node.CreateAsPredefinedNode(owner.SystemContext);
-                await owner.AddNodeAsync(node).ConfigureAwait(false);
-                using DataChangeMonitoredItem item = CreateMonitoredItem(
-                    server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), node.NodeId);
-                MonitoredItem state = item;
-                state.ReleaseSource();
-                ServiceResult attached = await owner.Lifecycle.AdoptSourceAsync(item).ConfigureAwait(false);
-                Assert.That(attached.StatusCode, Is.EqualTo(StatusCodes.Good));
-                var subscription = new Mock<ISubscription>();
-                subscription.SetupGet(value => value.EffectiveIdentity).Returns(Mock.Of<IUserIdentity>());
-                item.SubscriptionCallback = subscription.Object;
-                ((IMonitoredItemGenerationBinding)item).BindSubscription(subscription.Object);
-                uint id = item.Id;
-                uint clientHandle = item.ClientHandle;
-                NodeManagerGeneration generation = master.Generations.GetOrCreate(
-                    (IAsyncNodeManager)owner.Lifecycle);
-                NodeManagerSlot slot = generation.Slot;
-                using DataChangeMonitoredItem unrelated = CreateMonitoredItem(
-                    server.Object, (IAsyncNodeManager)owner.Lifecycle, new NodeHandle(),
-                    new NodeId("NotInThisAddition", owner.NamespaceIndex), 3);
-                unrelated.SubscriptionCallback = subscription.Object;
-                ((IMonitoredItemGenerationBinding)unrelated).BindSubscription(subscription.Object);
-                MonitoredItem unrelatedState = unrelated;
-                unrelatedState.ReleaseSource();
-
-                await owner.DeleteNodeAsync(node.NodeId).ConfigureAwait(false);
-                Assert.Multiple(() =>
-                {
-                    Assert.That(state.IsSourceUnavailable, Is.True);
-                    Assert.That(state.IsDeleted, Is.True);
-                    Assert.That(slot.UnresolvedItems.ContainsKey(item), Is.True);
-                });
-
-                await owner.AddNodeAsync(node).ConfigureAwait(false);
-
-                IReadOnlyList<IMonitoredItem> owned = owner.CaptureMonitoredItems();
-                Assert.Multiple(() =>
-                {
-                    Assert.That(state.IsSourceUnavailable, Is.False);
-                    Assert.That(state.IsDeleted, Is.False);
-                    Assert.That(item.Id, Is.EqualTo(id));
-                    Assert.That(item.ClientHandle, Is.EqualTo(clientHandle));
-                    Assert.That(owner.Owns(item.NodeManager), Is.True);
-                    Assert.That(item.Generation!.TryGetGeneration(out NodeManagerGeneration? bound), Is.True);
-                    Assert.That(bound, Is.SameAs(generation));
-                    Assert.That(slot.UnresolvedItems.ContainsKey(item), Is.False);
-                    Assert.That(owned, Has.Count.EqualTo(1));
-                    Assert.That(owned[0], Is.SameAs(item));
-                    Assert.That(unrelatedState.IsSourceUnavailable, Is.True);
-                    Assert.That(unrelatedState.IsDeleted, Is.False,
-                        "Adding another subtree must not retry or queue a lost-node status for this item.");
-                    Assert.That(slot.UnresolvedItems.ContainsKey(unrelated), Is.True);
-                });
-            }
-        }
-
-        /// <summary>
-        /// Forwarded owners release the same generation that was bound to the monitored item.
+        /// Published owners release the same generation that was bound to the monitored item.
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode, false)]
         [TestCase(ManagerPath.AsyncMonitoredNode, true)]
         [TestCase(ManagerPath.AsyncSamplingGroup, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, true)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, true)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, true)]
-        public async Task ForwardedOwnerReleasesItsBoundMonitoredSourceAsync(ManagerPath path, bool retire)
+        public async Task PublishedOwnerReleasesItsBoundMonitoredSourceAsync(ManagerPath path, bool retire)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             using (ManagerOwner owner = CreateManager(server.Object, path))
-            using (MasterNodeManager master = CreateForwardedMaster(
+            using (MasterNodeManager master = CreatePublishedMaster(
                 server, owner, out NodeManagerGeneration generation))
             {
                 var node = new BaseDataVariableState(null)
@@ -409,8 +323,6 @@ namespace Opc.Ua.Server.Tests
 
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task DetachAndRestorePreserveItemIdentityAndOwnershipAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(
@@ -504,8 +416,6 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task EventItemIsReleasedAndAdoptedAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(
@@ -722,11 +632,8 @@ namespace Opc.Ua.Server.Tests
                 out MonitoredItemQueueFactory queueFactory);
             using (queueFactory)
             {
-                INodeManager resource = Mock.Of<INodeManager>();
                 var earlierManager = new Mock<IAsyncNodeManager>();
                 var manager = new Mock<IAsyncNodeManager>();
-                earlierManager.SetupGet(value => value.SyncNodeManager).Returns(resource);
-                manager.SetupGet(value => value.SyncNodeManager).Returns(resource);
                 NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server.Object);
                 NodeManagerGeneration predecessor =
                     generations.CreateAddition(Mock.Of<IAsyncNodeManager>());
@@ -756,7 +663,6 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(current.Number, Is.EqualTo(earlier.Number));
                     Assert.That(current, Is.Not.SameAs(earlier));
                     Assert.That(current.NodeManager, Is.Not.SameAs(earlier.NodeManager));
-                    Assert.That(current.ResourceOwnership, Is.SameAs(earlier.ResourceOwnership));
                     Assert.That(currentItem.Generation, Is.SameAs(current.Reference));
                     Assert.That(monitoredNode.Generation, Is.SameAs(current.Reference));
 
@@ -791,11 +697,8 @@ namespace Opc.Ua.Server.Tests
             using (queueFactory)
             using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
             {
-                INodeManager resource = Mock.Of<INodeManager>();
                 var earlierManager = new Mock<IAsyncNodeManager>();
                 var manager = new Mock<IAsyncNodeManager>();
-                earlierManager.SetupGet(value => value.SyncNodeManager).Returns(resource);
-                manager.SetupGet(value => value.SyncNodeManager).Returns(resource);
                 manager.Setup(value => value.ValidateRolePermissionsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
                     It.IsAny<CancellationToken>()))
@@ -829,7 +732,6 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(current.Number, Is.EqualTo(earlier.Number));
                     Assert.That(current, Is.Not.SameAs(earlier));
                     Assert.That(current.NodeManager, Is.Not.SameAs(earlier.NodeManager));
-                    Assert.That(current.ResourceOwnership, Is.SameAs(earlier.ResourceOwnership));
                     Assert.That(currentItem.Generation, Is.SameAs(current.Reference));
                     Assert.That(monitoredNode.Generation, Is.SameAs(current.Reference));
 
@@ -1237,8 +1139,6 @@ namespace Opc.Ua.Server.Tests
 
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task DeletedFallbackItemStillDetachesFromOwningManagerAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(
@@ -1285,18 +1185,16 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Failed forwarded-provider cleanup stays with the facade's generation and can be retried.
+        /// Failed published-provider cleanup stays with the owner's generation and can be retried.
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
-        public async Task ForwardedOwnerRetriesFailedEventSourceReleaseAsync(ManagerPath path)
+        public async Task PublishedOwnerRetriesFailedEventSourceReleaseAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             using (ManagerOwner owner = CreateManager(server.Object, path))
-            using (MasterNodeManager master = CreateForwardedMaster(
+            using (MasterNodeManager master = CreatePublishedMaster(
                 server, owner, out NodeManagerGeneration generation))
             {
                 var node = new BaseObjectState(null)
@@ -1348,8 +1246,6 @@ namespace Opc.Ua.Server.Tests
 
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task EventAttachCallbackFailureRestoresDetachedStateAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(
@@ -1407,8 +1303,6 @@ namespace Opc.Ua.Server.Tests
 
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task EventDetachCallbackFailureRestoresManagerOwnershipAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(
@@ -1474,14 +1368,6 @@ namespace Opc.Ua.Server.Tests
         [TestCase(ManagerPath.AsyncSamplingGroup, false, true)]
         [TestCase(ManagerPath.AsyncSamplingGroup, true, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, true, true)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, false, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, false, true)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, true, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, true, true)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, false, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, false, true)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, true, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, true, true)]
         public async Task FailedEventSourceReleaseRetriesProviderCleanupWhenNativeOwnershipCannotBeRestoredAsync(
             ManagerPath path,
             bool removeBeforeRetry,
@@ -1581,8 +1467,6 @@ namespace Opc.Ua.Server.Tests
 
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task FailedEventAdoptionRetainsProviderCleanupForGenerationReclamationAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
@@ -1638,81 +1522,6 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        /// <summary>
-        /// Failed adoption retains cleanup on its bound generation when the current source route is ambiguous.
-        /// </summary>
-        [TestCase(ManagerPath.AsyncMonitoredNode)]
-        [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
-        public async Task FailedForwardedAdoptionRetainsCleanupAfterRoutingChangesAsync(ManagerPath path)
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            using (ManagerOwner owner = CreateManager(server.Object, path))
-            using (MasterNodeManager master = CreateForwardedMaster(
-                server, owner, out NodeManagerGeneration generation))
-            {
-                var resource = (IAsyncNodeManager)owner.Lifecycle;
-                var otherFacade = new Mock<IAsyncNodeManager>();
-                otherFacade.SetupGet(value => value.SyncNodeManager).Returns(resource.SyncNodeManager);
-                otherFacade.SetupGet(value => value.NamespaceUris).Returns(() => resource.NamespaceUris);
-                using MasterNodeManager ambiguousMaster = DeterministicServerMock.CreateMasterNodeManager(
-                    server, [generation.NodeManager, otherFacade.Object]);
-                Assert.That(ambiguousMaster.TryGetSourceGeneration(resource, out _), Is.False);
-                server.SetupGet(value => value.NodeManager).Returns(master);
-
-                var node = new BaseObjectState(null)
-                {
-                    NodeId = new NodeId("AmbiguousTargetProvider", owner.NamespaceIndex),
-                    BrowseName = new QualifiedName("AmbiguousTargetProvider", owner.NamespaceIndex),
-                    EventNotifier = EventNotifiers.SubscribeToEvents
-                };
-                node.CreateAsPredefinedNode(owner.SystemContext);
-                await owner.AddNodeAsync(node).ConfigureAwait(false);
-                using EventMonitoredItem item = CreateEventMonitoredItem(
-                    server.Object, Mock.Of<IAsyncNodeManager>(), new object(), node.NodeId);
-                ((IMonitoredItemGenerationBinding)item).ReleaseSource();
-                var adoption = new MonitoredItemAdoption(
-                    ((IMonitoredItemGenerationBinding)item).SourceRevision);
-                var adoptionFailure = new InvalidOperationException("Injected target-provider failure.");
-                var cleanupFailure = new InvalidOperationException("Injected target-provider cleanup failure.");
-                int unsubscribes = 0;
-                owner.SetEventSubscriptionCallback(unsubscribe =>
-                {
-                    if (!unsubscribe)
-                    {
-                        server.SetupGet(value => value.NodeManager).Returns(ambiguousMaster);
-                        throw adoptionFailure;
-                    }
-                    if (++unsubscribes == 1)
-                    {
-                        throw cleanupFailure;
-                    }
-                });
-
-                AggregateException? observed = await Assert.ThrowsAsync<AggregateException>(
-                    async () => await owner.Lifecycle.AdoptSourceAsync(item, adoption).ConfigureAwait(false))
-                    .ConfigureAwait(false);
-                Assert.Multiple(() =>
-                {
-                    Assert.That(observed!.InnerExceptions, Has.Count.EqualTo(2));
-                    Assert.That(observed.InnerExceptions[0], Is.SameAs(adoptionFailure));
-                    Assert.That(observed.InnerExceptions[1], Is.SameAs(cleanupFailure));
-                    Assert.That(adoption.Generation, Is.Null);
-                    Assert.That(generation.HasPendingSourceReleases, Is.True);
-                    Assert.That(owner.CaptureMonitoredItems(), Is.Empty);
-                    Assert.That(item.NodeManager, Is.Null);
-                });
-
-                item.Dispose();
-                ServiceResult retry = await owner.Lifecycle.ReleaseSourceAsync(item).ConfigureAwait(false);
-                Assert.That(retry.StatusCode, Is.EqualTo(StatusCodes.Good));
-                Assert.That(unsubscribes, Is.EqualTo(2));
-                Assert.That(generation.HasPendingSourceReleases, Is.False);
-            }
-        }
-
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
         public Task EventAttachmentReadinessDoesNotBlockUnrelatedMonitoredItemServiceAsync(ManagerPath path)
@@ -1751,8 +1560,6 @@ namespace Opc.Ua.Server.Tests
 
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task NodeRemovalFailureAfterAddressSpaceRemovalKeepsItemDeletedAsync(
             ManagerPath path)
         {
@@ -1806,8 +1613,6 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, false)]
         [TestCase(ManagerPath.AsyncMonitoredNode, true)]
         [TestCase(ManagerPath.AsyncSamplingGroup, true)]
         public async Task PartialNodeDeletionRestoresSurvivingMonitoredItemsAsync(ManagerPath path, bool service)
@@ -1891,8 +1696,6 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task PartialDeletionPreservesFailuresAndRestoresOtherItemsAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(
@@ -2128,8 +1931,7 @@ namespace Opc.Ua.Server.Tests
                     server.Object,
                     configuration,
                     null,
-                    [recoverableManager],
-                    null);
+                    [recoverableManager]);
                 server.SetupGet(value => value.NodeManager).Returns(master);
 
                 var recoverNodeId = new NodeId("DurableRecover", recoverableManager.NamespaceIndex);
@@ -2478,73 +2280,14 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Legacy runtime adoption and compensation invoke event providers outside the native manager gate.
-        /// </summary>
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, true)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, true)]
-        public async Task LegacyAdoptionInvokesProviderOutsideManagerGateAsync(ManagerPath path, bool failAdoption)
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            using (ManagerOwner owner = CreateManager(server.Object, path))
-            {
-                var node = new BaseObjectState(null)
-                {
-                    NodeId = new NodeId("LegacyProviderGate", owner.NamespaceIndex),
-                    EventNotifier = EventNotifiers.SubscribeToEvents
-                };
-                await owner.AddNodeAsync(node).ConfigureAwait(false);
-                using EventMonitoredItem item = CreateEventMonitoredItem(
-                    server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), node.NodeId);
-                MonitoredItem binding = item;
-                binding.ReleaseSource();
-                var locksObserved = new List<bool>();
-                var failure = new InvalidOperationException("Provider adoption failed.");
-                owner.SetEventSubscriptionCallback(unsubscribe =>
-                {
-                    locksObserved.Add(owner.IsLegacyManagerLockHeld);
-                    if (!unsubscribe && failAdoption)
-                    {
-                        throw failure;
-                    }
-                });
-                if (failAdoption)
-                {
-                    Exception observed = (await Assert.CatchAsync<Exception>(async () =>
-                        await owner.Lifecycle.AdoptSourceAsync(item).ConfigureAwait(false)))!;
-                    Assert.That(observed, Is.SameAs(failure));
-                }
-                else
-                {
-                    Assert.That(ServiceResult.IsGood(
-                        await owner.Lifecycle.AdoptSourceAsync(item).ConfigureAwait(false)), Is.True);
-                    Assert.That(ServiceResult.IsGood(
-                        await owner.Lifecycle.ReleaseSourceAsync(item).ConfigureAwait(false)), Is.True);
-                }
-                Assert.That(locksObserved, Has.Count.EqualTo(2));
-                Assert.That(locksObserved, Is.All.False);
-                Assert.That(owner.CaptureMonitoredItems(), Is.Empty);
-                Assert.That(binding.IsSourceUnavailable, Is.True);
-            }
-        }
-
-        /// <summary>
         /// A late provider releases the old registration without releasing a replacement in either generation.
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode, false, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, false, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, false, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, false, false)]
         [TestCase(ManagerPath.AsyncMonitoredNode, true, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, true, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, true, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, true, false)]
         [TestCase(ManagerPath.AsyncMonitoredNode, false, true)]
         [TestCase(ManagerPath.AsyncSamplingGroup, false, true)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, false, true)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, false, true)]
         public async Task LateEventAdoptionReconcilesProviderAfterSourceHandoffAsync(
             ManagerPath path, bool failCleanup, bool sameGeneration)
         {
@@ -2666,20 +2409,12 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode, false, false, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, false, false, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, false, false, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, false, false, false)]
         [TestCase(ManagerPath.AsyncMonitoredNode, true, false, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, true, false, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, true, false, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, true, false, false)]
         [TestCase(ManagerPath.AsyncMonitoredNode, false, true, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, false, true, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, false, true, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, false, true, false)]
         [TestCase(ManagerPath.AsyncMonitoredNode, true, true, false)]
         [TestCase(ManagerPath.AsyncSamplingGroup, true, true, false)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode, true, true, false)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup, true, true, false)]
         [TestCase(ManagerPath.AsyncMonitoredNode, false, false, true)]
         [TestCase(ManagerPath.AsyncSamplingGroup, false, false, true)]
         [TestCase(ManagerPath.AsyncMonitoredNode, true, false, true)]
@@ -2933,8 +2668,6 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task FailedNativeHandoffReportsLostSourceAfterTargetRollbackAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(
@@ -4343,8 +4076,6 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         [TestCase(ManagerPath.AsyncMonitoredNode)]
         [TestCase(ManagerPath.AsyncSamplingGroup)]
-        [TestCase(ManagerPath.SyncAdapterMonitoredNode)]
-        [TestCase(ManagerPath.SyncAdapterSamplingGroup)]
         public async Task BaseManagerSourceReleaseCannotRemoveNewerIncarnationAsync(ManagerPath path)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
@@ -5213,12 +4944,8 @@ namespace Opc.Ua.Server.Tests
                     routing);
                 server.SetupGet(value => value.NodeManager).Returns(master);
                 var resource = new Mock<IAsyncNodeManager>();
-                var sync = new SyncNodeManagerAdapter(resource.Object);
-                resource.SetupGet(value => value.SyncNodeManager).Returns(sync);
-                var facade = new Mock<IAsyncNodeManager>();
-                facade.SetupGet(value => value.SyncNodeManager).Returns(sync);
-                routing.Add(facade.Object, [1]);
-                NodeManagerGeneration generation = routing.Revision.GetGeneration(facade.Object);
+                routing.Add(resource.Object, [1]);
+                NodeManagerGeneration generation = routing.Revision.GetGeneration(resource.Object);
                 var node = new BaseDataVariableState(null)
                 {
                     NodeId = new NodeId("PinnedSamplingRestore", 1),
@@ -5235,7 +4962,7 @@ namespace Opc.Ua.Server.Tests
                 using var manager = new SamplingGroupMonitoredItemManager(resource.Object, server.Object, sampling);
                 sampling.RestoredCallback = _ =>
                 {
-                    routing.Remove(facade.Object);
+                    routing.Remove(resource.Object);
                     generation.Gate.Retire();
                 };
 
@@ -5750,19 +5477,16 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Publishes an owner through a forwarding facade over its underlying manager.
+        /// Publishes an owner directly in a routed master.
         /// </summary>
-        private static MasterNodeManager CreateForwardedMaster(
+        private static MasterNodeManager CreatePublishedMaster(
             Mock<IServerInternal> server,
             ManagerOwner owner,
             out NodeManagerGeneration generation)
         {
-            var resource = (IAsyncNodeManager)owner.Lifecycle;
-            var facade = new Mock<IAsyncNodeManager>();
-            facade.SetupGet(value => value.SyncNodeManager).Returns(resource.SyncNodeManager);
-            facade.SetupGet(value => value.NamespaceUris).Returns(() => resource.NamespaceUris);
-            MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [facade.Object]);
-            generation = master.Generations.GetOrCreate(facade.Object);
+            var manager = (IAsyncNodeManager)owner.Lifecycle;
+            MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [manager]);
+            generation = master.Generations.GetOrCreate(manager);
             return master;
         }
 
@@ -5770,26 +5494,14 @@ namespace Opc.Ua.Server.Tests
         {
             ApplicationConfiguration configuration = CreateConfiguration();
             var logger = new Mock<ILogger>();
-            bool sampling = path is ManagerPath.AsyncSamplingGroup or
-                ManagerPath.SyncAdapterSamplingGroup;
-            if (path is ManagerPath.AsyncMonitoredNode or ManagerPath.AsyncSamplingGroup)
-            {
-                var manager = new TestableAsyncCustomNodeManager(
-                    server,
-                    configuration,
-                    sampling,
-                    logger.Object,
-                    DeterministicServerMock.TestNamespaceUri);
-                return new ManagerOwner(manager);
-            }
-
-            var syncManager = new TestableCustomNodeManager2(
+            bool sampling = path is ManagerPath.AsyncSamplingGroup;
+            var manager = new TestableAsyncCustomNodeManager(
                 server,
                 configuration,
                 sampling,
                 logger.Object,
                 DeterministicServerMock.TestNamespaceUri);
-            return new ManagerOwner(syncManager);
+            return new ManagerOwner(manager);
         }
 
         private static ApplicationConfiguration CreateConfiguration()
@@ -6076,8 +5788,7 @@ namespace Opc.Ua.Server.Tests
 
         private sealed class ManagerOwner : IDisposable
         {
-            private readonly TestableAsyncCustomNodeManager m_asyncManager = null!;
-            private readonly TestableCustomNodeManager2 m_syncManager = null!;
+            private readonly TestableAsyncCustomNodeManager m_asyncManager;
 
             public ManagerOwner(TestableAsyncCustomNodeManager manager)
             {
@@ -6087,25 +5798,9 @@ namespace Opc.Ua.Server.Tests
                 SystemContext = manager.SystemContext;
             }
 
-            public ManagerOwner(TestableCustomNodeManager2 manager)
-            {
-                m_syncManager = manager;
-                IAsyncNodeManager adapter = manager.ToAsyncNodeManager();
-                Lifecycle = (INodeManagerMonitoredItemSource)adapter;
-                NamespaceIndex = manager.NamespaceIndex;
-                SystemContext = manager.SystemContext;
-            }
-
             public INodeManagerMonitoredItemSource Lifecycle { get; }
 
-            public TestableAsyncCustomNodeManager AsyncManager => m_asyncManager ??
-                throw new InvalidOperationException("This scenario requires an async node manager.");
-
-            /// <summary>
-            /// Reports only gate ownership to provider tests without exposing a synchronization object.
-            /// </summary>
-            public bool IsLegacyManagerLockHeld =>
-                m_syncManager is not null && Monitor.IsEntered(m_syncManager.Lock);
+            public TestableAsyncCustomNodeManager AsyncManager => m_asyncManager;
 
             public ushort NamespaceIndex { get; }
 
@@ -6116,9 +5811,7 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             public IReadOnlyList<IMonitoredItem> CaptureMonitoredItems()
             {
-                return m_asyncManager is not null
-                    ? [.. m_asyncManager.MonitoredItems.Values]
-                    : [.. m_syncManager!.MonitoredItems.Values];
+                return [.. m_asyncManager.MonitoredItems.Values];
             }
 
             /// <summary>
@@ -6126,9 +5819,7 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             public bool TryAddNativeItem(uint id, IMonitoredItem item)
             {
-                return m_asyncManager is not null
-                    ? m_asyncManager.MonitoredItems.TryAdd(id, item)
-                    : m_syncManager.MonitoredItems.TryAdd(id, item);
+                return m_asyncManager.MonitoredItems.TryAdd(id, item);
             }
 
             /// <summary>
@@ -6136,83 +5827,50 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             public bool TryRemoveNativeItem(uint id)
             {
-                return m_asyncManager is not null
-                    ? m_asyncManager.MonitoredItems.TryRemove(id, out _)
-                    : m_syncManager.MonitoredItems.TryRemove(id, out _);
+                return m_asyncManager.MonitoredItems.TryRemove(id, out _);
             }
 
             public ValueTask AddNodeAsync(NodeState node)
             {
-                if (m_asyncManager != null)
-                {
-                    return m_asyncManager.AddPredefinedNodePublicAsync(SystemContext, node);
-                }
-
-                return ((ILocalAddressSpaceSource)m_syncManager!).CreateLocalAddressSpace()
-                    .AddOrUpdateNodeAsync(node);
+                return m_asyncManager.AddPredefinedNodePublicAsync(SystemContext, node);
             }
 
             public bool Owns(IAsyncNodeManager? nodeManager)
             {
-                if (m_asyncManager != null)
-                {
-                    return ReferenceEquals(nodeManager, m_asyncManager);
-                }
-
-                return nodeManager is AsyncNodeManagerAdapter adapter &&
-                    ReferenceEquals(adapter.SyncNodeManager, m_syncManager);
+                return ReferenceEquals(nodeManager, m_asyncManager);
             }
 
             public void SetEventSubscriptionCallback(Action<bool> callback)
             {
-                if (m_asyncManager != null)
+                m_asyncManager.EventSubscriptionCallback = (unsubscribe, _) =>
                 {
-                    m_asyncManager.EventSubscriptionCallback = (unsubscribe, _) =>
-                    {
-                        callback(unsubscribe);
-                        return default;
-                    };
-                    return;
-                }
-
-                m_syncManager!.EventSubscriptionCallback = callback;
+                    callback(unsubscribe);
+                    return default;
+                };
             }
 
             public void SetNodeRemovedCallback(Action<NodeState> callback)
             {
-                if (m_asyncManager != null)
+                m_asyncManager.NodeRemovedCallback = (node, _) =>
                 {
-                    m_asyncManager.NodeRemovedCallback = (node, _) =>
-                    {
-                        callback(node);
-                        return default;
-                    };
-                    return;
-                }
-
-                m_syncManager!.NodeRemovedCallback = callback;
+                    callback(node);
+                    return default;
+                };
             }
 
             public ValueTask<bool> DeleteNodeAsync(NodeId nodeId)
             {
-                if (m_asyncManager != null)
-                {
-                    return m_asyncManager.DeleteNodeAsync(SystemContext, nodeId);
-                }
-
-                return new ValueTask<bool>(m_syncManager!.DeleteNode(SystemContext, nodeId));
+                return m_asyncManager.DeleteNodeAsync(SystemContext, nodeId);
             }
 
             public bool ContainsNode(NodeId nodeId)
             {
-                return m_asyncManager?.PredefinedNodes.ContainsKey(nodeId) ??
-                    m_syncManager!.PredefinedNodes.ContainsKey(nodeId);
+                return m_asyncManager.PredefinedNodes.ContainsKey(nodeId);
             }
 
             public void Dispose()
             {
-                m_asyncManager?.Dispose();
-                m_syncManager?.Dispose();
+                m_asyncManager.Dispose();
             }
         }
 

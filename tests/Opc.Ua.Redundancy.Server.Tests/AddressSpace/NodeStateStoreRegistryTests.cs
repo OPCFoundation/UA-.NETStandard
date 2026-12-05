@@ -9,12 +9,6 @@ using NUnit.Framework;
 using Opc.Ua.Redundancy;
 using Opc.Ua.Redundancy.Server;
 
-// CS0618: ServiceMessageContext.GlobalContext is obsolete, but obsolete APIs
-// are permitted in test code (repo rule) and the context is never used for
-// encoding by these resolution-precedence tests.
-// TODO: switch to a per-fixture ServiceMessageContext.CreateEmpty() context.
-#pragma warning disable CS0618
-
 namespace Opc.Ua.Server.Tests.Redundancy
 {
     /// <summary>
@@ -28,6 +22,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
     {
         private const string NamespaceUri = "urn:test:registry";
 
+        private static readonly ServiceMessageContext s_messageContext =
+            ServiceMessageContext.CreateEmpty(Opc.Ua.Tests.NUnitTelemetryContext.Create());
+
         [Test]
         public void ResolveByNodeTakesPrecedenceOverNamespaceAndDefault()
         {
@@ -36,9 +33,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
             using var registry = new NodeStateStoreRegistry(namespaceTable);
 
             using var kv = new InMemorySharedKeyValueStore();
-            var nodeStore = new InMemoryNodeStateStore(kv, ServiceMessageContext.GlobalContext);
-            var namespaceStore = new InMemoryNodeStateStore(kv, ServiceMessageContext.GlobalContext);
-            var defaultStore = new InMemoryNodeStateStore(kv, ServiceMessageContext.GlobalContext);
+            var nodeStore = new InMemoryNodeStateStore(kv, s_messageContext);
+            var namespaceStore = new InMemoryNodeStateStore(kv, s_messageContext);
+            var defaultStore = new InMemoryNodeStateStore(kv, s_messageContext);
 
             var nodeId = new NodeId(5, index);
             registry.RegisterForNode(nodeId, nodeStore);
@@ -56,8 +53,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
             using var registry = new NodeStateStoreRegistry(namespaceTable);
 
             using var kv = new InMemorySharedKeyValueStore();
-            var namespaceStore = new InMemoryNodeStateStore(kv, ServiceMessageContext.GlobalContext);
-            var defaultStore = new InMemoryNodeStateStore(kv, ServiceMessageContext.GlobalContext);
+            var namespaceStore = new InMemoryNodeStateStore(kv, s_messageContext);
+            var defaultStore = new InMemoryNodeStateStore(kv, s_messageContext);
             registry.RegisterForNamespace(NamespaceUri, namespaceStore);
             registry.RegisterDefault(defaultStore);
 
@@ -70,7 +67,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var namespaceTable = new NamespaceTable();
             using var registry = new NodeStateStoreRegistry(namespaceTable);
             using var kv = new InMemorySharedKeyValueStore();
-            var defaultStore = new InMemoryNodeStateStore(kv, ServiceMessageContext.GlobalContext);
+            var defaultStore = new InMemoryNodeStateStore(kv, s_messageContext);
             registry.RegisterDefault(defaultStore);
 
             Assert.That(registry.Resolve(new NodeId(1, 0)), Is.SameAs(defaultStore));
@@ -91,7 +88,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var namespaceTable = new NamespaceTable();
             using var registry = new NodeStateStoreRegistry(namespaceTable);
             using var kv = new InMemorySharedKeyValueStore();
-            var nodeStore = new InMemoryNodeStateStore(kv, ServiceMessageContext.GlobalContext);
+            var nodeStore = new InMemoryNodeStateStore(kv, s_messageContext);
             var nodeId = new NodeId(7, 0);
             registry.RegisterForNode(nodeId, nodeStore);
 
@@ -108,8 +105,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var namespaceTable = new NamespaceTable();
             using var registry = new NodeStateStoreRegistry(namespaceTable);
             using var kv = new InMemorySharedKeyValueStore();
-            var first = new InMemoryNodeStateStore(kv, ServiceMessageContext.GlobalContext);
-            var second = new InMemoryNodeStateStore(kv, ServiceMessageContext.GlobalContext);
+            var first = new InMemoryNodeStateStore(kv, s_messageContext);
+            var second = new InMemoryNodeStateStore(kv, s_messageContext);
 
             registry.RegisterForNode(new NodeId(1, 0), first);
             registry.RegisterDefault(second);

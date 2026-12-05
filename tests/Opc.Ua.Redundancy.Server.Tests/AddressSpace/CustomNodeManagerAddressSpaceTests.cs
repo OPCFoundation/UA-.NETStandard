@@ -1,13 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 // CA2007: tests run without a SynchronizationContext; ConfigureAwait(false)
 // adds noise without a behavioural benefit. Disabled file-level for the suite.
 #pragma warning disable CA2007
 
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -17,7 +14,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 {
     /// <summary>
     /// Tests the <see cref="ILocalAddressSpace"/> adapter exposed by
-    /// <see cref="CustomNodeManager2"/>.
+    /// <see cref="AsyncCustomNodeManager"/>.
     /// </summary>
     [TestFixture]
     [Category("Distributed")]
@@ -36,8 +33,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
             BaseDataVariableState child = NewVariable("child", root);
             BaseDataVariableState secondRoot = NewVariable("second-root", null);
             root.AddChild(child);
-            nodeManager.AddPredefinedNodePublic(nodeManager.SystemContext, root);
-            nodeManager.AddPredefinedNodePublic(nodeManager.SystemContext, secondRoot);
+            await nodeManager.AddPredefinedNodePublicAsync(nodeManager.SystemContext, root).ConfigureAwait(false);
+            await nodeManager.AddPredefinedNodePublicAsync(nodeManager.SystemContext, secondRoot).ConfigureAwait(false);
 
             var source = (ILocalAddressSpaceSource)nodeManager;
             ILocalAddressSpace addressSpace = source.CreateLocalAddressSpace();
@@ -105,20 +102,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             return server;
         }
 
-        private sealed class TestNodeManager : CustomNodeManager2
+        private sealed class TestNodeManager : AsyncCustomNodeManager
         {
             public TestNodeManager(IServerInternal server, params string[] namespaceUris)
                 : base(server, namespaceUris)
             {
             }
 
-            public void AddPredefinedNodePublic(ISystemContext context, NodeState node)
+            public ValueTask AddPredefinedNodePublicAsync(ISystemContext context, NodeState node)
             {
-                AddPredefinedNode(context, node);
-            }
-
-            public override void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
-            {
+                return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel);
             }
         }
     }

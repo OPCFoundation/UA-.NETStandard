@@ -3,7 +3,6 @@
 
 using NUnit.Framework;
 
-#pragma warning disable CS0618 // Type or member is obsolete
 #pragma warning disable NUnit2010
 
 namespace Opc.Ua.Types.Tests.Nodes
@@ -77,7 +76,7 @@ namespace Opc.Ua.Types.Tests.Nodes
             Assert.That(copy.NodeClass, Is.EqualTo(NodeClass.Variable));
             Assert.That(copy.DataType, Is.EqualTo(source.DataType));
             Assert.That(copy.ValueRank, Is.EqualTo(source.ValueRank));
-            Assert.That(copy.Value.Value, Is.EqualTo(source.Value.Value));
+            Assert.That(copy.Value, Is.EqualTo(source.Value));
             Assert.That(copy.AccessLevel, Is.EqualTo(source.AccessLevel));
             Assert.That(copy.UserAccessLevel, Is.EqualTo(source.UserAccessLevel));
             Assert.That(copy.MinimumSamplingInterval, Is.EqualTo(source.MinimumSamplingInterval));
@@ -128,7 +127,7 @@ namespace Opc.Ua.Types.Tests.Nodes
         {
             VariableNode original = CreatePopulatedNode();
 
-            var context = new ServiceMessageContext();
+            var context = ServiceMessageContext.CreateEmpty(null!);
 
             byte[] buffer;
             using (var encoder = new BinaryEncoder(context))
@@ -151,7 +150,7 @@ namespace Opc.Ua.Types.Tests.Nodes
         {
             var original = new VariableNode();
 
-            var context = new ServiceMessageContext();
+            var context = ServiceMessageContext.CreateEmpty(null!);
 
             byte[] buffer;
             using (var encoder = new BinaryEncoder(context))
@@ -351,7 +350,7 @@ namespace Opc.Ua.Types.Tests.Nodes
             var clone = (VariableNode)original.Clone();
 
             Assert.That(original.IsEqual(clone), Is.True);
-            Assert.That(clone.Value.Value, Is.EqualTo(original.Value.Value));
+            Assert.That(clone.Value, Is.EqualTo(original.Value));
             Assert.That(clone.DataType, Is.EqualTo(original.DataType));
             Assert.That(clone.ValueRank, Is.EqualTo(original.ValueRank));
             Assert.That(clone.AccessLevel, Is.EqualTo(original.AccessLevel));
@@ -386,7 +385,7 @@ namespace Opc.Ua.Types.Tests.Nodes
             original.AccessLevel = 255;
             original.Historizing = true;
 
-            Assert.That(clone.Value.Value, Is.EqualTo(50));
+            Assert.That(clone.Value.GetInt32(), Is.EqualTo(50));
             Assert.That(clone.DataType, Is.EqualTo(new NodeId(6u)));
             Assert.That(clone.ValueRank, Is.EqualTo(1));
             Assert.That(clone.AccessLevel, Is.EqualTo((byte)3));

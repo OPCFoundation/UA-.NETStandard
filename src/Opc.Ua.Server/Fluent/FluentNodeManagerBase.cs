@@ -178,7 +178,7 @@ namespace Opc.Ua.Server.Fluent
         /// await builder.SealAsync(cancellationToken);
         /// </code>
         /// The root/nodeId/typeId/dataTypeId lookups default to scanning the
-        /// manager's <see cref="CustomNodeManager2.PredefinedNodes"/>
+        /// manager's <see cref="AsyncCustomNodeManager.PredefinedNodes"/>
         /// dictionary, mirroring the resolver wiring that the
         /// source-generated <c>NodeManagerBase.CreateAddressSpaceAsync</c>
         /// emits.

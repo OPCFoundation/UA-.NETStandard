@@ -180,8 +180,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(sent.TryAcknowledge(message.SequenceNumber), Is.True);
             AssertIdentityHeld(fixture);
 
-            var events = (EventNotificationList)message.NotificationData[0].Body!;
-            Assert.That(events.Events.Count, Is.EqualTo(1));
+            Assert.That(message.NotificationData[0].TryGetValue(out EventNotificationList? events), Is.True);
+            Assert.That(events!.Events.Count, Is.EqualTo(1));
             Assert.That(events.Events[0].EventFields[0].TryGetValue(out ByteString id), Is.True);
             Assert.That(id, Is.EqualTo(s_id));
 

@@ -31,7 +31,7 @@ namespace Opc.Ua
         private ECDiffieHellman? m_ecdh;
         private RSADiffieHellman? m_rsadh;
         private static readonly RandomNumberGenerator s_rng = RandomNumberGenerator.Create();
-        private static uint s_minNonceLength = 32;
+        private const uint kMinNonceLength = 32;
         private static ISecureRandomSource? s_randomSource;
 
         /// <summary>
@@ -176,8 +176,8 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="length">The length of the nonce data.</param>
         /// <param name="enforceMinimumLength">
-        /// Whether to widen the request to the minimum set with the obsolete
-        /// <see cref="SetMinNonceValue"/>. A caller that owns a configured
+        /// Whether to widen the request to the process wide minimum nonce
+        /// length. A caller that owns a configured
         /// length, such as a server applying its
         /// <c>SecurityConfiguration.NonceLength</c>, passes <see langword="false"/>.
         /// </param>
@@ -340,9 +340,9 @@ namespace Opc.Ua
             bool enforceMinimumLength,
             ISecureRandomSource? randomSource)
         {
-            if (enforceMinimumLength && length < s_minNonceLength)
+            if (enforceMinimumLength && length < kMinNonceLength)
             {
-                length = (int)s_minNonceLength;
+                length = (int)kMinNonceLength;
             }
 
             byte[] randomBytes = new byte[length];
@@ -448,22 +448,6 @@ namespace Opc.Ua
             }
 
             return result == 0;
-        }
-
-        /// <summary>
-        /// Sets the minimum nonce value to be used as default
-        /// </summary>
-        /// <remarks>
-        /// The value is process wide, so two applications in one process
-        /// overwrite each other. A server takes the length of its session nonces
-        /// from its own <c>SecurityConfiguration.NonceLength</c> and no longer
-        /// calls this.
-        /// </remarks>
-        [Obsolete("The minimum is process wide. Configure SecurityConfiguration.NonceLength per " +
-            "application instead; a server applies it per instance.")]
-        public static void SetMinNonceValue(uint nonceLength)
-        {
-            s_minNonceLength = nonceLength;
         }
 
         /// <summary>

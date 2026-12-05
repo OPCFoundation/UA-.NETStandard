@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.IO;
 using System.Threading;
@@ -244,11 +242,8 @@ namespace Opc.Ua.Server.Tests
         public void ContinuationOwnershipUsesExactGenerationIdentity()
         {
             var holder = new SessionContinuationPoints(() => new NodeId(1), 1, 2, null);
-            var sync = new Mock<INodeManager>();
             var creating = new Mock<IAsyncNodeManager>();
             var lookup = new Mock<IAsyncNodeManager>();
-            creating.SetupGet(manager => manager.SyncNodeManager).Returns(sync.Object);
-            lookup.SetupGet(manager => manager.SyncNodeManager).Returns(sync.Object);
             using ContinuationPoint point = CreatePoint(creating.Object);
             holder.SaveBrowse(point);
             Assert.That(holder.HasBrowseForManager(lookup.Object), Is.False);

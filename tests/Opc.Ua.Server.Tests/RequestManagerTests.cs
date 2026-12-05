@@ -10,10 +10,6 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
-// Test code exercises RequestManager.RequestCompleted, which is obsolete for callers
-// because requests are completed by disposing the OperationContext.
-#pragma warning disable CS0618
-
 namespace Opc.Ua.Server.Tests
 {
     [TestFixture]
@@ -49,9 +45,9 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void RequestCompletedThrowsArgumentNullExceptionWhenContextNull()
+        public void CompleteAttachedRequestThrowsArgumentNullExceptionWhenContextNull()
         {
-            Assert.That(() => m_requestManager.RequestCompleted(null!), Throws.ArgumentNullException);
+            Assert.That(() => m_requestManager.CompleteAttachedRequest(null!), Throws.ArgumentNullException);
         }
 
         [Test]
@@ -207,7 +203,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(failing.OperationStatus.Code, Is.EqualTo(StatusCodes.BadSessionClosed));
             Assert.That(reentrant.OperationStatus.Code, Is.EqualTo(StatusCodes.BadSessionClosed));
             Assert.That(other.OperationStatus.Code, Is.EqualTo(StatusCodes.BadSessionClosed));
-            m_requestManager.RequestCompleted(late);
+            m_requestManager.CompleteAttachedRequest(late);
         }
 
         [Test]
@@ -237,7 +233,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(cancelCount, Is.EqualTo(2));
             Assert.That(otherLifetime.CancellationToken.IsCancellationRequested, Is.True);
-            m_requestManager.RequestCompleted(late);
+            m_requestManager.CompleteAttachedRequest(late);
         }
 
         [Test]
@@ -513,14 +509,14 @@ namespace Opc.Ua.Server.Tests
             };
             using CancellationTokenRegistration firstCallback = firstLifetime.CancellationToken.Register(() =>
             {
-                m_requestManager.RequestCompleted(first);
+                m_requestManager.CompleteAttachedRequest(first);
                 if (admitReplacement)
                 {
                     m_requestManager.RequestReceived(replacement);
                 }
             });
             using CancellationTokenRegistration secondCallback = secondLifetime.CancellationToken.Register(
-                () => m_requestManager.RequestCompleted(second));
+                () => m_requestManager.CompleteAttachedRequest(second));
 
             m_requestManager.CancelRequests(first.SessionId, 42, out uint count);
 
@@ -573,14 +569,14 @@ namespace Opc.Ua.Server.Tests
             };
             using CancellationTokenRegistration firstCallback = firstLifetime.CancellationToken.Register(() =>
             {
-                m_requestManager.RequestCompleted(first);
+                m_requestManager.CompleteAttachedRequest(first);
                 if (admitReplacement)
                 {
                     m_requestManager.RequestReceived(replacement);
                 }
             });
             using CancellationTokenRegistration secondCallback = secondLifetime.CancellationToken.Register(
-                () => m_requestManager.RequestCompleted(second));
+                () => m_requestManager.CompleteAttachedRequest(second));
 
             clock.Advance(TimeSpan.FromSeconds(1));
 
@@ -650,13 +646,13 @@ namespace Opc.Ua.Server.Tests
 
             void CompleteBoth()
             {
-                m_requestManager.RequestCompleted(first);
-                m_requestManager.RequestCompleted(second);
+                m_requestManager.CompleteAttachedRequest(first);
+                m_requestManager.CompleteAttachedRequest(second);
             }
         }
 
         [Test]
-        public void RequestCompletedRemovesRequestAndCompletesLifetime()
+        public void CompleteAttachedRequestRemovesRequestAndCompletesLifetime()
         {
             // Arrange
             var mockSession = new Mock<ISession>();
@@ -674,7 +670,7 @@ namespace Opc.Ua.Server.Tests
             m_requestManager.RequestReceived(context);
 
             // Act
-            m_requestManager.RequestCompleted(context);
+            m_requestManager.CompleteAttachedRequest(context);
 
             // Assert
             // To ensure it is removed, cancelling it will yield 0 count
@@ -828,7 +824,7 @@ namespace Opc.Ua.Server.Tests
             m_requestManager.RequestReceived(context);
             Assert.That(m_requestManager.IsExecutingRequest(context), Is.True);
             Assert.That(m_requestManager.TrackedRequestCount, Is.EqualTo(1));
-            m_requestManager.RequestCompleted(context);
+            m_requestManager.CompleteAttachedRequest(context);
             Assert.That(m_requestManager.TrackedRequestCount, Is.Zero);
             Assert.That(requestLifetime.TryCancel(StatusCodes.BadTimeout), Is.False);
         }
@@ -850,7 +846,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(m_requestManager.TrackedRequestCount, Is.EqualTo(3));
 
-            m_requestManager.RequestCompleted(contextC);
+            m_requestManager.CompleteAttachedRequest(contextC);
 
             Assert.That(m_requestManager.TrackedRequestCount, Is.EqualTo(2));
             Assert.That(m_requestManager.IsExecutingRequest(contextC), Is.False);
@@ -880,18 +876,18 @@ namespace Opc.Ua.Server.Tests
 
             Assert.DoesNotThrow(() => m_requestManager.RequestReceived(context));
 
-            m_requestManager.RequestCompleted(context);
+            m_requestManager.CompleteAttachedRequest(context);
             Assert.That(requestLifetime.TryCancel(StatusCodes.BadTimeout), Is.False);
         }
 
         [Test]
-        public void RequestCompletedForUnknownContextDoesNotThrowAndLeavesLifetimeActive()
+        public void CompleteAttachedRequestForUnknownContextDoesNotThrowAndLeavesLifetimeActive()
         {
             using var requestLifetime = new RequestLifetime();
             OperationContext context = CreateOperationContext(50, requestLifetime);
             // The context was never passed to RequestReceived.
 
-            Assert.DoesNotThrow(() => m_requestManager.RequestCompleted(context));
+            Assert.DoesNotThrow(() => m_requestManager.CompleteAttachedRequest(context));
 
             // The lifetime was not marked completed, so it can still be cancelled.
             Assert.That(requestLifetime.TryCancel(StatusCodes.BadTimeout), Is.True);
@@ -1052,7 +1048,7 @@ namespace Opc.Ua.Server.Tests
                         OperationContext context = CreateOperationContext(++handle, lifetime, 60000);
                         m_requestManager.RequestReceived(context);
                         Assert.That(m_requestManager.IsExecutingRequest(context), Is.True);
-                        m_requestManager.RequestCompleted(context);
+                        m_requestManager.CompleteAttachedRequest(context);
                         Assert.That(m_requestManager.IsExecutingRequest(context), Is.False);
                         Interlocked.Increment(ref completed);
                     }

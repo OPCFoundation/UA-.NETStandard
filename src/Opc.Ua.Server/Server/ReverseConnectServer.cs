@@ -68,28 +68,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Initialize a reverse connect server property.
-        /// </summary>
-        /// <param name="clientUrl">The Url of the reverse connect client.</param>
-        /// <param name="timeout">The timeout to use for a reverse connect attempt.</param>
-        /// <param name="maxSessionCount">The maximum number of sessions allowed to the client.</param>
-        /// <param name="configEntry">If this is an application configuration entry.</param>
-        /// <param name="enabled">If the connection is enabled.</param>
-        [Obsolete("MaxSessionCount is no longer supported and has been removed from configuration.")]
-        public ReverseConnectProperty(
-            Uri clientUrl,
-            int timeout,
-            int maxSessionCount,
-            bool configEntry,
-            bool enabled = true)
-            : this(clientUrl, timeout, configEntry, enabled)
-        {
-#pragma warning disable CS0618
-            MaxSessionCount = maxSessionCount;
-#pragma warning restore CS0618
-        }
-
-        /// <summary>
         /// The Url of the reverse connect client.
         /// </summary>
         public readonly Uri ClientUrl;
@@ -113,12 +91,6 @@ namespace Opc.Ua.Server
         /// The last state of the reverse connection.
         /// </summary>
         public ReverseConnectState LastState = ReverseConnectState.Closed;
-
-        /// <summary>
-        /// The maximum number of sessions allowed to the client.
-        /// </summary>
-        [Obsolete("MaxSessionCount is no longer supported and has been removed from configuration.")]
-        public int MaxSessionCount;
 
         /// <summary>
         /// If the connection is enabled.
@@ -225,33 +197,15 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Add a reverse connection url.
         /// </summary>
-        /// <exception cref="ArgumentException"></exception>
-        [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
-        public virtual void AddReverseConnection(
-            Uri url,
-            int timeout = 0,
-            bool enabled = true)
-        {
-#pragma warning disable CS0618
-            AddReverseConnection(url, timeout, maxSessionCount: 0, enabled);
-#pragma warning restore CS0618
-        }
-
-        /// <summary>
-        /// Add a reverse connection url.
-        /// </summary>
         /// <param name="url">The Url of the reverse connect client.</param>
         /// <param name="timeout">The timeout to use for a reverse connect attempt.</param>
-        /// <param name="maxSessionCount">The maximum number of sessions allowed (deprecated and ignored).</param>
         /// <param name="enabled">If the connection is enabled.</param>
-        [Obsolete("The maxSessionCount parameter is no longer supported and will be ignored.")]
+        /// <exception cref="ArgumentException"></exception>
         public virtual void AddReverseConnection(
             Uri url,
             int timeout = 0,
-            int maxSessionCount = 0,
             bool enabled = true)
         {
-            _ = maxSessionCount;
             if (m_connections.ContainsKey(url))
             {
                 throw new ArgumentException(

@@ -16,12 +16,14 @@ namespace Opc.Ua.Aot.Tests
         [Test]
         public async Task CreateMonitoredItemWithFilterAsync()
         {
-            using var subscription = new Subscription(fixture.Session.DefaultSubscription)
+            using var subscription = new Subscription(fixture.Session.MessageContext.Telemetry)
             {
                 DisplayName = "AotFilterItem",
                 PublishingEnabled = true,
                 PublishingInterval = 1000,
-                KeepAliveCount = 5
+                KeepAliveCount = 5,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             fixture.Session.AddSubscription(subscription);
@@ -60,12 +62,14 @@ namespace Opc.Ua.Aot.Tests
         [Test]
         public async Task ModifyMonitoredItemAsync()
         {
-            using var subscription = new Subscription(fixture.Session.DefaultSubscription)
+            using var subscription = new Subscription(fixture.Session.MessageContext.Telemetry)
             {
                 DisplayName = "AotModifyItem",
                 PublishingEnabled = true,
                 PublishingInterval = 1000,
-                KeepAliveCount = 5
+                KeepAliveCount = 5,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             fixture.Session.AddSubscription(subscription);
@@ -101,12 +105,14 @@ namespace Opc.Ua.Aot.Tests
         [Test]
         public async Task SetMonitoringModeAsync()
         {
-            using var subscription = new Subscription(fixture.Session.DefaultSubscription)
+            using var subscription = new Subscription(fixture.Session.MessageContext.Telemetry)
             {
                 DisplayName = "AotMonitoringMode",
                 PublishingEnabled = true,
                 PublishingInterval = 1000,
-                KeepAliveCount = 5
+                KeepAliveCount = 5,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             fixture.Session.AddSubscription(subscription);

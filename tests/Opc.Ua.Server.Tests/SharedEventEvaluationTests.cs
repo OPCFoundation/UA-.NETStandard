@@ -905,8 +905,7 @@ namespace Opc.Ua.Server.Tests
                 m_server,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 null,
-                managers.ToList(),
-                null);
+                [.. managers]);
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;
         }

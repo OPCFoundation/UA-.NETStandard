@@ -192,17 +192,6 @@ namespace TestData
         }
 
         /// <summary>
-        /// Returns the historian provider; legacy method retained for
-        /// backwards compatibility with sample-server callers (will be
-        /// removed in a future release).
-        /// </summary>
-        [Obsolete("Use the Historian property directly. Will be removed in a future release.")]
-        public IHistorianProvider? GetHistoryFile(BaseVariableState variable)
-        {
-            return variable == null ? null : Historian;
-        }
-
-        /// <summary>
         /// Returns a new value for the variable.
         /// </summary>
         public Variant ReadValue(BaseVariableState variable)

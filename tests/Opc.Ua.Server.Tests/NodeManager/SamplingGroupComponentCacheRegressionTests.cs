@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -20,26 +18,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
     [Category("SamplingGroup")]
     public sealed class SamplingGroupComponentCacheRegressionTests
     {
-        /// <summary>
-        /// Verifies the synchronous node manager keeps a foreign cache reference after a delete.
-        /// </summary>
-        [Test]
-        public void DeletingSampledItemKeepsForeignComponentCacheReference()
-        {
-            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using (queues)
-            using (var manager = new SyncHooks(server.Object))
-            {
-                manager.HoldCacheReference();
-                IMonitoredItem item = manager.Create();
-                Assert.That(item, Is.Not.Null);
-
-                manager.Delete(item);
-
-                Assert.That(manager.CachedNode, Is.Not.Null, "the delete released a reference it never took");
-            }
-        }
-
         /// <summary>
         /// Verifies the asynchronous node manager keeps a foreign cache reference after a delete.
         /// </summary>
@@ -93,55 +71,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
         }
 
-        private sealed class SyncHooks : CustomNodeManager2
-        {
-            public SyncHooks(IServerInternal server)
-                : base(
-                    server,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    true,
-                    NullLogger.Instance,
-                    "urn:tests:sampling-cache-sync")
-            {
-                m_node = NewVariable(NamespaceIndex);
-                AddPredefinedNode(SystemContext, m_node);
-            }
-
-            public NodeState CachedNode => LookupNodeInComponentCache(SystemContext, Handle())!;
-
-            public void HoldCacheReference()
-            {
-                AddNodeToComponentCache(SystemContext, Handle(), m_node);
-            }
-
-            public IMonitoredItem Create()
-            {
-                using OperationContext context = NewContext(RequestType.CreateMonitoredItems);
-                var errors = new List<ServiceResult> { null! };
-                var filterErrors = new List<MonitoringFilterResult> { null! };
-                var items = new List<IMonitoredItem> { null! };
-                CreateMonitoredItems(
-                    context, 1, 1000, TimestampsToReturn.Both, [NewRequest(m_node.NodeId)],
-                    errors, filterErrors, items, false, new MonitoredItemIdFactory());
-                return (ServiceResult.IsGood(errors[0]) ? items[0] : null)!;
-            }
-
-            public void Delete(IMonitoredItem item)
-            {
-                using OperationContext context = NewContext(RequestType.DeleteMonitoredItems);
-                var errors = new List<ServiceResult> { null! };
-                DeleteMonitoredItems(context, [item], new List<bool> { false }, errors);
-                Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
-            }
-
-            private NodeHandle Handle()
-            {
-                return new NodeHandle { NodeId = m_node.NodeId, Node = m_node, Validated = true };
-            }
-
-            private readonly BaseDataVariableState m_node;
-        }
-
         private sealed class AsyncHooks : AsyncCustomNodeManager
         {
             public AsyncHooks(IServerInternal server)
@@ -159,7 +88,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public ValueTask InitializeAsync()
             {
-                return AddPredefinedNodeAsync(SystemContext, m_node);
+                return AddPredefinedNodeAsync(SystemContext, m_node, PredefinedNodeRegistration.TopLevel);
             }
 
             public void HoldCacheReference()

@@ -112,10 +112,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 try
                 {
                     Assert.That(channel.ObserveCount, Is.Zero);
-                    using var local = new Subscription(session.DefaultSubscription)
+                    using var local = new Subscription(session.MessageContext.Telemetry)
                     {
                         PublishingEnabled = true,
-                        PublishingInterval = 50
+                        PublishingInterval = 50,
+                        KeepAliveCount = 10,
+                        LifetimeCount = 1000,
+                        Priority = 255
                     };
                     var received = new TaskCompletionSource<DataValue>(
                         TaskCreationOptions.RunContinuationsAsynchronously);
@@ -249,10 +252,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             channels.SetChannel(observe, channel);
             await WithProjectionAsync([observe], channels, async (session, _) =>
             {
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingEnabled = true,
-                    PublishingInterval = 50
+                    PublishingInterval = 50,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 MonitoredItem first = CreateItem(session, subscription);
                 MonitoredItem second = CreateItem(session, subscription);
@@ -322,10 +328,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             channels.SetChannel(observe, channel);
             await WithProjectionAsync([observe], channels, async (session, _) =>
             {
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingEnabled = true,
-                    PublishingInterval = 50
+                    PublishingInterval = 50,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 MonitoredItem item = CreateItem(session, subscription);
                 ChannelReader<DataValue> values = Watch(item);
@@ -427,10 +436,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var runtimeFactory = new RecordingRuntimeFactory(channels);
             await WithProjectionAsync([observe], channels, async (session, _) =>
             {
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingEnabled = true,
-                    PublishingInterval = 50
+                    PublishingInterval = 50,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 subscription.AddItem(CreateItem(session, subscription));
                 session.AddSubscription(subscription);
@@ -489,10 +501,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var runtimeFactory = new RecordingRuntimeFactory(channels);
             await WithProjectionAsync([observe], channels, async (session, _) =>
             {
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingEnabled = true,
-                    PublishingInterval = 50
+                    PublishingInterval = 50,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 MonitoredItem item = CreateItem(session, subscription);
                 ChannelReader<DataValue> values = Watch(item);
@@ -565,10 +580,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             channels.SetChannel(observe, channel);
             await WithProjectionAsync([observe], channels, async (session, _) =>
             {
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingEnabled = true,
-                    PublishingInterval = 50
+                    PublishingInterval = 50,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 MonitoredItem item = CreateItem(session, subscription);
                 ChannelReader<DataValue> values = Watch(item);

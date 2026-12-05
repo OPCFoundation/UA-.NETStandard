@@ -98,7 +98,7 @@ internal sealed partial class EventSourceVm : ObservableObject
 /// <summary>
 /// View model for an Event View tab. Owns a per-tab event subscription — a classic
 /// <see cref="ClassicSubscription"/> on the managed session — whose
-/// <c>FastEventCallback</c> surfaces the underlying <see cref="EventFieldList"/> data.
+/// notification message handler surfaces the underlying event field data.
 /// The subscription is installed, rebound and released through the awaited connection
 /// lifecycle so a reconnect never leaves a stale handle, duplicate reader, or hidden
 /// failure behind. Pausing the display never stops collection or server publishing.
@@ -625,13 +625,10 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
             Priority = 0,
             PublishingEnabled = true,
             MinLifetimeInterval = 60_000
-        })
-        {
-#pragma warning disable CS0618 // TODO: migrate to the managed subscription model
-            FastEventCallback = OnFastEvent,
-            FastKeepAliveCallback = OnFastKeepAlive
-#pragma warning restore CS0618
-        };
+        });
+        sub.NotificationMessageHandler = new UaLens.Subscriptions.ClassicNotificationHandler(
+            null, (_, _, events) => OnEvents(sub, events));
+        sub.PublishStatusChanged += OnPublishStatusChanged;
         var creation = new UaLens.Subscriptions.ClassicSubscriptionLease(session, sub);
         await using (creation.ConfigureAwait(false))
         {
@@ -844,20 +841,20 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
     }
 
     /// <summary>
-    /// FastEventCallback hook — one invocation per publish that carries
-    /// event data for this subscription.  Drains every event in the
+    /// Whole-message handler hook: one invocation per event payload of a
+    /// notification message of this subscription.  Drains every event in the
     /// list, builds an <see cref="EventLogEntry"/>, applies the
     /// severity UI filter, and pushes the result onto the observable
     /// collection (newest-first).
     /// </summary>
-    private void OnFastEvent(ClassicSubscription subscription,
-        EventNotificationList notification, ArrayOf<string> stringTable)
+    internal void OnEvents(ClassicSubscription subscription,
+        ArrayOf<Opc.Ua.Client.Subscriptions.EventNotification> events)
     {
-        if (!OwnsSubscription(subscription) || notification?.Events is null)
+        if (!OwnsSubscription(subscription))
         {
             return;
         }
-        int total = notification.Events.Count;
+        int total = events.Count;
         if (total == 0)
         {
             return;
@@ -865,8 +862,7 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
         var batch = new List<EventLogEntry>(total);
         for (int i = 0; i < total; i++)
         {
-            EventFieldList fl = notification.Events[i];
-            EventLogEntry entry = BuildEntry(fl);
+            EventLogEntry entry = BuildEntry(events[i].Fields);
             if (entry.Severity < Filter.SeverityThreshold)
             {
                 continue;
@@ -937,8 +933,17 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
     /// user is trying to diagnose why a Condition.Enable / .Disable call
     /// produced nothing in the log.
     /// </summary>
-    private void OnFastKeepAlive(ClassicSubscription subscription, NotificationData notification)
+    private void OnPublishStatusChanged(ClassicSubscription subscription, PublishStateChangedEventArgs e)
     {
+        OnPublishStatus(subscription, e.Status);
+    }
+
+    internal void OnPublishStatus(ClassicSubscription subscription, PublishStateChangedMask status)
+    {
+        if ((status & PublishStateChangedMask.KeepAlive) == 0)
+        {
+            return;
+        }
         Dispatcher.UIThread.Post(() =>
         {
             if (OwnsSubscription(subscription))
@@ -959,9 +964,8 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
     /// <see cref="m_selectPaths"/> as the BrowsePath keys.  Resilient
     /// to missing/short field lists.
     /// </summary>
-    private EventLogEntry BuildEntry(EventFieldList fl)
+    private EventLogEntry BuildEntry(ArrayOf<Variant> fields)
     {
-        ArrayOf<Variant> fields = fl.EventFields;
         DateTime time = DateTime.UtcNow;
         ushort severity = 0;
         string sourceName = string.Empty;

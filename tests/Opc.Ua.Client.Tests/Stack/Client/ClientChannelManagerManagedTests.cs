@@ -556,32 +556,6 @@ namespace Opc.Ua.Client.Tests.Stack.Client
         }
 
         [Test]
-        public async Task RebindParticipantSwapsParticipantOnLeaseAsync()
-        {
-            (ClientChannelManager sut, Certificate serverCert, _) = CreateMockedSut();
-            try
-            {
-                ConfiguredEndpoint endpoint = GetTestEndpoint(serverCert);
-                var bootstrap = new TestParticipant("boot", endpoint);
-                IManagedTransportChannel ch = await sut.GetAsync(bootstrap, default)
-                    .ConfigureAwait(false);
-
-                var real = new TestParticipant("real", endpoint);
-#pragma warning disable CS0618 // Test verifies the obsolete compatibility shim remains functional.
-                sut.RebindParticipant(ch, real);
-#pragma warning restore CS0618
-                // No exception means swap succeeded; participant list is internal,
-                // but downstream OnReconnect tests verify behavior.
-
-                ch.Dispose();
-            }
-            finally
-            {
-                serverCert.Dispose();
-            }
-        }
-
-        [Test]
         public async Task FailoverWithDifferentEndpointSwapsLeaseAsync()
         {
             var harness = new SessionChannelHarness();

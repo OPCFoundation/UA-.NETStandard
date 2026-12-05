@@ -113,7 +113,7 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
                     }
                 });
 
-            using var subscription = new TestableSubscription(Session.DefaultSubscription);
+            using var subscription = new TestableSubscription(Session.MessageContext.Telemetry) { PublishingInterval = 1000, KeepAliveCount = 10, LifetimeCount = 1000, Priority = 255, PublishingEnabled = true };
 
             TestContext.Out.WriteLine("MaxMessageCount: {0}", subscription.MaxMessageCount);
             TestContext.Out.WriteLine(
@@ -300,14 +300,16 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             // multiple Subscriptions to enforce multiple queued publish requests
             for (int i = 0; i < subscriptions; i++)
             {
-                var s = new TestableSubscription(Session.DefaultSubscription)
+                var s = new TestableSubscription(Session.MessageContext.Telemetry)
                 {
                     SequentialPublishing = enabled,
                     KeepAliveCount = 10,
                     PublishingInterval = 100,
                     DisableMonitoredItemCache = true,
                     PublishingEnabled = false,
-                    MaxMessageCount = 1
+                    MaxMessageCount = 1,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 subscriptionList.Add(s);
             }
@@ -348,21 +350,21 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             }
 
             // track the last reported sequence number
-            subscription.FastDataChangeCallback = (s, notification, __) =>
+            subscription.NotificationMessageHandler = new NotificationMessageCallback(notification =>
             {
                 Interlocked.Increment(ref numOfNotifications);
-                if (dictionary[s.Id] > notification.SequenceNumber)
+                if (dictionary[subscription.Id] > notification.Acknowledgement.SequenceNumber)
                 {
                     TestContext.Out.WriteLine(
                         "Out of order encountered Id: {0}, {1} > {2}",
-                        s.Id,
-                        dictionary[s.Id],
-                        notification.SequenceNumber);
+                        subscription.Id,
+                        dictionary[subscription.Id],
+                        notification.Acknowledgement.SequenceNumber);
                     sequenceBroken.Set();
                     return;
                 }
-                dictionary[s.Id] = notification.SequenceNumber;
-            };
+                dictionary[subscription.Id] = notification.Acknowledgement.SequenceNumber;
+            });
 
             var stopwatch = Stopwatch.StartNew();
 
@@ -439,13 +441,16 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             {
                 for (int i = 0; i < subscriptions; i++)
                 {
-                    var subscription = new TestableSubscription(Session.DefaultSubscription)
+                    var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
                     {
                         PublishingInterval = 0,
                         DisableMonitoredItemCache = true,
                         PublishingEnabled = true,
-                        FastDataChangeCallback = (_, notification, __) =>
-                            Interlocked.Add(ref numOfNotifications, notification.MonitoredItems.Count)
+                        NotificationMessageHandler = new NotificationMessageCallback(notification =>
+                            Interlocked.Add(ref numOfNotifications, NotificationMessageCallback.DataChangeCount(notification))),
+                        KeepAliveCount = 10,
+                        LifetimeCount = 1000,
+                        Priority = 255
                     };
 
                     subscriptionList.Add(subscription);
@@ -529,10 +534,13 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
         public async Task FastKeepAliveCallbackAsync()
         {
             // add current time
-            using var subscription = new TestableSubscription(Session.DefaultSubscription)
+            using var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
             {
                 KeepAliveCount = 1,
-                PublishingInterval = 250
+                PublishingInterval = 250,
+                LifetimeCount = 1000,
+                Priority = 255,
+                PublishingEnabled = true
             };
             TestContext.Out.WriteLine("MaxMessageCount: {0}", subscription.MaxMessageCount);
             TestContext.Out.WriteLine(
@@ -568,27 +576,28 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             subscription.AddItems(list);
 
             int numOfKeepAliveNotifications = 0;
-            subscription.FastKeepAliveCallback = (_, notification) =>
+            subscription.PublishStatusChanged += (_, e) =>
             {
-                int n = Interlocked.Increment(ref numOfKeepAliveNotifications);
-                TestContext.Out.WriteLine(
-                    "KeepAliveCallback {0} next sequenceNumber {1} PublishTime {2}",
-                    n,
-                    notification.SequenceNumber,
-                    notification.PublishTime);
+                if ((e.Status & PublishStateChangedMask.KeepAlive) != 0)
+                {
+                    int n = Interlocked.Increment(ref numOfKeepAliveNotifications);
+                    TestContext.Out.WriteLine(
+                        "KeepAliveCallback {0}",
+                        n);
+                }
             };
 
             int numOfDataChangeNotifications = 0;
-            subscription.FastDataChangeCallback = (_, notification, __) =>
+            subscription.NotificationMessageHandler = new NotificationMessageCallback(notification =>
             {
                 int n = Interlocked.Increment(ref numOfDataChangeNotifications);
                 TestContext.Out.WriteLine(
                     "DataChangeCallback {0} sequenceNumber {1} PublishTime {2} Count {3}",
                     n,
-                    notification.SequenceNumber,
+                    notification.Acknowledgement.SequenceNumber,
                     notification.PublishTime,
-                    notification.MonitoredItems.Count);
-            };
+                    NotificationMessageCallback.DataChangeCount(notification));
+            });
 
             bool result = Session.AddSubscription(subscription);
             Assert.That(result, Is.True);
@@ -663,7 +672,7 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
         public async Task SetTriggeringTrackingAsync()
         {
             // Create a subscription
-            using var subscription = new Subscription(Session.DefaultSubscription)
+            using var subscription = new Subscription(Session.MessageContext.Telemetry)
             {
                 PublishingEnabled = true,
                 PublishingInterval = 1000,
@@ -761,7 +770,7 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
         [DependsOnTest(nameof(FastKeepAliveCallbackAsync), AllowFailure = true)]
         public async Task ConcurrentCreateItemsNoDuplicatesAsync()
         {
-            using var subscription = new TestableSubscription(Session.DefaultSubscription);
+            using var subscription = new TestableSubscription(Session.MessageContext.Telemetry) { PublishingInterval = 1000, KeepAliveCount = 10, LifetimeCount = 1000, Priority = 255, PublishingEnabled = true };
             Session.AddSubscription(subscription);
             await subscription.CreateAsync().ConfigureAwait(false);
 

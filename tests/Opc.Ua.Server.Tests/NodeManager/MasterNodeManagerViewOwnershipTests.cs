@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -103,7 +101,7 @@ namespace Opc.Ua.Server.Tests
                     Is.EqualTo(ObjectTypeIds.BaseObjectType));
 
                 using (var secondary = new MasterNodeManager(
-                    server.CurrentInstance, fixture.Config, null, Array.Empty<INodeManager>()))
+                    server.CurrentInstance, fixture.Config, (string?)null))
                 {
                     Assert.That(GetRoutingImage(secondary), Is.Not.SameAs(types));
                     Assert.That(GetRoutingImage(secondary).FindSuperType(ObjectTypeIds.FolderType),
@@ -140,7 +138,7 @@ namespace Opc.Ua.Server.Tests
                 var privateType = new NodeId(987654, ns);
                 TypeTable canonicalImage = GetRoutingImage(server.CurrentInstance.NodeManager);
                 using (var secondary = new MasterNodeManager(
-                    server.CurrentInstance, fixture.Config, null, Array.Empty<INodeManager>()))
+                    server.CurrentInstance, fixture.Config, (string?)null))
                 {
                     var preparation = new ChangePreparer(server.CurrentInstance);
                     using ChangePreparer.StagingServer staging = preparation.CreateServer();
@@ -207,7 +205,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A derived master's legacy handle lookup override remains in the contextual dispatch path.
+        /// A derived master's handle lookup override remains in the contextual dispatch path.
         /// </summary>
         [Test]
         public async Task DerivedMasterLookupOverrideRemainsEffectiveAsync()
@@ -243,10 +241,10 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A legacy lookup's captured context cannot retain its completed operation or superseded routing image.
+        /// A lookup override's captured context cannot retain its completed operation or superseded routing image.
         /// </summary>
         [Test]
-        public async Task CompletedLegacyLookupDoesNotRetainOperationInCapturedContextAsync()
+        public async Task CompletedLookupOverrideDoesNotRetainOperationInCapturedContextAsync()
         {
             var fixture = new ServerFixture<StandardServer>(telemetry => new StandardServer(telemetry));
             try
@@ -358,7 +356,7 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 IAsyncNodeManager manager)
-                : base(server, configuration, null, [manager], null)
+                : base(server, configuration, null, manager)
             {
             }
         }
@@ -385,14 +383,14 @@ namespace Opc.Ua.Server.Tests
                 ApplicationConfiguration configuration,
                 IAsyncNodeManager manager,
                 object handle)
-                : base(server, configuration, null, [manager], null)
+                : base(server, configuration, null, [manager])
             {
                 Manager = manager;
                 Handle = handle;
             }
 
             /// <summary>
-            /// Gets the number of legacy lookup calls.
+            /// Gets the number of lookup override calls.
             /// </summary>
             public int LookupCount { get; private set; }
 
@@ -402,12 +400,10 @@ namespace Opc.Ua.Server.Tests
             public ExecutionContext? CapturedContext { get; private set; }
 
             /// <inheritdoc/>
-            /// <remarks>Deliberately overrides the obsolete context-free override point.</remarks>
-#pragma warning disable CS0672 // Member overrides obsolete member
             public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+                OperationContext? context,
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
-#pragma warning restore CS0672 // Member overrides obsolete member
             {
                 LookupCount++;
                 CapturedContext = ExecutionContext.Capture();
@@ -428,7 +424,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Completes a scoped lookup without returning a strong reference to its service operation.
         /// </summary>
-        /// <param name="master">The master whose legacy override captures the execution context.</param>
+        /// <param name="master">The master whose override captures the execution context.</param>
         /// <param name="nodeId">The node to resolve.</param>
         /// <returns>Weak references to the completed operation and its routing image.</returns>
         /// <exception cref="InvalidOperationException">The read did not capture routes.</exception>

@@ -107,7 +107,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Matches an exact generation owner or its canonical underlying resource.
+        /// Matches the generation owner.
         /// </summary>
         /// <param name="generation">The already bound generation.</param>
         /// <param name="nodeManager">The manager emitting through that generation.</param>
@@ -115,9 +115,7 @@ namespace Opc.Ua.Server
         private static bool IsBoundSource(NodeManagerGeneration generation, IAsyncNodeManager nodeManager)
         {
             return generation.Represents(nodeManager) ||
-                (NodeManagerGenerationRegistry.IsResourceOwner(nodeManager) &&
-                    ReferenceEquals(NodeManagerGenerationRegistry.GetIdentity(generation.NodeManager),
-                        NodeManagerGenerationRegistry.GetIdentity(nodeManager)));
+                ReferenceEquals(generation.NodeManager, nodeManager);
         }
 
         /// <summary>
@@ -137,8 +135,7 @@ namespace Opc.Ua.Server
             {
                 return true;
             }
-            if (NodeManagerGenerationRegistry.IsResourceOwner(nodeManager) &&
-                routing.ContainsVisibleGenerationOwner(generation))
+            if (routing.ContainsVisibleGenerationOwner(generation))
             {
                 return true;
             }

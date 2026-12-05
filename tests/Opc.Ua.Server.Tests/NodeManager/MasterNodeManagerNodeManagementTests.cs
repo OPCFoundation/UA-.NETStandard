@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -3136,7 +3134,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
         }
 
-        private MasterNodeManager CreateMasterNodeManager(params INodeManager[] additional)
+        private MasterNodeManager CreateMasterNodeManager(params IAsyncNodeManager[] additional)
         {
             return DeterministicServerMock.CreateIsolatedMasterNodeManager(
                 m_server.CurrentInstance, m_fixture.Config, additional.ToArrayOf());
@@ -3167,26 +3165,30 @@ namespace Opc.Ua.Server.Tests
             object sourceHandle = new();
             object targetHandle = new();
 
-            manager.Setup(m => m.GetManagerHandle(sourceNodeId)).Returns(sourceHandle);
-            manager.Setup(m => m.GetManagerHandle(targetNodeId)).Returns(targetHandle);
+            manager.Setup(m => m.GetManagerHandleAsync(sourceNodeId, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<object?>(sourceHandle));
+            manager.Setup(m => m.GetManagerHandleAsync(targetNodeId, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<object?>(targetHandle));
             manager
-                .Setup(m => m.GetNodeMetadata(
+                .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
                     sourceHandle,
-                    BrowseResultMask.NodeClass))
-                .Returns(new NodeMetadata(sourceHandle, sourceNodeId)
+                    BrowseResultMask.NodeClass,
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(sourceHandle, sourceNodeId)
                 {
                     NodeClass = NodeClass.Object
-                });
+                }));
             manager
-                .Setup(m => m.GetNodeMetadata(
+                .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
                     targetHandle,
-                    BrowseResultMask.NodeClass))
-                .Returns(new NodeMetadata(targetHandle, targetNodeId)
+                    BrowseResultMask.NodeClass,
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(targetHandle, targetNodeId)
                 {
                     NodeClass = NodeClass.Object
-                });
+                }));
             manager
                 .Setup(m => m.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
@@ -3208,16 +3210,18 @@ namespace Opc.Ua.Server.Tests
         {
             var parentNodeId = new NodeId("Parent", namespaceIndex);
             object parentHandle = new();
-            manager.Setup(m => m.GetManagerHandle(parentNodeId)).Returns(parentHandle);
+            manager.Setup(m => m.GetManagerHandleAsync(parentNodeId, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<object?>(parentHandle));
             manager
-                .Setup(m => m.GetNodeMetadata(
+                .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
                     parentHandle,
-                    BrowseResultMask.NodeClass))
-                .Returns(new NodeMetadata(parentHandle, parentNodeId)
+                    BrowseResultMask.NodeClass,
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(parentHandle, parentNodeId)
                 {
                     NodeClass = NodeClass.Object
-                });
+                }));
             return parentNodeId;
         }
 
@@ -3243,7 +3247,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Combines the legacy manager contract with the asynchronous NodeManagement facet.
         /// </summary>
-        public interface INodeManagerWithNodeManagement : INodeManager, INodeManagementAsyncNodeManager;
+        public interface INodeManagerWithNodeManagement : IAsyncNodeManager, INodeManagementAsyncNodeManager;
 
         /// <summary>
         /// Standard concrete hierarchical references used by the valid-semantics test.

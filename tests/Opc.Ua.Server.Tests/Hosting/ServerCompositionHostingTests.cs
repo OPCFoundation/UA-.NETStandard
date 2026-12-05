@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -46,7 +44,6 @@ namespace Opc.Ua.Server.Tests.Hosting
             IOpcUaServerBuilder builder = null!;
             var authenticator = new AnonymousAuthenticator();
             IAsyncNodeManagerFactory asyncFactory = Mock.Of<IAsyncNodeManagerFactory>();
-            INodeManagerFactory syncFactory = Mock.Of<INodeManagerFactory>();
             Action[] calls =
             [
                 () => builder.ConfigureServerProperties(_ => { }),
@@ -57,7 +54,6 @@ namespace Opc.Ua.Server.Tests.Hosting
                 () => builder.AddStartupTask<CompositionStartupTask>(),
                 () => builder.AddStartupTask((_, _, _) => default),
                 () => builder.AddNodeManager(asyncFactory),
-                () => builder.AddNodeManager(syncFactory),
                 () => builder.AddNodeManagers((_, _) => []),
                 () => builder.ConfigureAliasNames(_ => { })
             ];
@@ -83,7 +79,6 @@ namespace Opc.Ua.Server.Tests.Hosting
                 (() => builder.AddIdentityAuthenticator(factory: null!), "factory"),
                 (() => builder.AddStartupTask(null!), "callback"),
                 (() => builder.AddNodeManager((IAsyncNodeManagerFactory)null!), "factory"),
-                (() => builder.AddNodeManager((INodeManagerFactory)null!), "factory"),
                 (() => builder.AddNodeManagers(null!), "factories"),
                 (() => builder.ConfigureAliasNames(null!), "configure")
             ];
@@ -103,7 +98,6 @@ namespace Opc.Ua.Server.Tests.Hosting
             int calls = 0;
             var authenticator = new AnonymousAuthenticator();
             IAsyncNodeManagerFactory asyncFactory = Mock.Of<IAsyncNodeManagerFactory>();
-            INodeManagerFactory syncFactory = Mock.Of<INodeManagerFactory>();
 
             Assert.That(builder.ConfigureServerProperties(_ => calls++), Is.SameAs(builder));
             Assert.That(builder.ConfigureResources(_ => calls++), Is.SameAs(builder));
@@ -121,7 +115,6 @@ namespace Opc.Ua.Server.Tests.Hosting
                 return default;
             }), Is.SameAs(builder));
             Assert.That(builder.AddNodeManager(asyncFactory), Is.SameAs(builder));
-            Assert.That(builder.AddNodeManager(syncFactory), Is.SameAs(builder));
             Assert.That(builder.AddNodeManagers((_, _) =>
             {
                 calls++;
@@ -132,10 +125,8 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             using ServiceProvider provider = builder.Services.BuildServiceProvider();
             OpcUaServerNodeManagerRegistration[] registrations = [.. provider.GetServices<OpcUaServerNodeManagerRegistration>()];
-            Assert.That(registrations, Has.Length.EqualTo(3));
+            Assert.That(registrations, Has.Length.EqualTo(2));
             Assert.That(registrations[0].AsyncFactory, Is.SameAs(asyncFactory));
-            Assert.That(registrations[0].SyncFactory, Is.Null);
-            Assert.That(registrations[1].SyncFactory, Is.SameAs(syncFactory));
             Assert.That(registrations[1].AsyncFactory, Is.Null);
             Assert.That(calls, Is.Zero, "Resolving wrappers must not execute configuration-aware callbacks.");
         }
@@ -516,37 +507,20 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         [Test]
-        public async Task SuppliedAsyncAndLegacyFactoriesCreateLiveNodesAndRemainCallerOwnedAsync()
+        public async Task SuppliedAsyncFactoryCreatesLiveNodesAndRemainsCallerOwnedAsync()
         {
             using var asyncFactory = new MarkerNodeManagerFactory("urn:composition:async-instance", 11);
-            var syncFactory = new Mock<INodeManagerFactory>(MockBehavior.Strict);
-            syncFactory.As<IDisposable>();
-            syncFactory.SetupGet(factory => factory.NamespacesUris).Returns(["urn:composition:sync-instance"]);
-            LegacyMarkerNodeManager legacyManager = null!;
-            syncFactory.Setup(factory => factory.Create(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration) =>
-                {
-                    legacyManager = new LegacyMarkerNodeManager(server, configuration);
-                    return legacyManager;
-                });
             var fixture = HostedFixture.Create(builder => builder
-                .AddNodeManager(asyncFactory)
-                .AddNodeManager(syncFactory.Object));
+                .AddNodeManager(asyncFactory));
             await using (fixture.ConfigureAwait(false))
             {
                 await fixture.StartAsync().ConfigureAwait(false);
                 AssertMarker(fixture.Context, "urn:composition:async-instance", 11);
-                AssertMarker(fixture.Context, "urn:composition:sync-instance", 22);
-                syncFactory.Verify(factory => factory.Create(
-                    It.IsAny<IServerInternal>(), fixture.Configuration), Times.Once);
             }
 
             Assert.That(asyncFactory.CreateCount, Is.EqualTo(1));
             Assert.That(asyncFactory.DisposeCount, Is.Zero);
             Assert.That(asyncFactory.Manager.Disposed, Is.True);
-            Assert.That(legacyManager.Disposed, Is.True);
-            syncFactory.As<IDisposable>().Verify(factory => factory.Dispose(), Times.Never);
         }
 
         [Test]
@@ -1596,8 +1570,6 @@ namespace Opc.Ua.Server.Tests.Hosting
             NodeId nodeId = new("Marker", checked((ushort)namespaceIndex));
             BaseVariableState node = context.FindNodeManagers<MarkerNodeManager>()
                 .Select(manager => manager.FindPredefinedNode<BaseVariableState>(nodeId))
-                .Concat(context.FindNodeManagers<LegacyMarkerNodeManager>()
-                    .Select(manager => manager.FindPredefinedNode<BaseVariableState>(nodeId)))
                 .Single(value => value != null)!;
             DataValue value = ReadValue(context, node!);
             Assert.That(value.WrappedValue.GetInt32(), Is.EqualTo(marker));
@@ -1832,41 +1804,9 @@ namespace Opc.Ua.Server.Tests.Hosting
                     externalReferences[ObjectIds.ObjectsFolder] = references;
                 }
                 references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, variable.NodeId));
-                await AddPredefinedNodeAsync(SystemContext, variable, cancellationToken).ConfigureAwait(false);
-            }
-
-            protected override void Dispose(bool disposing)
-            {
-                if (disposing)
-                {
-                    Disposed = true;
-                }
-                base.Dispose(disposing);
-            }
-        }
-
-        private sealed class LegacyMarkerNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration) :
-            CustomNodeManager2(server, configuration, NullLogger.Instance, "urn:composition:sync-instance")
-        {
-            public bool Disposed { get; private set; }
-
-            public override void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
-            {
-                var variable = new BaseDataVariableState(null)
-                {
-                    NodeId = new NodeId("Marker", NamespaceIndex),
-                    BrowseName = new QualifiedName("Marker", NamespaceIndex),
-                    DisplayName = LocalizedText.From("Legacy Marker"),
-                    TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
-                    DataType = DataTypeIds.Int32,
-                    ValueRank = ValueRanks.Scalar,
-                    AccessLevel = AccessLevels.CurrentRead,
-                    UserAccessLevel = AccessLevels.CurrentRead,
-                    Value = 22
-                };
-                AddPredefinedNode(SystemContext, variable);
+                await AddPredefinedNodeAsync(
+                    SystemContext, variable, PredefinedNodeRegistration.TopLevel, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             protected override void Dispose(bool disposing)

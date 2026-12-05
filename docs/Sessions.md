@@ -65,7 +65,7 @@ Everything below explains how these pieces fit together.
   - [Shared retry budget with `ManagedSession`](#shared-retry-budget-with-managedsession)
   - [Diagnostics surface contract — what tags and structured log fields carry](#diagnostics-surface-contract--what-tags-and-structured-log-fields-carry)
   - [DI registration](#di-registration)
-  - [Migrating from `AttachChannel` / `DetachChannel`](#migrating-from-attachchannel--detachchannel)
+  - [Channel ownership](#channel-ownership)
   - [Testing the channel manager](#testing-the-channel-manager)
 - [5. Subscription engines](#5-subscription-engines)
   - [`ClassicSubscriptionEngine`](#classicsubscriptionengine)
@@ -1349,18 +1349,12 @@ The `Func<CancellationToken, Task<ManagedSession>>` registration is different: i
 caches one connected session. Repeated awaits return that same instance; use it
 for a single fixed endpoint, not to create independently owned sessions.
 
-### Migrating from `AttachChannel` / `DetachChannel`
+### Channel ownership
 
-`IClientBase.AttachChannel(ITransportChannel)` and `DetachChannel()`
-are marked `[Obsolete]` but remain functional. Migration path:
+The channel manager owns the channel:
 
 ```csharp
-// Old: manually managed channel
-ITransportChannel ch = await UaChannelBase.CreateUaBinaryChannelAsync(...);
-var session = new Session(ch, config, endpoint);
-await session.OpenAsync(...);
-
-// New: channel manager owns the channel; sessions share it
+// The channel manager owns the channel; sessions share it
 var manager = new ClientChannelManager(config, telemetry);
 Session session = await Session.CreateAsync(manager, config, endpoint, ...);
 ```

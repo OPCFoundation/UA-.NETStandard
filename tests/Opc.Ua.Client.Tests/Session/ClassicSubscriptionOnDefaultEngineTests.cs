@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client.Tests.Stack.Client.Fakes;
+using Opc.Ua.Client.TestFramework;
 
 #pragma warning disable CS0618 // tests exercise the obsolete classic API
 
@@ -163,14 +164,15 @@ namespace Opc.Ua.Client.Tests
             session.MaxPublishRequestCount = 1;
 
             var delivered = new ConcurrentQueue<uint>();
-            using var subscription = new Subscription(session.DefaultSubscription)
+            using var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 PublishingInterval = 1000,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
                 PublishingEnabled = true,
                 DisableMonitoredItemCache = true,
-                FastDataChangeCallback = (_, notification, _) => delivered.Enqueue(notification.SequenceNumber)
+                NotificationMessageHandler = new NotificationMessageCallback(notification => delivered.Enqueue(notification.Acknowledgement.SequenceNumber)),
+                Priority = 255
             };
 
             await session.OpenAsync("classic-on-default", new UserIdentity(), ct).ConfigureAwait(false);
@@ -267,13 +269,14 @@ namespace Opc.Ua.Client.Tests
             session.OperationTimeout = kOperationTimeout;
 
             // The keep-alive period (20 s) is longer than the operation timeout.
-            using var subscription = new Subscription(session.DefaultSubscription)
+            using var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 PublishingInterval = 2000,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
                 PublishingEnabled = true,
-                DisableMonitoredItemCache = true
+                DisableMonitoredItemCache = true,
+                Priority = 255
             };
 
             await session.OpenAsync("classic-hint", new UserIdentity(), ct).ConfigureAwait(false);
@@ -416,19 +419,21 @@ namespace Opc.Ua.Client.Tests
                 engineFactory: DefaultSubscriptionEngineFactory.Instance);
             target.MinPublishRequestCount = 1;
             target.MaxPublishRequestCount = 1;
-            using var local = new Subscription(target.DefaultSubscription)
+            using var local = new Subscription(target.MessageContext.Telemetry)
             {
                 PublishingInterval = 1000,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
-                PublishingEnabled = true
+                PublishingEnabled = true,
+                Priority = 255
             };
-            using var transferred = new Subscription(origin.DefaultSubscription)
+            using var transferred = new Subscription(origin.MessageContext.Telemetry)
             {
                 PublishingInterval = 1000,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
-                PublishingEnabled = true
+                PublishingEnabled = true,
+                Priority = 255
             };
             try
             {

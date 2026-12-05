@@ -8,7 +8,7 @@
   <PropertyGroup>
     <AssemblyName>$(AssemblyPrefix).MigrationAnalyzer</AssemblyName>
     <RootNamespace>Opc.Ua.MigrationAnalyzer</RootNamespace>
-    <Description>OPC UA .NET Standard migration analyzers and code fixers (1.5.378 to 2.0).</Description>
+    <Description>OPC UA .NET Standard migration analyzers and code fixers (2.0 to 2.1).</Description>
     <MigrationAnalyzerDirectory>$(MSBuildThisFileDirectory)</MigrationAnalyzerDirectory>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <!-- RS1007: localizable resources not required for internal analyzer messages.

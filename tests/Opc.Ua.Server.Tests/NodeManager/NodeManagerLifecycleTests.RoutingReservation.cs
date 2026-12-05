@@ -159,7 +159,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(GetBranchRegistrations(lifecycle).Count, Is.EqualTo(2));
             NodeId root = new(kRootNodeId,
                 (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri));
-            (_, IAsyncNodeManager? owner) = await master.GetManagerHandleAsync(root, timeout.Token)
+            (_, IAsyncNodeManager? owner) = await ((IMasterNodeManager)master).GetManagerHandleAsync(root, timeout.Token)
                 .ConfigureAwait(false);
             Assert.That(owner, register ? Is.SameAs(survivor.NodeManager) : Is.Null);
             Assert.That(lifecycle.Revision, Is.EqualTo(revision + 1));

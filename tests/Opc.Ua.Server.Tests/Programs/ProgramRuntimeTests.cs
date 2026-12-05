@@ -40,20 +40,34 @@ namespace Opc.Ua.Server.Tests.Programs
             await using Fixture fixture = await Fixture.CreateAsync(diagnostics: true).ConfigureAwait(false);
             await fixture.CallAsync(ProgramControlMethod.Start, ProgramState.Running).ConfigureAwait(false);
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            // the registry decides an Access Token before the handler; without authenticators it declines.
-            server.Setup(s => s.IdentityRegistry).Returns(new Opc.Ua.Identity.ServerIdentityRegistry());
+            var identity = new RoleBasedIdentity(new UserIdentity("diagnostic-reader", [1]),
+                securityAdmin ? [Role.SecurityAdmin] : [Role.AuthenticatedUser], server.Object.NamespaceUris);
+            // the identity registry decides the Access Token of the Session-less request.
+            var authenticator = new Mock<IUserTokenAuthenticator>();
+            authenticator.Setup(a => a.TokenType).Returns(UserTokenType.IssuedToken);
+            authenticator.Setup(a => a.IssuedTokenProfileUri).Returns(Profiles.JwtUserToken);
+            authenticator
+                .Setup(a => a.AuthenticateAsync(
+                    It.IsAny<AuthenticationContext>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<AuthenticationResult>(
+                    AuthenticationResult.Accept(identity)));
+            server.Setup(s => s.IdentityRegistry)
+                .Returns(new ServerIdentityRegistry(authenticator.Object));
             using (queues)
             using (var sessions = new SessionManager(server.Object, new ApplicationConfiguration
             {
                 ServerConfiguration = new ServerConfiguration()
-            }))
+            })
             {
-                var identity = new RoleBasedIdentity(new UserIdentity("diagnostic-reader", [1]),
-                    securityAdmin ? [Role.SecurityAdmin] : [Role.AuthenticatedUser], server.Object.NamespaceUris);
-                sessions.ValidateSessionLessRequest += (_, args) => args.Identity = identity;
+                SessionlessInvocation = new SessionlessInvocationOptions()
+            })
+            {
+                // An Access Token needs a confidential channel: a signed-only channel is HTTPS here.
                 var channel = new SecureChannelContext("diagnostic-sessionless", new EndpointDescription
                 {
-                    EndpointUrl = "opc.tcp://localhost/diagnostic-sessionless",
+                    EndpointUrl = mode == MessageSecurityMode.SignAndEncrypt
+                        ? "opc.tcp://localhost/diagnostic-sessionless"
+                        : "https://localhost/diagnostic-sessionless",
                     TransportProfileUri = Profiles.UaTcpTransport,
                     SecurityMode = mode
                 }, RequestEncoding.Binary);

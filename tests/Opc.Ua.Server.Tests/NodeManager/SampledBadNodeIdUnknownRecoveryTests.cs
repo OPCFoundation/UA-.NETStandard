@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -34,18 +33,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     server.Object,
                     CreateConfiguration(),
                     logger.Object);
-                var asyncManager = new AsyncNodeManagerAdapter(manager);
                 NodeId nodeId = manager.UnresolvableNodeId;
-                using DataChangeMonitoredItem item = CreateMonitoredItem(server.Object, asyncManager, nodeId);
+                using DataChangeMonitoredItem item = CreateMonitoredItem(server.Object, manager, nodeId);
 
                 manager.NodeIsResolvable = false;
                 (DataValue badValue, ServiceResult badError) =
-                    await SampleAsync(asyncManager, nodeId).ConfigureAwait(false);
+                    await SampleAsync(manager, nodeId).ConfigureAwait(false);
                 item.AsData().QueueValue(badValue, badError);
 
                 manager.NodeIsResolvable = true;
                 (DataValue goodValue, ServiceResult goodError) =
-                    await SampleAsync(asyncManager, nodeId).ConfigureAwait(false);
+                    await SampleAsync(manager, nodeId).ConfigureAwait(false);
                 item.AsData().QueueValue(goodValue, goodError);
 
                 var notifications = new Queue<MonitoredItemNotification>();
@@ -89,13 +87,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// Runs the same read and queue sequence that SamplingGroup performs per sample.
         /// </summary>
         private static async Task<(DataValue Value, ServiceResult Error)> SampleAsync(
-            AsyncNodeManagerAdapter manager,
+            UnresolvableNodeManager manager,
             NodeId nodeId)
         {
-            var nodesToRead = new List<ReadValueId>
-            {
-                new() { NodeId = nodeId, AttributeId = Attributes.Value }
-            };
+            ArrayOf<ReadValueId> nodesToRead =
+            [
+                new ReadValueId { NodeId = nodeId, AttributeId = Attributes.Value }
+            ];
             var values = new List<DataValue> { default };
             var errors = new List<ServiceResult> { null! };
 
@@ -158,7 +156,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// A NodeManager whose node resolves through the unvalidated handle path, so a
         /// read reports Bad_NodeIdUnknown while the node cannot be resolved.
         /// </summary>
-        private sealed class UnresolvableNodeManager : CustomNodeManager2
+        private sealed class UnresolvableNodeManager : AsyncCustomNodeManager
         {
             public UnresolvableNodeManager(
                 IServerInternal server,
@@ -181,34 +179,37 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public bool NodeIsResolvable { get; set; }
 
-            protected override NodeHandle GetManagerHandle(
+            protected override ValueTask<NodeHandle> GetManagerHandleAsync(
                 ServerSystemContext context,
                 NodeId nodeId,
-                IDictionary<NodeId, NodeState> cache)
+                IDictionary<NodeId, NodeState> cache,
+                CancellationToken cancellationToken = default)
             {
                 if (!IsNodeIdInNamespace(nodeId) || nodeId != UnresolvableNodeId)
                 {
-                    return null!;
+                    return new ValueTask<NodeHandle>((NodeHandle)null!);
                 }
 
                 // Report an unvalidated handle so the read has to resolve the node,
                 // exactly like a NodeManager that serves component paths.
-                return new NodeHandle { NodeId = nodeId, Node = null!, Validated = false };
+                return new ValueTask<NodeHandle>(
+                    new NodeHandle { NodeId = nodeId, Node = null!, Validated = false });
             }
 
-            protected override NodeState ValidateNode(
+            protected override ValueTask<NodeState> ValidateNodeAsync(
                 ServerSystemContext context,
                 NodeHandle handle,
-                IDictionary<NodeId, NodeState> cache)
+                IDictionary<NodeId, NodeState> cache,
+                CancellationToken cancellationToken = default)
             {
                 if (!NodeIsResolvable)
                 {
-                    return null!;
+                    return new ValueTask<NodeState>((NodeState)null!);
                 }
 
                 handle.Node = m_node;
                 handle.Validated = true;
-                return m_node;
+                return new ValueTask<NodeState>(m_node);
             }
 
             private readonly BaseDataVariableState m_node;
