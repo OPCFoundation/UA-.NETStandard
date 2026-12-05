@@ -321,7 +321,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return default;
                 };
             }
-            LifecycleResult result = await prepared.CommitAsync(_ => default, () =>
+            // Idle sessions are not replayed into published generations: activate the fixture session while the
+            // commit runs so the committed binding callback is reached.
+            LifecycleResult result = await prepared.CommitAsync(
+                async token =>
+                {
+                    if (reconcile)
+                    {
+                        await BindFixtureSessionAsync(token).ConfigureAwait(false);
+                    }
+                }, () =>
             {
                 if (!reconcile)
                 {

@@ -91,6 +91,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         /// <summary>
         /// A failed continuation in one session does not prevent independent sessions from being cleaned.
+        /// Retirement reaches the sessions that stored the generation's points without listing every session.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
@@ -116,13 +117,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             secondPoints.SaveHistory(secondPoint.Object);
             firstPoints.BindHistoryGeneration(new ByteString(firstPoint.Object.Id.ToByteArray()), retired.Generation);
             secondPoints.BindHistoryGeneration(new ByteString(secondPoint.Object.Id.ToByteArray()), retired.Generation);
-            var firstSession = new Mock<ISession>();
-            var secondSession = new Mock<ISession>();
-            firstSession.SetupGet(value => value.ContinuationPoints).Returns(firstPoints);
-            secondSession.SetupGet(value => value.ContinuationPoints).Returns(secondPoints);
-            Mock.Get(context.Server.Object.SessionManager)
-                .Setup(value => value.GetSessions())
-                .Returns([firstSession.Object, secondSession.Object]);
+            Assert.That(retired.Generation.ContinuationHolders, Is.EquivalentTo(new[] { firstPoints, secondPoints }));
             retired.Generation.Gate.Retire();
             reclaimer.Enqueue([retired]);
             reclaimer.Activate([retired]);
@@ -148,9 +143,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 context.Host.Verify(value => value.DestroyAddressSpaceAsync(
                     retired.NodeManager, It.IsAny<CancellationToken>()), Times.Never);
 
-                Mock.Get(context.Server.Object.SessionManager)
-                    .Setup(value => value.GetSessions())
-                    .Returns([]);
                 ArrayOf<NodeManagerCleanupFailure> retained = NodeManagerCleanupRecovery.CaptureFailures(
                     (INodeManagerCleanupParticipant)retired.Generation);
                 Assert.That(retained.Count, Is.EqualTo(secondFails ? 2 : 1));
@@ -162,12 +154,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 secondPoint.Verify(value => value.Dispose(), Times.Once);
                 context.Host.Verify(value => value.DestroyAddressSpaceAsync(
                     retired.NodeManager, It.IsAny<CancellationToken>()), Times.Never);
+                Mock.Get(context.Server.Object.SessionManager).Verify(value => value.GetSessions(), Times.Never);
             }
             finally
             {
                 firstPoints.Clear();
                 secondPoints.Clear();
             }
+            Assert.That(retired.Generation.ContinuationHolders, Is.Empty, "Closed sessions leave the holder set.");
         }
 
         /// <summary>

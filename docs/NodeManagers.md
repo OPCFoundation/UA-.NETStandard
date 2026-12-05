@@ -1157,6 +1157,16 @@ execution-context flow is not suppressed or treated as a revocable lifetime leas
 
 #### Session binding and shutdown ordering
 
+A generation binds a session when the session is activated or reactivated while the generation is
+live, or while the commit that publishes the generation is in progress. Publishing a generation
+does not replay `SessionActivatedAsync` for idle sessions that are already open, so publication
+and retirement cost the same however many idle sessions the server holds. Retirement calls
+`SessionClosingAsync` only for the sessions bound to the retiring generation, and closing a session
+still notifies every live manager. A manager that keeps
+session-scoped state must release it in `DeleteAddressSpaceAsync` as well, because a session
+that only sent requests to it is not bound to it. Retirement likewise invalidates only the
+continuation points that the retiring generation issued, through the sessions that stored them.
+
 Successfully reactivating a live session with a new effective identity refreshes each generation's binding
 through `SessionActivatedAsync`, without invoking `SessionClosingAsync`. Session-scoped state,
 including staged PushManagement transactions, survives reactivation. Closing, replacing, or
