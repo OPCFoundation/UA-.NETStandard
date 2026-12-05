@@ -1340,12 +1340,12 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 builder.WithIdentityProvider(identityProvider);
             }
-#pragma warning disable CS0618 // Legacy eager identity remains supported when no provider is configured.
             else if (sessionOptions.Identity != null)
             {
+                // A ManagedSessionBuilder.WithUserIdentity(...).Build() snapshot
+                // carries its eager identity; keep it when no provider is configured.
                 builder.WithUserIdentity(sessionOptions.Identity);
             }
-#pragma warning restore CS0618
 
             TimeProvider? timeProvider =
                 sessionOptions.TimeProvider ?? sp.GetService<TimeProvider>();

@@ -161,11 +161,13 @@ namespace Opc.Ua.Subscriptions.Durable.Tests
             uint expectedHours,
             uint expectedLifetime)
         {
-            using var subscription = new TestableSubscription(Session.DefaultSubscription)
+            using var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
             {
                 KeepAliveCount = keepAliveCount,
                 LifetimeCount = lifetimeCount,
-                PublishingInterval = publishingInterval
+                PublishingInterval = publishingInterval,
+                Priority = 255,
+                PublishingEnabled = true
             };
 
             Assert.That(Session.AddSubscription(subscription), Is.True);
@@ -267,11 +269,13 @@ namespace Opc.Ua.Subscriptions.Durable.Tests
         [DependsOnTest(nameof(TestRevisedQueueSizeAsync), AllowFailure = true)]
         public async Task SetSubscriptionDurableFailsWhenMIExistsAsync()
         {
-            using var subscription = new TestableSubscription(Session.DefaultSubscription)
+            using var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
             {
                 KeepAliveCount = 100u,
                 LifetimeCount = 100u,
-                PublishingInterval = 900
+                PublishingInterval = 900,
+                Priority = 255,
+                PublishingEnabled = true
             };
 
             Assert.That(Session.AddSubscription(subscription), Is.True);
@@ -306,11 +310,13 @@ namespace Opc.Ua.Subscriptions.Durable.Tests
         [DependsOnTest(nameof(SetSubscriptionDurableFailsWhenMIExistsAsync), AllowFailure = true)]
         public async Task SetSubscriptionDurableFailsWhenSubscriptionDoesNotExistAsync()
         {
-            using var subscription = new TestableSubscription(Session.DefaultSubscription)
+            using var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
             {
                 KeepAliveCount = 100u,
                 LifetimeCount = 100u,
-                PublishingInterval = 900
+                PublishingInterval = 900,
+                Priority = 255,
+                PublishingEnabled = true
             };
 
             Assert.That(Session.AddSubscription(subscription), Is.True);
@@ -355,12 +361,14 @@ namespace Opc.Ua.Subscriptions.Durable.Tests
             const uint expectedHours = 1;
             const uint expectedLifetime = 36000;
 
-            using var subscription = new TestableSubscription(Session.DefaultSubscription)
+            using var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
             {
                 KeepAliveCount = keepAliveCount,
                 LifetimeCount = lifetimeCount,
                 PublishingInterval = publishingInterval,
-                MinLifetimeInterval = 1500
+                MinLifetimeInterval = 1500,
+                Priority = 255,
+                PublishingEnabled = true
             };
 
             subscription.StateChanged += (s, e) =>
@@ -616,11 +624,13 @@ namespace Opc.Ua.Subscriptions.Durable.Tests
 
         private async Task<TestableSubscription> CreateDurableSubscriptionAsync()
         {
-            var subscription = new TestableSubscription(Session.DefaultSubscription)
+            var subscription = new TestableSubscription(Session.MessageContext.Telemetry)
             {
                 KeepAliveCount = 100u,
                 LifetimeCount = 100u,
-                PublishingInterval = 900
+                PublishingInterval = 900,
+                Priority = 255,
+                PublishingEnabled = true
             };
 
             Assert.That(Session.AddSubscription(subscription), Is.True);

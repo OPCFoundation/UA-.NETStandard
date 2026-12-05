@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Exercises intentionally retained synchronous compatibility.
-// TODO: Remove the legacy cases when the synchronous API is removed.
-
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -306,9 +303,8 @@ namespace Opc.Ua.Server.Tests
         /// Keeps lifecycle contributions tied to routing while explicit registrations, including
         /// managers outside the lifecycle, stay owned by their caller.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task NodeManagerContributionsFollowRoutingWithoutExplicitOwnershipAsync(bool synchronous)
+        [Test]
+        public async Task NodeManagerContributionsFollowRoutingWithoutExplicitOwnershipAsync()
         {
             ArrayOf<string> profiles = default;
             var diagnostics = new Mock<IDiagnosticsNodeManager>();
@@ -320,21 +316,9 @@ namespace Opc.Ua.Server.Tests
                 .Returns(default(ValueTask));
             var previous = new Mock<IAsyncNodeManager>();
             var replacement = new Mock<IAsyncNodeManager>();
-            Mock<IConformanceContributor> previousContributor;
-            if (synchronous)
-            {
-                var sync = new Mock<INodeManager>();
-                previousContributor = sync.As<IConformanceContributor>();
-                previousContributor.SetupGet(value => value.ConformanceUnits).Returns([new("Previous Unit")]);
-                previousContributor.SetupGet(value => value.ServerProfiles).Returns(["urn:profile:previous"]);
-                previous.SetupGet(value => value.SyncNodeManager).Returns(sync.Object);
-            }
-            else
-            {
-                previousContributor = previous.As<IConformanceContributor>();
-                previousContributor.SetupGet(value => value.ConformanceUnits).Returns([new("Previous Unit")]);
-                previousContributor.SetupGet(value => value.ServerProfiles).Returns(["urn:profile:previous"]);
-            }
+            Mock<IConformanceContributor> previousContributor = previous.As<IConformanceContributor>();
+            previousContributor.SetupGet(value => value.ConformanceUnits).Returns([new("Previous Unit")]);
+            previousContributor.SetupGet(value => value.ServerProfiles).Returns(["urn:profile:previous"]);
             replacement.As<IConformanceContributor>()
                 .SetupGet(value => value.ConformanceUnits).Returns([new("Replacement Unit")]);
             replacement.As<IConformanceContributor>()

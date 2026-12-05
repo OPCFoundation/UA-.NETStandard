@@ -591,17 +591,6 @@ namespace Opc.Ua
         /// <summary>
         /// Creates the message context from the configuration.
         /// </summary>
-        /// <param name="clonedFactory">This parameter is obsolete and ignored. A new factory instance is always created.</param>
-        /// <returns>A new instance of a ServiceMessageContext object.</returns>
-        [Obsolete("Use CreateMessageContext() without parameters or CreateMessageContext(IEncodeableFactory) instead.")]
-        public ServiceMessageContext CreateMessageContext(bool clonedFactory)
-        {
-            return CreateMessageContext(null);
-        }
-
-        /// <summary>
-        /// Creates the message context from the configuration.
-        /// </summary>
         /// <returns>A new instance of a ServiceMessageContext object with a new encodeable factory.</returns>
         public ServiceMessageContext CreateMessageContext()
         {
@@ -638,21 +627,6 @@ namespace Opc.Ua
         /// <param name="sectionName">Name of configuration section for the current application's
         /// default configuration containing <see cref="ConfigurationLocation"/>.</param>
         /// <param name="applicationType">Type of the application.</param>
-        /// <returns>Application configuration</returns>
-        [Obsolete("Use LoadAsync instead.")]
-        public static Task<ApplicationConfiguration> Load(
-            string sectionName,
-            ApplicationType applicationType)
-        {
-            return LoadAsync(sectionName, applicationType, LoggerUtils.Null.Logger, null);
-        }
-
-        /// <summary>
-        /// Loads and validates the application configuration from a configuration section.
-        /// </summary>
-        /// <param name="sectionName">Name of configuration section for the current application's
-        /// default configuration containing <see cref="ConfigurationLocation"/>.</param>
-        /// <param name="applicationType">Type of the application.</param>
         /// <param name="logger">A contextual logger to log to</param>
         /// <param name="telemetry">The telemetry context to use to create obvservability instruments</param>
         /// <param name="ct"></param>
@@ -671,23 +645,6 @@ namespace Opc.Ua
                 logger,
                 telemetry,
                 ct);
-        }
-
-        /// <summary>
-        /// Loads and validates the application configuration from a configuration section.
-        /// </summary>
-        /// <param name="sectionName">Name of configuration section for the current application's
-        /// default configuration containing <see cref="ConfigurationLocation"/>.</param>
-        /// <param name="applicationType">A description for the ApplicationType DataType.</param>
-        /// <param name="systemType">A user type of the configuration instance.</param>
-        /// <returns>Application configuration</returns>
-        [Obsolete("Use LoadAsync instead.")]
-        public static Task<ApplicationConfiguration> Load(
-            string sectionName,
-            ApplicationType applicationType,
-            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type systemType)
-        {
-            return LoadAsync(sectionName, applicationType, systemType, LoggerUtils.Null.Logger, null);
         }
 
         /// <summary>
@@ -780,22 +737,6 @@ namespace Opc.Ua
         /// <param name="file">The file.</param>
         /// <param name="applicationType">Type of the application.</param>
         /// <param name="systemType">Type of the system.</param>
-        /// <returns>Application configuration</returns>
-        [Obsolete("Use LoadAsync instead.")]
-        public static Task<ApplicationConfiguration> Load(
-            FileInfo file,
-            ApplicationType applicationType,
-            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType)
-        {
-            return LoadAsync(file, applicationType, systemType, null);
-        }
-
-        /// <summary>
-        /// Loads and validates the application configuration from a configuration section.
-        /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="applicationType">Type of the application.</param>
-        /// <param name="systemType">Type of the system.</param>
         /// <param name="telemetry">The telemetry context to use to create obvservability instruments</param>
         /// <param name="ct"></param>
         /// <returns>Application configuration</returns>
@@ -807,32 +748,6 @@ namespace Opc.Ua
             CancellationToken ct = default)
         {
             return LoadAsync(file, applicationType, systemType, true, telemetry, ct: ct);
-        }
-
-        /// <summary>
-        /// Loads and validates the application configuration from a configuration section.
-        /// </summary>
-        /// <param name="file">The file.</param>
-        /// <param name="applicationType">Type of the application.</param>
-        /// <param name="systemType">Type of the system.</param>
-        /// <param name="applyTraceSettings">Retained for backward compatibility; ignored.</param>
-        /// <param name="certificatePasswordProvider">The certificate password provider.</param>
-        /// <returns>Application configuration</returns>
-        [Obsolete("Use LoadAsync instead.")]
-        public static Task<ApplicationConfiguration> Load(
-            FileInfo file,
-            ApplicationType applicationType,
-            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
-            bool applyTraceSettings,
-            ICertificatePasswordProvider? certificatePasswordProvider = null)
-        {
-            return LoadAsync(
-                file,
-                applicationType,
-                systemType,
-                applyTraceSettings,
-                null,
-                certificatePasswordProvider);
         }
 
         /// <summary>
@@ -886,32 +801,6 @@ namespace Opc.Ua
             configuration.SourceFilePath = file.FullName;
 
             return configuration;
-        }
-
-        /// <summary>
-        /// Loads and validates the application configuration from a configuration section.
-        /// </summary>
-        /// <param name="stream">The stream.</param>
-        /// <param name="applicationType">Type of the application.</param>
-        /// <param name="systemType">Type of the system.</param>
-        /// <param name="applyTraceSettings">Retained for backward compatibility; ignored.</param>
-        /// <param name="certificatePasswordProvider">The certificate password provider.</param>
-        /// <returns>Application configuration</returns>
-        [Obsolete("Use LoadAsync instead.")]
-        public static Task<ApplicationConfiguration> Load(
-            Stream stream,
-            ApplicationType applicationType,
-            [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type? systemType,
-            bool applyTraceSettings,
-            ICertificatePasswordProvider? certificatePasswordProvider = null)
-        {
-            return LoadAsync(
-                stream,
-                applicationType,
-                systemType,
-                applyTraceSettings,
-                null,
-                certificatePasswordProvider);
         }
 
         /// <summary>
@@ -1120,16 +1009,6 @@ namespace Opc.Ua
         /// Ensures that the application configuration is valid.
         /// </summary>
         /// <param name="applicationType">Type of the application.</param>
-        [Obsolete("Use ValidateAsync instead.")]
-        public virtual Task Validate(ApplicationType applicationType)
-        {
-            return ValidateAsync(applicationType);
-        }
-
-        /// <summary>
-        /// Ensures that the application configuration is valid.
-        /// </summary>
-        /// <param name="applicationType">Type of the application.</param>
         /// <param name="ct">Cancellation token to cancel action</param>
         /// <exception cref="ServiceResultException"></exception>
         public virtual async Task ValidateAsync(
@@ -1215,17 +1094,13 @@ namespace Opc.Ua
                 DiscoveryServerConfiguration.Validate();
             }
 
-            // toggle the state of the hi-res clock.
-#pragma warning disable CS0618 // Type / member is obsolete.
-            HiResClock.Disabled = DisableHiResClock;
-
-            if (HiResClock.Disabled &&
+            // a disabled hi-res clock keeps the coarser publishing resolution.
+            if (DisableHiResClock &&
                 ServerConfiguration != null &&
                 ServerConfiguration.PublishingResolution < 50)
             {
                 ServerConfiguration.PublishingResolution = 50;
             }
-#pragma warning restore CS0618
 
             // Eagerly create a CertificateManager from the security
             // configuration so consumers (Session, ClientChannelManager,

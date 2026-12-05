@@ -126,8 +126,7 @@ namespace Opc.Ua.Server
         IRoleManager RoleManager { get; }
 
         /// <summary>
-        /// The registry that validates user identity tokens before falling back
-        /// to the legacy <c>SessionManager.ImpersonateUser</c> event. Integrators
+        /// The registry that validates user identity tokens. Integrators
         /// add authenticators to the default registry rather than replacing it;
         /// see <c>ServerIdentityRegistryExtensions.RegisterDefaultAuthenticators</c>.
         /// </summary>

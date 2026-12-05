@@ -74,11 +74,7 @@ namespace Opc.Ua.Server
                     {
                         continue;
                     }
-                    INodeManagerOverrideBrowseCapability? capability =
-                        identity as INodeManagerOverrideBrowseCapability ??
-                        (NodeManagerGenerationRegistry.IsStandardAdapter(identity)
-                            ? identity.SyncNodeManager as INodeManagerOverrideBrowseCapability
-                            : null);
+                    var capability = identity as INodeManagerOverrideBrowseCapability;
                     if (capability is null || !capability.SupportsOverrideBrowse(targets))
                     {
                         throw new NotSupportedException(

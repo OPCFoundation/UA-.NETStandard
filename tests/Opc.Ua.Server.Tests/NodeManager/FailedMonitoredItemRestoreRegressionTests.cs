@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -19,21 +17,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed class FailedMonitoredItemRestoreRegressionTests
     {
         /// <summary>
-        /// Verifies duplicate restore rejection across node-manager and sampling-group implementations.
+        /// Verifies duplicate restore rejection across monitored-item manager implementations.
         /// </summary>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public void DuplicateRestoreDoesNotReportSuccessOrRaiseCreated(
-            bool asynchronous,
-            bool samplingGroups)
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DuplicateRestoreDoesNotReportSuccessOrRaiseCreated(bool samplingGroups)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
-            using (IRestoreHooks manager = asynchronous
-                ? new AsyncHooks(server.Object, samplingGroups)
-                : new SyncHooks(server.Object, samplingGroups))
+            using (IRestoreHooks manager = new AsyncHooks(server.Object, samplingGroups))
             {
                 StoredMonitoredItem stored = CreateStored(41);
                 Assert.That(manager.Restore(stored, out IMonitoredItem original), Is.True);
@@ -93,7 +85,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Unifies observable restoration behavior across synchronous and asynchronous node managers.
+        /// Exposes the observable restoration behavior of the node manager under test.
         /// </summary>
         private interface IRestoreHooks : IDisposable
         {
@@ -116,55 +108,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Gets the item registered under the specified identifier.
             /// </summary>
             IMonitoredItem GetItem(uint id);
-        }
-
-        /// <summary>
-        /// Exposes synchronous node-manager restoration and accepted-item callback counts.
-        /// </summary>
-        private sealed class SyncHooks : CustomNodeManager2, IRestoreHooks
-        {
-            /// <summary>
-            /// Creates a synchronous manager using the requested sampling-group implementation.
-            /// </summary>
-            public SyncHooks(IServerInternal server, bool samplingGroups)
-                : base(
-                    server,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    samplingGroups,
-                    NullLogger.Instance,
-                    "urn:tests:sync-restore")
-            {
-            }
-
-            /// <inheritdoc/>
-            public int CreatedCount { get; private set; }
-
-            /// <inheritdoc/>
-            public int Count => MonitoredItems.Count;
-
-            /// <inheritdoc/>
-            public bool Restore(IStoredMonitoredItem stored, out IMonitoredItem item)
-            {
-                return RestoreMonitoredItem(
-                    SystemContext, CreateHandle(stored), stored, new UserIdentity(), out item!);
-            }
-
-            /// <inheritdoc/>
-            public IMonitoredItem GetItem(uint id)
-            {
-                return MonitoredItems[id];
-            }
-
-            /// <summary>
-            /// Counts creation notifications after the synchronous manager accepts a restored item.
-            /// </summary>
-            protected override void OnMonitoredItemCreated(
-                ServerSystemContext context,
-                NodeHandle handle,
-                ISampledDataChangeMonitoredItem monitoredItem)
-            {
-                CreatedCount++;
-            }
         }
 
         /// <summary>

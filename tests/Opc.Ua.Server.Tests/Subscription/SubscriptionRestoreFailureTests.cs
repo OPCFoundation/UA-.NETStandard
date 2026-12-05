@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -415,13 +413,12 @@ namespace Opc.Ua.Server.Tests
             AssertMonitoredItems(fixture, 43, 1003);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task FailedCreationOfARestoredItemKeepsItsPersistedQueueAsync(bool asynchronous)
+        [Test]
+        public async Task FailedCreationOfARestoredItemKeepsItsPersistedQueueAsync()
         {
             var queues = new PersistentQueues();
             queues.SeedDataChangeQueue(1002);
-            ICreationFailingNodeManager? owner = null;
+            AsyncCreationFailingNodeManager? owner = null;
             using var fixture = new Fixture(
                 store =>
                 {
@@ -434,15 +431,9 @@ namespace Opc.Ua.Server.Tests
                 },
                 createNodeManager: server =>
                 {
-                    if (asynchronous)
-                    {
-                        var manager = new AsyncCreationFailingNodeManager(server) { FailCreationOf = 1002 };
-                        owner = manager;
-                        return manager;
-                    }
-                    var synchronous = new SyncCreationFailingNodeManager(server) { FailCreationOf = 1002 };
-                    owner = synchronous;
-                    return synchronous.ToAsyncNodeManager();
+                    var manager = new AsyncCreationFailingNodeManager(server) { FailCreationOf = 1002 };
+                    owner = manager;
+                    return manager;
                 });
 
             // The node manager releases the item, and with it the restored queue, when
@@ -805,8 +796,7 @@ namespace Opc.Ua.Server.Tests
                     null,
                     (nodeManager ?? createNodeManager?.Invoke(server.Object)) is IAsyncNodeManager owner
                         ? [owner]
-                        : [],
-                    null);
+                        : null);
                 server.SetupGet(value => value.NodeManager).Returns(m_master);
                 Events = new EventManager(server.Object, 100, 100);
                 server.SetupGet(value => value.EventManager).Returns(Events);
@@ -971,12 +961,7 @@ namespace Opc.Ua.Server.Tests
             };
         }
 
-        private interface ICreationFailingNodeManager
-        {
-            uint FailCreationOf { get; set; }
-        }
-
-        private sealed class AsyncCreationFailingNodeManager : AsyncCustomNodeManager, ICreationFailingNodeManager
+        private sealed class AsyncCreationFailingNodeManager : AsyncCustomNodeManager
         {
             public AsyncCreationFailingNodeManager(IServerInternal server)
                 : base(
@@ -986,33 +971,6 @@ namespace Opc.Ua.Server.Tests
                     DeterministicServerMock.TestNamespaceUri)
             {
                 AddPredefinedNodeSynchronously(CreationFailingVariable.Create());
-            }
-
-            public uint FailCreationOf { get; set; }
-
-            protected override void OnMonitoredItemCreated(
-                ServerSystemContext context,
-                NodeHandle handle,
-                ISampledDataChangeMonitoredItem monitoredItem)
-            {
-                if (monitoredItem.Id == FailCreationOf)
-                {
-                    throw new InvalidOperationException("creation failed");
-                }
-                base.OnMonitoredItemCreated(context, handle, monitoredItem);
-            }
-        }
-
-        private sealed class SyncCreationFailingNodeManager : CustomNodeManager2, ICreationFailingNodeManager
-        {
-            public SyncCreationFailingNodeManager(IServerInternal server)
-                : base(
-                    server,
-                    CreationFailingVariable.Configuration,
-                    NullLogger.Instance,
-                    DeterministicServerMock.TestNamespaceUri)
-            {
-                AddPredefinedNode(SystemContext, CreationFailingVariable.Create());
             }
 
             public uint FailCreationOf { get; set; }

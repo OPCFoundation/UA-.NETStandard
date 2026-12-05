@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA Complex Types
 
 ## Overview
@@ -169,11 +174,10 @@ Once the type system is loaded, reading complex type values is straightforward:
 
 ```csharp
 // Read a value that contains a complex type
-NodeId nodeId = new NodeId("ns=2;s=MyCustomStructVariable");
+NodeId nodeId = NodeId.Parse("ns=2;s=MyCustomStructVariable");
 DataValue dataValue = await session.ReadValueAsync(nodeId);
 
-// The value is automatically decoded to a .NET type
-// Note: DataValue.Value is obsolete. Use WrappedValue (Variant) instead.
+// The value is automatically decoded to a .NET type in WrappedValue (Variant)
 if (dataValue.WrappedValue.TryGetValue(out ExtensionObject extensionObject))
 {
     // Access the structured data

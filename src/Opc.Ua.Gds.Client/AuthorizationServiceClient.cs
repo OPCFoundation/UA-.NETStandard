@@ -54,18 +54,6 @@ namespace Opc.Ua.Gds.Client
         }
 
         /// <summary>
-        /// Requests an access token using the legacy single-call flow.
-        /// </summary>
-        [Obsolete("Use StartRequestTokenAsync + FinishRequestTokenAsync for Part 12 v1.05 compliance.")]
-        public ValueTask<string> RequestAccessTokenAsync(
-            UserIdentityToken identityToken,
-            string resourceId,
-            CancellationToken ct = default)
-        {
-            return m_proxy.RequestAccessTokenAsync(identityToken, resourceId, ct);
-        }
-
-        /// <summary>
         /// Starts the Part 12 v1.05 two-phase token request flow.
         /// </summary>
         public async ValueTask<(ByteString serviceData, Guid requestId)> StartRequestTokenAsync(

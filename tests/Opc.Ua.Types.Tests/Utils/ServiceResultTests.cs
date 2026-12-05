@@ -402,59 +402,6 @@ namespace Opc.Ua.Types.Tests.Utils
         }
 
         [Test]
-        public void ObsoleteConstructorWithUintCodeAndInnerResult()
-        {
-            var inner = new ServiceResult(StatusCodes.BadDecodingError);
-            var text = new LocalizedText("en", "error");
-            var result = new ServiceResult(
-                StatusCodes.BadUnexpectedError.Code,
-                "BadUnexpectedError",
-                "http://ns.org",
-                text,
-                "extra",
-                inner);
-
-            Assert.That(result.Code, Is.EqualTo(StatusCodes.BadUnexpectedError.Code));
-            Assert.That(result.NamespaceUri, Is.EqualTo("http://ns.org"));
-            Assert.That(result.LocalizedText.Text, Is.EqualTo("error"));
-            Assert.That(result.AdditionalInfo, Is.EqualTo("extra"));
-            Assert.That(result.InnerResult, Is.SameAs(inner));
-        }
-
-        [Test]
-        public void ObsoleteConstructorWithUintCodeAndInnerException()
-        {
-            var exception = new InvalidOperationException("inner");
-            var text = new LocalizedText("en", "error");
-            var result = new ServiceResult(
-                StatusCodes.BadUnexpectedError.Code,
-                "BadUnexpectedError",
-                "http://ns.org",
-                text,
-                exception);
-
-            Assert.That(result.Code, Is.EqualTo(StatusCodes.BadUnexpectedError.Code));
-            Assert.That(result.InnerResult, Is.Not.Null);
-        }
-
-        [Test]
-        public void ObsoleteConstructorWithUintCodeAdditionalInfoAndInnerException()
-        {
-            var exception = new InvalidOperationException("inner");
-            var text = new LocalizedText("en", "error");
-            var result = new ServiceResult(
-                StatusCodes.BadUnexpectedError.Code,
-                "BadUnexpectedError",
-                "http://ns.org",
-                text,
-                "additional info",
-                exception);
-
-            Assert.That(result.Code, Is.EqualTo(StatusCodes.BadUnexpectedError.Code));
-            Assert.That(result.InnerResult, Is.Not.Null);
-        }
-
-        [Test]
         public void ConstructorWithDiagnosticInfoSetsProperties()
         {
             var stringTable = new ArrayOf<string>(
@@ -939,23 +886,6 @@ namespace Opc.Ua.Types.Tests.Utils
             ServiceResult? nullResult = null;
             var statusCode = (StatusCode)nullResult;
             Assert.That(StatusCode.IsGood(statusCode), Is.True);
-        }
-
-        [Test]
-        public void LookupSymbolicIdDelegatesToStatusCode()
-        {
-            // Verify the obsolete wrapper returns same result as the StatusCode method
-            uint code = StatusCodes.BadUnexpectedError.Code;
-            string? fromServiceResult = ServiceResult.LookupSymbolicId(code);
-            string? fromStatusCode = StatusCode.LookupSymbolicId(code);
-            Assert.That(fromServiceResult, Is.EqualTo(fromStatusCode));
-        }
-
-        [Test]
-        public void LookupSymbolicIdForUnknownCodeReturnsNull()
-        {
-            string? symbolicId = ServiceResult.LookupSymbolicId(0xDEAD0000);
-            Assert.That(symbolicId, Is.Null);
         }
 
         [Test]

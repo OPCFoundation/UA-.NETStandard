@@ -34,6 +34,10 @@ SPDX-License-Identifier: MIT
     <InternalsVisibleTo Include="Opc.Ua.Stress.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.InformationModel.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.History.Tests" />
+    <InternalsVisibleTo Include="Opc.Ua.Redundancy.Server.Tests" />
+    <InternalsVisibleTo Include="Opc.Ua.PlasticsRubber.Datasets.Tests" />
+    <InternalsVisibleTo Include="Opc.Ua.XRegistry.Tests" />
+    <InternalsVisibleTo Include="Opc.Ua.WotCon.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Lds.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Core.Security.Tests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />

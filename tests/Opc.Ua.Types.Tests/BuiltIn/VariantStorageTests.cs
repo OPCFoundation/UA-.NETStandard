@@ -183,37 +183,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             }
         }
 
-        [TestCaseSource(nameof(Values))]
-        public void ExplicitTypeInfoRetainsMismatchedPayloadAndExceptionalBehavior(object input)
-        {
-            foreach (TypeInfo type in new[]
-            {
-                TypeInfo.Unknown, TypeInfo.Scalars.Int32, TypeInfo.Scalars.String,
-                TypeInfo.Scalars.NodeId, TypeInfo.Scalars.ByteString, TypeInfo.Scalars.QualifiedName,
-                TypeInfo.Scalars.LocalizedText, TypeInfo.Arrays.NodeId,
-                new TypeInfo(BuiltInType.QualifiedName, 2), new TypeInfo(BuiltInType.NodeId, -3)
-            })
-            {
-                Variant actual = VariantTests.CreateLegacyStorageValue(input, type);
-                var expected = new Variant(default, type, input);
-                Assert.That(actual.TypeInfo, Is.EqualTo(type));
-                Assert.That(actual.IsNull, Is.EqualTo(expected.IsNull));
-                Assert.That(actual.GetHashCode(), Is.EqualTo(expected.GetHashCode()));
-                Assert.That(actual.ValueIsDefaultOrNull, Is.EqualTo(expected.ValueIsDefaultOrNull));
-                Assert.That(Observe(() => actual.ToString()), Is.EqualTo(Observe(() => expected.ToString())));
-                Assert.That(Observe(() => actual.Equals(actual)), Is.EqualTo(Observe(() => expected.Equals(expected))));
-                Assert.That(actual.ValueEquals(actual), Is.EqualTo(expected.ValueEquals(expected)));
-                Assert.That(Observe(() => actual.GetNodeId()), Is.EqualTo(Observe(() => expected.GetNodeId())));
-                Assert.That(Observe(() => actual.GetQualifiedName()),
-                    Is.EqualTo(Observe(() => expected.GetQualifiedName())));
-                Assert.That(Observe(() => actual.GetByteString()),
-                    Is.EqualTo(Observe(() => expected.GetByteString())));
-                Assert.That(Observe(() => actual.GetLocalizedText()),
-                    Is.EqualTo(Observe(() => expected.GetLocalizedText())));
-                Assert.That(Observe(() => actual.Raw), Is.EqualTo(Observe(() => expected.Raw)));
-            }
-        }
-
         [TestCase(1UL)]
         [TestCase(4294967296UL)]
         [TestCase(18446744073709551615UL)]
@@ -225,7 +194,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
                 TypeInfo.Scalars.ByteString, TypeInfo.Scalars.LocalizedText
             })
             {
-                Variant actual = VariantTests.CreateLegacyStorageValue(bits, type);
+                // The legacy (object, TypeInfo) constructor dropped a packed UInt64 payload: only the type tag remained.
+                var actual = new Variant(default, type);
                 var expected = new Variant(new Variant.Union { UInt64 = bits }, type);
                 Assert.That(actual.GetNodeId().IsNull, Is.True);
                 Assert.That(actual.GetQualifiedName().Name, Is.Null);

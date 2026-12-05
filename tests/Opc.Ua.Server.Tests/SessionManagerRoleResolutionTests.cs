@@ -146,7 +146,7 @@ namespace Opc.Ua.Server.Tests
         public void AddMandatoryRoles_MustChangePasswordSet_DiscardsAlreadyGrantedRoles()
         {
             // Regression: an identity that already carries elevated roles (for
-            // example granted by an ImpersonateUser callback) must be reduced to
+            // example granted by an identity authenticator) must be reduced to
             // the Anonymous role, not merged with it. OPC 10000-18 5.2.8 requires
             // the activated Session to have "only the Role Anonymous".
             var userManagement = new Mock<IUserManagement>();
@@ -347,7 +347,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task AuthenticateUserIdentityAsyncRegistryAcceptedSkipsLegacyAndRoleManagerGrants()
+        public async Task AuthenticateUserIdentityAsyncRegistryAcceptedAndRoleManagerGrants()
         {
             using var roleManager = new RoleManager();
             Assert.That(ServiceResult.IsGood(
@@ -373,10 +373,6 @@ namespace Opc.Ua.Server.Tests
             m_serverMock.Setup(s => s.IdentityRegistry).Returns(new ServerIdentityRegistry(authenticator.Object));
 
             using TestableSessionManager manager = CreateManager();
-            int legacyCalls = 0;
-#pragma warning disable CS0618 // Obsolete by P5: verifies registry-authenticated sessions skip the legacy event.
-            manager.ImpersonateUser += (_, _) => legacyCalls++;
-#pragma warning restore CS0618
 
             Mock<ISession> sessionMock = CreateSessionMock();
             (IUserIdentity? identity, IUserIdentity? effectiveIdentity, ServiceResult? error) =
@@ -390,7 +386,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(error, Is.Null);
             Assert.That(identity, Is.SameAs(registryIdentity));
             Assert.That(effectiveIdentity, Is.SameAs(registryIdentity));
-            Assert.That(legacyCalls, Is.Zero);
 
             IUserIdentity grantedIdentity = manager.PublicAddMandatoryRoles(
                 sessionMock.Object,
@@ -401,7 +396,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task AuthenticateUserIdentityAsyncRegistryRejectedReturnsErrorAndSkipsLegacy()
+        public async Task AuthenticateUserIdentityAsyncRegistryRejectedReturnsError()
         {
             var authenticator = new Mock<IUserTokenAuthenticator>();
             authenticator.Setup(a => a.TokenType).Returns(UserTokenType.UserName);
@@ -414,10 +409,6 @@ namespace Opc.Ua.Server.Tests
             m_serverMock.Setup(s => s.IdentityRegistry).Returns(new ServerIdentityRegistry(authenticator.Object));
 
             using TestableSessionManager manager = CreateManager();
-            int legacyCalls = 0;
-#pragma warning disable CS0618 // Obsolete by P5: verifies registry rejections skip the legacy event.
-            manager.ImpersonateUser += (_, _) => legacyCalls++;
-#pragma warning restore CS0618
 
             (IUserIdentity? identity, IUserIdentity? effectiveIdentity, ServiceResult? error) =
                 await manager.PublicAuthenticateUserIdentityAsync(
@@ -431,38 +422,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(effectiveIdentity, Is.Null);
             Assert.That(error, Is.Not.Null);
             Assert.That(error!.Code, Is.EqualTo((uint)StatusCodes.BadUserAccessDenied));
-            Assert.That(legacyCalls, Is.Zero);
-        }
-
-        [Test]
-        public async Task AuthenticateUserIdentityAsyncRegistryNotHandledFiresLegacyEvent()
-        {
-            m_serverMock.Setup(s => s.IdentityRegistry).Returns(new ServerIdentityRegistry());
-
-            using TestableSessionManager manager = CreateManager();
-            IUserIdentity legacyIdentity = CreateUserNameIdentity("legacy");
-            int legacyCalls = 0;
-#pragma warning disable CS0618 // Obsolete by P5: verifies the legacy fallback remains functional.
-            manager.ImpersonateUser += (_, args) =>
-            {
-                legacyCalls++;
-                args.Identity = legacyIdentity;
-                args.EffectiveIdentity = legacyIdentity;
-            };
-#pragma warning restore CS0618
-
-            (IUserIdentity? identity, IUserIdentity? effectiveIdentity, ServiceResult? error) =
-                await manager.PublicAuthenticateUserIdentityAsync(
-                    CreateSessionMock().Object,
-                    new UserNameIdentityTokenHandler("alice", Encoding.UTF8.GetBytes("password")),
-                    new UserTokenPolicy { TokenType = UserTokenType.UserName, PolicyId = "user" },
-                    CreateSecureChannelContext(MessageSecurityMode.SignAndEncrypt).EndpointDescription!)
-                .ConfigureAwait(false);
-
-            Assert.That(error, Is.Null);
-            Assert.That(identity, Is.SameAs(legacyIdentity));
-            Assert.That(effectiveIdentity, Is.SameAs(legacyIdentity));
-            Assert.That(legacyCalls, Is.EqualTo(1));
         }
 
         [Test]

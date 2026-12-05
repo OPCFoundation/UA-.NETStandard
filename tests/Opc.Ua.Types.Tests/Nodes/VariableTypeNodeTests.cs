@@ -5,8 +5,6 @@ using System.IO;
 using System.Runtime.Serialization;
 using NUnit.Framework;
 
-#pragma warning disable CS0618 // Type or member is obsolete
-
 namespace Opc.Ua.Types.Tests.Nodes
 {
     [TestFixture]
@@ -72,7 +70,7 @@ namespace Opc.Ua.Types.Tests.Nodes
             Assert.That(copy.IsAbstract, Is.EqualTo(source.IsAbstract));
             Assert.That(copy.DataType, Is.EqualTo(source.DataType));
             Assert.That(copy.ValueRank, Is.EqualTo(source.ValueRank));
-            Assert.That(copy.Value.Value, Is.EqualTo(source.Value.Value));
+            Assert.That(copy.Value, Is.EqualTo(source.Value));
             Assert.That(copy.ArrayDimensions.Count, Is.EqualTo(source.ArrayDimensions.Count));
         }
 
@@ -155,7 +153,7 @@ namespace Opc.Ua.Types.Tests.Nodes
             original.ArrayDimensions = [5];
             original.ValueRank = 1;
 
-            var context = new ServiceMessageContext();
+            var context = ServiceMessageContext.CreateEmpty(null!);
 
             byte[] buffer;
             using (var encoder = new BinaryEncoder(context))
@@ -259,7 +257,7 @@ namespace Opc.Ua.Types.Tests.Nodes
             var clone = (VariableTypeNode)original.Clone();
 
             Assert.That(original.IsEqual(clone), Is.True);
-            Assert.That(clone.Value.Value, Is.EqualTo(original.Value.Value));
+            Assert.That(clone.Value, Is.EqualTo(original.Value));
             Assert.That(clone.DataType, Is.EqualTo(original.DataType));
             Assert.That(clone.ValueRank, Is.EqualTo(original.ValueRank));
             Assert.That(clone.IsAbstract, Is.EqualTo(original.IsAbstract));
@@ -287,7 +285,7 @@ namespace Opc.Ua.Types.Tests.Nodes
             original.IsAbstract = true;
 
             // Clone should not be affected
-            Assert.That(clone.Value.Value, Is.EqualTo(50));
+            Assert.That(clone.Value.GetInt32(), Is.EqualTo(50));
             Assert.That(clone.DataType, Is.EqualTo(new NodeId(6u)));
             Assert.That(clone.ValueRank, Is.EqualTo(1));
             Assert.That(clone.IsAbstract, Is.False);

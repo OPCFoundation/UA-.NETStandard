@@ -201,11 +201,14 @@ public sealed class MonitorIdentityTests
             if (m_classicSession is not null)
             {
                 Opc.Ua.Client.Subscription subscription = m_classicSession.Subscriptions.Single();
-                subscription.FastDataChangeCallback!(subscription, new DataChangeNotification
-                {
-                    MonitoredItems = [new MonitoredItemNotification { ClientHandle = m_handles[nodeId], Value = data }]
-                }, []);
-                return ValueTask.CompletedTask;
+                var changes = new DataValueChange[] { new(null, data, null) { ClientHandle = m_handles[nodeId] } };
+                return subscription.NotificationMessageHandler!.OnNotificationMessageAsync(
+                    new SubscriptionNotificationMessage(default, DateTime.UtcNow,
+                        new SubscriptionNotificationPayload[]
+                        {
+                            new(SubscriptionNotificationKind.DataChange, changes, default, StatusCodes.Good, null)
+                        },
+                        default));
             }
             return m_handler!.OnDataChangeNotificationAsync(m_v2Subscription!, 1, DateTime.UtcNow,
                 new DataValueChange[] { new(m_v2Items[nodeId], data, null) }, PublishState.None, []);

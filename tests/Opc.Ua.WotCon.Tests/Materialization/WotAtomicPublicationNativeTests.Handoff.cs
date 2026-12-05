@@ -1169,11 +1169,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Data.SetSessionManager(sessions.Object, new Mock<ISubscriptionManager>().Object);
                 typeof(ServerInternalData).GetField("m_eventManager", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .SetValue(Data, new EventManager(Data, 100, 100));
-                // TODO: Replace this standalone fixture constructor when a hosted lifecycle test harness is available.
-#pragma warning disable CS0618
-                var master = new MasterNodeManager(
-                    Data, configuration, null, Array.Empty<IAsyncNodeManager>(), null);
-#pragma warning restore CS0618
+                var master = new MasterNodeManager(Data, configuration, (string?)null);
                 Data.SetNodeManager(master);
                 typeof(StandardServer).GetField("m_nodeManagerHost",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!

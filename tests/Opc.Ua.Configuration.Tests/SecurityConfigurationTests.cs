@@ -227,7 +227,7 @@ namespace Opc.Ua.Configuration.Tests
         public async Task FindApplicationCertificateUsesAbstractApplicationCertificateAsFallbackAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using Certificate certificate = CertificateFactory
+            using Certificate certificate = DefaultCertificateFactory.Instance
                 .CreateCertificate("CN=Abstract Application Certificate")
                 .CreateForRSA();
             var certificateIdentifier = new CertificateIdentifier

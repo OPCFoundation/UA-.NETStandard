@@ -1478,6 +1478,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 await AddPredefinedNodeAsync(
                     SystemContext,
                     variable,
+                    PredefinedNodeRegistration.TopLevel,
                     cancellationToken).ConfigureAwait(false);
             }
         }

@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -21,10 +19,6 @@ using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 using Quickstarts.ReferenceServer;
 using static Opc.Ua.Server.Tests.NodeManager.LifecycleInspection;
-
-// Test code exercises RequestManager.RequestCompleted, which is obsolete for callers
-// because requests are completed by disposing the OperationContext.
-#pragma warning disable CS0618
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -1467,7 +1461,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                server.RequestManager.RequestCompleted(context);
+                server.RequestManager.CompleteAttachedRequest(context);
             }
 
             if (registration is not null)
@@ -1515,7 +1509,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                server.RequestManager.RequestCompleted(context);
+                server.RequestManager.CompleteAttachedRequest(context);
             }
 
             bool remainsRegistered = false;
@@ -5748,13 +5742,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IDisposable> nodeManagerAsDisposable = nodeManager.As<IDisposable>();
             nodeManagerAsDisposable.Setup(manager => manager.Dispose())
                 .Callback(() => disposalCompleted.TrySetResult(true));
-            var syncNodeManager = new Mock<INodeManager>();
             nodeManager
                 .Setup(m => m.NamespaceUris)
                 .Returns([NamespaceUri]);
-            nodeManager
-                .Setup(m => m.SyncNodeManager)
-                .Returns(syncNodeManager.Object);
             nodeManager
                 .Setup(m => m.CreateAddressSpaceAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
@@ -7336,13 +7326,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 "urn:opcfoundation.org:Tests:NodeManagerLifecycle:ActivationFailure";
             const string ExpectedMessage = "SessionActivatedAsync failed.";
             var nodeManager = new Mock<IAsyncNodeManager>();
-            var syncNodeManager = new Mock<INodeManager>();
             nodeManager
                 .Setup(manager => manager.NamespaceUris)
                 .Returns([NamespaceUri]);
-            nodeManager
-                .Setup(manager => manager.SyncNodeManager)
-                .Returns(syncNodeManager.Object);
             nodeManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
@@ -8790,7 +8776,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             string namespaceUri)
         {
             var nodeManager = new Mock<IAsyncNodeManager>();
-            var syncNodeManager = new Mock<INodeManager>();
             if (namespaceUri is null)
             {
                 nodeManager
@@ -8803,9 +8788,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Setup(manager => manager.NamespaceUris)
                     .Returns([namespaceUri]);
             }
-            nodeManager
-                .Setup(manager => manager.SyncNodeManager)
-                .Returns(syncNodeManager.Object);
             nodeManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
@@ -9042,10 +9024,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     variable.AddChild(euRange);
                 }
                 root.AddChild(variable);
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    root,
-                    cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
                 MasterNodeManager.CreateExternalReference(
                     externalReferences,
                     externalParentId,
@@ -9359,7 +9338,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Value = 42
                     };
                     root.AddChild(child);
-                    await AddPredefinedNodeAsync(SystemContext, child, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(child, cancellationToken).ConfigureAwait(false);
                 }
             }
 

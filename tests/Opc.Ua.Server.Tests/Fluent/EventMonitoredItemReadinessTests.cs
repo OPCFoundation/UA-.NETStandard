@@ -538,7 +538,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     source.NodeId = notifier.NodeId;
                     source.NotifierId = notifier.NodeId;
                     await AddPredefinedNodeAsync(
-                        SystemContext, notifier, cancellationToken).ConfigureAwait(false);
+                        SystemContext, notifier, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
                     builder.Node<BaseObjectState>(source.Name).Publish((_, _, _) => source.Open());
                     BaseObjectState root = notifier;
                     if (source.UseAncestor)
@@ -555,7 +555,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                         notifier.AddNotifier(SystemContext, ReferenceTypeIds.HasNotifier, true, root);
                         source.NotifierId = root.NodeId;
                         await AddPredefinedNodeAsync(
-                            SystemContext, root, cancellationToken).ConfigureAwait(false);
+                            SystemContext, root, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
                     }
                     await AddRootNotifierAsync(root, cancellationToken).ConfigureAwait(false);
                 }

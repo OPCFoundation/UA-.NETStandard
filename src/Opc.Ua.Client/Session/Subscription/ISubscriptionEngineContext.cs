@@ -229,8 +229,7 @@ namespace Opc.Ua.Client
 
         /// <summary>
         /// Prepare acknowledgements to send with the next publish
-        /// request. Invokes the PublishSequenceNumbersToAcknowledge
-        /// event on the session, allowing callers to defer specific
+        /// request, allowing the session to defer specific
         /// acknowledgements.
         /// </summary>
         /// <param name="currentAcknowledgements">The current list of

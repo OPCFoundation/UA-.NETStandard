@@ -94,10 +94,9 @@ public sealed partial class ClassicEngineAdapterTests
         await using var adapter = new ClassicEngineAdapter(context.Session, context.Telemetry);
         await adapter.ApplySubscriptionAsync(new SubscriptionConfig(), CancellationToken.None).ConfigureAwait(false);
         Opc.Ua.Client.Subscription subscription = context.Session.Subscriptions.Single();
-        var keepAlive = new DataChangeNotification();
         for (int i = 0; i < count; i++)
         {
-            subscription.FastKeepAliveCallback!(subscription, keepAlive);
+            adapter.OnKeepAlive(subscription);
         }
         Assert.That(adapter.Counters.KeepAlives, Is.EqualTo(count));
         Assert.That(adapter.Events.Count, Is.EqualTo(Math.Min(count, 8192)));
@@ -118,20 +117,23 @@ public sealed partial class ClassicEngineAdapterTests
         }, CancellationToken.None).ConfigureAwait(false);
         Opc.Ua.Client.Subscription subscription = context.Session.Subscriptions.Single();
         uint handle = subscription.MonitoredItems.Single().ClientHandle;
-        subscription.FastDataChangeCallback!(subscription, new DataChangeNotification
+        var changes = new Opc.Ua.Client.Subscriptions.DataValueChange[]
         {
-            MonitoredItems =
-            [
-                new MonitoredItemNotification { ClientHandle = handle, Value = new DataValue(Variant.From(42)) },
-                new MonitoredItemNotification {
-                    ClientHandle = uint.MaxValue,
-                    Value = new DataValue(Variant.From("text")) }
-            ]
-        }, []);
-        subscription.FastEventCallback!(subscription, new EventNotificationList
+            new(null, new DataValue(Variant.From(42)), null) { ClientHandle = handle },
+            new(null, new DataValue(Variant.From("text")), null) { ClientHandle = uint.MaxValue }
+        };
+        var events = new Opc.Ua.Client.Subscriptions.EventNotification[]
         {
-            Events = [new EventFieldList { ClientHandle = handle, EventFields = [Variant.From("message")] }]
-        }, []);
+            new(null, new Variant[] { Variant.From("message") }) { ClientHandle = handle }
+        };
+        await subscription.NotificationMessageHandler!.OnNotificationMessageAsync(
+            new Opc.Ua.Client.Subscriptions.SubscriptionNotificationMessage(default, DateTime.UtcNow,
+                new Opc.Ua.Client.Subscriptions.SubscriptionNotificationPayload[]
+                {
+                    new(Opc.Ua.Client.Subscriptions.SubscriptionNotificationKind.DataChange, changes, default, StatusCodes.Good, null),
+                    new(Opc.Ua.Client.Subscriptions.SubscriptionNotificationKind.Event, default, events, StatusCodes.Good, null)
+                },
+                default)).ConfigureAwait(false);
         var received = new List<NotificationEvent>();
         while (adapter.Events.TryRead(out NotificationEvent notification))
         {

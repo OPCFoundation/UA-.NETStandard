@@ -131,33 +131,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Initializes the object with an encodeable object.
-        /// </summary>
-        /// <param name="typeId">The type describing the body</param>
-        /// <param name="body">The underlying data/body to wrap</param>
-        [Obsolete("Use concrete constructor with typed body values instead.")]
-        [JsonConstructor]
-        public ExtensionObject(ExpandedNodeId typeId, object body)
-        {
-            TypeId = typeId;
-            m_rawBody = body;
-
-            if (body is
-                not null and
-                not IEncodeable and
-                not ByteString and
-                not string and
-                not XmlElement)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadNotSupported,
-                    CoreUtils.Format(
-                        "Cannot add an object with type '{0}' to an extension object.",
-                        body.GetType().FullName!));
-            }
-        }
-
-        /// <summary>
         /// The encoding to use when the deserializing/serializing
         /// the body.
         /// </summary>
@@ -170,14 +143,6 @@ namespace Opc.Ua
             IEncodeable => ExtensionObjectEncoding.EncodeableObject,
             _ => ExtensionObjectEncoding.None
         };
-
-        /// <summary>
-        /// The body of the extension object.
-        /// </summary>
-        [Obsolete("Use TryGetAsXXX API for type safe access to body.")]
-#pragma warning disable RCS1085 // Use auto-implemented property
-        public object? Body => ResolvedBody;
-#pragma warning restore RCS1085 // Use auto-implemented property
 
         /// <summary>
         /// The data type node id for the extension object.

@@ -446,79 +446,17 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task AFailingHandlerReturnsItsPlaceAsync()
-        {
-            using SessionManager manager = CreateManager(maxRequests: 1, maxPerChannel: 1);
-            int calls = 0;
-            manager.ValidateSessionLessRequest += (_, args) =>
-            {
-                switch (Interlocked.Increment(ref calls))
-                {
-                    case 1:
-                        args.Error = new ServiceResult(StatusCodes.BadUserAccessDenied);
-                        break;
-                    case 2:
-                        throw new InvalidOperationException("handler failure");
-                    default:
-                        args.Identity = new UserIdentity();
-                        break;
-                }
-            };
-
-            ServiceResultException? denied = await Assert.CatchAsync<ServiceResultException>(
-                async () => await ValidateAsync(manager, HttpsChannel()).ConfigureAwait(false));
-            Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-
-            ServiceResultException? failed = await Assert.CatchAsync<ServiceResultException>(
-                async () => await ValidateAsync(manager, HttpsChannel()).ConfigureAwait(false));
-            Assert.That(failed!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
-
-            OperationContext context = await ValidateAsync(manager, HttpsChannel()).ConfigureAwait(false);
-            Assert.That(calls, Is.EqualTo(3));
-            context.Dispose();
-        }
-
-        [Test]
-        public async Task TheBudgetAlsoLimitsTheRequestsAHandlerDecidesAsync()
-        {
-            using SessionManager manager = CreateManager(maxRequests: 1, maxPerChannel: 0);
-            int calls = 0;
-            manager.ValidateSessionLessRequest += (_, args) =>
-            {
-                Interlocked.Increment(ref calls);
-                args.Identity = new UserIdentity();
-            };
-            OperationContext first = await ValidateAsync(manager, HttpsChannel()).ConfigureAwait(false);
-
-            ServiceResultException? error = await Assert.CatchAsync<ServiceResultException>(
-                async () => await ValidateAsync(manager, HttpsChannel()).ConfigureAwait(false));
-
-            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadServerTooBusy));
-            Assert.That(calls, Is.EqualTo(1), "the handler is not asked for a request over the budget");
-            first.Dispose();
-        }
-
-        [Test]
         public async Task ARequestADisabledServerRefusesDoesNotTakeAPlaceAsync()
         {
             using var manager = new SessionManager(m_serverMock.Object, m_config);
 
-            // no handler and no options: there is no budget, and every request is refused
+            // no options: there is no budget, and every request is refused
             for (int i = 0; i < 200; i++)
             {
                 ServiceResultException? error = await Assert.CatchAsync<ServiceResultException>(
                     async () => await ValidateAsync(manager, HttpsChannel()).ConfigureAwait(false));
                 Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadServiceUnsupported));
             }
-
-            // a handler without options is not budgeted
-            manager.ValidateSessionLessRequest += (_, args) => args.Identity = new UserIdentity();
-            var held = new List<OperationContext>();
-            for (int i = 0; i < 200; i++)
-            {
-                held.Add(await ValidateAsync(manager, HttpsChannel()).ConfigureAwait(false));
-            }
-            held.ForEach(c => c.Dispose());
         }
 
         [Test]

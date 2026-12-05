@@ -92,7 +92,6 @@ namespace Opc.Ua
             m_logger = context.Telemetry.CreateLogger<XmlDecoder>();
             m_nestingLevel = 0;
             m_reader = reader;
-            m_startPosition = CaptureReaderPosition();
         }
 
         /// <summary>
@@ -144,33 +143,6 @@ namespace Opc.Ua
 
             PushNamespace(ns);
             BeginField(name, false);
-            m_startPosition = CaptureReaderPosition();
-            // the start element read above is part of construction, not decoding.
-            m_startedReading = false;
-        }
-
-        /// <summary>
-        /// The position of the reader: where a decoder stands when it was constructed,
-        /// to tell whether it read anything since.
-        /// </summary>
-        private (ReadState State, XmlNodeType NodeType, int Depth, string Name, string Namespace, int Line, int Column)
-            CaptureReaderPosition()
-        {
-            if (m_reader == null)
-            {
-                // a decoder over no reader (allowed by the constructors) reads nothing.
-                return default;
-            }
-            var lineInfo = m_reader as IXmlLineInfo;
-            bool hasLineInfo = lineInfo?.HasLineInfo() == true;
-            return (
-                m_reader.ReadState,
-                m_reader.NodeType,
-                m_reader.Depth,
-                m_reader.LocalName,
-                m_reader.NamespaceURI,
-                hasLineInfo ? lineInfo!.LineNumber : 0,
-                hasLineInfo ? lineInfo!.LinePosition : 0);
         }
 
         /// <summary>
@@ -345,39 +317,7 @@ namespace Opc.Ua
         /// <summary>
         /// The immutable options the decoder was constructed with.
         /// </summary>
-        public XmlDecoderOptions Options { get; private set; }
-
-        /// <summary>
-        /// Reads a String element that holds only whitespace as an empty string.
-        /// </summary>
-        /// <remarks>
-        /// Kept for compatibility. The value can only be changed while the
-        /// reader is still where it was when the decoder was constructed: a
-        /// reader the caller positioned before constructing the decoder is fine,
-        /// a decoder that has read past that point is not.
-        /// </remarks>
-        /// <exception cref="InvalidOperationException">The decoder has already
-        /// started reading.</exception>
-        [Obsolete("Pass XmlDecoderOptions with TreatWhitespaceOnlyStringsAsEmpty to the constructor instead.")]
-        public bool TreatWhitespaceOnlyStringsAsEmpty
-        {
-            get => Options.TreatWhitespaceOnlyStringsAsEmpty;
-            set
-            {
-                if (value == Options.TreatWhitespaceOnlyStringsAsEmpty)
-                {
-                    return;
-                }
-                if (m_reader == null ||
-                    m_startedReading ||
-                    CaptureReaderPosition() != m_startPosition)
-                {
-                    throw new InvalidOperationException(
-                        "The decoder options cannot change once the decoder started reading.");
-                }
-                Options = Options with { TreatWhitespaceOnlyStringsAsEmpty = value };
-            }
-        }
+        public XmlDecoderOptions Options { get; }
 
         /// <inheritdoc/>
         public void PushNamespace(string namespaceUri)
@@ -3312,7 +3252,6 @@ namespace Opc.Ua
             out string? whitespace)
         {
             whitespace = null;
-            m_startedReading = true;
             try
             {
                 isNil = false;
@@ -3436,7 +3375,6 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         private void EndField(string? fieldName)
         {
-            m_startedReading = true;
             if (!string.IsNullOrEmpty(fieldName))
             {
                 try
@@ -3649,13 +3587,5 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private uint m_nestingLevel;
-        private readonly (ReadState State, XmlNodeType NodeType, int Depth, string Name, string Namespace, int Line, int Column) m_startPosition;
-
-        /// <summary>
-        /// Set once the decoder reads or ends a field. Unlike the position
-        /// snapshot it cannot go back, so a reader without line information
-        /// that ends up on a sibling with the same name still counts as moved.
-        /// </summary>
-        private bool m_startedReading;
     }
 }

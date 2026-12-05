@@ -1,6 +1,12 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Migrating to 2.0.3
 
-Version **2.0.3** deprecates APIs that a later major version will remove.
+Version **2.0.3** deprecates APIs that 2.1 removes (see
+[Removed in 2.1](node-managers.md#removed-in-21)).
 Code that uses them keeps compiling and running, but you see `[Obsolete]`
 warnings that name the replacement. If your build treats warnings as errors,
 either migrate or suppress the specific diagnostic until you can.

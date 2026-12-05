@@ -585,9 +585,8 @@ namespace RedundantClient
         {
             // The managed session uses the V2 subscription engine, which delivers
             // notifications through an ISubscriptionNotificationHandler registered
-            // with the session's subscription manager. The classic
-            // Subscription.FastDataChangeCallback delegate is NOT invoked by the V2
-            // engine, so register a handler here to log the data changes.
+            // with the session's subscription manager, so register a handler here to
+            // log the data changes.
             if (!session.TryGetSubscriptionManager(
                 out Opc.Ua.Client.Subscriptions.ISubscriptionManager? manager))
             {

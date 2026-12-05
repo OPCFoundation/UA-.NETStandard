@@ -249,40 +249,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Creates a new instance of the class while allowing you to
-        /// specify the id of the node.
-        /// </summary>
-        /// <param name="text">The textual id of the node</param>
-        [Obsolete("Use ExpandedNodeId.Parse instead. This will be removed soon.")]
-        public ExpandedNodeId(string text)
-        {
-            this = Parse(text);
-        }
-
-        /// <summary>
-        /// Initializes a new instance of the <see cref="ExpandedNodeId"/> class.
-        /// </summary>
-        /// <param name="identifier">The identifier.</param>
-        /// <param name="namespaceIndex">The namespace index.</param>
-        /// <param name="namespaceUri">The actual namespace URI that this
-        /// node belongs to</param>
-        /// <param name="serverIndex">The server index</param>
-        [Obsolete("Use concrete constructor with typed identifier values instead.")]
-        [JsonConstructor]
-        public ExpandedNodeId(
-            object identifier,
-            ushort namespaceIndex,
-            string? namespaceUri,
-            uint serverIndex)
-        {
-            m_data.NamespaceUri = string.IsNullOrEmpty(namespaceUri) ? null : namespaceUri;
-            m_data.ServerIndex = serverIndex;
-            m_nodeId = new NodeId(
-                identifier,
-                string.IsNullOrEmpty(namespaceUri) ? namespaceIndex : (ushort)0);
-        }
-
-        /// <summary>
         /// The namespace that qualifies the node identifier.
         /// </summary>
         public string? NamespaceUri => m_data.NamespaceUri as string;
@@ -315,18 +281,6 @@ namespace Opc.Ua
         /// </summary>
         public IdType IdType =>
             m_nodeId.IsNull ? IdType.Numeric : m_nodeId.IdType;
-
-        /// <summary>
-        /// The node identifier.
-        /// </summary>
-        /// <remarks>
-        /// Returns the node id in whatever form, i.e.
-        /// string, Guid, ByteString or uint.
-        /// </remarks>
-        [Obsolete("Use TryGetValue<T> to get strongly typed identifier values or " +
-            "consider using IdentifierAsString if you want to stringify the identifier.")]
-        public object? Identifier =>
-            m_nodeId.IsNull ? null : m_nodeId.Identifier;
 
         /// <summary>
         /// Try get the numeric node identifier.

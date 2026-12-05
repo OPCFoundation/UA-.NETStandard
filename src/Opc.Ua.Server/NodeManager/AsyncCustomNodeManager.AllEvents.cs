@@ -73,59 +73,6 @@ namespace Opc.Ua.Server
             return SubscribeToEventsAsync(context, source, item, unsubscribe, change, cancellationToken);
         }
 
-        /// <summary>
-        /// Determines once which event subscription overloads the runtime type overrides. A delegate to a
-        /// virtual method binds the most derived override. The base implementation of the new overload forwards
-        /// to an override of only the obsolete overload, and the base implementation of the obsolete overload
-        /// forwards to an override of the new overload, so each override is reached from either entry point
-        /// and no forwarding returns to where it started. When the methods cannot be inspected, the obsolete
-        /// overloads are treated as the only overrides so that no override is skipped.
-        /// </summary>
-        private int GetLegacyEventOverrides()
-        {
-            int overrides = Volatile.Read(ref m_legacyEventOverrides);
-            if (overrides != 0)
-            {
-                return overrides;
-            }
-            overrides = kLegacyEventOverridesKnown;
-            try
-            {
-#pragma warning disable CS0618 // Inspects whether the obsolete overloads are overridden.
-                Func<OperationContext, uint, IEventMonitoredItem, bool, CancellationToken,
-                    ValueTask<ServiceResult>> legacyAllEvents = SubscribeToAllEventsAsync;
-                Func<ServerSystemContext, NodeState, IEventMonitoredItem, bool, CancellationToken,
-                    ValueTask<ServiceResult>> legacyRootHook = SubscribeToEventsAsync;
-#pragma warning restore CS0618
-                Func<OperationContext, uint, IEventMonitoredItem, bool, AllEventsBinding?, CancellationToken,
-                    ValueTask<ServiceResult>> allEvents = SubscribeToAllEventsAsync;
-                Func<ServerSystemContext, NodeState, IEventMonitoredItem, bool, AllEventsRootChange?,
-                    CancellationToken, ValueTask<ServiceResult>> rootHook = SubscribeToEventsAsync;
-                if (allEvents.Method.DeclaringType != typeof(AsyncCustomNodeManager))
-                {
-                    overrides |= kAllEventsOverride;
-                }
-                else if (legacyAllEvents.Method.DeclaringType != typeof(AsyncCustomNodeManager))
-                {
-                    overrides |= kLegacyAllEventsOverride;
-                }
-                if (rootHook.Method.DeclaringType != typeof(AsyncCustomNodeManager))
-                {
-                    overrides |= kRootHookOverride;
-                }
-                else if (legacyRootHook.Method.DeclaringType != typeof(AsyncCustomNodeManager))
-                {
-                    overrides |= kLegacyRootHookOverride;
-                }
-            }
-            catch (Exception)
-            {
-                overrides |= kLegacyAllEventsOverride | kLegacyRootHookOverride;
-            }
-            Volatile.Write(ref m_legacyEventOverrides, overrides);
-            return overrides;
-        }
-
         private async ValueTask<ServiceResult> ReleaseAllEventsRootAsync(
             ServerSystemContext context,
             NodeState source,
@@ -345,23 +292,5 @@ namespace Opc.Ua.Server
         /// <summary>Tracks physical subscription ownership for each exact Server item.</summary>
         private readonly ConditionalWeakTable<IEventMonitoredItem, AllEventsSubscription> m_allEventsSubscriptions =
             new();
-
-        /// <summary>Set once the obsolete overload overrides were inspected.</summary>
-        private const int kLegacyEventOverridesKnown = 1;
-
-        /// <summary>Only the obsolete all-events overload without a binding is overridden.</summary>
-        private const int kLegacyAllEventsOverride = 2;
-
-        /// <summary>Only the obsolete per-root hook without a root change is overridden.</summary>
-        private const int kLegacyRootHookOverride = 4;
-
-        /// <summary>The all-events overload with a binding is overridden.</summary>
-        private const int kAllEventsOverride = 8;
-
-        /// <summary>The per-root hook with a root change is overridden.</summary>
-        private const int kRootHookOverride = 16;
-
-        /// <summary>The inspected obsolete overload overrides; zero until inspected.</summary>
-        private int m_legacyEventOverrides;
     }
 }

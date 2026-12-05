@@ -32,7 +32,7 @@ metadata:
     https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md;
     https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/migrate/2.0.x/README.md;
     https://github.com/OPCFoundation/UA-.NETStandard/tree/master/docs/migrate/2.0.x;
-    https://github.com/OPCFoundation/UA-.NETStandard/blob/master/tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md
+    https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md
 ---
 
 # OPC UA .NET Standard 1.5.378 → 2.0 Migration

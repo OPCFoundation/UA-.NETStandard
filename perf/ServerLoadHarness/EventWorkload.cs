@@ -190,15 +190,15 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 return;
             }
 #pragma warning disable CA2000 // ownership transfers to the session in AddSubscription; disposed below on failure before that
-#pragma warning disable CS0618 // the harness intentionally benchmarks the classic engine and its fast callbacks
-            var subscription = new Subscription(session.DefaultSubscription)
+            var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 PublishingInterval = m_publishingInterval,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
-                FastEventCallback = OnEvents
+                PublishingEnabled = true,
+                Priority = 255,
+                NotificationMessageHandler = new ClassicMessageHandler(null, OnEvents)
             };
-#pragma warning restore CS0618
 #pragma warning restore CA2000
             try
             {
@@ -301,14 +301,14 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
         private readonly bool m_whereClause;
 
-        private void OnEvents(Subscription subscription, EventNotificationList notification, ArrayOf<string> stringTable)
+        private void OnEvents(ArrayOf<V2.EventNotification> events)
         {
             DateTime now = DateTime.UtcNow;
             int count = 0;
-            foreach (EventFieldList fields in notification.Events)
+            foreach (V2.EventNotification e in events)
             {
                 count++;
-                RecordLatency(now, count, fields.EventFields);
+                RecordLatency(now, count, e.Fields);
             }
             Interlocked.Add(ref m_events, count);
         }

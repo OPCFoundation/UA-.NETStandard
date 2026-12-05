@@ -7,18 +7,18 @@ namespace Opc.Ua.Server.Fluent
 {
     /// <summary>
     /// Marks a user-authored partial class as the source-generated
-    /// <see cref="CustomNodeManager2"/> target for an OPC UA model design.
+    /// <see cref="FluentNodeManagerBase"/> target for an OPC UA model design.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The OPC UA source generator scans for this attribute. When found,
     /// it emits a companion <c>partial class</c> (in the same namespace
     /// and with the same name as the attributed class) that derives from
-    /// <see cref="CustomNodeManager2"/>, loads the predefined nodes for
+    /// <see cref="FluentNodeManagerBase"/>, loads the predefined nodes for
     /// the matching design, and exposes the
     /// <c>partial void Configure(INodeManagerBuilder builder)</c> hook.
     /// A matching <c>{ClassName}Factory</c> implementing
-    /// <see cref="INodeManagerFactory"/> is also emitted unless
+    /// <see cref="IAsyncNodeManagerFactory"/> is also emitted unless
     /// <see cref="GenerateFactory"/> is set to <c>false</c>.
     /// </para>
     /// <para>
@@ -52,7 +52,7 @@ namespace Opc.Ua.Server.Fluent
         /// <summary>
         /// When <c>true</c> (default) the generator also emits a
         /// <c>{ClassName}Factory</c> sibling implementing
-        /// <see cref="INodeManagerFactory"/>. Set to <c>false</c> to
+        /// <see cref="IAsyncNodeManagerFactory"/>. Set to <c>false</c> to
         /// author the factory by hand.
         /// </summary>
         public bool GenerateFactory { get; set; } = true;

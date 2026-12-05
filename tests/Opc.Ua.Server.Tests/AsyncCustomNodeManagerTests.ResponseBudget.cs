@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -250,10 +248,7 @@ namespace Opc.Ua.Server.Tests
 
                 Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
                 // each value is 1 + (1 + 4 + 8192) bytes: the 128th passes 1 MiB.
-                if (m_managerType != AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-                {
-                    Assert.That(reads.Value, Is.EqualTo(128));
-                }
+                Assert.That(reads.Value, Is.EqualTo(128));
             }
         }
 
@@ -405,7 +400,6 @@ namespace Opc.Ua.Server.Tests
         {
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
             var core = new Mock<ICoreNodeManager>();
-            core.Setup(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateConfigurationNodeManager())
                 .Returns(CreateUnrestrictedConfigurationNodeManager().Object);
@@ -419,7 +413,7 @@ namespace Opc.Ua.Server.Tests
 
         private async Task<(MasterNodeManager, BaseObjectState, MethodState, Counter)> CreateCallDispatcherAsync()
         {
-            ITestNodeManager manager = CreateManager(asynchronousLegacyCall: true);
+            ITestNodeManager manager = CreateManager();
             MasterNodeManager dispatcher = CreateDispatcher(manager);
             ushort ns = manager.NamespaceIndexes[0];
             var owner = new BaseObjectState(null)

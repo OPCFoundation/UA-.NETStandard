@@ -125,46 +125,13 @@ namespace Opc.Ua.Perf.ServerLoadHarness
     }
 
     /// <summary>
-    /// The counters on <see cref="CustomNodeManager2"/> with sampling groups.
-    /// </summary>
-#pragma warning disable CS0618, UA0031 // Benchmarks the legacy base class against AsyncCounterNodeManager.
-    internal sealed class CounterNodeManager : CustomNodeManager2
-#pragma warning restore CS0618, UA0031
-    {
-        public const string Namespace = "urn:opcfoundation.org:perf:counters";
-
-        public CounterNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            CounterValues counters,
-            string namespaceUri)
-            : base(server, configuration, useSamplingGroups: true, namespaceUri)
-        {
-            m_counters = counters;
-        }
-
-        public override void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
-        {
-            if (!externalReferences.TryGetValue(ObjectIds.ObjectsFolder, out IList<IReference>? references))
-            {
-                externalReferences[ObjectIds.ObjectsFolder] = references = new List<IReference>();
-            }
-            foreach (BaseDataVariableState node in m_counters.CreateNodes(NamespaceIndex))
-            {
-                references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, node.NodeId));
-                AddPredefinedNode(SystemContext, node);
-            }
-        }
-
-        private readonly CounterValues m_counters;
-    }
-
-    /// <summary>
     /// The counters on <see cref="AsyncCustomNodeManager"/> with sampling groups, as the
     /// o6-automation .NET worker for UA-.NETStandard 2.0 builds them.
     /// </summary>
     internal sealed class AsyncCounterNodeManager : AsyncCustomNodeManager
     {
+        public const string Namespace = "urn:opcfoundation.org:perf:counters";
+
         public AsyncCounterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
@@ -202,14 +169,12 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         public CounterServer(
             ITelemetryContext telemetry,
             int count,
-            string namespaceUri = CounterNodeManager.Namespace,
-            bool lockedCallback = false,
-            bool asyncNodeManager = false)
+            string namespaceUri = AsyncCounterNodeManager.Namespace,
+            bool lockedCallback = false)
             : base(telemetry)
         {
             Counters = new CounterValues(count, lockedCallback);
             m_namespaceUri = namespaceUri;
-            m_asyncNodeManager = asyncNodeManager;
             AddNodeManager(this);
         }
 
@@ -227,16 +192,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            IAsyncNodeManager manager = m_asyncNodeManager
-                ? new AsyncCounterNodeManager(server, configuration, Counters, m_namespaceUri)
-#pragma warning disable CS0618, UA0031 // Benchmarks the legacy base class against AsyncCounterNodeManager.
-                : new CounterNodeManager(server, configuration, Counters, m_namespaceUri).ToAsyncNodeManager();
-#pragma warning restore CS0618, UA0031
+            IAsyncNodeManager manager = new AsyncCounterNodeManager(server, configuration, Counters, m_namespaceUri);
             return new ValueTask<IAsyncNodeManager>(manager);
         }
 #pragma warning restore CA2000
 
         private readonly string m_namespaceUri;
-        private readonly bool m_asyncNodeManager;
     }
 }
