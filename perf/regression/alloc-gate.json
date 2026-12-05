@@ -71,8 +71,8 @@
       "catches": "client bytes per event notification (EventFieldList decode); 354-362"
     },
     {
-      "scenario": "history", "metric": "netAllocB", "max": 44000,
-      "catches": "server bytes per 100-value HistoryRead page with continuation points (#5168); 35.9-38.1 K"
+      "scenario": "history", "metric": "netAllocB", "max": 21000,
+      "catches": "server bytes per 100-value HistoryRead page with continuation points (#5168); 35.9-38.1 K before N15 copied each value six times per page; 17.7-18.0 K (2026-12-05)"
     },
     {
       "scenario": "history", "metric": "netClientAllocB", "max": 7400,
