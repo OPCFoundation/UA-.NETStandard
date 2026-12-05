@@ -1437,7 +1437,8 @@ issuer, URI and approval checks.
 describes an FDO Owner supplying the DCA credential through `fdo.csr`.
 The opt-in `OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo` package connects the
 FDO Owner and Device enrollment callbacks to OPC UA onboarding on .NET 10 and
-.NET 11 and remains on the preview channel when base GDS ships a stable release.
+.NET 11. While it depends on prerelease `Fdo`, the adapter stays on the preview
+channel even when base GDS ships a stable release.
 The base GDS packages, including their .NET Framework 4.8 targets, do not depend
 on FDO. The FDO library's .NET Standard 2.1 asset is not compatible with .NET
 Framework 4.8. The `Fdo` library handles

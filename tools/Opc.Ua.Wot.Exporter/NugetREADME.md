@@ -112,6 +112,16 @@ and namespace versions. The tool does not upload documents or host URLs.
 
 The tool prints progress, converter diagnostics, and a final count.
 It checks source preservation with the existing asynchronous export API.
+Each source is converted and checked once. Validated JSON is staged in temporary
+files and reused when the tool writes registry links. Temporary files are
+removed on success, failure, or cancellation.
+For incompatible model versions, `--batch-plan <file>` accepts a JSON `groups`
+array. Each group lists relative `sources` and `targets` paths. Every input
+must have exactly one target group. Shared sources reuse their validated
+documents across groups, while each group keeps its own resolution context.
+Use `--summary-warnings` to print converter warning counts with their first
+diagnostic and at most five distinct mapping warnings per source. Errors remain
+in full. Full warning output is the default.
 It does not fetch required models from the network. Missing declarations
 can require a native projection or a source preservation envelope.
 An export is not a claim of full W3C or OPC UA conformance.

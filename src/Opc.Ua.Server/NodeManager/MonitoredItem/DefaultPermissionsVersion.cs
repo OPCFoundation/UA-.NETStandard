@@ -55,7 +55,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ref DefaultPermissionsVersion? cached)
         {
-            IConfigurationNodeManager? owner = server.ConfigurationNodeManager;
+            IConfigurationNodeManager? owner = server.TryGetConfigurationNodeManager();
             if (owner == null)
             {
                 return null;

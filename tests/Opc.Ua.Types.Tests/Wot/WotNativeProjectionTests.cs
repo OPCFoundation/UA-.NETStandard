@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using System.Xml;
 using NUnit.Framework;
 using Opc.Ua.Export;
 using Opc.Ua.Wot;
@@ -53,6 +54,53 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(diagnostics, Is.Empty);
             NodeSetComparisonResult comparison = NodeSetComparer.Compare(source, restored!);
             Assert.That(comparison.AreEquivalent, Is.True, string.Join("; ", comparison.Differences));
+        }
+
+        /// <summary>
+        /// Checks that source preservation ignores converter residue while retaining authored extensions.
+        /// </summary>
+        [Test]
+        public void SourcePreservationIgnoresGeneratedResidue()
+        {
+            UANodeSet source = WotTestData.CreateRichNodeSet();
+            var document = new XmlDocument { XmlResolver = null };
+            System.Xml.XmlElement modelInfo = document.CreateElement(
+                "ua",
+                "ModelInfo",
+                "http://unifiedautomation.com/Configuration/NodeSet.xsd");
+            modelInfo.SetAttribute("Tool", "UaModeler");
+            modelInfo.SetAttribute("Version", "1.6.5");
+            source.Extensions = [modelInfo];
+            var residueDocument = new XmlDocument { XmlResolver = null };
+            System.Xml.XmlElement residue = residueDocument.CreateElement(
+                "uav",
+                "WoTJsonResidue",
+                "http://opcfoundation.org/UA/WoT-Binding/");
+            residue.SetAttribute("Version", "1.0");
+            UANodeSet reconstructed = WotTestData.CreateRichNodeSet();
+            reconstructed.Extensions = [modelInfo, residue];
+
+            NodeSetComparisonResult ordinary =
+                WotNodeSetConverter.CompareDocumentSet(source, reconstructed);
+            NodeSetComparisonResult preserved =
+                WotNodeSetConverter.ComparePreservedDocumentSet(source, reconstructed);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ordinary.AreEquivalent, Is.False);
+                Assert.That(preserved.AreEquivalent, Is.True, string.Join("; ", preserved.Differences));
+            });
+
+            reconstructed.Extensions = [residue];
+            Assert.That(WotNodeSetConverter.ComparePreservedDocumentSet(source, reconstructed).AreEquivalent,
+                Is.False, "Authored extensions must not be discarded with converter residue.");
+
+            var changedInfo = (System.Xml.XmlElement)modelInfo.CloneNode(deep: true);
+            changedInfo.SetAttribute("Version", "1.7.0");
+            reconstructed.Extensions = [changedInfo, residue];
+            Assert.That(WotNodeSetConverter.ComparePreservedDocumentSet(source, reconstructed).AreEquivalent,
+                Is.False, "Authored extension changes must remain visible.");
+            Assert.That(source.Extensions![0].GetAttribute("Version"), Is.EqualTo("1.6.5"));
         }
 
         [TestCase(false)]

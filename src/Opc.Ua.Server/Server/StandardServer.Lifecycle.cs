@@ -541,7 +541,7 @@ namespace Opc.Ua.Server
                 if (serverInternal is not null)
                 {
                     await RunShutdownStageAsync(failures, serverInternal.DrainRoleStateBindingAsync).ConfigureAwait(false);
-                    if (serverInternal.NodeManager is not null)
+                    if (serverInternal.BoundNodeManager is not null)
                     {
                         await RunShutdownStageAsync(
                             failures,
@@ -665,7 +665,7 @@ namespace Opc.Ua.Server
 
                 await RunShutdownStageOnceAsync(progress, ShutdownStage.Subscriptions, failures, async () =>
                 {
-                    if (serverInternal.SubscriptionManager is { } subscriptionManager)
+                    if (serverInternal.TryGetSubscriptionManager() is { } subscriptionManager)
                     {
                         await subscriptionManager.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
                     }
@@ -815,7 +815,7 @@ namespace Opc.Ua.Server
                         .CompleteShutdownAsync(serverInternal, retireSystems: true, CancellationToken.None))
                     .ConfigureAwait(false);
                 if (!m_server.m_nodeManagerLifecycle.HasPendingShutdownCleanup &&
-                    serverInternal.NodeManager is { } master &&
+                    serverInternal.TryGetNodeManager() is { } master &&
                     !ReferenceEquals(master, Volatile.Read(ref m_server.m_nodeManagerHost)))
                 {
                     await RunShutdownStageAsync(

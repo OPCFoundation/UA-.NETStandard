@@ -43,10 +43,12 @@ permissions:
 # tags are never cancelled: their runs publish previews, and release.yml
 # promotes a release branch's run by ID, so every such commit has to finish.
 # A manual run gets a group of its own, so a later push to the same branch
-# cannot cancel a package build someone asked for.
+# cannot cancel a package build someone asked for. Each master20 push also
+# gets its own group: a queued run in a shared group is replaced by the next
+# one even without cancel-in-progress, and every master20 commit must finish.
 concurrency:
-  group: nuget-publish-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-dispatch-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ !(github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/develop/') || startsWith(github.ref, 'refs/tags/')) }}
+  group: nuget-publish-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-dispatch-{0}', github.run_id) || '' }}${{ github.event_name == 'push' && github.ref == 'refs/heads/master20' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: ${{ !(github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || github.ref == 'refs/heads/master20' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/develop/') || startsWith(github.ref, 'refs/tags/')) }}
 
 jobs:
   # Skips the two signed Windows builds for a feature branch that, as a whole,
@@ -92,7 +94,7 @@ jobs:
         shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PROTECTED_REF: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/develop/') || startsWith(github.ref, 'refs/tags/') }}
+          PROTECTED_REF: ${{ github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || github.ref == 'refs/heads/master20' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/develop/') || startsWith(github.ref, 'refs/tags/') }}
         run: |
           $relevant = $true
           if ($env:EVENT_NAME -eq 'push' -and $env:PROTECTED_REF -ne 'true') {

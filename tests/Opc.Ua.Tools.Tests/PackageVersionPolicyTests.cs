@@ -96,9 +96,11 @@ namespace Opc.Ua.Tools.Tests
                 ("OPCFoundation.NetStandard.Opc.Ua.Server", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.Client", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.Gds", false),
+                // Depends on the prerelease Fdo package (NU5104 on a stable root).
                 ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo.Debug", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.Gds.FdoExtra", false),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Server", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.PubSub", false),
                 // The general MCP host and its non-family extensions must
                 // never be swept in by a loose "starts with Mcp" match.
@@ -622,7 +624,6 @@ namespace Opc.Ua.Tools.Tests
             [
                 "Opc.Ua.XRegistry",
                 "Opc.Ua.WotCon",
-                "Opc.Ua.Gds.Fdo",
                 "Opc.Ua.Vision.OpenUsd",
                 "Opc.Ua.CranesHoists",
                 "Opc.Ua.Robotics",
@@ -635,6 +636,7 @@ namespace Opc.Ua.Tools.Tests
                 "Opc.Ua.Mcp.Positioning",
                 "Opc.Ua.Mcp.WotCon",
                 "Opc.Ua.Mcp.XRegistry",
+                "Opc.Ua.Gds.Fdo",
                 "Opc.Ua.OpenUsd.Connector",
                 "Opc.Ua.OpenUsd.Connector.Viewer"
             ];
@@ -1574,6 +1576,9 @@ namespace Opc.Ua.Tools.Tests
                 ("OPCFoundation.NetStandard.Opc.Ua.Mcp.WotCon", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.Mcp.XRegistry", true),
                 ("OPCFoundation.NetStandard.Opc.Ua.Mcp.WotConExtra", false),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo", true),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.FdoExtra", false),
+                ("OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo.Child", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.CranesHoistsExtra", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.Mcp.CranesHoistsExtra", false),
                 ("OPCFoundation.NetStandard.Opc.Ua.Mcp.CranesHoists.Child", false),

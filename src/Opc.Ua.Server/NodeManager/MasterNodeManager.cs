@@ -1205,7 +1205,7 @@ namespace Opc.Ua.Server
                 return;
             }
             if ((wasServing || staging is { IsStaging: false, IsDetached: false }) &&
-                server.NodeManager is MasterNodeManager master)
+                server.TryGetNodeManager() is MasterNodeManager master)
             {
                 master.DeferTypeRemoval(typeId, registrationVersion);
                 return;
@@ -2156,7 +2156,7 @@ namespace Opc.Ua.Server
                 {
                     return false;
                 }
-                if (Server.ServerObject?.ReferenceExists(
+                if (Server.TryGetServerObject()?.ReferenceExists(
                     ReferenceTypeIds.HasNotifier, false, notifier.NodeId) == true)
                 {
                     return true;
@@ -2200,7 +2200,7 @@ namespace Opc.Ua.Server
                     await LookupManagerHandleAsync(notifierId, cancellationToken).ConfigureAwait(false);
                 if ((handle is not null && !ReferenceEquals(currentOwner, registeredFacade)) ||
                     owner.IsRootNotifier(notifierId) ||
-                    Server.ServerObject?.ReferenceExists(
+                    Server.TryGetServerObject()?.ReferenceExists(
                         ReferenceTypeIds.HasNotifier, false, notifierId) != true)
                 {
                     return;

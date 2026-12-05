@@ -1431,7 +1431,7 @@ namespace Opc.Ua.Server
                     context.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
-                    if (server.ServerInternal.NodeManager is MasterNodeManager master &&
+                    if (server.ServerInternal.TryGetNodeManager() is MasterNodeManager master &&
                         master.PoolsReadResults)
                     {
                         // the results are a pooled buffer that the response returns once the
@@ -2586,7 +2586,7 @@ namespace Opc.Ua.Server
 
             try
             {
-                if (requestType != RequestType.Publish && serverInternal.NodeManager is IRequestRouting routing)
+                if (requestType != RequestType.Publish && serverInternal.TryGetNodeManager() is IRequestRouting routing)
                 {
                     routing.PinRequest(context);
                 }

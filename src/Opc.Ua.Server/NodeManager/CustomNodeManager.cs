@@ -1595,13 +1595,22 @@ namespace Opc.Ua.Server
             {
                 NodeStateLifecycle.CompleteForRegistration(context, activeNode, m_logger);
             }
-            if (Server.NodeManager is MasterNodeManager master)
+            NodeState? displaced = Server.TryGetNodeManager() is MasterNodeManager master
+                ? master.IndexManagedNode(m_asyncNodeManager, SystemContext.NamespaceUris, PredefinedNodes, activeNode)
+                : PredefinedNodes.AddOrReplace(activeNode.NodeId, activeNode);
+
+            // the NodeId may have been unknown, and an event verdict cached for an unknown event
+            // type passed the role check: the node's permissions now apply.
+            NodeState.InvalidateAddressSpaceVersion();
+
+            // verdicts of data-change and sampled items are kept per instance, but an item that stays
+            // bound to an instance replaced earlier checks its role permissions on whatever instance
+            // the NodeId resolves to now: a replacement by another instance (rare, unlike
+            // registering a new NodeId) therefore retires every cached verdict.
+            if (displaced != null)
             {
-                master.IndexManagedNode(m_asyncNodeManager, SystemContext.NamespaceUris, PredefinedNodes, activeNode);
-            }
-            else
-            {
-                PredefinedNodes.AddOrUpdate(activeNode.NodeId, activeNode, (key, _) => activeNode);
+                displaced.InvalidatePermissionVerdicts();
+                NodeState.InvalidateRolePermissionsCache();
             }
 
             if (activeNode is BaseTypeState type)
@@ -5223,9 +5232,9 @@ namespace Opc.Ua.Server
 
                 // subscribe to existing events.
                 if (!SuppressExistingEventSubscriptions &&
-                    Server.EventManager != null)
+                    Server.TryGetEventManager() is { } eventManager)
                 {
-                    IList<IEventMonitoredItem> monitoredItems = Server.EventManager
+                    IList<IEventMonitoredItem> monitoredItems = eventManager
                         .GetMonitoredItems();
 
                     for (int ii = 0; ii < monitoredItems.Count; ii++)
@@ -5289,7 +5298,7 @@ namespace Opc.Ua.Server
                                 true,
                                 ObjectIds.Server);
 
-                            ServerObjectState? serverObject = Server.ServerObject;
+                            ServerObjectState? serverObject = Server.TryGetServerObject();
                             if (serverObject != null &&
                                 serverObject.ReferenceExists(
                                     ReferenceTypeIds.HasNotifier,

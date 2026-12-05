@@ -266,7 +266,7 @@ acquisitions carry the matrix dimensions and identifier bytes again.
 ## Run the simulated server/client scenario
 
 ```powershell
-dotnet run --project samples\Network\NetworkModelSample -- 62588
+dotnet run --project samples\Network\NetworkModelSample --framework net10.0 -- 62588
 ```
 
 The sample starts a local server, connects a separate client over a secured

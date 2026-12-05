@@ -849,7 +849,7 @@ namespace Opc.Ua.Server
                     return;
                 }
             }
-            if (Server.NodeManager is MasterNodeManager master &&
+            if (Server.TryGetNodeManager() is MasterNodeManager master &&
                 await master.TryAddManagedNodeReferenceAsync(this, target, reference, cancellationToken)
                     .ConfigureAwait(false))
             {
@@ -2125,7 +2125,17 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            PredefinedNodes[nodeId] = node;
+            NodeState? displaced = PredefinedNodes.AddOrReplace(nodeId, node);
+            // event verdicts keep no instance of the event type, so they see the new node only
+            // through the address space version. Items bound to this or an earlier replaced
+            // instance check their role permissions by NodeId, so a replacement by another
+            // instance retires every cached verdict.
+            NodeState.InvalidateAddressSpaceVersion();
+            if (displaced != null)
+            {
+                displaced.InvalidatePermissionVerdicts();
+                NodeState.InvalidateRolePermissionsCache();
+            }
             RefreshComponentCache(nodeId, node);
             return true;
         }
@@ -2417,7 +2427,7 @@ namespace Opc.Ua.Server
             }
 
             NodeId parentId = (node as BaseInstanceState)?.Parent?.NodeId ?? default;
-            MasterNodeManager? reservationOwner = Server.NodeManager as MasterNodeManager;
+            MasterNodeManager? reservationOwner = Server.TryGetNodeManager() as MasterNodeManager;
             var deletedNodes = new List<NodeState>();
             if (reservationOwner is not null)
             {
@@ -3633,7 +3643,7 @@ namespace Opc.Ua.Server
             {
                 return local;
             }
-            IMasterNodeManager? master = Server.NodeManager;
+            IMasterNodeManager? master = Server.TryGetNodeManager();
             if (master == null)
             {
                 return null;
@@ -4438,9 +4448,10 @@ namespace Opc.Ua.Server
                     Server.TypeTree);
             }
 
-            if (Server.NodeManager is MasterNodeManager master)
+            NodeState? displaced = null;
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
-                master.IndexManagedNode(this, SystemContext.NamespaceUris, PredefinedNodes, activeNode, reservedNodeId);
+                displaced = master.IndexManagedNode(this, SystemContext.NamespaceUris, PredefinedNodes, activeNode, reservedNodeId);
             }
             else if (!reservedNodeId.IsNull)
             {
@@ -4456,7 +4467,22 @@ namespace Opc.Ua.Server
             }
             else
             {
-                PredefinedNodes.AddOrUpdate(activeNode.NodeId, activeNode, (key, _) => activeNode);
+                displaced = PredefinedNodes.AddOrReplace(activeNode.NodeId, activeNode);
+            }
+
+            // the NodeId may have been unknown, and an event verdict cached for an unknown event
+            // type passed the role check: the node's permissions (initialized, not set, when a
+            // generated factory built it) now apply.
+            NodeState.InvalidateAddressSpaceVersion();
+
+            // verdicts of data-change and sampled items are kept per instance, but an item that stays
+            // bound to an instance replaced earlier checks its role permissions on whatever instance
+            // the NodeId resolves to now: a replacement by another instance (rare, unlike
+            // registering a new NodeId) therefore retires every cached verdict.
+            if (displaced != null)
+            {
+                displaced.InvalidatePermissionVerdicts();
+                NodeState.InvalidateRolePermissionsCache();
             }
 
             // Keep any cached component view pointing at the current instance
@@ -4610,7 +4636,7 @@ namespace Opc.Ua.Server
                 }
                 return;
             }
-            if (Server.NodeManager is MasterNodeManager master)
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 await master.RemoveManagedNodeReferencesAsync(this, references, null, cancellationToken)
                     .ConfigureAwait(false);
@@ -9074,15 +9100,15 @@ namespace Opc.Ua.Server
             // subscribe to existing events.
             ChangePreparer.StagingServer? staging = ChangePreparer.GetServer(this);
             bool canAttachExistingSubscriptions = staging is null ||
-                Server.NodeManager is not MasterNodeManager master ||
+                Server.TryGetNodeManager() is not MasterNodeManager master ||
                 master.GetPublishedRootNotifierOwner(this) is not null;
             if (!SuppressExistingEventSubscriptions &&
                 canAttachExistingSubscriptions &&
                 (staging is null ||
                     (!staging.IsStaging && !staging.IsDetached)) &&
-                Server.EventManager != null)
+                Server.TryGetEventManager() is { } eventManager)
             {
-                IList<IEventMonitoredItem> monitoredItems = Server.EventManager
+                IList<IEventMonitoredItem> monitoredItems = eventManager
                     .GetMonitoredItems();
 
                 for (int ii = 0; ii < monitoredItems.Count; ii++)
@@ -9169,7 +9195,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
-            if (stagingServer?.RegisteredFacade is { } facade && Server.NodeManager is MasterNodeManager master)
+            if (stagingServer?.RegisteredFacade is { } facade && Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 foreach (NodeId notifierId in stagingServer.GetWithdrawnRootNotifierReferences())
                 {
@@ -9204,7 +9230,7 @@ namespace Opc.Ua.Server
                 return true;
             }
 
-            if (Server.NodeManager is MasterNodeManager master)
+            if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
                 IAsyncNodeManager? facade = master.GetPublishedRootNotifierOwner(this);
                 if (facade is not null)
@@ -9219,7 +9245,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            ServerObjectState? serverObject = Server.ServerObject;
+            ServerObjectState? serverObject = Server.TryGetServerObject();
             if (serverObject != null &&
                 serverObject.ReferenceExists(
                     ReferenceTypeIds.HasNotifier,
@@ -9311,7 +9337,7 @@ namespace Opc.Ua.Server
                     stagingServer?.IsDetached != true &&
                     notifier.NodeId != ObjectIds.Server)
                 {
-                    if (stagingServer is not null && Server.NodeManager is MasterNodeManager master)
+                    if (stagingServer is not null && Server.TryGetNodeManager() is MasterNodeManager master)
                     {
                         await master.RemoveManagedNodeReferencesAsync(
                             this,
@@ -9322,7 +9348,7 @@ namespace Opc.Ua.Server
                             null,
                             cancellationToken).ConfigureAwait(false);
                     }
-                    else if (Server.ServerObject is { } serverObject &&
+                    else if (Server.TryGetServerObject() is { } serverObject &&
                         serverObject.ReferenceExists(
                             ReferenceTypeIds.HasNotifier,
                             false,
