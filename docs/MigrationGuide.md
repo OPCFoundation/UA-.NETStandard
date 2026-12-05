@@ -113,7 +113,7 @@ exact publication-time snapshot of a generation.
 | Removed from the public API | Use instead |
 | --- | --- |
 | `NodeManagerLifecycle` (the class) | `INodeManagerLifecycle`, from `StandardServer.NodeManagerLifecycle` or dependency injection. The class constructors were already internal. |
-| `INodeManagerCallbackLifecycle` | `INodeManagerLifecycle.CaptureChanges` and `PrepareAsync`. Service, Method, event-source, session and hosted-service callbacks already use these context-free members. Readiness initializers use `NodeManagerReadinessContext.PublishAsync`. |
+| `INodeManagerCallbackLifecycle` | `INodeManagerLifecycle.CaptureChanges` and `PrepareAsync`. Service, Method, event-source, session and hosted-service callbacks already use these context-free members. They are not a drop-in replacement for `PrepareFromCallbackAsync` inside `AddNodeAsync`, `DeleteNodeAsync` or session-closing callbacks: `PrepareAsync` carries no callback permit, so a commit awaited inline waits for the admission that the callback itself holds. Schedule the lifecycle change to run after the callback returns (see [NodeManagers.md](NodeManagers.md)). Readiness initializers use `NodeManagerReadinessContext.PublishAsync`. |
 | `NodeManagerDecisionContext`, `IPreparedChanges.CommitWithDecisionAsync`, `CommitInMemoryAsync`, `DisposeAsync(NodeManagerDecisionContext)`, `OperationContext.PublicationDecision`, the four `MasterNodeManagerNamespaceRegistrationExtensions` overloads that take a `NodeManagerDecisionContext` | `IPreparedChanges.CommitAsync(decideAsync, ...)`. A durable decision delegate persists the decision only; it must not call back into the host or lifecycle that is publishing. |
 
 ### Read images
