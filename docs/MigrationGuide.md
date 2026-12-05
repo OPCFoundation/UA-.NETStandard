@@ -81,6 +81,24 @@ ready for them:
 their processing state in a separate array; see
 [Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21).
 
+Changes on `master` since 2.0.3:
+
+### Session callbacks of a published node manager generation
+
+Publishing a node manager (an Add, or the replacement of a Reload) no longer
+calls `SessionActivatedAsync` for every session that is already open. A
+generation binds a session when that session activates or reactivates while
+the generation is live or while the commit that publishes it is in progress.
+When the generation retires, `SessionClosingAsync` is called only for those
+bound sessions. Closing a session still calls
+`SessionClosingAsync` on every live node manager, whether or not it was bound.
+
+A node manager that set up per-session state in `SessionActivatedAsync` now
+sets it up on the session's first request instead. A node manager that relied on
+retirement to call `SessionClosingAsync` for every open session releases its
+remaining per-session state in `DeleteAddressSpaceAsync`. This keeps publication
+and retirement cost independent of the number of idle sessions.
+
 When a change on `master` needs action from 2.0 users, add a section here
 (or a sub-doc under `migrate/2.1/` once there are several) that names the
 old API, the replacement, and the minimal code change.
