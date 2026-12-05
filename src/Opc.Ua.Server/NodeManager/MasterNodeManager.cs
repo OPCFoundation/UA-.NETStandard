@@ -159,6 +159,7 @@ namespace Opc.Ua.Server
             Server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<MasterNodeManager>();
             GenerationReconciler = new GenerationReconciler(server);
+            Metrics = new NodeManagerMetrics(server.Telemetry);
 
             m_nodeManagers = routingTable ?? [];
             NodeManagerGenerationRegistry.BindHost(server, m_nodeManagers);
@@ -401,6 +402,7 @@ namespace Opc.Ua.Server
                 m_namespaceRegistrationSemaphore.Dispose();
                 m_deferredReferenceDrainCancellation.Dispose();
                 m_addReferenceSemaphore.Dispose();
+                Metrics.Close();
             }
             if (errors.Count > 0)
             {
@@ -3425,6 +3427,11 @@ namespace Opc.Ua.Server
         /// Gets the generation registry of this server, owned by its routing table.
         /// </summary>
         internal NodeManagerGenerationRegistry Generations => m_nodeManagers.Generations;
+
+        /// <summary>
+        /// Gets the node manager instruments of this server.
+        /// </summary>
+        internal NodeManagerMetrics Metrics { get; }
 
         private readonly NodeManagerRoutingTable m_nodeManagers;
 

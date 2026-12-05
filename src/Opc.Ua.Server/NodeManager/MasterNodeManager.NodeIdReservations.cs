@@ -86,14 +86,15 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Indexes an in-memory node without displacing a foreign reservation.
         /// </summary>
-        internal void IndexManagedNode(
+        /// <returns>The other instance the node displaced from the dictionary, if any.</returns>
+        internal NodeState? IndexManagedNode(
             IAsyncNodeManager owner,
             NamespaceTable namespaces,
             PredefinedNodeDictionary dictionary,
             NodeState node,
             NodeId serviceReservation = default)
         {
-            m_nodeIdReservations.Index(owner, namespaces, dictionary, node, serviceReservation);
+            return m_nodeIdReservations.Index(owner, namespaces, dictionary, node, serviceReservation);
         }
 
         /// <summary>
