@@ -209,7 +209,11 @@ namespace Opc.Ua.Server.Historian.InMemory
                 m_capabilities[nodeId] =
                     capabilities ??
                     HistorianNodeCapabilities.StructuredReadWrite;
-                _ = GetOrCreateArchive(nodeId);
+                NodeArchive archive = GetOrCreateArchive(nodeId);
+                lock (archive.Sync)
+                {
+                    archive.KeySelector = keySelector;
+                }
             }
         }
 
@@ -471,8 +475,6 @@ namespace Opc.Ua.Server.Historian.InMemory
                     result[batchIndex] = CreateOutcome<DataValue>([]);
                     continue;
                 }
-                IHistorianStructuredDataKeySelector selector =
-                    GetKeySelector(entry.NodeId);
                 while (true)
                 {
                     NodeArchive archive = GetOrCreateArchive(entry.NodeId);
@@ -483,7 +485,7 @@ namespace Opc.Ua.Server.Historian.InMemory
                             continue;
                         }
                         result[batchIndex] = InsertBatchEntry(
-                            archive, selector, entry.Values, cutoff);
+                            archive, archive.KeySelector, entry.Values, cutoff);
                         break;
                     }
                 }
@@ -1410,7 +1412,6 @@ namespace Opc.Ua.Server.Historian.InMemory
             ReadOnlySpan<DataValue> values,
             HistoryUpdateType updateType)
         {
-            IHistorianStructuredDataKeySelector selector = GetKeySelector(nodeId);
             while (true)
             {
                 NodeArchive archive = GetOrCreateArchive(nodeId);
@@ -1418,7 +1419,8 @@ namespace Opc.Ua.Server.Historian.InMemory
                 {
                     if (!archive.IsRemoved)
                     {
-                        return ApplyUpdateCore(context, archive, selector, values, updateType);
+                        return ApplyUpdateCore(
+                            context, archive, archive.KeySelector, values, updateType);
                     }
                 }
             }
@@ -1551,7 +1553,6 @@ namespace Opc.Ua.Server.Historian.InMemory
                 throw new ArgumentNullException(nameof(values));
             }
 
-            IHistorianStructuredDataKeySelector selector = GetKeySelector(nodeId);
             while (true)
             {
                 NodeArchive archive = GetOrCreateArchive(nodeId);
@@ -1559,7 +1560,8 @@ namespace Opc.Ua.Server.Historian.InMemory
                 {
                     if (!archive.IsRemoved)
                     {
-                        return ApplyTransactionalUpdateCore(context, archive, selector, values, updateType);
+                        return ApplyTransactionalUpdateCore(
+                            context, archive, archive.KeySelector, values, updateType);
                     }
                 }
             }
@@ -2352,7 +2354,7 @@ namespace Opc.Ua.Server.Historian.InMemory
             {
                 if (!m_archives.TryGetValue(nodeId, out archive))
                 {
-                    archive = new NodeArchive();
+                    archive = new NodeArchive(GetKeySelector(nodeId));
                     m_archives[nodeId] = archive;
                 }
                 return archive;
@@ -3446,6 +3448,20 @@ namespace Opc.Ua.Server.Historian.InMemory
             /// Readers treat a removed archive as missing and writers look the node up again.
             /// </summary>
             public bool IsRemoved { get; set; }
+
+            /// <summary>
+            /// The uniqueness-key selector of the node, bound to this archive. Set when the
+            /// archive is created and by <see cref="RegisterStructured"/>, both under
+            /// <see cref="m_lock"/> and <see cref="Sync"/>; writers read it under
+            /// <see cref="Sync"/>, so a write that races <see cref="Forget"/> never applies a
+            /// removed selector to a recreated archive.
+            /// </summary>
+            public IHistorianStructuredDataKeySelector KeySelector { get; set; }
+
+            public NodeArchive(IHistorianStructuredDataKeySelector keySelector)
+            {
+                KeySelector = keySelector;
+            }
 
             public RawArchive Raw { get; } = new();
 

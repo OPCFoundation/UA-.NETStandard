@@ -89,9 +89,16 @@ namespace Opc.Ua.Server.Tests.Historian
                 }));
             }
 
-            await Task.WhenAll(writers);
-            stop.Cancel();
-            await Task.WhenAll(readers);
+            try
+            {
+                await Task.WhenAll(writers);
+            }
+            finally
+            {
+                // stop and join the readers even when a writer failed.
+                stop.Cancel();
+                await Task.WhenAll(readers);
+            }
 
             foreach (NodeId nodeId in nodes)
             {
@@ -124,16 +131,23 @@ namespace Opc.Ua.Server.Tests.Historian
                     provider.Forget(nodeId);
                 }
             });
-            for (int i = 0; i < ValuesPerNode; i++)
+            try
             {
-                await provider.InsertAsync(
-                    context,
-                    nodeId,
-                    new[] { MakeValue(BaseTime.AddSeconds(i), i) },
-                    CancellationToken.None);
+                for (int i = 0; i < ValuesPerNode; i++)
+                {
+                    await provider.InsertAsync(
+                        context,
+                        nodeId,
+                        new[] { MakeValue(BaseTime.AddSeconds(i), i) },
+                        CancellationToken.None);
+                }
             }
-            stop.Cancel();
-            await forgetter;
+            finally
+            {
+                // stop and join the forgetter even when an insert failed.
+                stop.Cancel();
+                await forgetter;
+            }
 
             // the forgetter stopped: from here on every write must be readable.
             for (int i = 0; i < 10; i++)
@@ -169,6 +183,56 @@ namespace Opc.Ua.Server.Tests.Historian
 
             Assert.That(await CountValuesAsync(provider, context, nodeId, 10), Is.Zero);
             Assert.That(await provider.IsHistorizingAsync(nodeId, CancellationToken.None), Is.False);
+        }
+
+        /// <summary>
+        /// The key selector is bound to the node's archive: registering a node as structured
+        /// after its archive exists switches later writes to the structured keys, and a
+        /// forgotten structured node comes back with the timestamp-only selector.
+        /// </summary>
+        [Test]
+        public async Task KeySelectorFollowsTheArchiveAsync()
+        {
+            using var provider = new InMemoryHistorianProvider(
+                new InMemoryHistorianOptions(),
+                new FakeTimeProvider(BaseTime));
+            HistorianOperationContext context = CreateContext();
+            var nodeId = new NodeId("rebound", NamespaceIndex);
+            provider.Register(nodeId);
+            provider.RegisterStructured(nodeId, KeyValuePairStructuredDataKeySelector.Instance);
+
+            HistorianUpdateOutcome<DataValue> structured = await provider.InsertAsync(
+                context,
+                nodeId,
+                new[] { MakePair("A", BaseTime, 1), MakePair("B", BaseTime, 2) },
+                CancellationToken.None);
+            Assert.That(structured.OperationResults[0], Is.EqualTo(StatusCodes.GoodEntryInserted));
+            Assert.That(structured.OperationResults[1], Is.EqualTo(StatusCodes.GoodEntryInserted));
+
+            Assert.That(provider.Forget(nodeId), Is.True);
+
+            HistorianUpdateOutcome<DataValue> plain = await provider.InsertAsync(
+                context,
+                nodeId,
+                new[] { MakePair("A", BaseTime, 1), MakePair("B", BaseTime, 2) },
+                CancellationToken.None);
+            Assert.That(plain.OperationResults[0], Is.EqualTo(StatusCodes.GoodEntryInserted));
+            Assert.That(StatusCode.IsBad(plain.OperationResults[1]), Is.True);
+            Assert.That(await CountValuesAsync(provider, context, nodeId, 10), Is.EqualTo(1));
+        }
+
+        private static DataValue MakePair(string name, DateTime sourceTimestamp, double reading)
+        {
+            var pair = new KeyValuePair
+            {
+                Key = new QualifiedName(name, NamespaceIndex),
+                Value = new Variant(reading)
+            };
+            return new DataValue(
+                new Variant(new ExtensionObject(pair)),
+                StatusCodes.Good,
+                sourceTimestamp: sourceTimestamp,
+                serverTimestamp: sourceTimestamp);
         }
 
         private static async Task<int> CountValuesAsync(
