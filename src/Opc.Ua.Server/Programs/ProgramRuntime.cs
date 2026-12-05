@@ -284,7 +284,7 @@ namespace Opc.Ua.Server.Programs
             {
                 foreach (MethodState method in m_methods.Values)
                 {
-                    method.OnCallMethodWithResultAsync = null;
+                    method.OnCall = null;
                     method.OnCallValidationFailedAsync = null;
                     method.OnReadExecutable = null;
                     method.OnReadUserExecutable = null;
@@ -389,18 +389,17 @@ namespace Opc.Ua.Server.Programs
                     };
                     Node.AddChild(method);
                 }
-                if (method.OnCallMethodWithResultAsync is not null || method.OnCallMethod2Async is not null ||
-                    method.OnCallMethod2 is not null ||
-                    (method.OnCallMethod is { } existing && !ReferenceEquals(existing.Target, Node)))
+                if (method.OnCall is { } existing && !Node.IsCauseBinding(existing))
                 {
                     throw new ServiceResultException(StatusCodes.BadConfigurationError,
                         $"Program control '{name}' already has an application handler.");
                 }
-                method.OnCallMethod = null;
                 method.Executable = true;
                 method.UserExecutable = true;
-                method.OnCallMethodWithResultAsync = (ctx, target, _, inputs, ct) =>
-                    ExecuteControlAsync(ctx, target, control, inputs, ct);
+                method.OnCall = async (ctx, call) => call.Complete(
+                    await ExecuteControlAsync(
+                        ctx.SystemContext, call.Method, control, call.InputArguments, ctx.CancellationToken)
+                        .ConfigureAwait(false));
                 method.OnCallValidationFailedAsync = RecordRejectedCallAsync;
                 method.OnReadExecutable = (ISystemContext _, NodeState _, ref bool value) =>
                 {

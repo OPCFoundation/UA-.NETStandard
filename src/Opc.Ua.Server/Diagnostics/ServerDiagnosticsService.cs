@@ -377,7 +377,7 @@ namespace Opc.Ua.Server
         public async ValueTask CreateServerDiagnosticsAsync(
             ServerSystemContext systemContext,
             ServerDiagnosticsSummaryDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             CancellationToken cancellationToken)
         {
             using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(cancellationToken)
@@ -412,7 +412,7 @@ namespace Opc.Ua.Server
 
                 if (array1 != null)
                 {
-                    array1.OnSimpleReadValue = OnReadDiagnosticsArray;
+                    array1.ValueSource = ReadThrough(OnReadDiagnosticsArray);
                     // Hook the OnReadUserRolePermissions callback to control which user roles can access the services on this node
                     array1.OnReadUserRolePermissions = OnReadUserRolePermissions;
                 }
@@ -423,7 +423,7 @@ namespace Opc.Ua.Server
 
                 if (array2 != null)
                 {
-                    array2.OnSimpleReadValue = OnReadDiagnosticsArray;
+                    array2.ValueSource = ReadThrough(OnReadDiagnosticsArray);
                     // Hook the OnReadUserRolePermissions callback to control which user roles can access the services on this node
                     array2.OnReadUserRolePermissions = OnReadUserRolePermissions;
                 }
@@ -434,7 +434,7 @@ namespace Opc.Ua.Server
 
                 if (array3 != null)
                 {
-                    array3.OnSimpleReadValue = OnReadDiagnosticsArray;
+                    array3.ValueSource = ReadThrough(OnReadDiagnosticsArray);
                     // Hook the OnReadUserRolePermissions callback to control which user roles can access the services on this node
                     array3.OnReadUserRolePermissions = OnReadUserRolePermissions;
                 }
@@ -452,9 +452,9 @@ namespace Opc.Ua.Server
         public async ValueTask<NodeId> CreateSessionDiagnosticsAsync(
             ServerSystemContext systemContext,
             SessionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             SessionSecurityDiagnosticsDataType securityDiagnostics,
-            NodeValueSimpleEventHandler updateSecurityCallback,
+            DiagnosticsUpdateHandler updateSecurityCallback,
             CancellationToken cancellationToken = default)
         {
             NodeId nodeId = default;
@@ -573,6 +573,17 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Creates a value source that reads through a diagnostics read handler.
+        /// </summary>
+        internal static CallbackValueSource ReadThrough(DiagnosticsUpdateHandler read)
+        {
+            return VariableValueSource.Callback(
+                (NodeCallbackContext context, BaseVariableState node, ref Variant value) =>
+                    read(context.SystemContext, node, ref value),
+                null);
+        }
+
+        /// <summary>
         /// Assigns a requested NodeId to the root of an instance and delegates every other
         /// node (its children) to the manager's factory.
         /// </summary>
@@ -601,9 +612,9 @@ namespace Opc.Ua.Server
         private SessionDiagnosticsData CreateSessionDiagnosticsData(
             SessionDiagnosticsObjectState sessionNode,
             SessionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             SessionSecurityDiagnosticsDataType securityDiagnostics,
-            NodeValueSimpleEventHandler updateSecurityCallback)
+            DiagnosticsUpdateHandler updateSecurityCallback)
         {
             // initialize diagnostics node.
             var diagnosticsNode =
@@ -741,7 +752,7 @@ namespace Opc.Ua.Server
         public async ValueTask<NodeId> CreateSubscriptionDiagnosticsAsync(
             ServerSystemContext systemContext,
             SubscriptionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             CancellationToken cancellationToken = default)
         {
             NodeId nodeId = default;
@@ -813,7 +824,7 @@ namespace Opc.Ua.Server
         private SubscriptionDiagnosticsData CreateSubscriptionDiagnosticsData(
             SubscriptionDiagnosticsState diagnosticsNode,
             SubscriptionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback)
+            DiagnosticsUpdateHandler updateCallback)
         {
             // wrap diagnostics in a thread safe object.
             var diagnosticsValue = new SubscriptionDiagnosticsValue(
@@ -1731,9 +1742,9 @@ namespace Opc.Ua.Server
             public SessionDiagnosticsData(
                 SessionDiagnosticsObjectState summary,
                 SessionDiagnosticsVariableValue value,
-                NodeValueSimpleEventHandler updateCallback,
+                DiagnosticsUpdateHandler updateCallback,
                 SessionSecurityDiagnosticsValue securityValue,
-                NodeValueSimpleEventHandler securityUpdateCallback,
+                DiagnosticsUpdateHandler securityUpdateCallback,
                 SessionDiagnosticsDataType diagnostics,
                 SessionSecurityDiagnosticsDataType securityDiagnostics)
             {
@@ -1748,9 +1759,9 @@ namespace Opc.Ua.Server
 
             public SessionDiagnosticsObjectState Summary;
             public SessionDiagnosticsVariableValue Value;
-            public NodeValueSimpleEventHandler UpdateCallback;
+            public DiagnosticsUpdateHandler UpdateCallback;
             public SessionSecurityDiagnosticsValue SecurityValue;
-            public NodeValueSimpleEventHandler SecurityUpdateCallback;
+            public DiagnosticsUpdateHandler SecurityUpdateCallback;
             public SessionDiagnosticsDataType Diagnostics;
             public SessionSecurityDiagnosticsDataType SecurityDiagnostics;
         }
@@ -1762,7 +1773,7 @@ namespace Opc.Ua.Server
         {
             public SubscriptionDiagnosticsData(
                 SubscriptionDiagnosticsValue value,
-                NodeValueSimpleEventHandler updateCallback,
+                DiagnosticsUpdateHandler updateCallback,
                 SubscriptionDiagnosticsDataType diagnostics)
             {
                 Value = value;
@@ -1771,7 +1782,7 @@ namespace Opc.Ua.Server
             }
 
             public SubscriptionDiagnosticsValue Value;
-            public NodeValueSimpleEventHandler UpdateCallback;
+            public DiagnosticsUpdateHandler UpdateCallback;
             public SubscriptionDiagnosticsDataType Diagnostics;
         }
 
@@ -1895,7 +1906,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private volatile bool m_forceDiagnosticsScan = true;
         private ServerDiagnosticsSummaryValue? m_serverDiagnostics;
-        private NodeValueSimpleEventHandler? m_serverDiagnosticsCallback;
+        private DiagnosticsUpdateHandler? m_serverDiagnosticsCallback;
         private readonly List<SessionDiagnosticsData> m_sessions;
         private readonly List<SubscriptionDiagnosticsData> m_subscriptions;
         private ITimer? m_samplingTimer;

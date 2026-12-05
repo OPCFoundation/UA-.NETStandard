@@ -170,36 +170,22 @@ namespace Opc.Ua.Server
                 Expired = OnHandlesExpired
             };
 
-            // Register both sync and async handlers per MethodState. The async path is
-            // preferred (and is what the in-tree containers — ServerConfigurationService
-            // and ApplicationsNodeManager — dispatch through). The sync OnCall handlers
-            // are compat shims for hosts that dispatch through MethodState.Call (sync),
-            // which would otherwise return
-            // BadNotImplemented because OnCallAsync is not consulted on the sync path.
-            node.Open!.OnCall = new OpenMethodStateMethodCallHandler(Open);
-            node.Open.OnCallAsync = new OpenMethodStateMethodAsyncCallHandler(OpenAsync);
-            node.OpenWithMasks!.OnCall
-                = new OpenWithMasksMethodStateMethodCallHandler(OpenWithMasks);
-            node.OpenWithMasks.OnCallAsync
-                = new OpenWithMasksMethodStateMethodAsyncCallHandler(OpenWithMasksAsync);
-            node.Read!.OnCall = new ReadMethodStateMethodCallHandler(Read);
-            node.Read.OnCallAsync = new ReadMethodStateMethodAsyncCallHandler(ReadAsync);
-            node.Write!.OnCall = new WriteMethodStateMethodCallHandler(Write);
-            node.Write.OnCallAsync = new WriteMethodStateMethodAsyncCallHandler(WriteAsync);
-            node.Close!.OnCall = new CloseMethodStateMethodCallHandler(Close);
-            node.Close.OnCallAsync = new CloseMethodStateMethodAsyncCallHandler(CloseAsync);
-            node.CloseAndUpdate!.OnCall
-                = new CloseAndUpdateMethodStateMethodCallHandler(CloseAndUpdate);
-            node.CloseAndUpdate.OnCallAsync
-                = new CloseAndUpdateMethodStateMethodAsyncCallHandler(CloseAndUpdateAsync);
-            node.AddCertificate!.OnCall
-                = new AddCertificateMethodStateMethodCallHandler(AddCertificate);
-            node.AddCertificate.OnCallAsync
-                = new AddCertificateMethodStateMethodAsyncCallHandler(AddCertificateAsync);
-            node.RemoveCertificate!.OnCall
-                = new RemoveCertificateMethodStateMethodCallHandler(RemoveCertificate);
-            node.RemoveCertificate.OnCallAsync
-                = new RemoveCertificateMethodStateMethodAsyncCallHandler(RemoveCertificateAsync);
+            node.Open!.OnCall = (c, m, o, mode) =>
+                OpenAsync(c.SystemContext, m, o, mode, c.CancellationToken);
+            node.OpenWithMasks!.OnCall = (c, m, o, masks) =>
+                OpenWithMasksAsync(c.SystemContext, m, o, masks, c.CancellationToken);
+            node.Read!.OnCall = (c, m, o, fileHandle, length) =>
+                ReadAsync(c.SystemContext, m, o, fileHandle, length, c.CancellationToken);
+            node.Write!.OnCall = (c, m, o, fileHandle, data) =>
+                WriteAsync(c.SystemContext, m, o, fileHandle, data, c.CancellationToken);
+            node.Close!.OnCall = (c, m, o, fileHandle) =>
+                CloseAsync(c.SystemContext, m, o, fileHandle, c.CancellationToken);
+            node.CloseAndUpdate!.OnCall = (c, m, o, fileHandle) =>
+                CloseAndUpdateAsync(c.SystemContext, m, o, fileHandle, c.CancellationToken);
+            node.AddCertificate!.OnCall = (c, m, o, certificate, isTrustedCertificate) =>
+                AddCertificateAsync(c.SystemContext, m, o, certificate, isTrustedCertificate, c.CancellationToken);
+            node.RemoveCertificate!.OnCall = (c, m, o, thumbprint, isTrustedCertificate) =>
+                RemoveCertificateAsync(c.SystemContext, m, o, thumbprint, isTrustedCertificate, c.CancellationToken);
         }
 
         /// <summary>
@@ -213,33 +199,23 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Installs an asynchronous read policy before dispatch begins. The policy replaces the constructor's
         /// read callback; it must apply any required default authorization itself. Write policy is unchanged.
-        /// Synchronous Open, OpenWithMasks, Read and Close dispatch is disabled for this binding so it cannot
-        /// block on an asynchronous policy. The host must use an asynchronous node manager.
         /// </summary>
+
         public void SetReadAuthorization(
             Func<ISystemContext, CertificateStoreIdentifier, CancellationToken, ValueTask> authorizeRead)
         {
             m_authorizeReadAsync = authorizeRead ?? throw new ArgumentNullException(nameof(authorizeRead));
-            m_node.Open!.OnCall = null;
-            m_node.OpenWithMasks!.OnCall = null;
-            m_node.Read!.OnCall = null;
-            m_node.Close!.OnCall = null;
         }
 
         /// <summary>
         /// Replaces write authorization with an awaited policy before write handles, bytes or mutations change.
-        /// Configure before dispatch begins. Synchronous write callbacks are removed rather than blocking on policy.
+        /// Configure before dispatch begins.
         /// The callback must enforce the required channel and role checks in addition to its host policy.
         /// </summary>
         public void SetWriteAuthorization(
             Func<ISystemContext, CertificateStoreIdentifier, CancellationToken, ValueTask> authorizeWrite)
         {
             m_authorizeWriteAsync = authorizeWrite ?? throw new ArgumentNullException(nameof(authorizeWrite));
-            m_node.Open!.OnCall = null;
-            m_node.Write!.OnCall = null;
-            m_node.CloseAndUpdate!.OnCall = null;
-            m_node.AddCertificate!.OnCall = null;
-            m_node.RemoveCertificate!.OnCall = null;
         }
 
         /// <summary>
@@ -788,23 +764,6 @@ namespace Opc.Ua.Server
             }
         }
 
-        private ServiceResult Open(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            byte mode,
-            ref uint fileHandle)
-        {
-            OpenMethodStateResult result = OpenAsync(
-                context,
-                method,
-                objectId,
-                mode,
-                CancellationToken.None).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-            fileHandle = result.FileHandle;
-            return result.ServiceResult;
-        }
-
         private ValueTask<OpenMethodStateResult> OpenAsync(
             ISystemContext context,
             MethodState method,
@@ -819,23 +778,6 @@ namespace Opc.Ua.Server
                 (OpenFileMode)mode,
                 TrustListMasks.All,
                 cancellationToken);
-        }
-
-        private ServiceResult OpenWithMasks(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            uint masks,
-            ref uint fileHandle)
-        {
-            OpenWithMasksMethodStateResult result = OpenWithMasksAsync(
-                context,
-                method,
-                objectId,
-                masks,
-                CancellationToken.None).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-            fileHandle = result.FileHandle;
-            return result.ServiceResult;
         }
 
         private async ValueTask<OpenWithMasksMethodStateResult> OpenWithMasksAsync(
@@ -1004,25 +946,6 @@ namespace Opc.Ua.Server
             };
         }
 
-        private ServiceResult Read(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            uint fileHandle,
-            int length,
-            ref ByteString data)
-        {
-            ReadMethodStateResult result = ReadAsync(
-                context,
-                method,
-                objectId,
-                fileHandle,
-                length,
-                CancellationToken.None).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-            data = result.Data;
-            return result.ServiceResult;
-        }
-
         /// <summary>
         /// Reads bytes from the open TrustList stream after validating the handle and owning session.
         /// </summary>
@@ -1096,23 +1019,6 @@ namespace Opc.Ua.Server
             };
         }
 
-        private ServiceResult Write(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            uint fileHandle,
-            ByteString data)
-        {
-            WriteMethodStateResult result = WriteAsync(
-                context,
-                method,
-                objectId,
-                fileHandle,
-                data,
-                CancellationToken.None).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-            return result.ServiceResult;
-        }
-
         /// <summary>
         /// Writes supplied bytes to the open TrustList stream after validating the handle and owning session.
         /// </summary>
@@ -1173,21 +1079,6 @@ namespace Opc.Ua.Server
             };
         }
 
-        private ServiceResult Close(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            uint fileHandle)
-        {
-            CloseMethodStateResult result = CloseAsync(
-                context,
-                method,
-                objectId,
-                fileHandle,
-                CancellationToken.None).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-            return result.ServiceResult;
-        }
-
         /// <summary>
         /// Closes an authorized TrustList handle and resets the node's open count.
         /// </summary>
@@ -1227,23 +1118,6 @@ namespace Opc.Ua.Server
             {
                 ServiceResult = ServiceResult.Good
             };
-        }
-
-        private ServiceResult CloseAndUpdate(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            uint fileHandle,
-            ref bool restartRequired)
-        {
-            CloseAndUpdateMethodStateResult result = CloseAndUpdateAsync(
-                context,
-                method,
-                objectId,
-                fileHandle,
-                CancellationToken.None).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-            restartRequired = result.ApplyChangesRequired;
-            return result.ServiceResult;
         }
 
         /// <summary>
@@ -1663,23 +1537,6 @@ namespace Opc.Ua.Server
             };
         }
 
-        private ServiceResult AddCertificate(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            ByteString certificate,
-            bool isTrustedCertificate)
-        {
-            AddCertificateMethodStateResult result = AddCertificateAsync(
-                context,
-                method,
-                objectId,
-                certificate,
-                isTrustedCertificate,
-                CancellationToken.None).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-            return result.ServiceResult;
-        }
-
         /// <summary>
         /// Adds or stages a certificate in the trusted or issuer store after checking write access.
         /// </summary>
@@ -1905,23 +1762,6 @@ namespace Opc.Ua.Server
             {
                 ServiceResult = result
             };
-        }
-
-        private ServiceResult RemoveCertificate(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            string thumbprint,
-            bool isTrustedCertificate)
-        {
-            RemoveCertificateMethodStateResult result = RemoveCertificateAsync(
-                context,
-                method,
-                objectId,
-                thumbprint,
-                isTrustedCertificate,
-                CancellationToken.None).AsTask().ConfigureAwait(false).GetAwaiter().GetResult();
-            return result.ServiceResult;
         }
 
         /// <summary>
