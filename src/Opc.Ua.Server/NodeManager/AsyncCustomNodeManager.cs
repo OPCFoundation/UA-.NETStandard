@@ -2125,7 +2125,17 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            PredefinedNodes[nodeId] = node;
+            NodeState? displaced = PredefinedNodes.AddOrReplace(nodeId, node);
+            // event verdicts keep no instance of the event type, so they see the new node only
+            // through the address space version. Items bound to this or an earlier replaced
+            // instance check their role permissions by NodeId, so a replacement by another
+            // instance retires every cached verdict.
+            NodeState.InvalidateAddressSpaceVersion();
+            if (displaced != null)
+            {
+                displaced.InvalidatePermissionVerdicts();
+                NodeState.InvalidateRolePermissionsCache();
+            }
             RefreshComponentCache(nodeId, node);
             return true;
         }
@@ -4438,9 +4448,10 @@ namespace Opc.Ua.Server
                     Server.TypeTree);
             }
 
+            NodeState? displaced = null;
             if (Server.TryGetNodeManager() is MasterNodeManager master)
             {
-                master.IndexManagedNode(this, SystemContext.NamespaceUris, PredefinedNodes, activeNode, reservedNodeId);
+                displaced = master.IndexManagedNode(this, SystemContext.NamespaceUris, PredefinedNodes, activeNode, reservedNodeId);
             }
             else if (!reservedNodeId.IsNull)
             {
@@ -4456,7 +4467,22 @@ namespace Opc.Ua.Server
             }
             else
             {
-                PredefinedNodes.AddOrUpdate(activeNode.NodeId, activeNode, (key, _) => activeNode);
+                displaced = PredefinedNodes.AddOrReplace(activeNode.NodeId, activeNode);
+            }
+
+            // the NodeId may have been unknown, and an event verdict cached for an unknown event
+            // type passed the role check: the node's permissions (initialized, not set, when a
+            // generated factory built it) now apply.
+            NodeState.InvalidateAddressSpaceVersion();
+
+            // verdicts of data-change and sampled items are kept per instance, but an item that stays
+            // bound to an instance replaced earlier checks its role permissions on whatever instance
+            // the NodeId resolves to now: a replacement by another instance (rare, unlike
+            // registering a new NodeId) therefore retires every cached verdict.
+            if (displaced != null)
+            {
+                displaced.InvalidatePermissionVerdicts();
+                NodeState.InvalidateRolePermissionsCache();
             }
 
             // Keep any cached component view pointing at the current instance

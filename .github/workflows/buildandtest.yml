@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ master, main, master378, develop/*, release/* ]
+    branches: [ master, main, master378, master20, develop/*, release/* ]
   pull_request:
-    branches: [ master, main, master378, develop/*, release/* ]
+    branches: [ master, main, master378, master20, develop/*, release/* ]
     # NOTE: deliberately no `paths:` filter. A workflow that is filtered out by
     # `paths` never reports its checks at all, and a required status check that
     # never reports leaves a pull request permanently "Expected — waiting for
@@ -64,14 +64,14 @@ env:
 
 # Pull requests and feature branches cancel a superseded run: only the newest
 # commit's result matters there. A push to a protected line (master, main,
-# master378, release/*) never cancels, and each commit gets its own group,
+# master378, master20, release/*) never cancels, and each commit gets its own group,
 # because a queued run in a shared group is replaced as well as a running one
 # being cancelled. Every protected commit therefore finishes its required
 # checks ('build-and-test summary', 'images summary'), which the Release
 # ruleset demands before a release/<major>.<minor> branch can be cut from it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || ((github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || startsWith(github.ref, 'refs/heads/release/')) && github.sha) || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || !(github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || startsWith(github.ref, 'refs/heads/release/')) }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || ((github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || github.ref == 'refs/heads/master20' || startsWith(github.ref, 'refs/heads/release/')) && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || !(github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master378' || github.ref == 'refs/heads/master20' || startsWith(github.ref, 'refs/heads/release/')) }}
 
 jobs:
   discover:
@@ -114,12 +114,12 @@ jobs:
         }
 
         # The macOS test shards are the slowest and scarcest runners, so they
-        # only run for the protected lines (master, main, master378, release/*).
+        # only run for the protected lines (master, main, master378, master20, release/*).
         # Pull requests and every other branch keep the macOS NativeAOT legs as
         # their macOS coverage and skip the macOS test shards; the nightly
         # full-scope workflow still runs every macOS profile.
         $protectedRef = $env:EVENT_NAME -ne 'pull_request' -and (
-            $env:REF -in @('refs/heads/master', 'refs/heads/main', 'refs/heads/master378') -or
+            $env:REF -in @('refs/heads/master', 'refs/heads/main', 'refs/heads/master378', 'refs/heads/master20') -or
             $env:REF -like 'refs/heads/release/*')
         $includeMacTests = $includeMac -and $protectedRef
 

@@ -484,7 +484,7 @@ All rules apply to new code and to existing code you touch. The `.editorconfig` 
 - **`INullable` types** must not be wrapped in `System.Nullable<T>` (`T?`); use `.IsNull` / `.Null` instead. On struct types prefer `TryGet`/`TryGetValue` over casting; never use `Variant.AsBoxedValue` or `IUnion.Value`.
 - Prefer `ArrayOf<T>` over read-only collection types / `IReadOnlyList<T>` / arrays in new public API; prefer `ByteString` over `byte[]`; prefer `Span<byte>`/`ReadOnlySpan<byte>` over `byte[]`.
 - Do not use `[Obsolete]` API (outside test code) and do not add API that is not NativeAOT-compatible.
-- Maintain backward compatibility with 1.5.378; mark replaced API `[Obsolete]` rather than removing it.
+- Maintain backward compatibility with 2.0; mark replaced API `[Obsolete]` rather than removing it, and describe the change in the [Migration Guide](MigrationGuide.md).
 
 **Concurrency**
 
@@ -955,7 +955,7 @@ GitHub Actions applies its "Approve and run workflows" gate to outside contribut
 
 - [Documentation index](README.md) — all topic guides.
 - [Diagnostics](Diagnostics.md) — telemetry context, logging runtime, metrics, audit events, server diagnostics nodes, and packet capture.
-- [Dependency Injection](DependencyInjection.md), [Certificates](Certificates.md) / [Certificate Manager](CertificateManager.md), [NativeAOT](NativeAoT.md), [Migration Guide](MigrationGuide.md), [What's New in 2.0](WhatsNewIn2.0.md).
+- [Dependency Injection](DependencyInjection.md), [Certificates](Certificates.md) / [Certificate Manager](CertificateManager.md), [NativeAOT](NativeAoT.md), [Migration Guide](MigrationGuide.md), [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md).
 - [Fuzz testing](../fuzzing/Fuzzing.md).
 
 Fuzz replay has a dedicated GitHub Actions matrix and a local

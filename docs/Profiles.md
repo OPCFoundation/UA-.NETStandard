@@ -78,7 +78,7 @@ certification applies only to its tested product version and profile scope.
 Applications still need the required providers, configuration and equipment.
 
 See
-[What's New in 2.0](WhatsNewIn2.0.md) for the broader change narrative.
+[What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md) for the broader change narrative.
 
 The canonical list of OPC UA profile and facet URIs is maintained by the
 OPC Foundation at <https://profiles.opcfoundation.org/>. Listing an interface
@@ -834,7 +834,7 @@ for the variant selected by `--ctt`.
 
 ## Related Documentation
 
-- [What's New in 2.0](WhatsNewIn2.0.md) — Narrative tour of the
+- [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md) — Narrative tour of the
   1.5.378 → 2.0 changes, grouped by theme and layer.
 - [Migration Guide](MigrationGuide.md) — Prescriptive, per-API migration
   reference.

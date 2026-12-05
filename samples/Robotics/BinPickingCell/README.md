@@ -44,7 +44,7 @@ appears in the cell's address space.
 Prerequisites: .NET 10 SDK.
 
 ```powershell
-dotnet run --project samples\Robotics\BinPickingCell\BinPickingCell.csproj -- --insecure
+dotnet run --project samples\Robotics\BinPickingCell\BinPickingCell.csproj --framework net10.0 -- --insecure
 ```
 
 The server listens on `opc.tcp://localhost:62855/BinPickingCell` by

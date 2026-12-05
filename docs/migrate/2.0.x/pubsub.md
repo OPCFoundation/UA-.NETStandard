@@ -155,4 +155,4 @@ time. Closes [#3566](https://github.com/OPCFoundation/UA-.NETStandard/issues/356
 - [Dependency injection](../../DependencyInjection.md)
 - [Profiles](../../Profiles.md) — Datagram-v2, SKS pull/push, AES-CTR
 - [Native AOT](../../NativeAoT.md)
-- [What's New in 2.0](../../WhatsNewIn2.0.md#part-14-pubsub-modernization)
+- [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md#part-14-pubsub-modernization)
