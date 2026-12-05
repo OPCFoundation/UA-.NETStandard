@@ -46,6 +46,7 @@ covers cross-cutting changes.
 - [Migrating condition subclasses to asynchronous state setters](#migrating-condition-subclasses-to-asynchronous-state-setters)
 - [Migrating callers of the SecurityPolicies lookup and cryptography statics](#migrating-callers-of-the-securitypolicies-lookup-and-cryptography-statics)
 - [Migrating code that drove the server subscription publish pipeline](#migrating-code-that-drove-the-server-subscription-publish-pipeline)
+- [Migrating code that created or implemented server monitored items](#migrating-code-that-created-or-implemented-server-monitored-items)
 - [Migrating channel subclasses that guarded state with DataLock](#migrating-channel-subclasses-that-guarded-state-with-datalock)
 - [Transport resource limits](#transport-resource-limits)
 - [Identity token secret size limits](#identity-token-secret-size-limits)
@@ -1095,6 +1096,54 @@ must not drive it directly.
 
 The [no-obsolete-shim rule](#why-there-is-no-obsolete-shim) applies because
 restoring members to a public interface would break downstream implementers.
+
+## Migrating code that created or implemented server monitored items
+
+The server `MonitoredItem` is now an abstract base with two sealed
+implementations: `DataChangeMonitoredItem` and `EventMonitoredItem`.
+
+- Create items with `MonitoredItem.Create(...)`, which picks the kind from the
+  filter (an `EventFilter` creates an event item). Restore persisted items with
+  `MonitoredItem.Restore(...)`, which picks the kind from the stored type mask.
+  The `DataChangeMonitoredItem` constructor rejects an `EventFilter`, and each
+  restore constructor rejects a stored item of the other kind.
+- `MonitoredItemFactoryContext.CreatePushMonitoredItem()` returns a
+  `DataChangeMonitoredItem`.
+- The virtual `QueueValue` and `QueueEvent` overrides are gone. Subclassing
+  `MonitoredItem` is no longer supported; feed values and events through the
+  public `QueueValue`/`QueueEvent` of the item.
+- `IDataChangeMonitoredItem2` and `IInitialValueMonitoredItem` are merged into
+  `ISampledDataChangeMonitoredItem`. `IReadySignalingMonitoredItem` and
+  `IMonitoredItemTransferState` are removed; their members are internal or on
+  `IMonitoredItem`.
+- `IMonitoredItem` exposes the kind through `EventItem` and `DataChangeItem`
+  (null for the other kind) and has one `Publish` overload for both kinds.
+  Replace `item is IEventMonitoredItem` and similar type tests with these
+  properties. Custom `IMonitoredItem` implementations and test mocks must
+  implement the new members.
+- `AsyncCustomNodeManager.OnMonitoredItemAttachedAsync` and
+  `OnMonitoredItemDetachedAsync` take an `IMonitoredItem`, because event items
+  are released and adopted too. Use `monitoredItem.DataChangeItem` when the
+  override only handles data-change items:
+
+```csharp
+// before
+protected override ValueTask OnMonitoredItemAttachedAsync(
+    ServerSystemContext context, NodeHandle handle,
+    ISampledDataChangeMonitoredItem monitoredItem, CancellationToken ct)
+
+// after
+protected override ValueTask OnMonitoredItemAttachedAsync(
+    ServerSystemContext context, NodeHandle handle,
+    IMonitoredItem monitoredItem, CancellationToken ct)
+{
+    if (monitoredItem.DataChangeItem is { } dataItem)
+    {
+        // connect dataItem to the source
+    }
+    return default;
+}
+```
 
 ## Migrating channel subclasses that guarded state with DataLock
 
