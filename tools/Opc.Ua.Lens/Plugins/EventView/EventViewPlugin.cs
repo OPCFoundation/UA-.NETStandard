@@ -847,7 +847,7 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
     /// severity UI filter, and pushes the result onto the observable
     /// collection (newest-first).
     /// </summary>
-    private void OnEvents(ClassicSubscription subscription,
+    internal void OnEvents(ClassicSubscription subscription,
         ArrayOf<Opc.Ua.Client.Subscriptions.EventNotification> events)
     {
         if (!OwnsSubscription(subscription))
@@ -935,7 +935,12 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
     /// </summary>
     private void OnPublishStatusChanged(ClassicSubscription subscription, PublishStateChangedEventArgs e)
     {
-        if ((e.Status & PublishStateChangedMask.KeepAlive) == 0)
+        OnPublishStatus(subscription, e.Status);
+    }
+
+    internal void OnPublishStatus(ClassicSubscription subscription, PublishStateChangedMask status)
+    {
+        if ((status & PublishStateChangedMask.KeepAlive) == 0)
         {
             return;
         }

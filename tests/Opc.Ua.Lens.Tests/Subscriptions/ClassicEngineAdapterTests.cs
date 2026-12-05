@@ -104,6 +104,20 @@ public sealed partial class ClassicEngineAdapterTests
     }
 
     [Test]
+    public async Task ClassicPublishStatusCountsOnlyKeepAlives()
+    {
+        using var context = new ClassicProtocol();
+        await using var adapter = new ClassicEngineAdapter(context.Session, context.Telemetry);
+        await adapter.ApplySubscriptionAsync(new SubscriptionConfig(), CancellationToken.None).ConfigureAwait(false);
+        Opc.Ua.Client.Subscription subscription = context.Session.Subscriptions.Single();
+
+        adapter.OnPublishStatus(subscription, PublishStateChangedMask.Republish);
+        Assert.That(adapter.Counters.KeepAlives, Is.Zero);
+
+        adapter.OnPublishStatus(subscription, PublishStateChangedMask.KeepAlive);
+        Assert.That(adapter.Counters.KeepAlives, Is.EqualTo(1));
+    }
+    [Test]
     public async Task ClassicCallbacksPreserveItemIdentityValuesAndEventCounters()
     {
         using var context = new ClassicProtocol();

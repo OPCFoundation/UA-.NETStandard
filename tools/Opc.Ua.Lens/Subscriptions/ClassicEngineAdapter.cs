@@ -360,7 +360,12 @@ namespace UaLens.Subscriptions
 
         private void OnPublishStatusChanged(ClassicSubscription subscription, PublishStateChangedEventArgs e)
         {
-            if ((e.Status & PublishStateChangedMask.KeepAlive) != 0)
+            OnPublishStatus(subscription, e.Status);
+        }
+
+        internal void OnPublishStatus(ClassicSubscription subscription, PublishStateChangedMask status)
+        {
+            if ((status & PublishStateChangedMask.KeepAlive) != 0)
             {
                 OnKeepAlive(subscription);
             }
