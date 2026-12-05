@@ -2476,6 +2476,9 @@ namespace Opc.Ua.Server
             NodeManagerSlot[] publishedSlots = [];
             ArrayOf<NodeManagerSlotSnapshot> publishedSlotSnapshots = [];
             GenerationReconciler reconciler = batch.Host.GenerationReconciler;
+            // Sessions activated while this commit runs may have taken their view of the managers before the
+            // publication; they are bound after it. Idle sessions are not visited.
+            using GenerationReconciler.ActivationObserver activations = reconciler.ObserveActivations();
             GenerationReconciler.ReconciliationWork reconciliation =
                 reconciler.CreateReconciliation(
                     () => EnterLifecycleOperation(), () => m_writer.IsShuttingDown, batch.Host);
@@ -2899,7 +2902,7 @@ namespace Opc.Ua.Server
                             async () =>
                             {
                                 GenerationReconciler.Bindings bindings = await reconciler.BindAsync(
-                                    generation, CancellationToken.None).ConfigureAwait(false);
+                                    generation, CancellationToken.None, activations.Sessions).ConfigureAwait(false);
                                 await reconciler.ReconcileAsync(
                                     generation, bindings, CancellationToken.None).ConfigureAwait(false);
                             }).ConfigureAwait(false);

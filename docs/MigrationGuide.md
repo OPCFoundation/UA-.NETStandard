@@ -18,6 +18,7 @@ migrations, is
 
 - [General principles](#general-principles)
 - [Migrating from 2.0 to 2.1](#migrating-from-20-to-21)
+  - [Session callbacks of a published node manager generation](#session-callbacks-of-a-published-node-manager-generation)
   - [Server monitored items](#server-monitored-items)
   - [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
 - [Per-version migration index](#per-version-migration-index)
@@ -76,6 +77,24 @@ ready for them:
 
 2.1 also makes most NodeManager lifecycle types internal; see
 [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21).
+
+Changes on `master` since 2.0.3:
+
+### Session callbacks of a published node manager generation
+
+Publishing a node manager (an Add, or the replacement of a Reload) no longer
+calls `SessionActivatedAsync` for every session that is already open. A
+generation binds a session when that session activates or reactivates while
+the generation is live or while the commit that publishes it is in progress.
+When the generation retires, `SessionClosingAsync` is called only for those
+bound sessions. Closing a session still calls
+`SessionClosingAsync` on every live node manager, whether or not it was bound.
+
+A node manager that set up per-session state in `SessionActivatedAsync` now
+sets it up on the session's first request instead. A node manager that relied on
+retirement to call `SessionClosingAsync` for every open session releases its
+remaining per-session state in `DeleteAddressSpaceAsync`. This keeps publication
+and retirement cost independent of the number of idle sessions.
 
 ### Server monitored items
 
