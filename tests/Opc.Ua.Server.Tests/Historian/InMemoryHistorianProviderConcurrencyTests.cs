@@ -221,6 +221,223 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(await CountValuesAsync(provider, context, nodeId, 10), Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// A write that holds the archive lock of one node does not block a read of
+        /// another node: the read completes while the write is still parked inside the
+        /// lock. A provider-wide lock fails this test.
+        /// </summary>
+        [Test]
+        public async Task ReadOfOneNodeIsNotBlockedByAWriteHoldingAnotherNodeAsync()
+        {
+            using var provider = new InMemoryHistorianProvider(
+                new InMemoryHistorianOptions(),
+                new FakeTimeProvider(BaseTime));
+            HistorianOperationContext context = CreateContext();
+            var otherNode = new NodeId("other", NamespaceIndex);
+            provider.Register(otherNode);
+            await provider.InsertAsync(
+                context, otherNode, new[] { MakeValue(BaseTime, 1) }, CancellationToken.None);
+
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var heldNode = new NodeId("held", NamespaceIndex);
+            provider.RegisterStructured(heldNode, new GatedKeySelector(() =>
+            {
+                entered.Set();
+                release.Wait(GateTimeout);
+            }));
+
+            Task writer = RunOnOwnThread(() => Write(
+                provider, context, RacingWrite.Insert, heldNode, MakeValue(BaseTime, 2)));
+            try
+            {
+                Assert.That(entered.Wait(GateTimeout), Is.True, "The write never took the archive lock.");
+
+                Task<int> read = Task.Run(() => CountValuesAsync(provider, context, otherNode, 10));
+                Task first = await Task.WhenAny(read, Task.Delay(GateTimeout));
+                Assert.That(first, Is.SameAs(read), "The read of another node waited for the held archive lock.");
+                Assert.That(await read, Is.EqualTo(1));
+                Assert.That(writer.IsCompleted, Is.False);
+            }
+            finally
+            {
+                release.Set();
+                await writer;
+            }
+        }
+
+        /// <summary>
+        /// A writer that looked the archive up before <see cref="InMemoryHistorianProvider.Forget"/>
+        /// and takes its lock only after the removal retries against the archive the
+        /// provider holds afterwards, so its value is not lost in the removed archive.
+        /// </summary>
+        [TestCase(RacingWrite.Insert)]
+        [TestCase(RacingWrite.InsertBatch)]
+        [TestCase(RacingWrite.InsertAtomic)]
+        public async Task WriteBlockedOnARemovedArchiveLandsInTheCurrentArchiveAsync(RacingWrite operation)
+        {
+            using var provider = new InMemoryHistorianProvider(
+                new InMemoryHistorianOptions(),
+                new FakeTimeProvider(BaseTime));
+            HistorianOperationContext context = CreateContext();
+
+            // warm the write path up, so the racer does not block on anything but the lock.
+            var warmNode = new NodeId("warm", NamespaceIndex);
+            provider.Register(warmNode);
+            Write(provider, context, operation, warmNode, MakeValue(BaseTime, 0));
+
+            var nodeId = new NodeId("raced", NamespaceIndex);
+            using var entered = new ManualResetEventSlim();
+            using var forget = new ManualResetEventSlim();
+            bool forgotten = false;
+            // the holder parks inside the archive lock, then removes the archive while it
+            // still holds the lock (the lock is reentrant).
+            provider.RegisterStructured(nodeId, new GatedKeySelector(() =>
+            {
+                entered.Set();
+                if (forget.Wait(GateTimeout))
+                {
+                    forgotten = provider.Forget(nodeId);
+                }
+            }));
+
+            Task holder = RunOnOwnThread(() => Write(
+                provider, context, RacingWrite.Insert, nodeId, MakeValue(BaseTime, 1)));
+            var racerResult = new TaskCompletionSource<StatusCode>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            DateTime racerTime = BaseTime.AddSeconds(1);
+            try
+            {
+                Assert.That(entered.Wait(GateTimeout), Is.True, "The holder never took the archive lock.");
+
+                var racer = new Thread(() =>
+                {
+                    try
+                    {
+                        racerResult.SetResult(Write(
+                            provider, context, operation, nodeId, MakeValue(racerTime, 2)));
+                    }
+                    catch (Exception ex)
+                    {
+                        racerResult.SetException(ex);
+                    }
+                })
+                {
+                    IsBackground = true
+                };
+                racer.Start();
+
+                // the racer has looked the archive up and waits for its lock.
+                Assert.That(
+                    SpinWait.SpinUntil(
+                        () => (racer.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                        GateTimeout),
+                    Is.True,
+                    "The racer never blocked on the archive lock.");
+            }
+            finally
+            {
+                forget.Set();
+                await holder;
+            }
+
+            Task first = await Task.WhenAny(racerResult.Task, Task.Delay(GateTimeout));
+            Assert.That(first, Is.SameAs(racerResult.Task), "The racer never finished.");
+            Assert.That(forgotten, Is.True);
+            Assert.That(await racerResult.Task, Is.EqualTo(StatusCodes.GoodEntryInserted));
+
+            HistorianPage<HistoricalDataValue> page = await provider.ReadRawAsync(
+                context,
+                new HistorianRawReadRequest
+                {
+                    NodeId = nodeId,
+                    StartTime = BaseTime,
+                    EndTime = BaseTime.AddDays(1),
+                    MaxValues = 10,
+                    IsForward = true
+                },
+                default,
+                CancellationToken.None);
+            Assert.That(page.Values.Count, Is.EqualTo(1));
+            Assert.That(page.Values[0].Value.SourceTimestamp, Is.EqualTo((DateTimeUtc)racerTime));
+        }
+
+        /// <summary>
+        /// The write operations whose retry after a removal is tested.
+        /// </summary>
+        public enum RacingWrite
+        {
+            /// <summary><see cref="InMemoryHistorianProvider.InsertAsync"/>.</summary>
+            Insert,
+
+            /// <summary><see cref="InMemoryHistorianProvider.InsertBatchAsync"/>.</summary>
+            InsertBatch,
+
+            /// <summary><see cref="InMemoryHistorianProvider.InsertAtomicAsync"/>.</summary>
+            InsertAtomic
+        }
+
+        private static readonly TimeSpan GateTimeout = TimeSpan.FromSeconds(10);
+
+        private static StatusCode Write(
+            InMemoryHistorianProvider provider,
+            HistorianOperationContext context,
+            RacingWrite operation,
+            NodeId nodeId,
+            DataValue value)
+        {
+            switch (operation)
+            {
+                case RacingWrite.InsertBatch:
+                    return provider.InsertBatchAsync(
+                        context,
+                        new[] { new HistorianDataBatch(nodeId, new[] { value }) },
+                        CancellationToken.None).AsTask().GetAwaiter().GetResult()[0].OperationResults[0];
+                case RacingWrite.InsertAtomic:
+                    return provider.InsertAtomicAsync(
+                        context, nodeId, new[] { value }, CancellationToken.None)
+                        .AsTask().GetAwaiter().GetResult().OperationResults[0];
+                default:
+                    return provider.InsertAsync(
+                        context, nodeId, new[] { value }, CancellationToken.None)
+                        .AsTask().GetAwaiter().GetResult().OperationResults[0];
+            }
+        }
+
+        private static Task RunOnOwnThread(Action action)
+        {
+            return Task.Factory.StartNew(
+                action,
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// A timestamp-only key selector that runs a callback the first time it builds a
+        /// key. Writers build keys under the archive lock, so the callback runs while the
+        /// write holds that lock.
+        /// </summary>
+        private sealed class GatedKeySelector : IHistorianStructuredDataKeySelector
+        {
+            private Action? m_onFirstKey;
+
+            public GatedKeySelector(Action onFirstKey)
+            {
+                m_onFirstKey = onFirstKey;
+            }
+
+            public ArrayOf<QualifiedName> UniquenessFields { get; } =
+                new QualifiedName[] { new(BrowseNames.SourceTimestamp) };
+
+            public bool TryGetUniquenessKey(in DataValue value, out ByteString uniquenessKey)
+            {
+                Interlocked.Exchange(ref m_onFirstKey, null)?.Invoke();
+                uniquenessKey = ByteString.Empty;
+                return true;
+            }
+        }
+
         private static DataValue MakePair(string name, DateTime sourceTimestamp, double reading)
         {
             var pair = new KeyValuePair
