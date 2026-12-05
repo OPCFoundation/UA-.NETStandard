@@ -9,7 +9,7 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// The declaration must remain unchanged for the lifetime of the node manager.
     /// </remarks>
-    public interface INodeManagerNodeOverrides
+    internal interface INodeManagerNodeOverrides
     {
         /// <summary>
         /// Gets the exact node identifiers replaced by this manager.

@@ -3196,7 +3196,7 @@ namespace Opc.Ua.PackML.Tests
 
             var replacementFactory = new PreparedPackMLManagerFactory(failFirstUnit: true, failServingUnit: true);
             await using (IPreparedChanges replacement = await lifecycle.PrepareAsync(
-                [LifecycleChange.Replace(original.Registrations[0].Slot, replacementFactory)], ct)
+                [LifecycleChange.Replace(original.ChangedSlots[0], replacementFactory)], ct)
                 .ConfigureAwait(false))
             {
                 PreparedPackMLManager candidate = replacementFactory.Manager
@@ -3399,7 +3399,8 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(committed.CleanupFailure, Is.Null);
             PreparedPackMLManager candidate = factory.Manager
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
-            Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? registered), Is.True);
+            Assert.That(committed.ChangedSlots[0].TryGetCurrent(out NodeManagerSlotSnapshot registeredSnapshot), Is.True);
+            IAsyncNodeManager? registered = registeredSnapshot.NodeManager;
             Assert.That(registered, Is.SameAs(factory.RegisteredManager));
             Assert.That(factory.RegisteredManager, Is.SameAs(candidate));
             Unit added = await candidate.Runtime.AddUnitAsync(
@@ -3447,7 +3448,8 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(committed.CleanupFailure, Is.Null);
             PreparedPackMLManager candidate = factory.Manager
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
-            Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? registered), Is.True);
+            Assert.That(committed.ChangedSlots[0].TryGetCurrent(out NodeManagerSlotSnapshot registeredSnapshot), Is.True);
+            IAsyncNodeManager? registered = registeredSnapshot.NodeManager;
             Assert.That(registered, Is.SameAs(factory.RegisteredManager));
             Assert.That(factory.RegisteredManager, Is.SameAs(candidate));
             await using var addedRuntime = new PackMLRuntime(candidate);
@@ -3504,7 +3506,8 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(committed.CleanupFailure, Is.Null);
             PreparedPackMLManager candidate = factory.Manager
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
-            Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? registered), Is.True);
+            Assert.That(committed.ChangedSlots[0].TryGetCurrent(out NodeManagerSlotSnapshot registeredSnapshot), Is.True);
+            IAsyncNodeManager? registered = registeredSnapshot.NodeManager;
             Assert.That(registered, Is.SameAs(factory.RegisteredManager));
             Assert.That(factory.RegisteredManager, Is.SameAs(candidate));
             NodeId unitId = candidate.CreatedUnit.Node.NodeId;
@@ -3589,7 +3592,8 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(committed.CleanupFailure, Is.Null);
             PreparedPackMLManager candidate = factory.Manager
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
-            Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? registered), Is.True);
+            Assert.That(committed.ChangedSlots[0].TryGetCurrent(out NodeManagerSlotSnapshot registeredSnapshot), Is.True);
+            IAsyncNodeManager? registered = registeredSnapshot.NodeManager;
             Assert.That(registered, Is.SameAs(factory.RegisteredManager));
             NodeId unitId = candidate.CreatedUnit.Node.NodeId;
             NodeId modeId = candidate.CreatedUnit.ModeDataType.NodeId;
@@ -4726,7 +4730,7 @@ namespace Opc.Ua.PackML.Tests
             CancellationToken ct)
         {
             await using IPreparedChanges removal = await lifecycle.PrepareAsync(
-                [LifecycleChange.Remove(committed.Registrations[0].Slot)], ct).ConfigureAwait(false);
+                [LifecycleChange.Remove(committed.ChangedSlots[0])], ct).ConfigureAwait(false);
             LifecycleResult removed = await removal.CommitAsync(_ => default, ct).ConfigureAwait(false);
             Assert.That(removed.CleanupFailure, Is.Null);
             await removed.Retired.WaitAsync(ct).ConfigureAwait(false);

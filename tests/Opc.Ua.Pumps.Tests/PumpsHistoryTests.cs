@@ -656,7 +656,8 @@ namespace Opc.Ua.Pumps.Tests
                     .ConfigureAwait(false);
                 LifecycleResult added = await prepared.CommitAsync(static _ => default).ConfigureAwait(false);
                 Assert.That(added.CleanupFailure, Is.Null);
-                Assert.That(added.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? published), Is.True);
+                Assert.That(added.ChangedSlots[0].TryGetCurrent(out NodeManagerSlotSnapshot publishedSnapshot), Is.True);
+                IAsyncNodeManager? published = publishedSnapshot.NodeManager;
                 var manager = (PumpsNodeManager)published!;
                 IPumpBuilder pump = await manager.CreatePumpAsync(
                     new QualifiedName("HistoricalPump", manager.InstanceNamespaceIndex));

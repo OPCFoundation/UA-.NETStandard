@@ -112,7 +112,17 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public INodeManagerReadImage? GetReadImage(IAsyncNodeManager owner)
+        INodeManagerReadImage? INodeManagerReadImageSource.GetReadImage(IAsyncNodeManager owner)
+        {
+            return GetReadImage(owner);
+        }
+
+        /// <summary>
+        /// Gets the published read image of an owner, or null when it has none.
+        /// </summary>
+        /// <param name="owner">The NodeManager that owns the image.</param>
+        /// <returns>The read image, or null.</returns>
+        internal INodeManagerReadImage? GetReadImage(IAsyncNodeManager owner)
         {
             if (owner is null)
             {
