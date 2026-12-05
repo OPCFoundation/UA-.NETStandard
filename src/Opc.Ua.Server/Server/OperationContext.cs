@@ -288,7 +288,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Identifies a local durable decision when its callback invokes node management.
         /// </summary>
-        public NodeManagerDecisionContext? PublicationDecision { get; init; }
+        internal NodeManagerDecisionContext? PublicationDecision { get; init; }
 
         /// <summary>
         /// Gets or sets the revocable permit for a node-management callback.

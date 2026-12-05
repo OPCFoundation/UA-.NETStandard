@@ -20,7 +20,7 @@ namespace Opc.Ua.Server
     /// The factory is not invoked when the check fails.
     /// </para>
     /// </remarks>
-    public interface IRegistrationBoundNodeManagerFactory : IAsyncNodeManagerFactory
+    internal interface IRegistrationBoundNodeManagerFactory : IAsyncNodeManagerFactory
     {
         /// <summary>
         /// Gets the exact registration this factory replaces, or null when it only creates an addition.

@@ -164,8 +164,9 @@ namespace Opc.Ua.Scales.Tests
                 ServerObjectState serverObject = owner.Server.ServerObject;
 
                 INodeManagerLifecycle lifecycle = provider.GetRequiredService<INodeManagerLifecycle>();
-                NodeManagerRegistration registration = lifecycle.Registrations.ToList()
-                    .Single(entry => ReferenceEquals(entry.NodeManager, owner));
+                NodeManagerSlot slot = lifecycle.Slots.ToList()
+                    .Single(entry => entry.TryGetCurrent(out NodeManagerSlotSnapshot current) &&
+                        ReferenceEquals(current.NodeManager, owner));
                 IAsyncNodeManagerFactory factory = provider.GetServices<OpcUaServerNodeManagerRegistration>()
                     .Select(entry => entry.AsyncFactory)
                     .Single(entry => entry != null &&
@@ -178,7 +179,7 @@ namespace Opc.Ua.Scales.Tests
                     serverObject.ReferenceExists(Ua.ReferenceTypeIds.HasNotifier, false, late.Node.NodeId),
                     Is.True);
                 LifecycleResult removed = await lifecycle.ApplyAsync(
-                    [LifecycleChange.Remove(registration.Slot)], ct).ConfigureAwait(false);
+                    [LifecycleChange.Remove(slot)], ct).ConfigureAwait(false);
                 Assert.That(removed.Issues.Count, Is.Zero);
                 Assert.That(removed.CleanupFailure, Is.Null);
                 await removed.Retired.WaitAsync(ct).ConfigureAwait(false);
@@ -230,7 +231,7 @@ namespace Opc.Ua.Scales.Tests
                 await AssertEmbeddedControlAsync(scalesClient, embedded.NodeId, ct).ConfigureAwait(false);
 
                 LifecycleResult removedRecreation = await lifecycle.ApplyAsync(
-                    [LifecycleChange.Remove(recreatedRegistration.Registrations[0].Slot)], ct)
+                    [LifecycleChange.Remove(recreatedRegistration.ChangedSlots[0])], ct)
                     .ConfigureAwait(false);
                 Assert.That(removedRecreation.Issues.Count, Is.Zero);
                 Assert.That(removedRecreation.CleanupFailure, Is.Null);

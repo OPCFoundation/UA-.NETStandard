@@ -49,6 +49,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(removed.Registrations, Is.Empty);
+                Assert.That(removed.ChangedSlots.Count, Is.EqualTo(1));
+                Assert.That(removed.ChangedSlots[0], Is.SameAs(slot));
                 Assert.That((removed.PublishedSlots.ToArray() ?? []).Any(value => value.Slot == slot), Is.False);
                 Assert.That(slot.TryGetCurrent(out _), Is.False);
                 Assert.That(removed.RetirementStatus, Is.EqualTo(NodeManagerRetirementStatus.Completed));
@@ -86,6 +88,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(result.Registrations[0].Slot, Is.Not.SameAs(replaced));
                 Assert.That(result.Registrations[1].Slot, Is.SameAs(replaced));
                 Assert.That(result.Registrations[1].Generation, Is.EqualTo(2));
+                // ChangedSlots follows change order and includes the removal.
+                Assert.That(result.ChangedSlots.Count, Is.EqualTo(3));
+                Assert.That(result.ChangedSlots[0], Is.SameAs(removed));
+                Assert.That(result.ChangedSlots[1], Is.SameAs(result.Registrations[0].Slot));
+                Assert.That(result.ChangedSlots[2], Is.SameAs(replaced));
                 Assert.That((result.PublishedSlots.ToArray() ?? []).Any(value => value.Slot == removed), Is.False);
                 Assert.That(removed.TryGetCurrent(out _), Is.False);
                 Assert.That(result.Issues, Is.Empty);

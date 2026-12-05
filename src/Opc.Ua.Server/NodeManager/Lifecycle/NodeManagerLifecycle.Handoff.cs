@@ -45,7 +45,7 @@ namespace Opc.Ua.Server
         void Finish(bool reopen);
     }
 
-    public sealed partial class NodeManagerLifecycle
+    internal sealed partial class NodeManagerLifecycle
     {
         /// <summary>
         /// Submits one in-memory handoff for the specified generation. Acceptance is not completion.

@@ -19,7 +19,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Default live NodeManager lifecycle provider owned by a <see cref="StandardServer"/>.
     /// </summary>
-    public sealed partial class NodeManagerLifecycle : INodeManagerCallbackLifecycle, IDisposable
+    internal sealed partial class NodeManagerLifecycle : INodeManagerCallbackLifecycle, IDisposable
     {
         /// <summary>
         /// Creates the server-owned lifecycle provider with its time source.
@@ -3009,7 +3009,9 @@ namespace Opc.Ua.Server
                     (publishedSlotSnapshots.ToArray() ?? [])
                         .Select(static snapshot =>
                             new NodeManagerGenerationSnapshot(snapshot.Slot, snapshot.Generation))
-                        .ToArrayOf());
+                        .ToArrayOf(),
+                    batch.Entries.Select(static entry =>
+                        entry.Next?.Registration.Slot ?? entry.Current!.Registration.Slot).ToArrayOf());
             }
             finally
             {
@@ -3988,7 +3990,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Native transaction state with a single preparation payload and cached terminal cleanup outcome.
         /// </summary>
-        private sealed class PreparedChanges : IPreparedChanges
+        private sealed class PreparedChanges : IInternalPreparedChanges
         {
             /// <summary>
             /// Takes ownership of private preparation data and captures non-owning inspection descriptors.
@@ -4619,7 +4621,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Optimistic publication that prepares and owns batches until it is disposed.
         /// </summary>
-        private sealed class PublicationWriter : ILifecycleWriter
+        private sealed class PublicationWriter : IInternalLifecycleWriter
         {
             /// <summary>
             /// Exposes the existing writer's publication session without a second admission owner.
