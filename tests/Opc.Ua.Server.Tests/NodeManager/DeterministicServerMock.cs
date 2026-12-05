@@ -24,9 +24,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         public static Mock<IServerInternal> Create(
             out MonitoredItemQueueFactory queueFactory,
-            TimeProvider? timeProvider = null)
+            TimeProvider? timeProvider = null,
+            ArrayOf<RolePermissionType> namespaceDefaultRolePermissions = default)
         {
             var mockServer = new Mock<IServerInternal>();
+            if (!namespaceDefaultRolePermissions.IsEmpty)
+            {
+                mockServer.As<IServerNamespaceDefaultPermissionsProvider>()
+                    .SetupGet(server => server.NamespaceDefaultRolePermissions)
+                    .Returns(namespaceDefaultRolePermissions);
+            }
             if (timeProvider != null)
             {
                 mockServer.As<ITimeProviderProvider>().SetupGet(server => server.TimeProvider).Returns(timeProvider);

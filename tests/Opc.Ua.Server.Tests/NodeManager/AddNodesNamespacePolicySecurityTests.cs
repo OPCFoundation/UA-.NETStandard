@@ -302,6 +302,41 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A server node manager without namespace metadata still applies the server-wide
+        /// default role permissions to AddNode, so AddReference on the parent does not grant it.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("SecurityRegression")]
+        public async Task AddNodesWithoutNamespaceMetadataAppliesServerDefaultsAsync(bool grantAddNode)
+        {
+            await using var harness = new Harness(
+                Harness.Permissions(grantAddNode
+                    ? PermissionType.AddNode | PermissionType.AddReference
+                    : PermissionType.AddReference),
+                withNamespaceMetadata: false);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            AddNodesItem item = harness.CreateItem("ServerDefault");
+
+            (ArrayOf<AddNodesResult> results, _) = await harness.Dispatcher.AddNodesAsync(
+                harness.Context, [item]).ConfigureAwait(false);
+
+            var expected = new NodeId("ServerDefault", harness.Owner.NamespaceIndex);
+            if (grantAddNode)
+            {
+                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(harness.Owner.Find(expected), Is.Not.Null);
+                Assert.That(harness.Owner.RegistrationCalls, Is.EqualTo(1));
+            }
+            else
+            {
+                Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(harness.Owner.Find(expected), Is.Null);
+                Assert.That(harness.Owner.RegistrationCalls, Is.Zero);
+            }
+        }
+
+        /// <summary>
         /// Owns a real dispatcher and opted-in manager backed only by in-memory server services.
         /// </summary>
         private sealed class Harness : IAsyncDisposable
@@ -309,9 +344,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Creates namespace policy, caller and dispatcher without starting a transport listener.
             /// </summary>
-            public Harness()
+            public Harness(
+                ArrayOf<RolePermissionType> serverDefaults = default,
+                bool withNamespaceMetadata = true)
             {
-                Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
+                Mock<IServerInternal> server = DeterministicServerMock.Create(
+                    out m_queues, namespaceDefaultRolePermissions: serverDefaults);
                 server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
                 var types = (TypeTable)server.Object.TypeTree;
                 types.AddSubtype(ReferenceTypeIds.References, NodeId.Null);
@@ -332,7 +370,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .AddDefaultAccessRestrictions(Owner.SystemContext);
                 Metadata.DefaultRolePermissions!.Value = Permissions(PermissionType.AddNode);
                 Metadata.DefaultUserRolePermissions!.Value = Permissions(PermissionType.AddNode);
-                DeterministicServerMock.SetNamespaceMetadata(server, Owner.NamespaceIndex, Metadata);
+                if (withNamespaceMetadata)
+                {
+                    DeterministicServerMock.SetNamespaceMetadata(server, Owner.NamespaceIndex, Metadata);
+                }
+                else
+                {
+                    server.SetupGet(value => value.NamespaceMetadata).Returns((INamespaceMetadataService?)null);
+                    Mock.Get(server.Object.ServerNodeManager).SetupGet(value => value.NamespaceMetadata)
+                        .Returns((INamespaceMetadataService?)null);
+                }
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(server.Object.NodeManager.ServerNodeManager!);
