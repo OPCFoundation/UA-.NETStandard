@@ -723,9 +723,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     Assert.That(factory.CreateCount, Is.EqualTo(1));
                     Assert.That(prepared.IsCommitted, Is.EqualTo(!rejectDecision));
+                    // The idle fixture session is not replayed into published generations.
                     Assert.That(candidate.ActivatedSessionIds.ToList(),
-                        Is.EquivalentTo(rejectDecision ? Array.Empty<NodeId>() : new[] { initialId, activatedId }));
-                    Assert.That(nested.ActivatedSessionIds.ToList(), Is.EquivalentTo(new[] { initialId, activatedId }));
+                        Is.EquivalentTo(rejectDecision ? Array.Empty<NodeId>() : new[] { activatedId }));
+                    Assert.That(nested.ActivatedSessionIds.ToList(), Is.EquivalentTo(new[] { activatedId }));
+                    Assert.That(nested.ActivatedSessionIds.ToList(), Does.Not.Contain(initialId));
                 }
             }
             finally
@@ -876,8 +878,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         "for lifecycle admission; neither operation may depend on ordinary request drain.");
                 }
                 LifecycleResult result = await commit.ConfigureAwait(false);
-                NodeId sessionId = RequireLifecycleValue(
-                    server.SessionManager.GetSession(m_requestHeader.AuthenticationToken)).Id;
                 AssertLifecycleValue(added);
                 AssertLifecycleValue(nested);
                 using (Assert.EnterMultipleScope())
@@ -888,10 +888,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(added.NodeManager, Is.SameAs(nested));
                     Assert.That(GetBranchRegistrations(lifecycle).Count, Is.EqualTo(3));
                     Assert.That(await admission.ConfigureAwait(false), Is.EqualTo(itemId));
-                    Assert.That(candidate.ActivatedSessionIds.ToList(),
-                        Is.EquivalentTo(new[] { sessionId, session.SessionId }));
-                    Assert.That(nested.ActivatedSessionIds.ToList(),
-                        Is.EquivalentTo(new[] { sessionId, session.SessionId }));
+                    // Both sessions stay idle across the publications, so neither is replayed into them.
+                    Assert.That(candidate.ActivatedSessionIds.ToList(), Is.Empty);
+                    Assert.That(nested.ActivatedSessionIds.ToList(), Is.Empty);
                     Assert.That(candidate.SubscribedAllEventIds.ToList(), Is.EqualTo(new[] { itemId }));
                     Assert.That(nested.SubscribedAllEventIds.ToList(), Is.EqualTo(new[] { itemId }));
                 }
