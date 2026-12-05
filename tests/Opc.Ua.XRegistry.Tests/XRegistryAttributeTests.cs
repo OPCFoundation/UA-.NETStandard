@@ -120,9 +120,8 @@ namespace Opc.Ua.XRegistry.Tests
             MethodState fixedMethod = labels.AddAttribute!;
             uint before = epoch.Value;
 
-            AddAttributeMethodStateResult added = await labels.AddAttribute!.OnCallAsync!(
-                nm.SystemContext, labels.AddAttribute, labels.NodeId, "AddAttribute", "shadow", 0,
-                CancellationToken.None).ConfigureAwait(false);
+            AddAttributeMethodStateResult added = await labels.AddAttribute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), labels.AddAttribute, labels.NodeId, "AddAttribute", "shadow", 0).ConfigureAwait(false);
             var children = new List<BaseInstanceState>();
             labels.GetChildren(nm.SystemContext, children);
 
@@ -152,15 +151,12 @@ namespace Opc.Ua.XRegistry.Tests
             labels.AddChild(fixedMetadata);
             uint before = epoch.Value;
 
-            AddAttributeMethodStateResult added = await labels.AddAttribute!.OnCallAsync!(
-                nm.SystemContext, labels.AddAttribute, labels.NodeId, "FixedMetadata", "replacement", 0,
-                CancellationToken.None).ConfigureAwait(false);
-            RemoveAttributeMethodStateResult removed = await labels.RemoveAttribute!.OnCallAsync!(
-                nm.SystemContext, labels.RemoveAttribute, labels.NodeId, "FixedMetadata", 0,
-                CancellationToken.None).ConfigureAwait(false);
-            AddAttributeMethodStateResult ordinary = await labels.AddAttribute.OnCallAsync!(
-                nm.SystemContext, labels.AddAttribute, labels.NodeId, "owner", "plant-1", before,
-                CancellationToken.None).ConfigureAwait(false);
+            AddAttributeMethodStateResult added = await labels.AddAttribute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), labels.AddAttribute, labels.NodeId, "FixedMetadata", "replacement", 0).ConfigureAwait(false);
+            RemoveAttributeMethodStateResult removed = await labels.RemoveAttribute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), labels.RemoveAttribute, labels.NodeId, "FixedMetadata", 0).ConfigureAwait(false);
+            AddAttributeMethodStateResult ordinary = await labels.AddAttribute.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), labels.AddAttribute, labels.NodeId, "owner", "plant-1", before).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -183,20 +179,16 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             (AttributesState labels, PropertyState<uint> epoch) = await LabelsOfAsync(nm, owner)
                 .ConfigureAwait(false);
-            await labels.AddAttribute!.OnCallAsync!(
-                nm.SystemContext, labels.AddAttribute, labels.NodeId, "owner", "plant-1", 0,
-                CancellationToken.None).ConfigureAwait(false);
+            await labels.AddAttribute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), labels.AddAttribute, labels.NodeId, "owner", "plant-1", 0).ConfigureAwait(false);
             uint before = epoch.Value;
 
-            AddAttributeMethodStateResult unchanged = await labels.AddAttribute.OnCallAsync!(
-                nm.SystemContext, labels.AddAttribute, labels.NodeId, "owner", "plant-1", before,
-                CancellationToken.None).ConfigureAwait(false);
-            AddAttributeMethodStateResult stale = await labels.AddAttribute.OnCallAsync!(
-                nm.SystemContext, labels.AddAttribute, labels.NodeId, "owner", "plant-1", before + 1,
-                CancellationToken.None).ConfigureAwait(false);
-            RemoveAttributeMethodStateResult missing = await labels.RemoveAttribute!.OnCallAsync!(
-                nm.SystemContext, labels.RemoveAttribute, labels.NodeId, "missing", before,
-                CancellationToken.None).ConfigureAwait(false);
+            AddAttributeMethodStateResult unchanged = await labels.AddAttribute.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), labels.AddAttribute, labels.NodeId, "owner", "plant-1", before).ConfigureAwait(false);
+            AddAttributeMethodStateResult stale = await labels.AddAttribute.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), labels.AddAttribute, labels.NodeId, "owner", "plant-1", before + 1).ConfigureAwait(false);
+            RemoveAttributeMethodStateResult missing = await labels.RemoveAttribute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), labels.RemoveAttribute, labels.NodeId, "missing", before).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -268,8 +260,8 @@ namespace Opc.Ua.XRegistry.Tests
             MethodState fixedMethod = key == "AddAttribute" ? labels.AddAttribute! : labels.RemoveAttribute!;
             uint epoch = registry.Epoch!.Value;
 
-            RemoveAttributeMethodStateResult removed = await labels.RemoveAttribute!.OnCallAsync!(
-                nm.SystemContext, labels.RemoveAttribute, labels.NodeId, key, 0, CancellationToken.None)
+            RemoveAttributeMethodStateResult removed = await labels.RemoveAttribute!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), labels.RemoveAttribute, labels.NodeId, key, 0)
                 .ConfigureAwait(false);
 
             Assert.Multiple(() =>
@@ -367,17 +359,16 @@ namespace Opc.Ua.XRegistry.Tests
             {
                 return (registry.Labels!, registry.Epoch!);
             }
-            CreateGroupMethodStateResult createdGroup = await registry.CreateGroup!.OnCallAsync!(
-                nm.SystemContext, registry.CreateGroup, registry.NodeId, "schemas", CancellationToken.None)
+            CreateGroupMethodStateResult createdGroup = await registry.CreateGroup!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), registry.CreateGroup, registry.NodeId, "schemas")
                 .ConfigureAwait(false);
             var group = (GroupState)nm.Find(createdGroup.GroupNodeId)!;
             if (owner == "group")
             {
                 return (group.Labels!, group.Epoch!);
             }
-            CreateResourceMethodStateResult created = await group.CreateResource!.OnCallAsync!(
-                nm.SystemContext, group.CreateResource, group.NodeId, "document", "v1", false,
-                CancellationToken.None).ConfigureAwait(false);
+            CreateResourceMethodStateResult created = await group.CreateResource!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), group.CreateResource, group.NodeId, "document", "v1", false).ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
             return owner == "meta"
                 ? (resource.MetaLabels!, resource.MetaEpoch!)

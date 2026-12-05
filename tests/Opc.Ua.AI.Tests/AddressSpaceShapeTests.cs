@@ -90,13 +90,12 @@ namespace Opc.Ua.AI.Tests
             // which starts at 1001 and runs to 7001.
             for (int index = 0; index < 40; index++)
             {
-                await deployment.BeginTransfer!.OnCallAsync!(
-                    nm.SystemContext,
+                await deployment.BeginTransfer!.OnCall!(
+                    new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                     deployment.BeginTransfer,
                     nm.PrimaryDeploymentId,
                     "application/json",
-                    16,
-                    CancellationToken.None).ConfigureAwait(false);
+                    16).ConfigureAwait(false);
             }
 
             // Every type the model declares must still be the type it declared. A
@@ -129,13 +128,12 @@ namespace Opc.Ua.AI.Tests
 
             var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCallAsync!(
-                nm.SystemContext,
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.BeginTransfer,
                 nm.PrimaryDeploymentId,
                 "application/json",
-                16,
-                CancellationToken.None).ConfigureAwait(false);
+                16).ConfigureAwait(false);
 
             var root = nm.FindPredefinedNode<AiRootState>(nm.RootId);
 
@@ -173,15 +171,14 @@ namespace Opc.Ua.AI.Tests
             for (int index = 0; index < 6; index++)
             {
                 InvokeAsyncMethodStateResult result =
-                    await deployment.InvokeAsync!.OnCallAsync!(
-                        nm.SystemContext,
+                    await deployment.InvokeAsync!.OnCall!(
+                        new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                         deployment.InvokeAsync,
                         nm.PrimaryDeploymentId,
                         ByteString.From(Encoding.UTF8.GetBytes("{}")),
                         string.Empty,
                         "application/json",
-                        ArrayOf<Opc.Ua.KeyValuePair>.Empty,
-                        CancellationToken.None).ConfigureAwait(false);
+                        ArrayOf<Opc.Ua.KeyValuePair>.Empty).ConfigureAwait(false);
 
                 started.Add(result.Job);
             }

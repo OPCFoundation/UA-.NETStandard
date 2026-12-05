@@ -1640,7 +1640,22 @@ namespace Opc.Ua.WotCon.Tests.Registry
             /// <param name="fileHandle">The file handle.</param>
             /// <param name="context">The system context.</param>
             public ServiceResult Open(byte mode, ref uint fileHandle, ISystemContext? context = null)
-                => File.Open!.OnCall!.Invoke(context ?? Context, File.Open, m_objectId, mode, ref fileHandle);
+            {
+                OpenMethodStateResult result = Completed(File.Open!.OnCall!.Invoke(
+                    new NodeCallbackContext(context ?? Context), File.Open, m_objectId, mode));
+                fileHandle = result.FileHandle;
+                return result.ServiceResult ?? ServiceResult.Good;
+            }
+
+            /// <summary>
+            /// Returns the result of a file method handler that completes synchronously,
+            /// as the handlers of a file without a Version lease do.
+            /// </summary>
+            private static T Completed<T>(ValueTask<T> pending)
+            {
+                Assert.That(pending.IsCompleted, Is.True, "The file method handler completes synchronously.");
+                return pending.Result;
+            }
 
             /// <summary>
             /// Calls the file Close method asynchronously for the file handle.
@@ -1653,12 +1668,11 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 ISystemContext? context = null,
                 CancellationToken cancellationToken = default)
             {
-                CloseMethodStateResult result = await File.Close!.OnCallAsync!(
-                        context ?? Context,
+                CloseMethodStateResult result = await File.Close!.OnCall!(
+                        new NodeCallbackContext(context ?? Context, cancellationToken),
                         File.Close,
                         m_objectId,
-                        fileHandle,
-                        cancellationToken)
+                        fileHandle)
                     .ConfigureAwait(false);
                 return result.ServiceResult;
             }
@@ -1676,13 +1690,12 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 ISystemContext? context = null,
                 CancellationToken cancellationToken = default)
             {
-                ReadMethodStateResult result = await File.Read!.OnCallAsync!(
-                        context ?? Context,
+                ReadMethodStateResult result = await File.Read!.OnCall!(
+                        new NodeCallbackContext(context ?? Context, cancellationToken),
                         File.Read,
                         m_objectId,
                         fileHandle,
-                        length,
-                        cancellationToken)
+                        length)
                     .ConfigureAwait(false);
                 return (result.ServiceResult, result.Data);
             }
@@ -1694,7 +1707,9 @@ namespace Opc.Ua.WotCon.Tests.Registry
             /// <param name="data">The byte string.</param>
             /// <param name="context">The system context.</param>
             public ServiceResult Write(uint fileHandle, ByteString data, ISystemContext? context = null)
-                => File.Write!.OnCall!.Invoke(context ?? Context, File.Write, m_objectId, fileHandle, data);
+                => Completed(File.Write!.OnCall!.Invoke(
+                    new NodeCallbackContext(context ?? Context), File.Write, m_objectId, fileHandle, data))
+                    .ServiceResult ?? ServiceResult.Good;
 
             private static ValueTask<ByteString> ReadEmptyAsync(
                 string key,
@@ -1706,12 +1721,17 @@ namespace Opc.Ua.WotCon.Tests.Registry
             }
 
             public ServiceResult GetPosition(uint fileHandle, ref ulong position)
-                => File.GetPosition!.OnCall!.Invoke(
-                    Context, File.GetPosition, m_objectId, fileHandle, ref position);
+            {
+                GetPositionMethodStateResult result = Completed(File.GetPosition!.OnCall!.Invoke(
+                    new NodeCallbackContext(Context), File.GetPosition, m_objectId, fileHandle));
+                position = result.Position;
+                return result.ServiceResult ?? ServiceResult.Good;
+            }
 
             public ServiceResult SetPosition(uint fileHandle, ulong position)
-                => File.SetPosition!.OnCall!.Invoke(
-                    Context, File.SetPosition, m_objectId, fileHandle, position);
+                => Completed(File.SetPosition!.OnCall!.Invoke(
+                    new NodeCallbackContext(Context), File.SetPosition, m_objectId, fileHandle, position))
+                    .ServiceResult ?? ServiceResult.Good;
 
             /// <summary>
             /// Invokes <see cref="IXRegistryProjectedResourceFileHandleForwarder.ForwardOpen"/>

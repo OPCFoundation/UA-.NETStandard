@@ -33,11 +33,14 @@ namespace Opc.Ua.Core.Tests.Stack.State
             var accepted = new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true };
             if (fullHandler)
             {
-                node.OnWriteValueAsync = (_, _, _, _, _) => new ValueTask<AttributeWriteResult>(accepted);
+                node.ValueSource = new CallbackValueSource(null, (_, _, _) => new ValueTask<AttributeWriteResult>(accepted))
+                {
+                    SupportsIndexRangeWrites = true
+                };
             }
             else
             {
-                node.OnSimpleWriteValueAsync = (_, _, _, _) => new ValueTask<AttributeWriteResult>(accepted);
+                node.ValueSource = new CallbackValueSource(null, (_, _, _) => new ValueTask<AttributeWriteResult>(accepted));
             }
 
             ServiceResult result = await node.WriteAttributeAsync(
@@ -86,11 +89,11 @@ namespace Opc.Ua.Core.Tests.Stack.State
             }
             if (fullHandler)
             {
-                node.OnWriteValueAsync = (_, _, _, _, _) => PublishAsync();
+                node.ValueSource = new CallbackValueSource(null, (_, _, _) => PublishAsync()) { SupportsIndexRangeWrites = true };
             }
             else
             {
-                node.OnSimpleWriteValueAsync = (_, _, _, _) => PublishAsync();
+                node.ValueSource = new CallbackValueSource(null, (_, _, _) => PublishAsync());
             }
 
             ServiceResult result = await node.WriteAttributeAsync(
@@ -125,11 +128,11 @@ namespace Opc.Ua.Core.Tests.Stack.State
             BaseDataVariableState entries = AddDictionary(node);
             bool providerCalled = false;
             bool notified = false;
-            node.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 providerCalled = true;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
             node.OnStateChangedAsync = (_, _, _, _) =>
             {
                 notified = true;
@@ -161,8 +164,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
         {
             MultiStateValueDiscreteState node = CreateNode(s_states);
             BaseDataVariableState entries = AddDictionary(node);
-            node.OnSimpleWriteValueAsync = (_, _, _, _) =>
-                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(StatusCodes.BadUserAccessDenied));
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
+                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(StatusCodes.BadUserAccessDenied)));
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context, Attributes.Value, NumericRange.Null, new DataValue(Variant.From(4u)));
             Assert.Multiple(() =>
@@ -339,8 +342,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
         {
             MultiStateValueDiscreteState node = CreateNode(s_states);
             BaseDataVariableState entries = AddDictionary(node);
-            node.OnSimpleWriteValueAsync = (_, _, _, _) =>
-                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
+                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)));
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             CancellationToken observedToken = default;
@@ -405,8 +408,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
         {
             MultiStateValueDiscreteState node = CreateNode(s_states);
             BaseDataVariableState entries = AddDictionary(node);
-            node.OnSimpleWriteValueAsync = (_, _, _, _) =>
-                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
+                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)));
             node.ClearChangeMasks(m_context, includeChildren: true);
             node.OnStateChangedAsync = (_, changedNode, _, _) =>
             {
@@ -439,7 +442,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
         {
             MultiStateValueDiscreteState node = CreateNode(s_states);
             BaseDataVariableState entries = AddDictionary(node);
-            node.OnSimpleWriteValueAsync = async (_, _, _, _) =>
+            node.ValueSource = new CallbackValueSource(null, async (_, _, _) =>
             {
                 ServiceResult published = await node.UpdateEnumValueAsync(
                     m_context, new DataValue(Variant.From(8u)), CancellationToken.None);
@@ -448,7 +451,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 {
                     SuppressCacheUpdate = true
                 };
-            };
+            });
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context, Attributes.Value, NumericRange.Null, new DataValue(Variant.From(4u)));
             Assert.Multiple(() =>
@@ -469,7 +472,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
         {
             MultiStateValueDiscreteState node = CreateNode(s_states);
             BaseDataVariableState entries = AddDictionary(node);
-            node.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 node.WrappedValue = Variant.Null;
                 node.StatusCode = StatusCodes.Good;
@@ -477,7 +480,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 {
                     SuppressCacheUpdate = true
                 });
-            };
+            });
 
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context, Attributes.Value, NumericRange.Null, new DataValue(Variant.From(4u)));
@@ -574,11 +577,11 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 node.DataType = DataTypeIds.UInt64;
             }
             bool providerCalled = false;
-            node.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 providerCalled = true;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
 
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context, Attributes.Value, NumericRange.Null, new DataValue(input));
@@ -602,11 +605,11 @@ namespace Opc.Ua.Core.Tests.Stack.State
             StatusCode expected = missing ? StatusCodes.Good : StatusCodes.BadOutOfRange;
             MultiStateValueDiscreteState node = CreateNode(missing ? null! : []);
             bool providerCalled = false;
-            node.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 providerCalled = true;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
 
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context, Attributes.Value, NumericRange.Null, new DataValue(Variant.From(4u)));
@@ -687,8 +690,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
             }
             else if (path == "asynchronous")
             {
-                node.OnSimpleWriteValueAsync = (_, _, _, _) =>
-                    new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+                node.ValueSource = new CallbackValueSource(null, (_, _, _) =>
+                    new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)));
                 result = await node.WriteAttributeAsync(
                     m_context, Attributes.Value, NumericRange.Null, new DataValue(Variant.From(4u)));
             }
@@ -715,11 +718,11 @@ namespace Opc.Ua.Core.Tests.Stack.State
         {
             MultiStateValueDiscreteState node = CreateNode(s_states);
             BaseDataVariableState entries = AddDictionary(node);
-            node.OnSimpleWriteValue = (ISystemContext _, NodeState _, ref Variant _) =>
+            node.ValueSource = VariableValueSource.Callback(null, (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
             {
                 node.EnumValues!.Value = [];
                 return ServiceResult.Good;
-            };
+            });
 
             ServiceResult result = WriteValue(node, Variant.From(4u));
 

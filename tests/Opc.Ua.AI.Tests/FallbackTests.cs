@@ -99,16 +99,15 @@ namespace Opc.Ua.AI.Tests
                 }
             ];
 
-            await deployment.Invoke!.OnCallAsync!(
-                nm.SystemContext,
+            await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.Invoke,
                 nm.PrimaryDeploymentId,
                 ByteString.From(Encoding.UTF8.GetBytes("{}")),
                 string.Empty,
                 "application/json",
                 parameters,
-                5000,
-                CancellationToken.None).ConfigureAwait(false);
+                5000).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -207,16 +206,15 @@ namespace Opc.Ua.AI.Tests
         {
             var deployment = nm.FindPredefinedNode<DeploymentState>(deploymentId);
 
-            return await deployment.Invoke!.OnCallAsync!(
-                nm.SystemContext,
+            return await deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
                 deployment.Invoke,
                 deploymentId,
                 ByteString.From(Encoding.UTF8.GetBytes("{}")),
                 string.Empty,
                 "application/json",
                 ArrayOf<Opc.Ua.KeyValuePair>.Empty,
-                5000,
-                CancellationToken.None).ConfigureAwait(false);
+                5000).ConfigureAwait(false);
         }
 
         /// <summary>

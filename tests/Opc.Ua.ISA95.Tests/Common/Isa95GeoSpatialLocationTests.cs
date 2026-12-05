@@ -44,12 +44,7 @@ namespace Opc.Ua.ISA95.Tests.Common
                 provider,
                 SourceId);
 
-            AttributeReadResult result = await state.OnReadValueAsync!(
-                fixture.Context,
-                state,
-                NumericRange.Null,
-                QualifiedName.Null,
-                CancellationToken.None).ConfigureAwait(false);
+            ValueReadResult result = await ReadThroughSourceAsync(fixture.Context, state, CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.Result), Is.True);
             Assert.That(ReadLiterals(result.Value), Is.EqualTo(s_berlin));
@@ -71,12 +66,7 @@ namespace Opc.Ua.ISA95.Tests.Common
                 provider,
                 SourceId);
 
-            AttributeReadResult result = await state.OnReadValueAsync!(
-                fixture.Context,
-                state,
-                NumericRange.Null,
-                QualifiedName.Null,
-                CancellationToken.None).ConfigureAwait(false);
+            ValueReadResult result = await ReadThroughSourceAsync(fixture.Context, state, CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(
                 ReadLiterals(result.Value),
@@ -104,12 +94,7 @@ namespace Opc.Ua.ISA95.Tests.Common
                 provider,
                 SourceId);
 
-            AttributeReadResult result = await state.OnReadValueAsync!(
-                fixture.Context,
-                state,
-                NumericRange.Null,
-                QualifiedName.Null,
-                CancellationToken.None).ConfigureAwait(false);
+            ValueReadResult result = await ReadThroughSourceAsync(fixture.Context, state, CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(
                 ReadLiterals(result.Value),
@@ -131,12 +116,7 @@ namespace Opc.Ua.ISA95.Tests.Common
                 SourceId);
 
             Assert.That(
-                async () => await state.OnReadValueAsync!(
-                    fixture.Context,
-                    state,
-                    NumericRange.Null,
-                    QualifiedName.Null,
-                    CancellationToken.None).ConfigureAwait(false),
+                async () => await ReadThroughSourceAsync(fixture.Context, state, CancellationToken.None).ConfigureAwait(false),
                 Throws.InvalidOperationException);
         }
 
@@ -183,12 +163,7 @@ namespace Opc.Ua.ISA95.Tests.Common
             await cts.CancelAsync().ConfigureAwait(false);
 
             Assert.That(
-                async () => await state.OnReadValueAsync!(
-                    fixture.Context,
-                    state,
-                    NumericRange.Null,
-                    QualifiedName.Null,
-                    cts.Token).ConfigureAwait(false),
+                async () => await ReadThroughSourceAsync(fixture.Context, state, cts.Token).ConfigureAwait(false),
                 Throws.InstanceOf<OperationCanceledException>());
         }
 
@@ -227,12 +202,7 @@ namespace Opc.Ua.ISA95.Tests.Common
             await Task.Delay(50).ConfigureAwait(false);
 
             Assert.That(provider.WatchCallCount, Is.Zero);
-            AttributeReadResult result = await state.OnReadValueAsync!(
-                fixture.Context,
-                state,
-                NumericRange.Null,
-                QualifiedName.Null,
-                CancellationToken.None).ConfigureAwait(false);
+            ValueReadResult result = await ReadThroughSourceAsync(fixture.Context, state, CancellationToken.None).ConfigureAwait(false);
             Assert.That(ReadLiterals(result.Value), Is.EqualTo(s_berlin));
         }
 
@@ -290,7 +260,7 @@ namespace Opc.Ua.ISA95.Tests.Common
                 binding.State.TypeDefinitionId,
                 Is.EqualTo(fixture.Resolve(VariableTypeIds.GeoSpatialLocationType)));
             Assert.That(binding.State.NodeId, Is.EqualTo(fixture.ExpectedChildId("Location")));
-            Assert.That(binding.State.OnReadValueAsync, Is.Null);
+            Assert.That(binding.State.ValueSource, Is.SameAs(VariableValueSource.Stored));
             Assert.That(fixture.RegisterCount, Is.EqualTo(1));
         }
 
@@ -308,13 +278,8 @@ namespace Opc.Ua.ISA95.Tests.Common
                     provider,
                     SourceId).ConfigureAwait(false);
 
-            Assert.That(binding.State.OnReadValueAsync, Is.Not.Null);
-            AttributeReadResult result = await binding.State.OnReadValueAsync!(
-                fixture.Context,
-                binding.State,
-                NumericRange.Null,
-                QualifiedName.Null,
-                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(binding.State.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            ValueReadResult result = await ReadThroughSourceAsync(fixture.Context, binding.State, CancellationToken.None).ConfigureAwait(false);
             Assert.That(ReadLiterals(result.Value), Is.EqualTo(s_berlin));
         }
 
@@ -331,6 +296,23 @@ namespace Opc.Ua.ISA95.Tests.Common
                     "Location",
                     provider).ConfigureAwait(false),
                 Throws.ArgumentException);
+        }
+
+        private static ValueTask<ValueReadResult> ReadThroughSourceAsync(
+            ISystemContext context,
+            BaseVariableState state,
+            CancellationToken cancellationToken)
+        {
+            var source = (CallbackValueSource)state.ValueSource;
+            return source.Read!(
+                new NodeCallbackContext(context, cancellationToken),
+                state,
+                new ValueReadRequest(
+                    NumericRange.Null,
+                    QualifiedName.Null,
+                    state.Value,
+                    state.StatusCode,
+                    state.Timestamp));
         }
 
         private static InMemoryGeoLocationProvider CreateProvider(params string[] labels)

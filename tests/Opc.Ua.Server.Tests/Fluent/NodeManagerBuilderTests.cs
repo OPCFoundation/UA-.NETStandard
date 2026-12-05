@@ -89,56 +89,30 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         /// <summary>
-        /// Verifies that complete and ordinary handlers cannot coexist regardless of registration order.
+        /// Verifies that a method has one call binding: a second <c>OnCall</c> is rejected and
+        /// keeps the first.
         /// </summary>
-        /// <param name="asynchronous">Whether the ordinary handler is asynchronous.</param>
-        /// <param name="richFirst">Whether the complete-result handler is registered first.</param>
-        [TestCase(false, false)]
-        [TestCase(false, true)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
-        public void CompleteMethodHandlerRejectsConflictsInEitherRegistrationOrder(bool asynchronous, bool richFirst)
+        [Test]
+        public void OnCallRejectsASecondHandler()
         {
             (NodeManagerBuilder manager, _, _, MethodState method) = CreateBuilderWithGraph();
             INodeBuilder<MethodState> builder = manager.Node<MethodState>(method.NodeId);
-            MethodCalledWithResultEventHandlerAsync rich = s_completeMethodHandler;
+            MethodCallHandler first = (_, call) => new ValueTask<ServiceResult>(
+                call.Complete(new MethodInvocationResult(ServiceResult.Good)));
 
-            void RegisterOrdinary()
-            {
-                if (asynchronous)
-                {
-                    builder.OnCall((_, _, _, _, _, _) => new ValueTask<ServiceResult>(ServiceResult.Good));
-                }
-                else
-                {
-                    builder.OnCall((_, _, _, _, _) => ServiceResult.Good);
-                }
-            }
+            builder.OnCall(first);
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(
+                () => builder.OnCall((_, _) => new ValueTask<ServiceResult>(ServiceResult.Good)));
 
-            if (richFirst)
-            {
-                Assert.That(builder.OnCallWithResult(rich), Is.SameAs(builder));
-                ServiceResultException? error = Assert.Throws<ServiceResultException>(RegisterOrdinary);
-                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
-                Assert.That(method.OnCallMethodWithResultAsync, Is.SameAs(rich));
-                Assert.That(method.OnCallMethod2, Is.Null);
-                Assert.That(method.OnCallMethod2Async, Is.Null);
-            }
-            else
-            {
-                RegisterOrdinary();
-                ServiceResultException? error = Assert.Throws<ServiceResultException>(
-                    () => builder.OnCallWithResult(rich));
-                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
-                Assert.That(method.OnCallMethodWithResultAsync, Is.Null);
-            }
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+            Assert.That(method.OnCall, Is.SameAs(first));
         }
 
         /// <summary>
-        /// Verifies that complete-result registration preserves a generated method's typed builder and sealing.
+        /// Verifies that binding a generated method after the builder is sealed is rejected.
         /// </summary>
         [Test]
-        public async Task CompleteMethodHandlerPreservesTheGeneratedMethodBuilderType()
+        public async Task OnCallOnGeneratedMethodAfterSealIsRejectedAsync()
         {
             var method = new AddCommentMethodState(null) { NodeId = new NodeId("Comment", kNs) };
             var manager = new NodeManagerBuilder(
@@ -149,20 +123,19 @@ namespace Opc.Ua.Server.Tests.Fluent
                     : throw new AssertionException("The builder requested an unexpected method NodeId."),
                 typeIdResolver: _ => []);
             INodeBuilder<AddCommentMethodState> builder = manager.Node<AddCommentMethodState>(method.NodeId);
-            MethodCalledWithResultEventHandlerAsync handler = s_completeMethodHandler;
+            MethodCallHandler handler = s_methodHandler;
 
-            INodeBuilder<AddCommentMethodState> configured = builder.OnCallWithResult(handler);
+            INodeBuilder configured = builder.OnCall(handler);
 
-            Assert.That(configured, Is.SameAs(builder));
             Assert.That(configured.Node, Is.SameAs(method));
-            Assert.That(method.OnCallMethodWithResultAsync, Is.SameAs(handler));
+            Assert.That(((MethodState)method).OnCall, Is.SameAs(handler));
 
             await manager.SealAsync().ConfigureAwait(false);
             ServiceResultException? error = Assert.Throws<ServiceResultException>(
-                () => configured.OnCallWithResult(handler));
+                () => configured.OnCall(handler));
 
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
-            Assert.That(method.OnCallMethodWithResultAsync, Is.SameAs(handler));
+            Assert.That(((MethodState)method).OnCall, Is.SameAs(handler));
         }
 
         [Test]
@@ -258,100 +231,130 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
-        public void OnSimpleReadAssignsHandlerToVariable()
+        public void OnReadHandlerInstallsCallbackSource()
         {
             (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
 
-            static ServiceResult handler(ISystemContext c, NodeState n, ref Variant val) =>
-                ServiceResult.Good;
+            static ServiceResult handler(NodeCallbackContext c, BaseVariableState n, ref Variant val)
+            {
+                val = new Variant(7);
+                return ServiceResult.Good;
+            }
             b.Node("Root/Var1").OnRead(handler);
 
-            Assert.That(v.OnSimpleReadValue, Is.SameAs((NodeValueSimpleEventHandler)handler));
+            CallbackValueSource source = AssertCallbackSource(v);
+            Assert.That(source.Read, Is.Not.Null);
+            Assert.That(source.Write, Is.Null);
+            // A simple read keeps the stored status code, so make it Good.
+            v.StatusCode = StatusCodes.Good;
+            Variant value = default;
+            DateTimeUtc timestamp = DateTimeUtc.MinValue;
+            ServiceResult result = v.ReadAttribute(CreateContext(), Attributes.Value, ref value, ref timestamp);
+            Assert.That(ServiceResult.IsGood(result), Is.True, result.ToLongString());
+            Assert.That(value, Is.EqualTo(new Variant(7)));
         }
 
         [Test]
-        public void OnReadAssignsFullHandlerToVariable()
+        public void OnReadCallbackInstallsCallbackSource()
         {
             (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
 
-            static ServiceResult handler(
-                ISystemContext c,
-                NodeState n,
-                NumericRange range,
-                QualifiedName encoding,
-                ref Variant value,
-                ref StatusCode statusCode,
-                ref DateTimeUtc timestamp) =>
-                ServiceResult.Good;
+            static ValueTask<ValueReadResult> handler(
+                NodeCallbackContext c,
+                BaseVariableState n,
+                ValueReadRequest request) =>
+                new(new ValueReadResult(new Variant(1)));
             b.Node("Root/Var1").OnRead(handler);
 
-            Assert.That(v.OnReadValue, Is.SameAs((NodeValueEventHandler)handler));
+            CallbackValueSource source = AssertCallbackSource(v);
+            Assert.That(source.Read, Is.SameAs((ValueReadCallback)handler));
+            Assert.That(source.Write, Is.Null);
         }
 
         [Test]
-        public void OnWriteAssignsHandlersToVariable()
+        public void OnReadAndOnWriteCombineIntoOneSource()
         {
             (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
 
-            static ServiceResult full(
-                ISystemContext c,
-                NodeState n,
-                NumericRange range,
-                QualifiedName encoding,
-                ref Variant value,
-                ref StatusCode statusCode,
-                ref DateTimeUtc timestamp) =>
-                ServiceResult.Good;
-            static ServiceResult simple(ISystemContext c, NodeState n, ref Variant value) =>
-                ServiceResult.Good;
+            static ValueTask<ValueReadResult> read(
+                NodeCallbackContext c,
+                BaseVariableState n,
+                ValueReadRequest request) =>
+                new(new ValueReadResult(new Variant(1)));
+            static ValueTask<AttributeWriteResult> write(
+                NodeCallbackContext c,
+                BaseVariableState n,
+                ValueWriteRequest request) =>
+                new(new AttributeWriteResult(ServiceResult.Good));
 
-            b.Node("Root/Var1").OnWrite(full);
-            b.Node("Root/Var1").OnWrite(simple);
+            b.Node("Root/Var1").OnWrite(write);
+            b.Node("Root/Var1").OnRead(read);
 
-            Assert.That(v.OnWriteValue, Is.SameAs((NodeValueEventHandler)full));
-            Assert.That(v.OnSimpleWriteValue, Is.SameAs((NodeValueSimpleEventHandler)simple));
+            CallbackValueSource source = AssertCallbackSource(v);
+            Assert.That(source.Read, Is.SameAs((ValueReadCallback)read));
+            Assert.That(source.Write, Is.SameAs((ValueWriteCallback)write));
         }
 
         [Test]
-        public void OnAsyncReadAndWriteAssignHandlersToVariable()
+        public void OnWriteHandlerStoresTheChangedValue()
         {
             (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
+            v.AccessLevel = AccessLevels.CurrentReadOrWrite;
+            v.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
 
-            static ValueTask<AttributeReadResult> fullRead(
-                ISystemContext c,
-                NodeState n,
-                NumericRange range,
-                QualifiedName encoding,
-                CancellationToken ct) =>
-                new(new AttributeReadResult(ServiceResult.Good, new Variant(1), StatusCodes.Good, DateTimeUtc.Now));
-            static ValueTask<AttributeSimpleReadResult> simpleRead(
-                ISystemContext c,
-                NodeState n,
-                CancellationToken ct) =>
-                new(new AttributeSimpleReadResult(ServiceResult.Good, new Variant(2)));
-            static ValueTask<AttributeWriteResult> fullWrite(
-                ISystemContext c,
-                NodeState n,
-                NumericRange range,
-                Variant value,
-                CancellationToken ct) =>
-                new(new AttributeWriteResult(ServiceResult.Good));
-            static ValueTask<AttributeWriteResult> simpleWrite(
-                ISystemContext c,
-                NodeState n,
-                Variant value,
-                CancellationToken ct) =>
-                new(new AttributeWriteResult(ServiceResult.Good));
+            static ServiceResult handler(NodeCallbackContext c, BaseVariableState n, ref Variant value)
+            {
+                value = new Variant(value.GetInt32() * 2);
+                return ServiceResult.Good;
+            }
+            b.Node("Root/Var1").OnWrite(handler);
 
-            b.Node("Root/Var1").OnRead(fullRead);
-            b.Node("Root/Var1").OnRead(simpleRead);
-            b.Node("Root/Var1").OnWrite(fullWrite);
-            b.Node("Root/Var1").OnWrite(simpleWrite);
+            // The value type check needs a type table.
+            var namespaces = new NamespaceTable();
+            var context = new SystemContext(telemetry: null!)
+            {
+                NamespaceUris = namespaces,
+                TypeTable = new TypeTable(namespaces)
+            };
+            ServiceResult result = v.WriteAttribute(
+                context, Attributes.Value, NumericRange.Null, new DataValue(new Variant(21)));
 
-            Assert.That(v.OnReadValueAsync, Is.SameAs((NodeValueEventHandlerAsync)fullRead));
-            Assert.That(v.OnSimpleReadValueAsync, Is.SameAs((NodeValueSimpleEventHandlerAsync)simpleRead));
-            Assert.That(v.OnWriteValueAsync, Is.SameAs((NodeValueWriteEventHandlerAsync)fullWrite));
-            Assert.That(v.OnSimpleWriteValueAsync, Is.SameAs((NodeValueSimpleWriteEventHandlerAsync)simpleWrite));
+            Assert.That(ServiceResult.IsGood(result), Is.True, result.ToLongString());
+            Assert.That(v.Value, Is.EqualTo(new Variant(42)));
+            CallbackValueSource source = AssertCallbackSource(v);
+            Assert.That(source.Read, Is.Null);
+        }
+
+        [Test]
+        public void WithValueSourceOnOccupiedVariableThrowsBadConfigurationError()
+        {
+            (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
+            static ServiceResult noop(NodeCallbackContext c, BaseVariableState n, ref Variant value) =>
+                ServiceResult.Good;
+
+            INodeBuilder nb = b.Node("Root/Var1").OnRead(noop);
+            VariableValueSource installed = v.ValueSource;
+
+            ServiceResultException ex = Assert.Throws<ServiceResultException>(
+                () => nb.WithValueSource(VariableValueSource.Callback(noop)));
+            Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadConfigurationError));
+            Assert.That(v.ValueSource, Is.SameAs(installed));
+        }
+
+        [Test]
+        public void OnReadAfterWithValueSourceThrowsBadConfigurationError()
+        {
+            (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
+            static ServiceResult noop(NodeCallbackContext c, BaseVariableState n, ref Variant value) =>
+                ServiceResult.Good;
+            CallbackValueSource source = VariableValueSource.Callback(null, (ValueWriteHandler)noop);
+
+            INodeBuilder nb = b.Node("Root/Var1").WithValueSource(source);
+
+            Assert.That(v.ValueSource, Is.SameAs(source));
+            ServiceResultException ex = Assert.Throws<ServiceResultException>(() => nb.OnWrite(noop));
+            Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadConfigurationError));
+            Assert.That(v.ValueSource, Is.SameAs(source));
         }
 
         [Test]
@@ -359,7 +362,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             (NodeManagerBuilder b, _, _, MethodState m) = CreateBuilderWithGraph();
 
-            static ServiceResult noop(ISystemContext c, NodeState n, ref Variant v) =>
+            static ServiceResult noop(NodeCallbackContext c, BaseVariableState n, ref Variant v) =>
                 ServiceResult.Good;
 
             ServiceResultException ex = Assert.Throws<ServiceResultException>(
@@ -371,7 +374,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         public void OnSimpleReadCalledTwiceThrowsBadConfigurationError()
         {
             (NodeManagerBuilder b, _, _, _) = CreateBuilderWithGraph();
-            static ServiceResult noop(ISystemContext c, NodeState n, ref Variant v) =>
+            static ServiceResult noop(NodeCallbackContext c, BaseVariableState n, ref Variant v) =>
                 ServiceResult.Good;
 
             INodeBuilder nb = b.Node("Root/Var1").OnRead(noop);
@@ -386,28 +389,11 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             (NodeManagerBuilder b, _, _, MethodState m) = CreateBuilderWithGraph();
 
-            static ServiceResult handler(ISystemContext c, MethodState mn, NodeId oid, ArrayOf<Variant> args, List<Variant> outs) => ServiceResult.Good;
-            b.Node(m.NodeId).OnCall(handler);
-
-            Assert.That(m.OnCallMethod2, Is.SameAs((GenericMethodCalledEventHandler2)handler));
-        }
-
-        [Test]
-        public void OnCallAsyncAssignsHandlerToMethod()
-        {
-            (NodeManagerBuilder b, _, _, MethodState m) = CreateBuilderWithGraph();
-
-            static ValueTask<ServiceResult> handler(
-                ISystemContext c,
-                MethodState mn,
-                NodeId oid,
-                ArrayOf<Variant> args,
-                List<Variant> outs,
-                CancellationToken ct) =>
+            static ValueTask<ServiceResult> handler(NodeCallbackContext c, MethodCall call) =>
                 new(ServiceResult.Good);
             b.Node(m.NodeId).OnCall(handler);
 
-            Assert.That(m.OnCallMethod2Async, Is.SameAs((GenericMethodCalledEventHandler2Async)handler));
+            Assert.That(m.OnCall, Is.SameAs((MethodCallHandler)handler));
         }
 
         [Test]
@@ -416,8 +402,14 @@ namespace Opc.Ua.Server.Tests.Fluent
             (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
 
             ServiceResultException ex = Assert.Throws<ServiceResultException>(
-                () => b.Node(v.NodeId).OnCall((c, m, oid, a, o) => ServiceResult.Good));
+                () => b.Node(v.NodeId).OnCall((c, call) => new ValueTask<ServiceResult>(ServiceResult.Good)));
             Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadInvalidArgument));
+        }
+
+        private static CallbackValueSource AssertCallbackSource(BaseVariableState variable)
+        {
+            Assert.That(variable.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            return (CallbackValueSource)variable.ValueSource;
         }
 
         [Test]
@@ -632,7 +624,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             (NodeManagerBuilder b, _, _, _) = CreateBuilderWithGraph();
 
             Assert.Throws<ArgumentNullException>(
-                () => b.Node("Root/Var1").OnRead((NodeValueSimpleEventHandler)null!));
+                () => b.Node("Root/Var1").OnRead((ValueReadHandler)null!));
         }
 
         [Test]
@@ -1053,9 +1045,9 @@ namespace Opc.Ua.Server.Tests.Fluent
             Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadTypeMismatch));
         }
 
-        /// <summary>The complete-result handler used to check exclusive registration.</summary>
-        private static readonly MethodCalledWithResultEventHandlerAsync s_completeMethodHandler =
-            static (_, _, _, _, _) =>
-                new ValueTask<MethodInvocationResult>(new MethodInvocationResult(ServiceResult.Good));
+        /// <summary>The method handler used to check registration identity.</summary>
+        private static readonly MethodCallHandler s_methodHandler =
+            static (_, call) => new ValueTask<ServiceResult>(
+                call.Complete(new MethodInvocationResult(ServiceResult.Good)));
     }
 }

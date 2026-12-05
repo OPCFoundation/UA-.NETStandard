@@ -42,9 +42,8 @@ namespace Opc.Ua.Server.Tests.Fluent
             }
             Assert.That(harness.Variable.OnConditionRefresh, Is.Null);
             Assert.That(harness.Variable.OnReportEvent, Is.Null);
-            Assert.That(harness.Variable.OnSimpleReadValue, Is.Null);
-            Assert.That(harness.Variable.OnSimpleWriteValue, Is.Null);
-            Assert.That(harness.Method.OnCallMethod2Async, Is.Null);
+            Assert.That(harness.Variable.ValueSource, Is.SameAs(VariableValueSource.Stored));
+            Assert.That(harness.Method.OnCall, Is.Null);
         }
 
         /// <summary>
@@ -168,7 +167,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     node.OnWrite(ReadOrWrite);
                     break;
                 default:
-                    node.OnCall((_, _, _, _, _, _) => new ValueTask<ServiceResult>(ServiceResult.Good));
+                    node.OnCall((_, _) => new ValueTask<ServiceResult>(ServiceResult.Good));
                     break;
             }
         }
@@ -176,7 +175,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         /// <summary>
         /// Supplies a successful value callback for read and write handler-registration checks.
         /// </summary>
-        private static ServiceResult ReadOrWrite(ISystemContext context, NodeState node, ref Variant value)
+        private static ServiceResult ReadOrWrite(NodeCallbackContext context, BaseVariableState node, ref Variant value)
         {
             return ServiceResult.Good;
         }

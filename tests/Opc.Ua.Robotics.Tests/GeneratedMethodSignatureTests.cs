@@ -20,24 +20,17 @@ namespace Opc.Ua.Robotics.Client.Tests
         [Test]
         public void LoadByNameCarriesNameAndStatus()
         {
-            MethodInfo syncInvoke = GetInvoke("LoadByNameMethodStateMethodCallHandler");
-            MethodInfo asyncInvoke = GetInvoke("LoadByNameMethodStateMethodAsyncCallHandler");
+            MethodInfo invoke = GetInvoke("LoadByNameMethodStateMethodCallHandler");
             Type resultType = GetRoboticsType("LoadByNameMethodStateResult");
 
             Assert.Multiple(() =>
             {
-                Assert.That(syncInvoke.GetParameters(), Has.Length.EqualTo(5));
-                Assert.That(syncInvoke.GetParameters()[3].ParameterType, Is.EqualTo(typeof(string)));
-                Assert.That(syncInvoke.GetParameters()[3].Name, Is.EqualTo("name"));
-                Assert.That(
-                    syncInvoke.GetParameters()[4].ParameterType,
-                    Is.EqualTo(typeof(int).MakeByRefType()));
-                Assert.That(asyncInvoke.GetParameters(), Has.Length.EqualTo(5));
-                Assert.That(asyncInvoke.GetParameters()[3].ParameterType, Is.EqualTo(typeof(string)));
-                Assert.That(
-                    asyncInvoke.GetParameters()[4].ParameterType,
-                    Is.EqualTo(typeof(CancellationToken)));
-                AssertAsyncResult(asyncInvoke.ReturnType, resultType);
+                Assert.That(invoke.GetParameters(), Has.Length.EqualTo(4));
+                AssertCallContext(invoke);
+                Assert.That(invoke.GetParameters()[3].ParameterType, Is.EqualTo(typeof(string)));
+                Assert.That(invoke.GetParameters()[3].Name, Is.EqualTo("name"));
+                Assert.That(GetRoboticsType("LoadByNameMethodStateMethodAsyncCallHandler", false), Is.Null);
+                AssertAsyncResult(invoke.ReturnType, resultType);
                 Assert.That(resultType.GetProperty("ServiceResult"), Is.Not.Null);
                 Assert.That(resultType.GetProperty("Status")?.PropertyType, Is.EqualTo(typeof(int)));
             });
@@ -46,24 +39,17 @@ namespace Opc.Ua.Robotics.Client.Tests
         [Test]
         public void StopCarriesModeAndStatus()
         {
-            MethodInfo syncInvoke = GetInvoke("StopMethodStateMethodCallHandler");
-            MethodInfo asyncInvoke = GetInvoke("StopMethodStateMethodAsyncCallHandler");
+            MethodInfo invoke = GetInvoke("StopMethodStateMethodCallHandler");
             Type resultType = GetRoboticsType("StopMethodStateResult");
 
             Assert.Multiple(() =>
             {
-                Assert.That(syncInvoke.GetParameters(), Has.Length.EqualTo(5));
-                Assert.That(syncInvoke.GetParameters()[3].ParameterType, Is.EqualTo(typeof(long)));
-                Assert.That(syncInvoke.GetParameters()[3].Name, Is.EqualTo("stopMode"));
-                Assert.That(
-                    syncInvoke.GetParameters()[4].ParameterType,
-                    Is.EqualTo(typeof(int).MakeByRefType()));
-                Assert.That(asyncInvoke.GetParameters(), Has.Length.EqualTo(5));
-                Assert.That(asyncInvoke.GetParameters()[3].ParameterType, Is.EqualTo(typeof(long)));
-                Assert.That(
-                    asyncInvoke.GetParameters()[4].ParameterType,
-                    Is.EqualTo(typeof(CancellationToken)));
-                AssertAsyncResult(asyncInvoke.ReturnType, resultType);
+                Assert.That(invoke.GetParameters(), Has.Length.EqualTo(4));
+                AssertCallContext(invoke);
+                Assert.That(invoke.GetParameters()[3].ParameterType, Is.EqualTo(typeof(long)));
+                Assert.That(invoke.GetParameters()[3].Name, Is.EqualTo("stopMode"));
+                Assert.That(GetRoboticsType("StopMethodStateMethodAsyncCallHandler", false), Is.Null);
+                AssertAsyncResult(invoke.ReturnType, resultType);
                 Assert.That(resultType.GetProperty("Status")?.PropertyType, Is.EqualTo(typeof(int)));
             });
         }
@@ -71,21 +57,15 @@ namespace Opc.Ua.Robotics.Client.Tests
         [Test]
         public void GetReadyCarriesStatus()
         {
-            MethodInfo syncInvoke = GetInvoke("GetReadyMethodStateMethodCallHandler");
-            MethodInfo asyncInvoke = GetInvoke("GetReadyMethodStateMethodAsyncCallHandler");
+            MethodInfo invoke = GetInvoke("GetReadyMethodStateMethodCallHandler");
             Type resultType = GetRoboticsType("GetReadyMethodStateResult");
 
             Assert.Multiple(() =>
             {
-                Assert.That(syncInvoke.GetParameters(), Has.Length.EqualTo(4));
-                Assert.That(
-                    syncInvoke.GetParameters()[3].ParameterType,
-                    Is.EqualTo(typeof(int).MakeByRefType()));
-                Assert.That(asyncInvoke.GetParameters(), Has.Length.EqualTo(4));
-                Assert.That(
-                    asyncInvoke.GetParameters()[3].ParameterType,
-                    Is.EqualTo(typeof(CancellationToken)));
-                AssertAsyncResult(asyncInvoke.ReturnType, resultType);
+                Assert.That(invoke.GetParameters(), Has.Length.EqualTo(3));
+                AssertCallContext(invoke);
+                Assert.That(GetRoboticsType("GetReadyMethodStateMethodAsyncCallHandler", false), Is.Null);
+                AssertAsyncResult(invoke.ReturnType, resultType);
                 Assert.That(resultType.GetProperty("Status")?.PropertyType, Is.EqualTo(typeof(int)));
             });
         }
@@ -104,22 +84,22 @@ namespace Opc.Ua.Robotics.Client.Tests
             ParameterInfo[] fileSystemParameters = fileSystemInvoke.GetParameters();
             Assert.Multiple(() =>
             {
-                Assert.That(cachedParameters, Has.Length.EqualTo(7));
+                Assert.That(cachedParameters, Has.Length.EqualTo(6));
                 Assert.That(cachedParameters[3].ParameterType, Is.EqualTo(typeof(string)));
                 Assert.That(cachedParameters[4].ParameterType, Is.EqualTo(typeof(string)));
                 Assert.That(
                     cachedParameters[5].ParameterType.GetGenericArguments()[0],
                     Is.EqualTo(typeof(string)));
-                Assert.That(
-                    cachedParameters[6].ParameterType,
-                    Is.EqualTo(typeof(uint).MakeByRefType()));
-                Assert.That(fileSystemParameters, Has.Length.EqualTo(5));
+                Assert.That(fileSystemParameters, Has.Length.EqualTo(4));
                 Assert.That(
                     fileSystemParameters[3].ParameterType.GetGenericArguments()[0].FullName,
                     Is.EqualTo("Opc.Ua.NodeId"));
                 Assert.That(
-                    fileSystemParameters[4].ParameterType,
-                    Is.EqualTo(typeof(uint).MakeByRefType()));
+                    cachedInvoke.ReturnType.GetGenericArguments()[0].Name,
+                    Is.EqualTo("GetUpdateBehaviorCachedLoadingMethodStateResult"));
+                Assert.That(
+                    fileSystemInvoke.ReturnType.GetGenericArguments()[0].Name,
+                    Is.EqualTo("GetUpdateBehaviorFileSystemMethodStateResult"));
                 Assert.That(
                     cachedState.GetProperty("GetUpdateBehavior")?.PropertyType.Name,
                     Is.EqualTo("GetUpdateBehaviorCachedLoadingMethodState"));
@@ -131,9 +111,28 @@ namespace Opc.Ua.Robotics.Client.Tests
 
         private static Type GetRoboticsType(string name)
         {
+            return GetRoboticsType(name, true)!;
+        }
+
+        private static Type? GetRoboticsType(string name, bool throwOnError)
+        {
             return typeof(RoboticsModel).Assembly.GetType(
                 "Opc.Ua.Robotics." + name,
-                throwOnError: true)!;
+                throwOnError);
+        }
+
+        /// <summary>
+        /// The typed handler takes the call context first and no cancellation token:
+        /// the token travels on the context.
+        /// </summary>
+        private static void AssertCallContext(MethodInfo invoke)
+        {
+            ParameterInfo[] parameters = invoke.GetParameters();
+            Assert.That(parameters[0].ParameterType, Is.EqualTo(typeof(NodeCallbackContext)));
+            Assert.That(parameters[2].ParameterType, Is.EqualTo(typeof(NodeId)));
+            Assert.That(
+                Array.Exists(parameters, parameter => parameter.ParameterType == typeof(CancellationToken)),
+                Is.False);
         }
 
         private static Type GetDiType(string name)

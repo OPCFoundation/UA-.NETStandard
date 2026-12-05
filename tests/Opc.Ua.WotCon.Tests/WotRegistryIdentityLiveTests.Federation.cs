@@ -616,7 +616,7 @@ namespace Opc.Ua.WotCon.Tests
                         }
                         int sourceNamespace = localServer.CurrentInstance.NamespaceUris.Append(Namespaces.WotCon);
                         await localSession.FetchNamespaceTablesAsync(ct).ConfigureAwait(false);
-                        local.ExternalReference!.OnSimpleReadValue = null;
+                        local.ExternalReference!.ValueSource = VariableValueSource.Stored;
                         local.ExternalReference.Value = new ExpandedNodeId(
                             target.ResourceNodeId.InnerNodeId.WithNamespaceIndex((ushort)sourceNamespace),
                             null, reordered.ServerIndex);
@@ -662,7 +662,7 @@ namespace Opc.Ua.WotCon.Tests
                     ResourceState remoteResource = m_manager.FindPredefinedNode<ResourceState>(
                         allocation.LogicalResource.ResourceNodeId)!;
                     NodeId xidDataType = remoteResource.Xid!.DataType;
-                    proxy.ExternalReference.OnSimpleReadValue = null;
+                    proxy.ExternalReference.ValueSource = VariableValueSource.Stored;
                     string[] faults =
                     [
                         "origin", "mixed-origin", "resource", "self-server", "unknown-server", "unknown-namespace",

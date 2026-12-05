@@ -143,8 +143,8 @@ namespace Opc.Ua.MachineTool.Tests
             Assert.That(peripheral.Nodes.NextServiceDate!.Value, Is.EqualTo(equipment.Snapshot.NextServiceDate));
             Assert.That(peripheral.State.OperationCounters!.OperationDuration!.Value, Is.EqualTo(72));
             Assert.That(peripheral.Nodes.OperationSinceService!.Value, Is.EqualTo(5000));
-            Assert.That(peripheral.State.WMTPWorkCycleData!.CombinedReportIndex!.OnCallAsync, Is.Not.Null);
-            Assert.That(peripheral.State.WMTPServiceCycleData!.DeleteStoredRecordsTime!.OnCallAsync, Is.Not.Null);
+            Assert.That(peripheral.State.WMTPWorkCycleData!.CombinedReportIndex!.OnCall, Is.Not.Null);
+            Assert.That(peripheral.State.WMTPServiceCycleData!.DeleteStoredRecordsTime!.OnCall, Is.Not.Null);
             Assert.That(peripheral.Nodes.CalibrationMode.AccessLevel, Is.EqualTo(AccessLevels.CurrentRead));
             await peripheral.RefreshAsync().ConfigureAwait(false);
             Assert.That(peripheral.Nodes.LicenseValidity.StatusCode, Is.EqualTo(StatusCodes.Good));

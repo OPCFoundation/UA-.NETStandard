@@ -376,7 +376,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             Assert.That(error, Is.Not.Null);
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
-            Assert.That(method.OnCallMethod2Async, Is.Null);
+            Assert.That(method.OnCall, Is.Null);
             Assert.That(h.ChannelFactory.OpenCount, Is.Zero);
         }
 

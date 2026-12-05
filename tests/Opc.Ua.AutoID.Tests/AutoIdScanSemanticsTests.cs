@@ -223,9 +223,9 @@ namespace Opc.Ua.AutoID.Tests
             OperationCanceledException scan = (await Assert.CatchAsync<OperationCanceledException>(
                 async () => await ScanAsync(device, AutoIdTestData.Settings(cycles: 1)).ConfigureAwait(false)))!;
             OperationCanceledException read = (await Assert.CatchAsync<OperationCanceledException>(
-                async () => await device.ReadTag!.OnCallAsync!(
-                    m_fixture!.Context, device.ReadTag, device.NodeId,
-                    AutoIdTestData.Epc(AutoIdTestData.Bytes(1, 2)), "EPC", 1, 0, 4, default, CancellationToken.None)
+                async () => await device.ReadTag!.OnCall!(
+                    new NodeCallbackContext(m_fixture!.Context, CancellationToken.None), device.ReadTag, device.NodeId,
+                    AutoIdTestData.Epc(AutoIdTestData.Bytes(1, 2)), "EPC", 1, 0, 4, default)
                     .ConfigureAwait(false)))!;
 
             Assert.Multiple(() =>
@@ -666,7 +666,7 @@ namespace Opc.Ua.AutoID.Tests
                 [device.LastScanData!, device.LastScanTimestamp!, device.LastScanAntenna!, device.LastScanRSSI!];
             foreach (BaseVariableState variable in variables)
             {
-                Assert.That(variable.OnReadValueAsync, Is.Not.Null, variable.BrowseName.Name);
+                Assert.That(variable.HasReadCallback(), Is.True, variable.BrowseName.Name);
             }
             RfidScanResult first = AutoIdTestData.RfidResult(AutoIdTestData.Bytes(1));
             first.Timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 0);
@@ -688,7 +688,7 @@ namespace Opc.Ua.AutoID.Tests
                 {
                     foreach (BaseVariableState variable in variables)
                     {
-                        AttributeReadResult read = await variable.OnReadValueAsync!(
+                        ValueReadResult read = await variable.InvokeReadAsync(
                             fixture.Context, variable, default, default, default).ConfigureAwait(false);
                         bool isFirst = read.SourceTimestamp == first.Timestamp;
                         RfidScanResult expected = isFirst ? first : second;
@@ -944,8 +944,8 @@ namespace Opc.Ua.AutoID.Tests
             ISystemContext? context = null,
             CancellationToken cancellationToken = default)
         {
-            return device.Scan!.OnCallAsync!(
-                context ?? m_fixture!.Context, device.Scan, device.NodeId, settings, cancellationToken);
+            return device.Scan!.OnCall!(
+                new NodeCallbackContext(context ?? m_fixture!.Context, cancellationToken), device.Scan, device.NodeId, settings);
         }
 
         private ValueTask<ScanStartMethodStateResult> StartAsync(
@@ -953,14 +953,15 @@ namespace Opc.Ua.AutoID.Tests
             ScanSettings settings,
             ISystemContext? context = null)
         {
-            return device.ScanStart!.OnCallAsync!(
-                context ?? m_fixture!.Context, device.ScanStart, device.NodeId, settings, CancellationToken.None);
+            return device.ScanStart!.OnCall!(
+                new NodeCallbackContext(context ?? m_fixture!.Context, CancellationToken.None), device.ScanStart, device.NodeId, settings);
         }
 
         private ValueTask<ServiceResult> StopAsync(RfidReaderDeviceState device)
         {
-            return device.ScanStop!.OnCallMethod2Async!(
-                m_fixture!.Context, device.ScanStop, device.NodeId, default, [], CancellationToken.None);
+            return device.ScanStop!.OnCall!(
+                new NodeCallbackContext(m_fixture!.Context, CancellationToken.None),
+                new MethodCall(device.ScanStop, device.NodeId, default, []));
         }
 
         private static ScanDataEpc EpcOf(Variant value)

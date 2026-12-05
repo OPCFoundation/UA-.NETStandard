@@ -435,15 +435,14 @@ namespace Opc.Ua.Server.Tests.Authorization
             KeyCredentialConfigurationFolderState folder,
             ISystemContext context)
         {
-            return folder.CreateCredential!.OnCallAsync!(
-                    context,
+            return folder.CreateCredential!.OnCall!(
+                    new NodeCallbackContext(context),
                     folder.CreateCredential,
                     folder.NodeId,
                     "ServiceA",
                     "urn:test:resource",
                     KeyCredentialBridgeOptions.DefaultProfileUri,
-                    [],
-                    CancellationToken.None)
+                    [])
                 .AsTask();
         }
 

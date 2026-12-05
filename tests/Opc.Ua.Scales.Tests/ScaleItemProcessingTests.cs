@@ -1560,23 +1560,18 @@ namespace Opc.Ua.Scales.Tests
             using var bothHandlersEntered = new ManualResetEventSlim(false);
             using var release = new ManualResetEventSlim(false);
             int handlerCount = 0;
-            variable.OnWriteValue = (
-                ISystemContext _,
-                NodeState _,
-                NumericRange _,
-                QualifiedName _,
-                ref Variant _,
-                ref StatusCode _,
-                ref DateTimeUtc _) =>
-            {
-                if (Interlocked.Increment(ref handlerCount) == 2)
+            variable.ValueSource = VariableValueSource.Callback(
+                null,
+                (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                 {
-                    bothHandlersEntered.Set();
-                }
-                return release.Wait(TimeSpan.FromSeconds(15))
-                    ? ServiceResult.Good
-                    : new ServiceResult(StatusCodes.BadTimeout);
-            };
+                    if (Interlocked.Increment(ref handlerCount) == 2)
+                    {
+                        bothHandlersEntered.Set();
+                    }
+                    return release.Wait(TimeSpan.FromSeconds(15))
+                        ? ServiceResult.Good
+                        : new ServiceResult(StatusCodes.BadTimeout);
+                });
 
             DataValue firstValue = new(Variant.From(2.0));
             DataValue secondValue = new(Variant.From(3.0));
@@ -1628,7 +1623,6 @@ namespace Opc.Ua.Scales.Tests
             var writeEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var writeRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int writeHandlerCalls = 0;
-            int synchronousHandlerCalls = 0;
             gross.OnStateChangedAsync = async (_, _, _, _) =>
             {
                 if (acquisitionEntered.TrySetResult(true))
@@ -1636,25 +1630,13 @@ namespace Opc.Ua.Scales.Tests
                     await acquisitionRelease.Task.ConfigureAwait(false);
                 }
             };
-            gross.OnWriteValueAsync = async (_, _, _, _, cancellationToken) =>
+            gross.ValueSource = new CallbackValueSource(null, async (context, _, _) =>
             {
                 Interlocked.Increment(ref writeHandlerCalls);
                 writeEntered.TrySetResult(true);
-                await writeRelease.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await writeRelease.Task.WaitAsync(context.CancellationToken).ConfigureAwait(false);
                 return new AttributeWriteResult(ServiceResult.Good);
-            };
-            gross.OnWriteValue = (
-                ISystemContext _,
-                NodeState _,
-                NumericRange _,
-                QualifiedName _,
-                ref Variant _,
-                ref StatusCode _,
-                ref DateTimeUtc _) =>
-            {
-                Interlocked.Increment(ref synchronousHandlerCalls);
-                return ServiceResult.Good;
-            };
+            });
 
             Task<ServiceResult> acquisition = scale.Catchweigher!.ReportAsync(Item(1)).AsTask();
             Task<ServiceResult>? valueWrite = null;
@@ -1738,7 +1720,7 @@ namespace Opc.Ua.Scales.Tests
                 Assert.That(
                     asyncOverlapRejected.StatusCode,
                     Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
-                Assert.That(synchronousHandlerCalls, Is.Zero);
+                Assert.That(writeHandlerCalls, Is.EqualTo(1));
                 Assert.That(gross.WrappedValue.TryGetValue(out duringAcquisition), Is.True);
                 Assert.That(duringAcquisition, Is.EqualTo(1));
                 writeRelease.TrySetResult(true);
@@ -1746,7 +1728,6 @@ namespace Opc.Ua.Scales.Tests
                 Assert.That(gross.WrappedValue.TryGetValue(out double committed), Is.True);
                 Assert.That(committed, Is.EqualTo(3));
                 Assert.That(writeHandlerCalls, Is.EqualTo(1));
-                Assert.That(synchronousHandlerCalls, Is.Zero);
             }
             finally
             {
@@ -1760,10 +1741,11 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// Verifies async writes reject synchronous fallback after acquisition and synchronous writes still reenter.
+        /// Verifies async writes run a synchronous value source after acquisition and synchronous writes
+        /// still reenter.
         /// </summary>
         [Test]
-        public async Task ValueWriteAsyncRejectsSynchronousFallbackAndSyncWriteStillReentersAsync()
+        public async Task ValueWriteAsyncRunsSynchronousSourceAndSyncWriteStillReentersAsync()
         {
             ScaleHandle scale = await CreateAsync(ScaleKind.Catchweigher);
             var product = (CatchweigherProductState)scale.ProductionPreset!.ActiveProduct!;
@@ -1779,27 +1761,25 @@ namespace Opc.Ua.Scales.Tests
             };
 
             int writeHandlerCalls = 0;
-            gross.OnWriteValue = (
-                ISystemContext _,
-                NodeState _,
-                NumericRange _,
-                QualifiedName _,
-                ref Variant _,
-                ref StatusCode _,
-                ref DateTimeUtc _) =>
-            {
-                if (Interlocked.Increment(ref writeHandlerCalls) == 1)
+            bool nest = false;
+            gross.ValueSource = VariableValueSource.Callback(
+                null,
+                (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                 {
-                    scale.PublishLoad(5);
-                    ServiceResult nestedWrite = gross.WriteAttribute(
-                        m_fixture.Context,
-                        Attributes.Value,
-                        NumericRange.Null,
-                        new DataValue(Variant.From(3.0)));
-                    AssertGood(nestedWrite);
-                }
-                return ServiceResult.Good;
-            };
+                    Interlocked.Increment(ref writeHandlerCalls);
+                    if (nest)
+                    {
+                        nest = false;
+                        scale.PublishLoad(5);
+                        ServiceResult nestedWrite = gross.WriteAttribute(
+                            m_fixture.Context,
+                            Attributes.Value,
+                            NumericRange.Null,
+                            new DataValue(Variant.From(3.0)));
+                        AssertGood(nestedWrite);
+                    }
+                    return ServiceResult.Good;
+                });
 
             Task<ServiceResult> acquisition = scale.Catchweigher!.ReportAsync(Item(1)).AsTask();
             Task<ServiceResult>? valueWrite = null;
@@ -1816,12 +1796,11 @@ namespace Opc.Ua.Scales.Tests
 
                 acquisitionRelease.TrySetResult(true);
                 AssertGood(await acquisition.WaitAsync(TimeSpan.FromSeconds(15)));
-                Assert.That(
-                    (await valueWrite.WaitAsync(TimeSpan.FromSeconds(15))).StatusCode,
-                    Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-                Assert.That(writeHandlerCalls, Is.Zero);
-                Assert.That(gross.WrappedValue.TryGetValue(out double unchanged), Is.True);
-                Assert.That(unchanged, Is.EqualTo(1));
+                AssertGood(await valueWrite.WaitAsync(TimeSpan.FromSeconds(15)));
+                Assert.That(writeHandlerCalls, Is.EqualTo(1));
+                Assert.That(gross.WrappedValue.TryGetValue(out double asyncCommitted), Is.True);
+                Assert.That(asyncCommitted, Is.EqualTo(2));
+                nest = true;
                 AssertGood(gross.WriteAttribute(
                     m_fixture.Context,
                     Attributes.Value,
@@ -1838,20 +1817,21 @@ namespace Opc.Ua.Scales.Tests
                 _ = await acquisition.WaitAsync(TimeSpan.FromSeconds(15));
             }
 
-            Assert.That(writeHandlerCalls, Is.EqualTo(2));
+            Assert.That(writeHandlerCalls, Is.EqualTo(3));
             Assert.That(scale.CurrentReading.Net, Is.EqualTo(5));
             Assert.That(gross.WrappedValue.TryGetValue(out double committed), Is.True);
             Assert.That(committed, Is.EqualTo(2));
         }
 
         /// <summary>
-        /// Verifies rejected base writes retain exclusive async ownership until the custom core returns.
+        /// Verifies async writes through a synchronous value source retain exclusive async ownership until
+        /// the custom core returns.
         /// </summary>
         [Test]
-        public async Task UnsupportedAsyncValueWriteRetainsOwnershipUntilCoreReturnsAsync()
+        public async Task AsyncValueWriteRetainsOwnershipUntilCoreReturnsAsync()
         {
             ScaleHandle scale = await CreateAsync(ScaleKind.Catchweigher);
-            var variable = new UnsupportedAsyncVariableState
+            var variable = new PausedCoreVariableState
             {
                 NodeId = new NodeId("UnsupportedAsync", 0),
                 BrowseName = new QualifiedName("UnsupportedAsync", 0),
@@ -1871,18 +1851,13 @@ namespace Opc.Ua.Scales.Tests
             variable.CoreRelease = coreRelease;
 
             int synchronousCalls = 0;
-            variable.OnWriteValue = (
-                ISystemContext _,
-                NodeState _,
-                NumericRange _,
-                QualifiedName _,
-                ref Variant _,
-                ref StatusCode _,
-                ref DateTimeUtc _) =>
-            {
-                synchronousCalls++;
-                return ServiceResult.Good;
-            };
+            variable.ValueSource = VariableValueSource.Callback(
+                null,
+                (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
+                {
+                    synchronousCalls++;
+                    return ServiceResult.Good;
+                });
 
             Task<ServiceResult>? pending = null;
             try
@@ -1894,10 +1869,8 @@ namespace Opc.Ua.Scales.Tests
                     new DataValue(new Variant(2.0))).AsTask();
                 Assert.That(await coreResumed.Task.WaitAsync(TimeSpan.FromSeconds(5)), Is.True);
                 Assert.That(pending.IsCompleted, Is.False);
-                Assert.That(synchronousCalls, Is.Zero);
-                Assert.That(variable.Value.GetDouble(), Is.EqualTo(1.0));
-                Assert.That(variable.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
-                Assert.That(variable.Timestamp, Is.EqualTo(new DateTimeUtc(2026, 1, 1, 0, 0, 1)));
+                Assert.That(synchronousCalls, Is.EqualTo(1));
+                Assert.That(variable.Value.GetDouble(), Is.EqualTo(2.0));
                 Assert.That(
                     scale.WriteOperations.TryExecuteSynchronously(() => true, out _),
                     Is.False);
@@ -1907,15 +1880,11 @@ namespace Opc.Ua.Scales.Tests
                     NumericRange.Null,
                     new DataValue(new Variant(3.0)));
                 Assert.That(rejected.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
-                Assert.That(synchronousCalls, Is.Zero);
-                Assert.That(variable.Value.GetDouble(), Is.EqualTo(1.0));
+                Assert.That(synchronousCalls, Is.EqualTo(1));
+                Assert.That(variable.Value.GetDouble(), Is.EqualTo(2.0));
                 coreRelease.TrySetResult(true);
-                Assert.That(
-                    (await pending.WaitAsync(TimeSpan.FromSeconds(5))).StatusCode,
-                    Is.EqualTo((StatusCode)StatusCodes.BadNotSupported));
-                Assert.That(variable.Value.GetDouble(), Is.EqualTo(1.0));
-                Assert.That(variable.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
-                Assert.That(variable.Timestamp, Is.EqualTo(new DateTimeUtc(2026, 1, 1, 0, 0, 1)));
+                AssertGood(await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.That(variable.Value.GetDouble(), Is.EqualTo(2.0));
                 Assert.That(scale.WriteOperations.TryExecuteSynchronously(() => true, out bool admitted), Is.True);
                 Assert.That(admitted, Is.True);
                 AssertGood(variable.WriteAttribute(
@@ -1923,7 +1892,7 @@ namespace Opc.Ua.Scales.Tests
                     Attributes.Value,
                     NumericRange.Null,
                     new DataValue(new Variant(4.0))));
-                Assert.That(synchronousCalls, Is.EqualTo(1));
+                Assert.That(synchronousCalls, Is.EqualTo(2));
                 Assert.That(variable.Value.GetDouble(), Is.EqualTo(4.0));
             }
             finally
@@ -2118,14 +2087,14 @@ namespace Opc.Ua.Scales.Tests
         }
 
         /// <summary>
-        /// Pauses after the native base core rejects while the public async write retains admission.
+        /// Pauses after the native base core returns while the public async write retains admission.
         /// </summary>
-        private sealed class UnsupportedAsyncVariableState : BaseDataVariableState
+        private sealed class PausedCoreVariableState : BaseDataVariableState
         {
             /// <summary>
             /// Creates a test variable without a parent.
             /// </summary>
-            internal UnsupportedAsyncVariableState()
+            internal PausedCoreVariableState()
                 : base(null)
             {
             }

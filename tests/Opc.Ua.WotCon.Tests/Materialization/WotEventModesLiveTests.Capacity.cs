@@ -160,7 +160,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var releaseRead = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<DataValue>? drainingRead = null;
             BaseVariableState? drainingVariable = null;
-            NodeValueEventHandlerAsync? previousRead = null;
+            VariableValueSource? previousSource = null;
             try
             {
                 uint producingGeneration = checked((uint)active.Generation);
@@ -192,18 +192,23 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     .GetManagerHandleAsync(availabilityId, ct).ConfigureAwait(false);
                 Assert.That(rawHandle, Is.TypeOf<Opc.Ua.Server.NodeHandle>());
                 drainingVariable = (BaseVariableState)((Opc.Ua.Server.NodeHandle)rawHandle!).Node;
-                previousRead = drainingVariable.OnReadValueAsync;
+                previousSource = drainingVariable.ValueSource;
+                var previousCallbacks = previousSource as CallbackValueSource;
+                ValueReadCallback? previousRead = previousCallbacks?.Read;
                 BaseVariableState capturedVariable = drainingVariable;
-                drainingVariable.OnReadValueAsync = async (context, node, range, encoding, token) =>
-                {
-                    readEntered.TrySetResult(true);
-                    await releaseRead.Task.WaitAsync(token).ConfigureAwait(false);
-                    return previousRead is not null
-                        ? await previousRead(context, node, range, encoding, token).ConfigureAwait(false)
-                        : new AttributeReadResult(
-                            ServiceResult.Good, capturedVariable.WrappedValue,
-                            capturedVariable.StatusCode, capturedVariable.Timestamp);
-                };
+                drainingVariable.ValueSource = new CallbackValueSource(
+                    async (context, node, request) =>
+                    {
+                        readEntered.TrySetResult(true);
+                        await releaseRead.Task.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+                        return previousRead is not null
+                            ? await previousRead(context, node, request).ConfigureAwait(false)
+                            : new ValueReadResult(
+                                capturedVariable.WrappedValue,
+                                capturedVariable.StatusCode,
+                                capturedVariable.Timestamp);
+                    },
+                    previousCallbacks?.Write);
                 drainingRead = destination.Session.ReadValueAsync(availabilityId, ct);
                 await readEntered.Task.WaitAsync(ct).ConfigureAwait(false);
                 active = await host.ShadowReloadAsync(active, document, ct).ConfigureAwait(false);
@@ -240,7 +245,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 if (drainingVariable is not null)
                 {
-                    drainingVariable.OnReadValueAsync = previousRead;
+                    drainingVariable.ValueSource = previousSource ?? VariableValueSource.Stored;
                 }
                 releaseRead.TrySetResult(true);
                 try
