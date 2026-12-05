@@ -719,28 +719,36 @@ namespace Opc.Ua.Server
                         localeIds,
                         requestLifetime.CancellationToken).ConfigureAwait(false);
                 ISession activatedSession = GetActivatedSessionOrThrowClosed(Runtime.Server, requestHeader.AuthenticationToken);
-                if (identityChanged)
+                try
                 {
-                    try
+                    IMasterNodeManager managers = Runtime.Server.NodeManager;
+                    if (!identityChanged)
                     {
-                        IMasterNodeManager managers = Runtime.Server.NodeManager;
-                        if (managers is MasterNodeManager master &&
-                            master.GetType() == typeof(MasterNodeManager) &&
-                            Runtime.Server.SessionManager.GetType() == typeof(SessionManager))
+                        // A reactivation with the same identity binds only the node manager generations that
+                        // were published while the session was idle; already bound generations skip the callback.
+                        if (managers is MasterNodeManager unchangedMaster)
                         {
-                            await master.NotifyRegisteredSessionActivatedAsync(
-                                context, activatedSession, CancellationToken.None).ConfigureAwait(false);
-                        }
-                        else
-                        {
-                            await managers.SessionActivatedAsync(
-                                context, activatedSession.Id, CancellationToken.None).ConfigureAwait(false);
+                            await unchangedMaster.NotifyRegisteredSessionActivatedAsync(
+                                context, activatedSession, CancellationToken.None, unchangedIdentity: true)
+                                .ConfigureAwait(false);
                         }
                     }
-                    catch (Exception e)
+                    else if (managers is MasterNodeManager master &&
+                        master.GetType() == typeof(MasterNodeManager) &&
+                        Runtime.Server.SessionManager.GetType() == typeof(SessionManager))
                     {
-                        m_logger.ActivateSessionPostCommitStepFailed(e, activatedSession.Id);
+                        await master.NotifyRegisteredSessionActivatedAsync(
+                            context, activatedSession, CancellationToken.None).ConfigureAwait(false);
                     }
+                    else
+                    {
+                        await managers.SessionActivatedAsync(
+                            context, activatedSession.Id, CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception e)
+                {
+                    m_logger.ActivateSessionPostCommitStepFailed(e, activatedSession.Id);
                 }
                 return (nonce, status);
             }

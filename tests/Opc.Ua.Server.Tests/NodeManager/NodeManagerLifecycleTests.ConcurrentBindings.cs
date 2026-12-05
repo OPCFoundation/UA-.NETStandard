@@ -75,7 +75,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             Assert.That(commit.IsCompleted, Is.False);
                             Assert.That(prepared.IsCommitted, Is.False);
-                            Assert.That(originalManager.SessionActivatedCount, Is.EqualTo(2));
+                            Assert.That(originalManager.SessionActivatedCount, Is.EqualTo(1),
+                                "Only the session activated during the decision binds; the idle fixture " +
+                                "session is not replayed.");
                             Assert.That(originalManager.AllEventsSubscribeCount, Is.EqualTo(1));
                             Assert.That(originalManager.DeleteAddressSpaceCount, Is.Zero);
                             Assert.That(originalManager.DisposeCount, Is.Zero);
@@ -104,8 +106,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(preparedEvents, Is.Zero, "Preparation must not subscribe candidate event sources.");
                         Assert.That(waitingSessions, Is.Zero, "Candidate session effects must wait for commit.");
                         Assert.That(waitingEvents, Is.Zero, "Candidate event effects must wait for commit.");
-                        Assert.That(candidate.SessionActivatedCount, Is.EqualTo(rejectDecision ? 0 : 2),
-                            "Both still-live sessions must reach the committed candidate exactly once.");
+                        Assert.That(candidate.SessionActivatedCount, Is.EqualTo(rejectDecision ? 0 : 1),
+                            "The session activated during the decision must reach the committed candidate " +
+                            "exactly once; the idle fixture session is not replayed.");
                         Assert.That(candidate.AllEventsSubscribeCount, Is.EqualTo(rejectDecision ? 0 : 1),
                             "The all-events item admitted during the decision must reach the committed " +
                             "candidate once.");
@@ -261,8 +264,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         .Single(subscription => subscription.Id == dataSubscription);
                     using (Assert.EnterMultipleScope())
                     {
+                        // The idle fixture session is not replayed into published generations.
                         Assert.That(candidate.ActivatedSessionIds.ToList(),
-                            Is.EquivalentTo(rejectDecision ? Array.Empty<NodeId>() : new[] { initialId, liveId }));
+                            Is.EquivalentTo(rejectDecision ? Array.Empty<NodeId>() : new[] { liveId }));
+                        Assert.That(candidate.ActivatedSessionIds.ToList(), Does.Not.Contain(initialId));
                         Assert.That(candidate.SubscribedAllEventIds.ToList(),
                             Is.EquivalentTo(rejectDecision ? Array.Empty<uint>() : new[] { liveBefore, liveDuring }));
                         Assert.That(candidate.UnsubscribedAllEventIds.ToList(), Is.Empty);
@@ -388,8 +393,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using (Assert.EnterMultipleScope())
                 {
                     Assert.That(result.CleanupFailure, Is.Null);
-                    Assert.That(first.ActivatedSessionIds.ToList(), Is.EquivalentTo(new[] { initialId, lateId }));
-                    Assert.That(second.ActivatedSessionIds.ToList(), Is.EquivalentTo(new[] { initialId, lateId }));
+                    // The idle fixture session is not replayed into published generations.
+                    Assert.That(first.ActivatedSessionIds.ToList(), Is.EquivalentTo(new[] { lateId }));
+                    Assert.That(second.ActivatedSessionIds.ToList(), Is.EquivalentTo(new[] { lateId }));
+                    Assert.That(first.ActivatedSessionIds.ToList(), Does.Not.Contain(initialId));
                     Assert.That(first.SubscribedAllEventIds.ToList(),
                         Is.EquivalentTo(new[] { originalEvent, lateEvent }));
                     Assert.That(second.SubscribedAllEventIds.ToList(),
@@ -452,7 +459,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 failing.AllEventsCallback = (_, unsubscribe, _) => unsubscribe ? default : throw failure;
             }
-            LifecycleResult result = await prepared.CommitAsync(_ => default, timeout.Token)
+            // Idle sessions are not replayed into published generations: activate the fixture session while the
+            // commit runs so the committed bindings stage binds it to both candidates.
+            LifecycleResult result = await prepared.CommitAsync(
+                async token => await BindFixtureSessionAsync(token).ConfigureAwait(false), timeout.Token)
                 .ConfigureAwait(false);
             await exactWriter3.DisposeAsync().ConfigureAwait(false);
             await result.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
