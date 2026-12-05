@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -593,7 +594,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(readinessAttempts, Is.EqualTo(1));
             AssertCandidateHistorianRegistrationsArePrivate(candidate, serving);
             Assert.That(
-                candidate.CaptureHandlerTarget.TryGetTarget(out _),
+                IsTargetAlive(candidate.CaptureHandlerTarget),
                 Is.True,
                 "The candidate builder must retain its capture handler while the committed readiness result " +
                 "is retryable.");
@@ -666,6 +667,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             await RemoveReadinessRegistrationAsync(replacement).ConfigureAwait(false);
+            // The reload retires the first generation in the background; removal only waits for its own
+            // generation. Wait for the reload's retirement, which disposes the first candidate's builder.
+            await publicationResult6.Retired.WaitAsync(s_readinessTimeout, timeout.Token).ConfigureAwait(false);
 
             Assert.That(serving.Resolve(candidate.ExactNode), Is.SameAs(candidate.BaselineExactProvider));
             Assert.That(serving.Resolve(candidate.NamespaceNode), Is.SameAs(candidate.BaselineNamespaceProvider));
@@ -1972,14 +1976,35 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// Verifies callback release while its original event publisher remains retained.
         /// </summary>
         /// <param name="candidate">The retired or aborted historian candidate.</param>
+        /// <remarks>
+        /// Callers must first wait for the retirement that disposes the candidate's builder.
+        /// </remarks>
         private static void AssertHistorianCaptureReleased(StagedHistorianState candidate)
+        {
+            Assert.That(CollectAndCheckTargetAlive(candidate.CaptureHandlerTarget), Is.False,
+                "Cleanup must release the builder-owned capture target while its event publisher remains alive.");
+            GC.KeepAlive(candidate.Variable);
+        }
+
+        /// <summary>
+        /// Collects, then checks the weak target in a frame of its own.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool CollectAndCheckTargetAlive(WeakReference<object> target)
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GC.Collect();
-            Assert.That(candidate.CaptureHandlerTarget.TryGetTarget(out _), Is.False,
-                "Cleanup must release the builder-owned capture target while its event publisher remains alive.");
-            GC.KeepAlive(candidate.Variable);
+            return IsTargetAlive(target);
+        }
+
+        /// <summary>
+        /// Checks the weak target without leaving it in a local of the calling async method.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool IsTargetAlive(WeakReference<object> target)
+        {
+            return target.TryGetTarget(out _);
         }
 
         private static void AssertReadinessManager(

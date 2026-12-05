@@ -95,6 +95,7 @@ namespace Opc.Ua.Server
             TimeProvider? timeProvider)
         {
             m_server = server ?? throw new ArgumentNullException(nameof(server));
+            m_metrics = NodeManagerMetrics.Of(server);
             m_nodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
             m_nodeBinding = new NodeBinding(node ?? throw new ArgumentNullException(nameof(node)));
             m_timeProvider = timeProvider
@@ -2334,6 +2335,7 @@ namespace Opc.Ua.Server
                 {
                     return false;
                 }
+                m_metrics?.VerdictReused(NodeManagerMetrics.ReportedPath);
                 verdict = reused;
             }
             if (!authorization.Matches(CapturePermissionContext(monitoredItem)) ||
@@ -2399,10 +2401,12 @@ namespace Opc.Ua.Server
                         readVerdict, m_server, NodeManager, Node, monitoredItem.AttributeId, inputs,
                         out ServiceResult? reused))
                     {
+                        m_metrics?.VerdictReused(NodeManagerMetrics.ReportedPath);
                         result = reused;
                     }
                     else
                     {
+                        m_metrics?.VerdictValidated(NodeManagerMetrics.ReportedPath);
                         ServiceResult roleResult = result;
                         (result, readVerdict) = await MonitoredReadVerdict.ValidateAsync(
                             m_server, NodeManager, Node, cachedContext, monitoredItem.AttributeId, inputs, ct)
@@ -2940,6 +2944,7 @@ namespace Opc.Ua.Server
         private readonly DataChangeSnapshot?[] m_spareSnapshots = new DataChangeSnapshot?[k_defaultChannelCapacity + 2];
         private ServerSystemContext? m_subscriberContextTemplate;
         private readonly IServerInternal m_server;
+        private readonly NodeManagerMetrics? m_metrics;
         private IAsyncNodeManager m_nodeManager = null!;
         private NodeBinding m_nodeBinding;
         private NodeManagerGenerationReference? m_generation;
