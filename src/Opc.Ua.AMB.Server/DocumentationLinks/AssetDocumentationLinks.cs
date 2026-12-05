@@ -110,13 +110,13 @@ namespace Opc.Ua.AMB.Server.DocumentationLinks
             {
                 foreach (LinkEntry entry in m_links)
                 {
-                    entry.Variable.OnSimpleWriteValueAsync = null;
+                    entry.Variable.ValueSource = VariableValueSource.Stored;
                     entry.Variable.AccessLevel = AccessLevels.CurrentRead;
                     entry.Variable.UserAccessLevel = AccessLevels.CurrentRead;
                 }
             }
-            m_addIn.AddLink?.OnCallAsync = null;
-            m_addIn.RemoveLink?.OnCallAsync = null;
+            m_addIn.AddLink?.OnCall = null;
+            m_addIn.RemoveLink?.OnCall = null;
             m_mutation.Dispose();
         }
 
@@ -229,8 +229,8 @@ namespace Opc.Ua.AMB.Server.DocumentationLinks
             if (request.UserLinks)
             {
                 await links.RestoreUserLinksAsync(cancellationToken).ConfigureAwait(false);
-                addIn.AddLink!.OnCallAsync = links.OnAddLinkAsync;
-                addIn.RemoveLink!.OnCallAsync = links.OnRemoveLinkAsync;
+                addIn.AddLink!.OnCall = links.OnAddLinkAsync;
+                addIn.RemoveLink!.OnCall = links.OnRemoveLinkAsync;
                 addIn.AddLink!.OnReadUserExecutable = links.OnReadUserExecutable;
                 addIn.RemoveLink!.OnReadUserExecutable = links.OnReadUserExecutable;
             }
@@ -419,8 +419,8 @@ namespace Opc.Ua.AMB.Server.DocumentationLinks
             m_addIn.AddChild(variable);
             if (entry.IsEditable)
             {
-                variable.OnSimpleWriteValueAsync = (context, _, value, cancellationToken) =>
-                    OnWriteAsync(entry, context, value, cancellationToken);
+                variable.ValueSource = new CallbackValueSource(null, (context, _, request) =>
+                    OnWriteAsync(entry, context.SystemContext, request.Value, context.CancellationToken));
                 variable.OnReadUserAccessLevel = OnReadUserAccessLevel;
             }
             m_handle.Owner.AddNode(variable);
@@ -545,15 +545,17 @@ namespace Opc.Ua.AMB.Server.DocumentationLinks
         }
 
         private async ValueTask<AddLinkMethodStateResult> OnAddLinkAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            AddLinkMethodState method,
             NodeId objectId,
             string linkToExternalSource,
             QualifiedName browseName,
             LocalizedText displayName,
-            LocalizedText description,
-            CancellationToken cancellationToken)
+            LocalizedText description)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             if (!Authorize(context))
             {
                 return new AddLinkMethodStateResult { ServiceResult = StatusCodes.BadUserAccessDenied };
@@ -647,12 +649,14 @@ namespace Opc.Ua.AMB.Server.DocumentationLinks
         }
 
         private async ValueTask<RemoveLinkMethodStateResult> OnRemoveLinkAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            RemoveLinkMethodState method,
             NodeId objectId,
-            NodeId variableToBeDeleted,
-            CancellationToken cancellationToken)
+            NodeId variableToBeDeleted)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             if (!Authorize(context))
             {
                 return new RemoveLinkMethodStateResult { ServiceResult = StatusCodes.BadUserAccessDenied };

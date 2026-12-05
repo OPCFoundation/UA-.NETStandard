@@ -267,31 +267,31 @@ namespace FlatTagServer
                 builder,
                 pumpId,
                 "Start",
-                (context, _, _, _, _, _) =>
+                (context, _) =>
                 {
-                    SetRunning(context, running, value: true);
+                    SetRunning(context.SystemContext, running, value: true);
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
             AddCommand(
                 builder,
                 pumpId,
                 "Stop",
-                (context, _, _, _, _, _) =>
+                (context, _) =>
                 {
-                    SetRunning(context, running, value: false);
+                    SetRunning(context.SystemContext, running, value: false);
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
             AddCommand(
                 builder,
                 pumpId,
                 "Reset",
-                (context, _, _, _, _, _) =>
+                (context, _) =>
                 {
                     foreach (SupervisionSignal signal in signals)
                     {
                         if (signal.IsActive)
                         {
-                            signal.SetActive(context, active: false);
+                            signal.SetActive(context.SystemContext, active: false);
                         }
                     }
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
@@ -369,7 +369,7 @@ namespace FlatTagServer
             node.Timestamp = DateTime.UtcNow;
             if (readBack)
             {
-                tag.OnRead((_, _, ct) => ReadValueAsync(value, ct));
+                tag.OnRead((ValueReadCallback)((context, _, _) => ReadValueAsync(value, context.CancellationToken)));
             }
             return node;
         }
@@ -382,20 +382,20 @@ namespace FlatTagServer
             INodeManagerBuilder builder,
             NodeId parentId,
             string browseName,
-            GenericMethodCalledEventHandler2Async onCall)
+            MethodCallHandler onCall)
         {
             INodeBuilder<MethodState> method = builder.AddMethod(browseName, parentId);
             method.Node.DisplayName = new LocalizedText("en", browseName);
             method.OnCall(onCall);
         }
 
-        private static async ValueTask<AttributeSimpleReadResult> ReadValueAsync(
+        private static async ValueTask<ValueReadResult> ReadValueAsync(
             Variant value,
             CancellationToken cancellationToken)
         {
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
-            return new AttributeSimpleReadResult(ServiceResult.Good, value);
+            return new ValueReadResult(value);
         }
 
         private readonly FlatTagServerOptions m_options;

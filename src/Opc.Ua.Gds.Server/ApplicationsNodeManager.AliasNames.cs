@@ -524,7 +524,7 @@ namespace Opc.Ua.Gds.Server
 
             NodeId categoryId = category.NodeId;
             ITypeTable typeTree = Server.TypeTree;
-            node.FindAlias?.OnCallAsync = async (context, method, objectId, pattern, referenceTypeFilter, ct) =>
+            node.FindAlias?.OnCall = async (context, method, objectId, pattern, referenceTypeFilter) =>
             {
                 ServiceResult? invalid = ValidateFindAliasArguments(typeTree, pattern, referenceTypeFilter);
                 if (invalid != null)
@@ -534,7 +534,7 @@ namespace Opc.Ua.Gds.Server
                 try
                 {
                     IReadOnlyList<AliasNameDataType> found = await aggregator
-                        .FindAliasAsync(categoryId, pattern, referenceTypeFilter, typeTree, ct)
+                        .FindAliasAsync(categoryId, pattern, referenceTypeFilter, typeTree, context.CancellationToken)
                         .ConfigureAwait(false);
                     return new FindAliasMethodStateResult
                     {

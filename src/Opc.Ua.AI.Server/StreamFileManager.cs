@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Opc.Ua.AI.Server
 {
@@ -83,41 +84,39 @@ namespace Opc.Ua.AI.Server
 
             file.Size?.Value = (ulong)content.Length;
 
-            file.Open?.OnCall = (context,
-                    _,
-                    objectId,
-                    mode,
-                    ref fileHandle) => Open(context, objectId, mode, ref fileHandle);
+            file.Open?.OnCall = (context, _, objectId, mode) =>
+            {
+                uint fileHandle = 0;
+                ServiceResult result = Open(context.SystemContext, objectId, mode, ref fileHandle);
+                return new ValueTask<OpenMethodStateResult>(
+                    new OpenMethodStateResult { ServiceResult = result, FileHandle = fileHandle });
+            };
 
-            file.Close?.OnCall = (context,
-                    _,
-                    objectId,
-                    fileHandle) => Close(context, objectId, fileHandle);
+            file.Close?.OnCall = (context, _, objectId, fileHandle) =>
+                new ValueTask<CloseMethodStateResult>(Close(context.SystemContext, objectId, fileHandle));
 
-            file.Read?.OnCall = (context,
-                    _,
-                    objectId,
-                    fileHandle,
-                    length,
-                    ref data) => Read(context, objectId, fileHandle, length, ref data);
+            file.Read?.OnCall = (context, _, objectId, fileHandle, length) =>
+            {
+                ByteString data = default;
+                ServiceResult result = Read(context.SystemContext, objectId, fileHandle, length, ref data);
+                return new ValueTask<ReadMethodStateResult>(
+                    new ReadMethodStateResult { ServiceResult = result, Data = data });
+            };
 
-            file.Write?.OnCall = (context,
-                    _,
-                    objectId,
-                    fileHandle,
-                    data) => Write(context, objectId, fileHandle, data);
+            file.Write?.OnCall = (context, _, objectId, fileHandle, data) =>
+                new ValueTask<WriteMethodStateResult>(Write(context.SystemContext, objectId, fileHandle, data));
 
-            file.GetPosition?.OnCall = (context,
-                    _,
-                    objectId,
-                    fileHandle,
-                    ref position) => GetPosition(context, objectId, fileHandle, ref position);
+            file.GetPosition?.OnCall = (context, _, objectId, fileHandle) =>
+            {
+                ulong position = 0;
+                ServiceResult result = GetPosition(context.SystemContext, objectId, fileHandle, ref position);
+                return new ValueTask<GetPositionMethodStateResult>(
+                    new GetPositionMethodStateResult { ServiceResult = result, Position = position });
+            };
 
-            file.SetPosition?.OnCall = (context,
-                    _,
-                    objectId,
-                    fileHandle,
-                    position) => SetPosition(context, objectId, fileHandle, position);
+            file.SetPosition?.OnCall = (context, _, objectId, fileHandle, position) =>
+                new ValueTask<SetPositionMethodStateResult>(
+                    SetPosition(context.SystemContext, objectId, fileHandle, position));
         }
 
         /// <summary>

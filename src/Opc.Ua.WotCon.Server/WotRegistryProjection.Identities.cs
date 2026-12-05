@@ -24,14 +24,16 @@ namespace Opc.Ua.WotCon.Server
             }
             if (typed.CreateDocumentGroup is { } create)
             {
-                create.OnCallMethod2Async = (c, m, o, i, output, ct) =>
-                    OnProvisionGroupAsync(registry.NodeId, false, c, o, i, output, ct);
+                ((MethodState)create).OnCall = (c, call) => MethodCallListOutputs.CallAsync(call, output =>
+                    OnProvisionGroupAsync(
+                        registry.NodeId, false, c.SystemContext, call.ObjectId, call.InputArguments, output, c.CancellationToken));
                 create.Executable = create.UserExecutable = m_registry is IWotTypedRegistryService;
             }
             if (typed.GetOrCreateDocumentGroup is { } getOrCreate)
             {
-                getOrCreate.OnCallMethod2Async = (c, m, o, i, output, ct) =>
-                    OnProvisionGroupAsync(registry.NodeId, true, c, o, i, output, ct);
+                ((MethodState)getOrCreate).OnCall = (c, call) => MethodCallListOutputs.CallAsync(call, output =>
+                    OnProvisionGroupAsync(
+                        registry.NodeId, true, c.SystemContext, call.ObjectId, call.InputArguments, output, c.CancellationToken));
                 getOrCreate.Executable = getOrCreate.UserExecutable = m_registry is IWotTypedRegistryService;
             }
         }
@@ -59,8 +61,16 @@ namespace Opc.Ua.WotCon.Server
             void BindResourceMethod(MethodState method, bool getOrCreate)
             {
                 method.Executable = method.UserExecutable = supported;
-                method.OnCallMethod2Async = (c, m, o, i, output, ct) => OnProvisionResourceAsync(
-                    group.GroupId, group.Kind, node.NodeId, getOrCreate, c, o, i, output, ct);
+                method.OnCall = (c, call) => MethodCallListOutputs.CallAsync(call, output => OnProvisionResourceAsync(
+                    group.GroupId,
+                    group.Kind,
+                    node.NodeId,
+                    getOrCreate,
+                    c.SystemContext,
+                    call.ObjectId,
+                    call.InputArguments,
+                    output,
+                    c.CancellationToken));
             }
         }
 

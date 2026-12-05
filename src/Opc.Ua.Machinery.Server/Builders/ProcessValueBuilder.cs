@@ -713,8 +713,10 @@ namespace Opc.Ua.Machinery.Server.Builders
             // subscription on the Server object see it.
             EnsureNotifier();
 
-            method.OnCallMethod2Async = async (context, _, _, _, _, ct) =>
+            method.OnCall = async (callContext, _) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
                 StatusCode status;
                 try
                 {

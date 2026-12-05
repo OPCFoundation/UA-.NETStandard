@@ -87,7 +87,10 @@ namespace Opc.Ua.Redundancy.Server
                 server.FindPredefinedNode<RequestServerStateChangeMethodState>(
                     MethodIds.Server_RequestServerStateChange) ??
                 serverObject.RequestServerStateChange;
-            requestServerStateChange?.OnCall = OnRequestServerStateChange;
+            requestServerStateChange?.OnCall = (
+                context, method, objectId, state, estimatedReturnTime, secondsTillShutdown, reason, restart) =>
+                new ValueTask<RequestServerStateChangeMethodStateResult>(OnRequestServerStateChange(
+                    context.SystemContext, method, objectId, state, estimatedReturnTime, secondsTillShutdown, reason, restart));
 
             return default;
         }

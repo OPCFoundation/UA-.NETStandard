@@ -23,32 +23,32 @@ namespace Opc.Ua.Vision.Server
 
         public void AttachMediaMethods(NodeId sensorNodeId, VisionMediaManagementState media)
         {
-            media.GetStreamEndpoint?.OnCallAsync = CreateGetStreamEndpointHandler(sensorNodeId);
-            media.ReleaseStreamEndpoint?.OnCallAsync = CreateReleaseStreamEndpointHandler(sensorNodeId);
-            media.ConfigureStreamEndpoint?.OnCallAsync = CreateConfigureStreamEndpointHandler(sensorNodeId);
-            media.SelectEndpoint?.OnCallAsync = CreateSelectEndpointHandler(sensorNodeId);
-            media.GetClip?.OnCallAsync = CreateGetClipHandler(sensorNodeId);
+            media.GetStreamEndpoint?.OnCall = CreateGetStreamEndpointHandler(sensorNodeId);
+            media.ReleaseStreamEndpoint?.OnCall = CreateReleaseStreamEndpointHandler(sensorNodeId);
+            media.ConfigureStreamEndpoint?.OnCall = CreateConfigureStreamEndpointHandler(sensorNodeId);
+            media.SelectEndpoint?.OnCall = CreateSelectEndpointHandler(sensorNodeId);
+            media.GetClip?.OnCall = CreateGetClipHandler(sensorNodeId);
         }
 
         public void AttachPipelineMethods(NodeId pipelineNodeId, InferencePipelineState pipeline)
         {
-            pipeline.RunInference?.OnCallAsync = CreateRunInferenceHandler(pipelineNodeId);
-            pipeline.StartContinuous?.OnCallMethod2Async = CreateStartContinuousHandler(pipelineNodeId);
-            pipeline.Stop?.OnCallMethod2Async = CreateStopHandler(pipelineNodeId);
+            pipeline.RunInference?.OnCall = CreateRunInferenceHandler(pipelineNodeId);
+            pipeline.StartContinuous?.OnCall = CreateStartContinuousHandler(pipelineNodeId);
+            pipeline.Stop?.OnCall = CreateStopHandler(pipelineNodeId);
         }
 
         public void AttachFeedbackMethods(NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
-            feedback.SubmitDetections?.OnCallAsync = CreateSubmitDetectionsHandler(pipelineNodeId);
-            feedback.SubmitInspectionResult?.OnCallAsync = CreateSubmitInspectionHandler(pipelineNodeId);
-            feedback.SubmitCorrection?.OnCallAsync = CreateSubmitCorrectionHandler(pipelineNodeId);
-            feedback.SubmitImageReference?.OnCallAsync = CreateSubmitImageReferenceHandler(pipelineNodeId);
+            feedback.SubmitDetections?.OnCall = CreateSubmitDetectionsHandler(pipelineNodeId);
+            feedback.SubmitInspectionResult?.OnCall = CreateSubmitInspectionHandler(pipelineNodeId);
+            feedback.SubmitCorrection?.OnCall = CreateSubmitCorrectionHandler(pipelineNodeId);
+            feedback.SubmitImageReference?.OnCall = CreateSubmitImageReferenceHandler(pipelineNodeId);
         }
 
-        private GetStreamEndpointMethodStateMethodAsyncCallHandler CreateGetStreamEndpointHandler(NodeId sensorNodeId)
+        private GetStreamEndpointMethodStateMethodCallHandler CreateGetStreamEndpointHandler(NodeId sensorNodeId)
         {
-            return (context, method, objectId, endpoint, profileName, protocol, ct) =>
-                DispatchGetStreamEndpointAsync(sensorNodeId, endpoint, profileName, protocol, ct);
+            return (context, method, objectId, endpoint, profileName, protocol) =>
+                DispatchGetStreamEndpointAsync(sensorNodeId, endpoint, profileName, protocol, context.CancellationToken);
         }
 
         private async ValueTask<GetStreamEndpointMethodStateResult> DispatchGetStreamEndpointAsync(
@@ -95,10 +95,11 @@ namespace Opc.Ua.Vision.Server
             }
         }
 
-        private ReleaseStreamEndpointMethodStateMethodAsyncCallHandler CreateReleaseStreamEndpointHandler(NodeId sensorNodeId)
+        private ReleaseStreamEndpointMethodStateMethodCallHandler CreateReleaseStreamEndpointHandler(NodeId sensorNodeId)
         {
-            return async (context, method, objectId, sessionToken, ct) =>
+            return async (context, method, objectId, sessionToken) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
                 if (provider == null)
                 {
@@ -130,10 +131,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private ConfigureStreamEndpointMethodStateMethodAsyncCallHandler CreateConfigureStreamEndpointHandler(NodeId sensorNodeId)
+        private ConfigureStreamEndpointMethodStateMethodCallHandler CreateConfigureStreamEndpointHandler(NodeId sensorNodeId)
         {
-            return async (context, method, objectId, endpoint, codec, width, height, frameRate, bitrate, ct) =>
+            return async (context, method, objectId, endpoint, codec, width, height, frameRate, bitrate) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
                 if (provider == null)
                 {
@@ -167,10 +169,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SelectEndpointMethodStateMethodAsyncCallHandler CreateSelectEndpointHandler(NodeId sensorNodeId)
+        private SelectEndpointMethodStateMethodCallHandler CreateSelectEndpointHandler(NodeId sensorNodeId)
         {
-            return async (context, method, objectId, streamEndpoint, clipEndpoint, ct) =>
+            return async (context, method, objectId, streamEndpoint, clipEndpoint) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
                 if (provider == null)
                 {
@@ -191,12 +194,12 @@ namespace Opc.Ua.Vision.Server
                         if (media.PreferredStreamEndpoint != null && !streamEndpoint.IsNull)
                         {
                             media.PreferredStreamEndpoint.Value = streamEndpoint;
-                            media.PreferredStreamEndpoint.ClearChangeMasks(context, false);
+                            media.PreferredStreamEndpoint.ClearChangeMasks(context.SystemContext, false);
                         }
                         if (media.PreferredClipEndpoint != null && !clipEndpoint.IsNull)
                         {
                             media.PreferredClipEndpoint.Value = clipEndpoint;
-                            media.PreferredClipEndpoint.ClearChangeMasks(context, false);
+                            media.PreferredClipEndpoint.ClearChangeMasks(context.SystemContext, false);
                         }
                     }
                     return new SelectEndpointMethodStateResult { ServiceResult = result };
@@ -218,10 +221,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private GetClipMethodStateMethodAsyncCallHandler CreateGetClipHandler(NodeId sensorNodeId)
+        private GetClipMethodStateMethodCallHandler CreateGetClipHandler(NodeId sensorNodeId)
         {
-            return async (context, method, objectId, endpoint, resultId, timestamp, format, requestInline, ct) =>
+            return async (context, method, objectId, endpoint, resultId, timestamp, format, requestInline) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
                 if (provider == null)
                 {
@@ -245,7 +249,7 @@ namespace Opc.Ua.Vision.Server
                         new VisionClipRequest(endpoint, resultId, timestamp, format, requestInline),
                         ct).ConfigureAwait(false);
                     GetClipMethodStateResult result = EnforceInlineLimit(clipEndpoint, clipResult);
-                    PublishLatestClip(context, clipEndpoint, result, timestamp);
+                    PublishLatestClip(context.SystemContext, clipEndpoint, result, timestamp);
                     return result;
                 }
                 catch (System.OperationCanceledException)
@@ -265,10 +269,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private RunInferenceMethodStateMethodAsyncCallHandler CreateRunInferenceHandler(NodeId pipelineNodeId)
+        private RunInferenceMethodStateMethodCallHandler CreateRunInferenceHandler(NodeId pipelineNodeId)
         {
-            return async (context, method, objectId, timestamp, ct) =>
+            return async (context, method, objectId, timestamp) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 if (!m_registry.TryGetPipeline(pipelineNodeId, out PipelineRegistration? pipeline) ||
                     pipeline == null)
                 {
@@ -316,10 +321,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private GenericMethodCalledEventHandler2Async CreateStartContinuousHandler(NodeId pipelineNodeId)
+        private MethodCallHandler CreateStartContinuousHandler(NodeId pipelineNodeId)
         {
-            return async (context, method, objectId, inputArguments, outputArguments, ct) =>
+            return async (context, call) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 if (!m_registry.TryGetPipeline(pipelineNodeId, out PipelineRegistration? pipeline) ||
                     pipeline == null)
                 {
@@ -349,10 +355,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private GenericMethodCalledEventHandler2Async CreateStopHandler(NodeId pipelineNodeId)
+        private MethodCallHandler CreateStopHandler(NodeId pipelineNodeId)
         {
-            return async (context, method, objectId, inputArguments, outputArguments, ct) =>
+            return async (context, call) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 if (!m_registry.TryGetPipeline(pipelineNodeId, out PipelineRegistration? pipeline) ||
                     pipeline == null)
                 {
@@ -382,10 +389,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitDetectionsMethodStateMethodAsyncCallHandler CreateSubmitDetectionsHandler(NodeId pipelineNodeId)
+        private SubmitDetectionsMethodStateMethodCallHandler CreateSubmitDetectionsHandler(NodeId pipelineNodeId)
         {
-            return async (context, method, objectId, purpose, detections, frameRef, inlineImage, sceneIsEmpty, ct) =>
+            return async (context, method, objectId, purpose, detections, frameRef, inlineImage, sceneIsEmpty) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
                 if (sink == null)
                 {
@@ -442,10 +450,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitInspectionResultMethodStateMethodAsyncCallHandler CreateSubmitInspectionHandler(NodeId pipelineNodeId)
+        private SubmitInspectionResultMethodStateMethodCallHandler CreateSubmitInspectionHandler(NodeId pipelineNodeId)
         {
-            return async (context, method, objectId, resultId, evaluation, characteristics, ct) =>
+            return async (context, method, objectId, resultId, evaluation, characteristics) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
                 if (sink == null)
                 {
@@ -487,10 +496,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitCorrectionMethodStateMethodAsyncCallHandler CreateSubmitCorrectionHandler(NodeId pipelineNodeId)
+        private SubmitCorrectionMethodStateMethodCallHandler CreateSubmitCorrectionHandler(NodeId pipelineNodeId)
         {
-            return async (context, method, objectId, resultId, purpose, detections, characteristics, reason, inlineImage, retractAll, ct) =>
+            return async (context, method, objectId, resultId, purpose, detections, characteristics, reason, inlineImage, retractAll) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
                 if (sink == null)
                 {
@@ -570,10 +580,11 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitImageReferenceMethodStateMethodAsyncCallHandler CreateSubmitImageReferenceHandler(NodeId pipelineNodeId)
+        private SubmitImageReferenceMethodStateMethodCallHandler CreateSubmitImageReferenceHandler(NodeId pipelineNodeId)
         {
-            return async (context, method, objectId, purpose, image, resultId, ct) =>
+            return async (context, method, objectId, purpose, image, resultId) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
                 if (sink == null)
                 {

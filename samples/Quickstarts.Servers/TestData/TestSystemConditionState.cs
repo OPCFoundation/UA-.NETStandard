@@ -14,17 +14,19 @@ namespace TestData
         protected override void OnAfterCreate(ISystemContext context, NodeState node, CancellationToken ct = default)
         {
             base.OnAfterCreate(context, node, ct);
-            MonitoredNodeCount!.OnSimpleReadValue = OnReadMonitoredNodeCount;
+            MonitoredNodeCount!.ValueSource = VariableValueSource.Callback(OnReadMonitoredNodeCount);
         }
 
         /// <summary>
         /// Reads the value for the MonitoredNodeCount.
         /// </summary>
         protected virtual ServiceResult OnReadMonitoredNodeCount(
-            ISystemContext context,
-            NodeState node,
+            NodeCallbackContext callContext,
+            BaseVariableState node,
             ref Variant value)
         {
+            ISystemContext context = callContext.SystemContext;
+
             if (context?.SystemHandle is not TestDataSystem system)
             {
                 return StatusCodes.BadOutOfService;

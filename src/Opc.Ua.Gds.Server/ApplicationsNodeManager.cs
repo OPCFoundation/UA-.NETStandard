@@ -285,11 +285,12 @@ namespace Opc.Ua.Gds.Server
             Method<QueryApplicationsMethodState>(directory, BrowseNames.QueryApplications)
                 .OnCall = OnQueryApplications;
             Method<RegisterApplicationMethodState>(directory, BrowseNames.RegisterApplication)
-                .OnCallAsync = OnRegisterApplicationAsync;
+                .OnCall = OnRegisterApplicationAsync;
             Method<RevokeCertificateMethodState>(directory, BrowseNames.RevokeCertificate)
-                .OnCallAsync = OnRevokeCertificateAsync;
+                .OnCall = OnRevokeCertificateAsync;
             Method<CheckRevocationStatusMethodState>(directory, BrowseNames.CheckRevocationStatus)
-                .OnCallAsync = OnCheckRevocationStatusAsync;
+                .OnCall = (context, method, objectId, certificate) => OnCheckRevocationStatusAsync(
+                    context.SystemContext, method, objectId, certificate, context.CancellationToken);
 
             // Services an application may invoke for its own record. The
             // permission hooks add the SelfAdmin role while the method's
@@ -297,10 +298,12 @@ namespace Opc.Ua.Gds.Server
             // the owning application through before the handler runs.
             SelfAdministered<UpdateApplicationMethodState>(
                     directory, BrowseNames.UpdateApplication)
-                .OnCall = OnUpdateApplication;
+                .OnCall = (context, method, objectId, application) =>
+                    new ValueTask<UpdateApplicationMethodStateResult>(
+                        OnUpdateApplication(context.SystemContext, method, objectId, application));
             SelfAdministered<UnregisterApplicationMethodState>(
                     directory, BrowseNames.UnregisterApplication)
-                .OnCallAsync = OnUnregisterApplicationAsync;
+                .OnCall = OnUnregisterApplicationAsync;
             SelfAdministered<FindApplicationsMethodState>(
                     directory, BrowseNames.FindApplications)
                 .OnCall = OnFindApplications;
@@ -309,25 +312,86 @@ namespace Opc.Ua.Gds.Server
                 .OnCall = OnGetApplication;
             OnboardingCertificateMethod<StartNewKeyPairRequestMethodState>(
                     directory, BrowseNames.StartNewKeyPairRequest)
-                .OnCallAsync = OnStartNewKeyPairRequestAsync;
+                .OnCall = (
+                    context,
+                    method,
+                    objectId,
+                    applicationId,
+                    certificateGroupId,
+                    certificateTypeId,
+                    subjectName,
+                    domainNames,
+                    privateKeyFormat,
+                    privateKeyPassword) => OnStartNewKeyPairRequestAsync(
+                        context.SystemContext,
+                        method,
+                        objectId,
+                        applicationId,
+                        certificateGroupId,
+                        certificateTypeId,
+                        subjectName,
+                        domainNames,
+                        privateKeyFormat,
+                        privateKeyPassword,
+                        context.CancellationToken);
             OnboardingCertificateMethod<StartSigningRequestMethodState>(
                     directory, BrowseNames.StartSigningRequest)
-                .OnCallAsync = OnStartSigningRequestAsync;
+                .OnCall = (context, method, objectId, applicationId, certificateGroupId, certificateTypeId, certificateRequest) =>
+                    OnStartSigningRequestAsync(
+                        context.SystemContext,
+                        method,
+                        objectId,
+                        applicationId,
+                        certificateGroupId,
+                        certificateTypeId,
+                        certificateRequest,
+                        context.CancellationToken);
             OnboardingCertificateMethod<FinishRequestMethodState>(
                     directory, BrowseNames.FinishRequest)
-                .OnCallAsync = OnFinishRequestAsync;
+                .OnCall = (context, method, objectId, applicationId, requestId) => OnFinishRequestAsync(
+                    context.SystemContext, method, objectId, applicationId, requestId, context.CancellationToken);
             SelfAdministered<GetCertificateGroupsMethodState>(
                     directory, BrowseNames.GetCertificateGroups)
-                .OnCall = OnGetCertificateGroups;
+                .OnCall = (context, method, objectId, applicationId) =>
+                {
+                    ArrayOf<NodeId> certificateGroupIds = default;
+                    ServiceResult result = OnGetCertificateGroups(
+                        context.SystemContext, method, objectId, applicationId, ref certificateGroupIds);
+                    return new ValueTask<GetCertificateGroupsMethodStateResult>(
+                        new GetCertificateGroupsMethodStateResult
+                        {
+                            ServiceResult = result,
+                            CertificateGroupIds = certificateGroupIds
+                        });
+                };
             OnboardingCertificateMethod<GetTrustListMethodState>(
                     directory, BrowseNames.GetTrustList)
-                .OnCallAsync = OnGetTrustListAsync;
+                .OnCall = (context, method, objectId, applicationId, certificateGroupId) => OnGetTrustListAsync(
+                    context.SystemContext, method, objectId, applicationId, certificateGroupId, context.CancellationToken);
             SelfAdministered<GetCertificateStatusMethodState>(
                     directory, BrowseNames.GetCertificateStatus)
-                .OnCall = OnGetCertificateStatus;
+                .OnCall = (context, method, objectId, applicationId, certificateGroupId, certificateTypeId) =>
+                {
+                    bool updateRequired = false;
+                    ServiceResult result = OnGetCertificateStatus(
+                        context.SystemContext,
+                        method,
+                        objectId,
+                        applicationId,
+                        certificateGroupId,
+                        certificateTypeId,
+                        ref updateRequired);
+                    return new ValueTask<GetCertificateStatusMethodStateResult>(
+                        new GetCertificateStatusMethodStateResult
+                        {
+                            ServiceResult = result,
+                            UpdateRequired = updateRequired
+                        });
+                };
             OnboardingCertificateMethod<GetCertificatesMethodState>(
                     directory, BrowseNames.GetCertificates)
-                .OnCallAsync = OnGetCertificatesAsync;
+                .OnCall = (context, method, objectId, applicationId, certificateGroupId) => OnGetCertificatesAsync(
+                    context.SystemContext, method, objectId, applicationId, certificateGroupId, context.CancellationToken);
         }
 
         /// <summary>
@@ -617,10 +681,10 @@ namespace Opc.Ua.Gds.Server
             }
 
             authServiceNode.GetServiceDescription!.OnCall = OnGetServiceDescription;
-            authServiceNode.RequestAccessToken?.OnCallAsync = OnRequestAccessTokenAsync;
-            authServiceNode.StartRequestToken?.OnCallAsync = OnStartRequestTokenAsync;
-            authServiceNode.FinishRequestToken?.OnCallAsync = OnFinishRequestTokenAsync;
-            authServiceNode.RefreshToken?.OnCallAsync = OnRefreshTokenAsync;
+            authServiceNode.RequestAccessToken?.OnCall = OnRequestAccessTokenAsync;
+            authServiceNode.StartRequestToken?.OnCall = OnStartRequestTokenAsync;
+            authServiceNode.FinishRequestToken?.OnCall = OnFinishRequestTokenAsync;
+            authServiceNode.RefreshToken?.OnCall = OnRefreshTokenAsync;
         }
 
         /// <summary>
@@ -653,15 +717,15 @@ namespace Opc.Ua.Gds.Server
             // As on the Directory, the self-administration grant is what
             // lets an application manage its own credentials.
             SelfAdministered(builder.Node(service.StartRequest!))
-                .OnCallAsync = OnKeyCredentialStartRequestAsync;
+                .OnCall = OnKeyCredentialStartRequestAsync;
             SelfAdministered(builder.Node(service.FinishRequest!))
-                .OnCallAsync = OnKeyCredentialFinishRequestAsync;
+                .OnCall = OnKeyCredentialFinishRequestAsync;
 
             // Revoke is an optional child of KeyCredentialServiceType.
             if (service.Revoke != null)
             {
                 SelfAdministered(builder.Node(service.Revoke))
-                    .OnCallAsync = OnKeyCredentialRevokeAsync;
+                    .OnCall = OnKeyCredentialRevokeAsync;
             }
         }
 
@@ -1052,36 +1116,39 @@ namespace Opc.Ua.Gds.Server
             return ServiceResult.Good;
         }
 
-        private ServiceResult OnQueryServers(
-            ISystemContext context,
-            MethodState method,
+        private ValueTask<QueryServersMethodStateResult> OnQueryServers(
+            NodeCallbackContext context,
+            QueryServersMethodState method,
             NodeId objectId,
             uint startingRecordId,
             uint maxRecordsToReturn,
             string applicationName,
             string applicationUri,
             string productUri,
-            ArrayOf<string> serverCapabilities,
-            ref DateTimeUtc lastCounterResetTime,
-            ref ArrayOf<ServerOnNetwork> servers)
+            ArrayOf<string> serverCapabilities)
         {
             m_logger.QueryServers(applicationUri, applicationName);
 
-            servers = m_database.QueryServers(
+            ArrayOf<ServerOnNetwork> servers = m_database.QueryServers(
                 startingRecordId,
                 maxRecordsToReturn,
                 applicationName,
                 applicationUri,
                 productUri,
                 serverCapabilities,
-                out lastCounterResetTime)!;
+                out DateTimeUtc lastCounterResetTime)!;
 
-            return ServiceResult.Good;
+            return new ValueTask<QueryServersMethodStateResult>(new QueryServersMethodStateResult
+            {
+                ServiceResult = ServiceResult.Good,
+                LastCounterResetTime = lastCounterResetTime,
+                Servers = servers
+            });
         }
 
-        private ServiceResult OnQueryApplications(
-            ISystemContext context,
-            MethodState method,
+        private ValueTask<QueryApplicationsMethodStateResult> OnQueryApplications(
+            NodeCallbackContext context,
+            QueryApplicationsMethodState method,
             NodeId objectId,
             uint startingRecordId,
             uint maxRecordsToReturn,
@@ -1089,14 +1156,11 @@ namespace Opc.Ua.Gds.Server
             string applicationUri,
             uint applicationType,
             string productUri,
-            ArrayOf<string> serverCapabilities,
-            ref DateTimeUtc lastCounterResetTime,
-            ref uint nextRecordId,
-            ref ArrayOf<ApplicationDescription> applications)
+            ArrayOf<string> serverCapabilities)
         {
             m_logger.QueryApplications(applicationUri, applicationName);
 
-            applications = m_database.QueryApplications(
+            ArrayOf<ApplicationDescription> applications = m_database.QueryApplications(
                 startingRecordId,
                 maxRecordsToReturn,
                 applicationName,
@@ -1104,18 +1168,26 @@ namespace Opc.Ua.Gds.Server
                 applicationType,
                 productUri,
                 serverCapabilities,
-                out lastCounterResetTime,
-                out nextRecordId)!;
-            return ServiceResult.Good;
+                out DateTimeUtc lastCounterResetTime,
+                out uint nextRecordId)!;
+            return new ValueTask<QueryApplicationsMethodStateResult>(new QueryApplicationsMethodStateResult
+            {
+                ServiceResult = ServiceResult.Good,
+                LastCounterResetTime = lastCounterResetTime,
+                NextRecordId = nextRecordId,
+                Applications = applications
+            });
         }
 
         private async ValueTask<RegisterApplicationMethodStateResult> OnRegisterApplicationAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            RegisterApplicationMethodState method,
             NodeId objectId,
-            ApplicationRecordDataType application,
-            CancellationToken cancellationToken)
+            ApplicationRecordDataType application)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             NodeId applicationId;
             AuthorizationHelper.HasAuthorization(
                 context,
@@ -1206,14 +1278,15 @@ namespace Opc.Ua.Gds.Server
             return ServiceResult.Good;
         }
 
-        private async ValueTask<UnregisterApplicationMethodStateResult>
-            OnUnregisterApplicationAsync(
-            ISystemContext context,
-            MethodState method,
+        private async ValueTask<UnregisterApplicationMethodStateResult> OnUnregisterApplicationAsync(
+            NodeCallbackContext callContext,
+            UnregisterApplicationMethodState method,
             NodeId objectId,
-            NodeId applicationId,
-            CancellationToken cancellationToken)
+            NodeId applicationId)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             AuthorizationHelper.HasAuthorization(
                 context,
                 ServerAuthorizationDecision.ApplicationRegistration,
@@ -1284,13 +1357,15 @@ namespace Opc.Ua.Gds.Server
         }
 
         private async ValueTask<RevokeCertificateMethodStateResult> OnRevokeCertificateAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            RevokeCertificateMethodState method,
             NodeId objectId,
             NodeId applicationId,
-            ByteString certificate,
-            CancellationToken cancellationToken)
+            ByteString certificate)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             // Per OPC 10000-12 §7.6.9 the CertificateRevokedAuditEvent shall
             // be generated on success or failure. The InputArguments are
             // (applicationId, certificate) per the method signature; the
@@ -1366,12 +1441,11 @@ namespace Opc.Ua.Gds.Server
             }
         }
 
-        private ServiceResult OnFindApplications(
-            ISystemContext context,
-            MethodState method,
+        private ValueTask<FindApplicationsMethodStateResult> OnFindApplications(
+            NodeCallbackContext context,
+            FindApplicationsMethodState method,
             NodeId objectId,
-            string applicationUri,
-            ref ArrayOf<ApplicationRecordDataType> applications)
+            string applicationUri)
         {
             // OPC 10000-12 §6.5.3: FindApplications "can be called by any
             // Client", and §6.5.4 names no Role. It is also the only way a
@@ -1387,24 +1461,27 @@ namespace Opc.Ua.Gds.Server
             // Directory 003.js/005.js string length tests expect.
             if (string.IsNullOrWhiteSpace(applicationUri))
             {
-                return new ServiceResult(
+                return new ValueTask<FindApplicationsMethodStateResult>(new ServiceResult(
                     StatusCodes.BadInvalidArgument,
-                    LocalizedText.From("The ApplicationUri is empty."));
+                    LocalizedText.From("The ApplicationUri is empty.")));
             }
 
-            applications = m_database.FindApplications(applicationUri) ?? [];
-            return ServiceResult.Good;
+            return new ValueTask<FindApplicationsMethodStateResult>(new FindApplicationsMethodStateResult
+            {
+                ServiceResult = ServiceResult.Good,
+                Applications = m_database.FindApplications(applicationUri) ?? []
+            });
         }
 
-        private ServiceResult OnGetApplication(
-            ISystemContext context,
-            MethodState method,
+        private ValueTask<GetApplicationMethodStateResult> OnGetApplication(
+            NodeCallbackContext context,
+            GetApplicationMethodState method,
             NodeId objectId,
-            NodeId applicationId,
-            ref ApplicationRecordDataType application)
+            NodeId applicationId)
         {
+            ApplicationRecordDataType application;
             AuthorizationHelper.HasAuthorization(
-                context,
+                context.SystemContext,
                 ServerAuthorizationDecision.ApplicationQuery,
                 AuthorizationHelper.AuthenticatedUserOrSelfAdmin,
                 applicationId);
@@ -1418,7 +1495,11 @@ namespace Opc.Ua.Gds.Server
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidArgument, ex);
             }
-            return ServiceResult.Good;
+            return new ValueTask<GetApplicationMethodStateResult>(new GetApplicationMethodStateResult
+            {
+                ServiceResult = ServiceResult.Good,
+                Application = application
+            });
         }
 
         /// <summary>
@@ -2869,33 +2950,32 @@ namespace Opc.Ua.Gds.Server
             }
         }
 
-        private ServiceResult OnGetServiceDescription(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            ref string serviceUri,
-            ref ByteString serviceCertificate,
-            ref ArrayOf<UserTokenPolicy> userTokenPolicies)
+        private ValueTask<GetServiceDescriptionMethodStateResult> OnGetServiceDescription(
+            NodeCallbackContext context,
+            GetServiceDescriptionMethodState method,
+            NodeId objectId)
         {
-            AuthorizationHelper.HasAuthenticatedSecureChannel(context);
+            AuthorizationHelper.HasAuthenticatedSecureChannel(context.SystemContext);
+
+            var result = new GetServiceDescriptionMethodStateResult { ServiceResult = ServiceResult.Good };
 
             // Read the ServiceUri and ServiceCertificate from the parent
             // AuthorizationServiceState instance; these are populated from
             // the predefined nodeset.
             if (method.Parent is AuthorizationServiceState parentService)
             {
-                serviceUri = parentService.ServiceUri?.Value ?? string.Empty;
-                serviceCertificate = parentService.ServiceCertificate?.Value ?? default;
-                userTokenPolicies = ResolveServiceUserTokenPolicies(parentService);
+                result.ServiceUri = parentService.ServiceUri?.Value ?? string.Empty;
+                result.ServiceCertificate = parentService.ServiceCertificate?.Value ?? default;
+                result.UserTokenPolicies = ResolveServiceUserTokenPolicies(parentService);
             }
             else
             {
                 // Guarantee a valid, non-null output even for a detached Method
                 // node: a null array cannot round-trip through the Method call.
-                userTokenPolicies = [];
+                result.UserTokenPolicies = [];
             }
 
-            return ServiceResult.Good;
+            return new ValueTask<GetServiceDescriptionMethodStateResult>(result);
         }
 
         /// <summary>
@@ -2927,13 +3007,15 @@ namespace Opc.Ua.Gds.Server
         /// <see cref="OnFinishRequestTokenAsync"/> for v1.05 clients.
         /// </summary>
         private async ValueTask<RequestAccessTokenMethodStateResult> OnRequestAccessTokenAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            RequestAccessTokenMethodState method,
             NodeId objectId,
             UserIdentityToken identityToken,
-            string resourceId,
-            CancellationToken cancellationToken)
+            string resourceId)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             AuthorizationHelper.HasAuthenticatedSecureChannel(context, requireEncryption: true);
 
             var result = new RequestAccessTokenMethodStateResult();
@@ -2978,14 +3060,16 @@ namespace Opc.Ua.Gds.Server
         }
 
         private async ValueTask<StartRequestTokenMethodStateResult> OnStartRequestTokenAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            StartRequestTokenMethodState method,
             NodeId objectId,
             string resourceId,
             string policyId,
-            ByteString requestorData,
-            CancellationToken cancellationToken)
+            ByteString requestorData)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             AuthorizationHelper.HasAuthenticatedSecureChannel(context, requireEncryption: true);
 
             var result = new StartRequestTokenMethodStateResult();
@@ -3033,15 +3117,17 @@ namespace Opc.Ua.Gds.Server
         }
 
         private async ValueTask<FinishRequestTokenMethodStateResult> OnFinishRequestTokenAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            FinishRequestTokenMethodState method,
             NodeId objectId,
             Uuid requestId,
             ArrayOf<string> requestedRoles,
             UserIdentityToken userIdentityToken,
-            SignatureData userTokenSignature,
-            CancellationToken cancellationToken)
+            SignatureData userTokenSignature)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             AuthorizationHelper.HasAuthenticatedSecureChannel(context, requireEncryption: true);
 
             var result = new FinishRequestTokenMethodStateResult();
@@ -3088,13 +3174,15 @@ namespace Opc.Ua.Gds.Server
         }
 
         private async ValueTask<RefreshTokenMethodStateResult> OnRefreshTokenAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            RefreshTokenMethodState method,
             NodeId objectId,
             string resourceId,
-            string currentRefreshToken,
-            CancellationToken cancellationToken)
+            string currentRefreshToken)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             AuthorizationHelper.HasAuthenticatedSecureChannel(context, requireEncryption: true);
 
             var result = new RefreshTokenMethodStateResult();
@@ -3151,15 +3239,17 @@ namespace Opc.Ua.Gds.Server
         }
 
         private async ValueTask<KeyCredentialStartRequestMethodStateResult> OnKeyCredentialStartRequestAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            KeyCredentialStartRequestMethodState method,
             NodeId objectId,
             string applicationUri,
             ByteString publicKey,
             string securityPolicyUri,
-            ArrayOf<NodeId> requestedRoles,
-            CancellationToken cancellationToken)
+            ArrayOf<NodeId> requestedRoles)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             ArrayOf<Variant> auditInputs = [applicationUri, publicKey, securityPolicyUri, requestedRoles];
             NodeId requestId;
             try
@@ -3230,13 +3320,15 @@ namespace Opc.Ua.Gds.Server
         }
 
         private async ValueTask<KeyCredentialFinishRequestMethodStateResult> OnKeyCredentialFinishRequestAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            KeyCredentialFinishRequestMethodState method,
             NodeId objectId,
             NodeId requestId,
-            bool cancelRequest,
-            CancellationToken cancellationToken)
+            bool cancelRequest)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             ArrayOf<Variant> auditInputs = [requestId, cancelRequest];
             try
             {
@@ -3287,12 +3379,14 @@ namespace Opc.Ua.Gds.Server
         }
 
         private async ValueTask<KeyCredentialRevokeMethodStateResult> OnKeyCredentialRevokeAsync(
-            ISystemContext context,
-            MethodState method,
+            NodeCallbackContext callContext,
+            KeyCredentialRevokeMethodState method,
             NodeId objectId,
-            string credentialId,
-            CancellationToken cancellationToken)
+            string credentialId)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             ArrayOf<Variant> auditInputs = [credentialId];
             try
             {

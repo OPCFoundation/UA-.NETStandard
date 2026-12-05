@@ -38,7 +38,7 @@ namespace Opc.Ua.Pumps.Server
                 throw new ArgumentException(
                     "The documentation member must be a declared FileType.", nameof(browseName));
             }
-            if (file.Open?.OnCallMethod2Async is not null)
+            if (((MethodState?)file.Open)?.OnCall is not null)
             {
                 throw new InvalidOperationException("The documentation file is already bound.");
             }

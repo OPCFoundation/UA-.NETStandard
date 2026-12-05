@@ -25,12 +25,12 @@ namespace Opc.Ua.PlasticsRubber.Server
             GenerateFileForReadMethodState read = transfer.GenerateFileForRead!;
             GenerateFileForWriteMethodState write = transfer.GenerateFileForWrite!;
             CloseAndCommitMethodState commit = transfer.CloseAndCommit!;
-            Own(read, read.OnCall != null || read.OnCallAsync != null);
-            Own(write, write.OnCall != null || write.OnCallAsync != null);
-            Own(commit, commit.OnCall != null || commit.OnCallAsync != null);
+            Own(read, ((MethodState)read).OnCall != null);
+            Own(write, ((MethodState)write).OnCall != null);
+            Own(commit, ((MethodState)commit).OnCall != null);
             SetGenerateArgument(read, DataTypes.ProductionDatasetReadOptionsType);
             SetGenerateArgument(write, DataTypes.ProductionDatasetWriteOptionsType);
-            read.OnCallAsync = async (context, _, target, options, ct) =>
+            read.OnCall = async (context, _, target, options) =>
             {
                 ProductionDatasetTransferSlot? slot = null;
                 ServiceResult result = await InvokeAsync(
@@ -42,7 +42,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                             throw Error(StatusCodes.BadTypeMismatch, "ProductionDatasetReadOptionsType is required.");
                         }
                         Read(value, m_options);
-                        SessionId(context);
+                        SessionId(context.SystemContext);
                         await ExpireCoreAsync().ConfigureAwait(false);
                         CheckTransferCapacity();
                         ProductionDatasetDocument document = await m_provider.ReadAsync(
@@ -57,8 +57,8 @@ namespace Opc.Ua.PlasticsRubber.Server
                             throw Error(StatusCodes.BadEncodingLimitsExceeded, "The dataset file is too large.");
                         }
                         slot = await CreateTransferAsync(
-                            context, document.Content, null, Copy(document.Information), token).ConfigureAwait(false);
-                    }, ct).ConfigureAwait(false);
+                            context.SystemContext, document.Content, null, Copy(document.Information), token).ConfigureAwait(false);
+                    }, context.CancellationToken).ConfigureAwait(false);
                 return new GenerateFileForReadMethodStateResult
                 {
                     ServiceResult = result,
@@ -67,7 +67,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                     CompletionStateMachine = NodeId.Null
                 };
             };
-            write.OnCallAsync = async (context, _, target, options, ct) =>
+            write.OnCall = async (context, _, target, options) =>
             {
                 ProductionDatasetTransferSlot? slot = null;
                 ServiceResult result = await InvokeAsync(
@@ -79,14 +79,14 @@ namespace Opc.Ua.PlasticsRubber.Server
                             throw Error(StatusCodes.BadTypeMismatch, "ProductionDatasetWriteOptionsType is required.");
                         }
                         Write(value, m_options);
-                        SessionId(context);
+                        SessionId(context.SystemContext);
                         await ExpireCoreAsync().ConfigureAwait(false);
                         CheckTransferCapacity();
                         await EnsureMutableAsync(request, value.Storage, token).ConfigureAwait(false);
                         slot = await CreateTransferAsync(
-                            context, ByteString.Empty, (ProductionDatasetWriteOptionsType)value.Clone(), null, token)
+                            context.SystemContext, ByteString.Empty, (ProductionDatasetWriteOptionsType)value.Clone(), null, token)
                             .ConfigureAwait(false);
-                    }, ct).ConfigureAwait(false);
+                    }, context.CancellationToken).ConfigureAwait(false);
                 return new GenerateFileForWriteMethodStateResult
                 {
                     ServiceResult = result,
@@ -94,7 +94,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                     FileHandle = slot?.Handle ?? 0
                 };
             };
-            commit.OnCallAsync = async (context, _, target, handle, ct) =>
+            commit.OnCall = async (context, _, target, handle) =>
                 new CloseAndCommitMethodStateResult
                 {
                     ServiceResult = await InvokeAsync(
@@ -116,7 +116,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 slot.CommittingContext = null;
                             }
                             await RetireAsync(slot).ConfigureAwait(false);
-                        }, ct, publish: true).ConfigureAwait(false),
+                        }, context.CancellationToken, publish: true).ConfigureAwait(false),
                     CompletionStateMachine = NodeId.Null
                 };
         }
@@ -231,11 +231,12 @@ namespace Opc.Ua.PlasticsRubber.Server
             {
                 MethodState method = file.FindChild(m_owner.SystemContext, new QualifiedName(name)) as MethodState
                     ?? throw new InvalidOperationException("The generated FileType method is missing.");
-                GenericMethodCalledEventHandler2Async original = method.OnCallMethod2Async
+                MethodCallHandler original = method.OnCall
                     ?? throw new InvalidOperationException("The FileType binder did not install its method handler.");
-                method.OnCallMethod2Async = (context, called, target, arguments, output, ct) =>
-                    InvokeAsync(context, target, file, method, async (request, token) =>
+                method.OnCall = (context, call) =>
+                    InvokeAsync(context, call.ObjectId, file, method, async (request, token) =>
                     {
+                        ArrayOf<Variant> arguments = call.InputArguments;
                         await RequireTransferAsync(request.SystemContext, slot.Handle).ConfigureAwait(false);
                         if (name == "Open")
                         {
@@ -254,14 +255,13 @@ namespace Opc.Ua.PlasticsRubber.Server
                             }
                             await EnsureMutableAsync(request, slot.WriteOptions.Storage, token).ConfigureAwait(false);
                         }
-                        ServiceResult result = await original(context, called, target, arguments, output, token)
-                            .ConfigureAwait(false);
+                        ServiceResult result = await original(context, call).ConfigureAwait(false);
                         ThrowIfBad(result);
                         if (name == "Close")
                         {
                             await RetireAsync(slot).ConfigureAwait(false);
                         }
-                    }, ct);
+                    }, context.CancellationToken);
             }
         }
 
@@ -278,8 +278,10 @@ namespace Opc.Ua.PlasticsRubber.Server
                 {
                     continue;
                 }
-                variable.OnReadValueAsync = async (context, _, range, encoding, ct) =>
+                variable.ValueSource = new CallbackValueSource(async (context, _, readRequest) =>
                 {
+                    NumericRange range = readRequest.IndexRange;
+                    QualifiedName encoding = readRequest.DataEncoding;
                     Variant value = Variant.Null;
                     ServiceResult result = await InvokeAsync(
                         context, slot.Binding.File.NodeId, slot.Binding.File, variable, (request, _) =>
@@ -303,9 +305,11 @@ namespace Opc.Ua.PlasticsRubber.Server
                             }
                             value = variable.WrappedValue;
                             return default;
-                        }, ct, serialize: false).ConfigureAwait(false);
-                    return new AttributeReadResult(result, value, result.StatusCode, Now);
-                };
+                        }, context.CancellationToken, serialize: false).ConfigureAwait(false);
+                    return ServiceResult.IsBad(result)
+                        ? ValueReadResult.FromError(result)
+                        : new ValueReadResult(value, result.StatusCode, Now);
+                }, (variable.ValueSource as CallbackValueSource)?.Write);
             }
         }
 

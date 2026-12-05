@@ -96,25 +96,20 @@ namespace Opc.Ua.Scales.Server.Runtime
                         AttachRecipeFile(recipe);
                     }
                 }
-                management.AddRecipe?.OnCall = (
-                        context,
-                        method,
-                        objectId,
-                        recipeId,
-                        recipeName,
-                        ref recipeNodeId) =>
+                management.AddRecipe?.OnCall = (context, method, objectId, recipeId, recipeName) =>
                     {
                         RecipeState? recipe = AddRecipeCore(recipeId, recipeName, out ServiceResult result);
-                        if (recipe != null)
+                        return new ValueTask<AddRecipeMethodStateResult>(new AddRecipeMethodStateResult
                         {
-                            recipeNodeId = recipe.NodeId;
-                        }
-                        return result;
+                            ServiceResult = result,
+                            RecipeNodeId = recipe?.NodeId ?? NodeId.Null
+                        });
                     };
-                management.RemoveRecipe?.OnCallAsync = async (context, method, objectId, recipeId, ct) =>
+                management.RemoveRecipe?.OnCall = async (context, method, objectId, recipeId) =>
                         new RemoveRecipeMethodStateResult
                         {
-                            ServiceResult = await RemoveRecipeAsync(recipeId, ct).ConfigureAwait(false)
+                            ServiceResult = await RemoveRecipeAsync(recipeId, context.CancellationToken)
+                                .ConfigureAwait(false)
                         };
             }
 
@@ -420,8 +415,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                     objectId,
                     elementType,
                     elementName,
-                    previousElements,
-                    ref elementNodeId) =>
+                    previousElements) =>
                 {
                     RecipeElementState? element = AddElementCore(
                         recipe,
@@ -429,16 +423,17 @@ namespace Opc.Ua.Scales.Server.Runtime
                         elementName,
                         previousElements,
                         out ServiceResult result);
-                    if (element != null)
+                    return new ValueTask<AddRecipeElementMethodStateResult>(new AddRecipeElementMethodStateResult
                     {
-                        elementNodeId = element.NodeId;
-                    }
-                    return result;
+                        ServiceResult = result,
+                        ElementNodeId = element?.NodeId ?? NodeId.Null
+                    });
                 };
-            recipe.RemoveRecipeElement?.OnCallAsync = async (context, method, objectId, elementNodeId, ct) =>
+            recipe.RemoveRecipeElement?.OnCall = async (context, method, objectId, elementNodeId) =>
                     new RemoveRecipeElementMethodStateResult
                     {
-                        ServiceResult = await RemoveElementAsync(recipe, elementNodeId, ct).ConfigureAwait(false)
+                        ServiceResult = await RemoveElementAsync(recipe, elementNodeId, context.CancellationToken)
+                            .ConfigureAwait(false)
                     };
         }
 
@@ -646,8 +641,10 @@ namespace Opc.Ua.Scales.Server.Runtime
             {
                 return;
             }
-            method.OnCallMethod2 = (context, called, objectId, inputs, outputs) =>
+            method.OnCall = MethodCall.FromSync((callContext, call) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                ArrayOf<Variant> inputs = call.InputArguments;
                 NodeId recipeNodeId = inputs.Count > 0 && inputs[0].TryGetValue(out NodeId id) ? id : NodeId.Null;
                 ServiceResult result = command == ScaleCommand.StartRecipe
                     ? RunRemoteStart(context, recipeNodeId)
@@ -657,7 +654,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                 // released, so they may call back into the controller.
                 RaisePending();
                 return result;
-            };
+            });
         }
 
         private ServiceResult RunRemoteStart(ISystemContext context, NodeId recipeNodeId)

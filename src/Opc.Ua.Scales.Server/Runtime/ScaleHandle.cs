@@ -1033,13 +1033,13 @@ namespace Opc.Ua.Scales.Server.Runtime
 
         private void BindBaseMethods()
         {
-            Scale.SetZero?.OnCallMethod2 = (context, method, objectId, inputs, outputs) => SetZero(context);
-            Scale.SetTare?.OnCallMethod2 = (context, method, objectId, inputs, outputs) => SetTare(context);
-            Scale.ClearTare?.OnCallMethod2 = (context, method, objectId, inputs, outputs) => ClearTare(context);
+            Scale.SetZero?.OnCall = MethodCall.FromSync((context, _) => SetZero(context.SystemContext));
+            Scale.SetTare?.OnCall = MethodCall.FromSync((context, _) => SetTare(context.SystemContext));
+            Scale.ClearTare?.OnCall = MethodCall.FromSync((context, _) => ClearTare(context.SystemContext));
             Scale.SetPresetTare?.OnCall = (context, method, objectId, presetTare, engineeringUnits) =>
-                    SetPresetTare(presetTare, engineeringUnits, context);
-            Scale.RegisterWeight?.OnCallMethod2Async = (context, method, objectId, inputs, outputs, ct) =>
-                RegisterWeightAsync(context, ct);
+                    new(SetPresetTare(presetTare, engineeringUnits, context.SystemContext));
+            Scale.RegisterWeight?.OnCall = (context, _) =>
+                RegisterWeightAsync(context.SystemContext, context.CancellationToken);
         }
 
         /// <summary>

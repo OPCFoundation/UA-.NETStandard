@@ -401,17 +401,17 @@ namespace Opc.Ua.Extrusion.Server
         {
             if (Node.AddJobGroup != null)
             {
-                Node.AddJobGroup.OnCallAsync = async (
+                Node.AddJobGroup.OnCall = async (
                     context, _, objectId, id, description, equipment, dataset, materials, priority,
-                    start, productionTime, setupTime, end, ct) =>
+                    start, productionTime, setupTime, end) =>
                 {
                     if (objectId != Node.NodeId)
                     {
                         return new AddJobGroupMethodStateResult { ServiceResult = StatusCodes.BadNodeIdInvalid };
                     }
-                    JobGroupState group = await AddGroupAsync(context, new ExtrusionJobGroupDefinition(
+                    JobGroupState group = await AddGroupAsync(context.SystemContext, new ExtrusionJobGroupDefinition(
                         id, description, equipment, dataset, materials, priority, start, productionTime, setupTime,
-                            end), ct)
+                            end), context.CancellationToken)
                         .ConfigureAwait(false);
                     return new AddJobGroupMethodStateResult
                     {
@@ -433,17 +433,18 @@ namespace Opc.Ua.Extrusion.Server
         {
             if (group.Node.AddJob != null)
             {
-                group.Node.AddJob.OnCallAsync = async (
+                group.Node.AddJob.OnCall = async (
                     context, _, objectId, id, description, customer, product, productDescription,
-                    strand, sequence, parameters, output, lot, ct) =>
+                    strand, sequence, parameters, output, lot) =>
                 {
                     if (objectId != group.Node.NodeId)
                     {
                         return new AddJobMethodStateResult { ServiceResult = StatusCodes.BadNodeIdInvalid };
                     }
-                    JobState job = await AddJobAsync(context, group.Definition.Id,
+                    JobState job = await AddJobAsync(context.SystemContext, group.Definition.Id,
                         new ExtrusionJobDefinition(id, description, customer, product, productDescription,
-                            strand, sequence, parameters, output, lot), ct).ConfigureAwait(false);
+                            strand, sequence, parameters, output, lot), context.CancellationToken)
+                        .ConfigureAwait(false);
                     return new AddJobMethodStateResult { ServiceResult = ServiceResult.Good, JobNodeId = job.NodeId };
                 };
             }
@@ -467,9 +468,10 @@ namespace Opc.Ua.Extrusion.Server
             {
                 return;
             }
-            method.OnCallMethod2Async = async (context, _, objectId, input, _, ct) =>
+            method.OnCall = async (context, call) =>
             {
-                if (objectId != owner.NodeId)
+                ArrayOf<Variant> input = call.InputArguments;
+                if (call.ObjectId != owner.NodeId)
                 {
                     return StatusCodes.BadNodeIdInvalid;
                 }
@@ -477,7 +479,8 @@ namespace Opc.Ua.Extrusion.Server
                 {
                     return StatusCodes.BadInvalidArgument;
                 }
-                await ExecuteAsync(context, operation, groupId ?? id, groupId == null ? null : id, ct)
+                await ExecuteAsync(
+                    context.SystemContext, operation, groupId ?? id, groupId == null ? null : id, context.CancellationToken)
                     .ConfigureAwait(false);
                 return ServiceResult.Good;
             };

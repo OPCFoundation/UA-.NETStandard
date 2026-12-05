@@ -72,8 +72,8 @@ namespace Opc.Ua.AMB.Server.Discovery
             NodeId categoryId = category.NodeId;
             if (category.FindAlias != null)
             {
-                category.FindAlias.OnCallAsync = (context, method, objectId, pattern, referenceTypeFilter, ct) =>
-                    FindAsync(categoryId, pattern, referenceTypeFilter, typeTree, ct);
+                category.FindAlias.OnCall = (context, method, objectId, pattern, referenceTypeFilter) =>
+                    FindAsync(categoryId, pattern, referenceTypeFilter, typeTree, context.CancellationToken);
             }
         }
 
