@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Identity Providers (OPC UA Part 6 §6.5)
 
 The OPC UA .NET Standard stack provides a pluggable identity-provider model.
@@ -25,9 +30,8 @@ The model **does not replace** the existing
 [`IUserIdentity`](../src/Opc.Ua.Core/Stack/Client/IUserIdentity.cs) /
 [`IUserIdentityTokenHandler`](../src/Opc.Ua.Core/Stack/Types/IUserIdentityTokenHandler.cs)
 contracts that ship on the wire — those are still the canonical
-on-the-wire types. The provider model layers on top of those types so
-legacy callbacks keep working during migration, while new code can
-register `IUserTokenAuthenticator` instances directly.
+on-the-wire types. The provider model layers on top of those types;
+servers register `IUserTokenAuthenticator` instances directly.
 
 ## Contents
 
@@ -52,10 +56,9 @@ register `IUserTokenAuthenticator` instances directly.
   - [Encrypted token secret size limits](#encrypted-token-secret-size-limits)
 - [How-to: server-side authentication](#how-to-server-side-authentication)
 - [How-to: client-side provider selection](#how-to-client-side-provider-selection)
-- [How-to: migrate from `SessionManager.ImpersonateUser`](#how-to-migrate-from-sessionmanagerimpersonateuser)
-  - [1. Legacy event code](#1-legacy-event-code)
-  - [2. Implement an authenticator for that token type](#2-implement-an-authenticator-for-that-token-type)
-  - [3. Register via dependency injection or the server registry](#3-register-via-dependency-injection-or-the-server-registry)
+- [How-to: validate a user token type](#how-to-validate-a-user-token-type)
+  - [1. Implement an authenticator for that token type](#1-implement-an-authenticator-for-that-token-type)
+  - [2. Register via dependency injection or the server registry](#2-register-via-dependency-injection-or-the-server-registry)
 - [Implementing your own provider](#implementing-your-own-provider)
   - [Entra ID provider](#entra-id-provider)
   - [OIDC provider](#oidc-provider)
@@ -956,35 +959,11 @@ without encryption. Prefer an encrypted policy whenever the device offers one,
 and enable this only where the network traffic is encrypted in some other
 manner, such as a VPN.
 
-## How-to: migrate from `SessionManager.ImpersonateUser`
+## How-to: validate a user token type
 
-The event remains as a compatibility fallback, but it is marked
-`[Obsolete]`. New code should move validation into one
-`IUserTokenAuthenticator` per token type. See
-[2.0 migration guide — User Identity Providers](migrate/2.0.x/identity.md#user-identity-providers)
-for the full migration table.
+The server validates each user token type with one `IUserTokenAuthenticator`.
 
-### 1. Legacy event code
-
-```csharp
-server.CurrentInstance.SessionManager.ImpersonateUser +=
-    SessionManager_ImpersonateUser;
-
-private void SessionManager_ImpersonateUser(
-    Session session, ImpersonateEventArgs args)
-{
-    if (args.NewIdentity is UserNameIdentityToken userName &&
-        ValidatePassword(userName.UserName, userName.DecryptedPassword))
-    {
-        args.Identity = new UserIdentity(userName);
-        return;
-    }
-
-    args.Identity = null;
-}
-```
-
-### 2. Implement an authenticator for that token type
+### 1. Implement an authenticator for that token type
 
 ```csharp
 public sealed class MyUserNameAuthenticator : IUserTokenAuthenticator
@@ -1008,7 +987,7 @@ public sealed class MyUserNameAuthenticator : IUserTokenAuthenticator
 }
 ```
 
-### 3. Register via dependency injection or the server registry
+### 2. Register via dependency injection or the server registry
 
 ```csharp
 services.AddOpcUa()
@@ -1019,9 +998,8 @@ services.AddOpcUa()
 server.CurrentInstance.IdentityRegistry.Register(new MyUserNameAuthenticator());
 ```
 
-Migrate one token type at a time. If no authenticator handles a token, the
-registry falls back to the obsolete event so existing deployments can stage
-the change safely.
+If no authenticator handles a token, only Anonymous may be accepted as a raw
+`UserIdentity`; other token types are rejected.
 
 ## Implementing your own provider
 

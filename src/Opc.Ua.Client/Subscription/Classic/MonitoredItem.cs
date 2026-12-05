@@ -102,15 +102,6 @@ namespace Opc.Ua.Client
             NodeClass = State.NodeClass;
         }
 
-        /// <summary>
-        /// Public parameterless ctor for serialization/deserialization scenarios.
-        /// </summary>
-        [Obsolete("Use constructor with ITelemetryContext argument")]
-        public MonitoredItem()
-            : this(null!, null)
-        {
-        }
-
         /// <inheritdoc/>
         public virtual void Restore(MonitoredItemState state)
         {

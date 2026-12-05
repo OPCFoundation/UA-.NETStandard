@@ -153,16 +153,6 @@ namespace Opc.Ua.Redundancy.Client
         }
 
         /// <inheritdoc/>
-        [Obsolete("The classic subscription template is deprecated. Use the managed " +
-            "subscription model (ISubscriptionManager.Add with SubscriptionOptions) instead. " +
-            "See docs/MigrationGuide.md.")]
-        Subscription ISession.DefaultSubscription
-        {
-            get => RequireCurrentSession().DefaultSubscription;
-            set => RequireCurrentSession().DefaultSubscription = value;
-        }
-
-        /// <inheritdoc/>
         public int KeepAliveInterval
         {
             get => RequireCurrentSession().KeepAliveInterval;
@@ -342,27 +332,6 @@ namespace Opc.Ua.Redundancy.Client
                 lock (m_syncRoot)
                 {
                     m_publishError -= value;
-                }
-            }
-        }
-
-        /// <inheritdoc/>
-        [Obsolete("Use an ISubscriptionAcknowledgementProvider (ManagedSessionOptions.AcknowledgementProvider) " +
-            "or AcknowledgementMode.AfterConfirmation instead. See docs/Subscriptions.md.")]
-        event PublishSequenceNumbersToAcknowledgeEventHandler ISession.PublishSequenceNumbersToAcknowledge
-        {
-            add
-            {
-                lock (m_syncRoot)
-                {
-                    m_publishSequenceNumbersToAcknowledge += value;
-                }
-            }
-            remove
-            {
-                lock (m_syncRoot)
-                {
-                    m_publishSequenceNumbersToAcknowledge -= value;
                 }
             }
         }
@@ -699,24 +668,6 @@ namespace Opc.Ua.Redundancy.Client
         {
             ISession s = await GetActiveAsync(ct).ConfigureAwait(false);
             return await s.RepublishAsync(subscriptionId, sequenceNumber, ct).ConfigureAwait(false);
-        }
-
-        /// <inheritdoc/>
-        [Obsolete(
-            "Channels are now managed centrally via IClientChannelManager. Use Session.CreateAsync(IClientChannelManager, ...) instead of manual AttachChannel/DetachChannel. This method remains functional for back-compat."
-        )]
-        void IClientBase.AttachChannel(ITransportChannel channel)
-        {
-            RequireCurrentSession().AttachChannel(channel);
-        }
-
-        /// <inheritdoc/>
-        [Obsolete(
-            "Channels are now managed centrally via IClientChannelManager. Use Session.CreateAsync(IClientChannelManager, ...) instead of manual AttachChannel/DetachChannel. This method remains functional for back-compat."
-        )]
-        void IClientBase.DetachChannel()
-        {
-            RequireCurrentSession().DetachChannel();
         }
 
         /// <inheritdoc/>
@@ -1371,9 +1322,6 @@ namespace Opc.Ua.Redundancy.Client
             s.KeepAlive += OnKeepAlive;
             s.Notification += OnNotification;
             s.PublishError += OnPublishError;
-#pragma warning disable CS0618 // Forwards the obsolete acknowledgement event until it is removed.
-            s.PublishSequenceNumbersToAcknowledge += OnPublishSequenceNumbersToAcknowledge;
-#pragma warning restore CS0618
             s.SubscriptionsChanged += OnSubscriptionsChanged;
             s.SessionClosing += OnSessionClosing;
             s.SessionConfigurationChanged += OnSessionConfigurationChanged;
@@ -1389,9 +1337,6 @@ namespace Opc.Ua.Redundancy.Client
             s.KeepAlive -= OnKeepAlive;
             s.Notification -= OnNotification;
             s.PublishError -= OnPublishError;
-#pragma warning disable CS0618 // Forwards the obsolete acknowledgement event until it is removed.
-            s.PublishSequenceNumbersToAcknowledge -= OnPublishSequenceNumbersToAcknowledge;
-#pragma warning restore CS0618
             s.SubscriptionsChanged -= OnSubscriptionsChanged;
             s.SessionClosing -= OnSessionClosing;
             s.SessionConfigurationChanged -= OnSessionConfigurationChanged;
@@ -1417,14 +1362,6 @@ namespace Opc.Ua.Redundancy.Client
         private void OnPublishError(ISession session, PublishErrorEventArgs e)
         {
             m_publishError?.Invoke(this, e);
-        }
-
-        private void OnPublishSequenceNumbersToAcknowledge(
-            ISession session,
-            PublishSequenceNumbersToAcknowledgeEventArgs e
-        )
-        {
-            m_publishSequenceNumbersToAcknowledge?.Invoke(this, e);
         }
 
         private void OnSubscriptionsChanged(object? sender, EventArgs e)
@@ -1506,7 +1443,6 @@ namespace Opc.Ua.Redundancy.Client
         private KeepAliveEventHandler? m_keepAlive;
         private NotificationEventHandler? m_notification;
         private PublishErrorEventHandler? m_publishError;
-        private PublishSequenceNumbersToAcknowledgeEventHandler? m_publishSequenceNumbersToAcknowledge;
         private EventHandler? m_subscriptionsChanged;
         private EventHandler? m_sessionClosing;
         private EventHandler? m_sessionConfigurationChanged;

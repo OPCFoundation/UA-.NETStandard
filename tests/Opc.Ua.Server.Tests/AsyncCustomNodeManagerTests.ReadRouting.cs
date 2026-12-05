@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 #pragma warning disable CA2000
 using System.Threading.Tasks;
 using Moq;
@@ -44,12 +42,9 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(many[1].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(diagnostics.IsNull, Is.True);
             });
-            if (m_managerType != AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-            {
-                // the default handle lookup finds the node again without a handle; a node
-                // manager that overrides it gets the handle routed (see WriteRouting).
-                Assert.That(single.Handle, Is.Null);
-            }
+            // the default handle lookup finds the node again without a handle; a node
+            // manager that overrides it gets the handle routed (see WriteRouting).
+            Assert.That(single.Handle, Is.Null);
         }
 
         /// <summary>

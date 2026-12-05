@@ -1219,15 +1219,11 @@ removed. New code uses `CertificateManager` directly (or the
 `ICertificateLifecycle`, and `ITrustListFileAccess` interfaces it
 implements).
 
-The static methods on `CertificateFactory`
-(`Create(ReadOnlyMemory<byte>)`, `CreateCertificate(...)`,
-`CreateSigningRequest(...)`, `RevokeCertificate(...)`,
-`CreateCertificateWith{,PEM}PrivateKey(...)`) are marked `[Obsolete]`
-and forward to `Certificate.FromRawData(...)`,
-`DefaultCertificateFactory.Instance.*`, and
-`DefaultCertificateIssuer.Instance.*` respectively. The
+Use `Certificate.FromRawData(...)`, `DefaultCertificateFactory.Instance.*`,
+and `DefaultCertificateIssuer.Instance.*` to create, load, sign and revoke
+certificates. The
 `CertificateFactory.DefaultKeySize` / `DefaultLifeTime` /
-`DefaultHashSize` constants are intentionally kept un-obsoleted because
+`DefaultHashSize` constants are intentionally kept because
 they remain the canonical default values used across configuration
 sites.
 

@@ -255,7 +255,7 @@ namespace Opc.Ua.Server.Tests
                         MaxDurableSubscriptionLifetimeInHours = 24
                     }
                 };
-                using var master = new MasterNodeManager(server.Object, configuration, [], null);
+                using var master = new MasterNodeManager(server.Object, configuration);
                 server.SetupGet(value => value.NodeManager).Returns(master);
                 using var manager = new SubscriptionManager(server.Object, configuration, clock);
 

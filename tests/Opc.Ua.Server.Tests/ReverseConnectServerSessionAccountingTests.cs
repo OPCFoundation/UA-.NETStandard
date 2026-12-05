@@ -35,19 +35,17 @@ namespace Opc.Ua.Server.Tests
             }
 
             /// <summary>
-            /// Number of calls dispatched to the legacy overload.
+            /// Number of calls dispatched to the virtual overload.
             /// </summary>
-            public int LegacyAddReverseConnectionCallCount { get; private set; }
+            public int AddReverseConnectionCallCount { get; private set; }
 
-            [Obsolete]
             public override void AddReverseConnection(
                 Uri url,
                 int timeout = 0,
-                int maxSessionCount = 0,
                 bool enabled = true)
             {
-                LegacyAddReverseConnectionCallCount++;
-                base.AddReverseConnection(url, timeout, maxSessionCount, enabled);
+                AddReverseConnectionCallCount++;
+                base.AddReverseConnection(url, timeout, enabled);
             }
 
             public async Task InvokeOnReverseConnectAsync(long version)
@@ -63,16 +61,16 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that the new overload still dispatches through the legacy virtual overload.
+        /// Verifies that AddReverseConnection dispatches through the virtual overload.
         /// </summary>
         [Test]
-        public void AddReverseConnectionPreservesLegacyVirtualDispatch()
+        public void AddReverseConnectionDispatchesThroughTheVirtualOverload()
         {
             using var server = new TestableReverseConnectServer(NUnitTelemetryContext.Create());
 
             server.AddReverseConnection(s_reverseClientUri);
 
-            Assert.That(server.LegacyAddReverseConnectionCallCount, Is.EqualTo(1));
+            Assert.That(server.AddReverseConnectionCallCount, Is.EqualTo(1));
             Assert.That(server.GetReverseConnections(), Contains.Key(s_reverseClientUri));
         }
 
@@ -138,12 +136,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that reverse connections are attempted with a full legacy session threshold.
+        /// Verifies that reverse connections are attempted while unrelated sessions are open.
         /// </summary>
         [TestCase(ReverseConnectState.Closed)]
         [TestCase(ReverseConnectState.Errored)]
         [TestCase(ReverseConnectState.Connected)]
-        public async Task ReverseConnectionIsAttemptedWhenLegacySessionThresholdIsReachedAsync(
+        public async Task ReverseConnectionIsAttemptedWhileSessionsAreOpenAsync(
             ReverseConnectState initialState)
         {
             var fakeTime = new FakeTimeProvider();
@@ -162,9 +160,6 @@ namespace Opc.Ua.Server.Tests
 
                 server.AddReverseConnection(s_reverseClientUri, timeout: 5000, enabled: true);
                 ReverseConnectProperty property = server.GetReverseConnections()[s_reverseClientUri];
-#pragma warning disable CS0618
-                property.MaxSessionCount = 2;
-#pragma warning restore CS0618
                 property.LastState = initialState;
 
                 Assert.That(server.CurrentInstance.SessionManager.GetSessions(), Has.Count.EqualTo(2));
@@ -175,7 +170,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(
                     property.LastState,
                     Is.EqualTo(ReverseConnectState.Connecting),
-                    $"A {initialState} connection must be attempted even when the legacy session threshold is reached.");
+                    $"A {initialState} connection must be attempted while unrelated sessions are open.");
             }
             finally
             {

@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Linq;
 using System.Reflection;
@@ -229,36 +227,17 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void FindNodeManagersYieldsAManagerOnBothFacesOnce()
+        public void FindNodeManagersYieldsEveryRegisteredManager()
         {
             using ServerInternalData data = CreateServerInternalData();
+            var first = new Mock<IAsyncNodeManager>();
+            var second = new Mock<IAsyncNodeManager>();
 
-            // A manager that implements INodeManager is its own synchronous adapter, so
-            // the same instance appears on both faces.
-            var manager = new Mock<IAsyncNodeManager>();
-            INodeManager syncFace = manager.As<INodeManager>().Object;
-
-            data.SetNodeManager(CreateMasterNodeManager([manager.Object], [syncFace]));
+            data.SetNodeManager(CreateMasterNodeManager([first.Object, second.Object]));
 
             Assert.That(
                 data.FindNodeManagers<IAsyncNodeManager>().ToList(),
-                Is.EqualTo(new[] { manager.Object }).AsCollection);
-        }
-
-        [Test]
-        public void FindNodeManagersYieldsEveryDistinctManager()
-        {
-            using ServerInternalData data = CreateServerInternalData();
-            var asyncOnly = new Mock<IAsyncNodeManager>();
-            var syncManager = new Mock<INodeManager>();
-            IAsyncNodeManager syncAsAsync = syncManager.As<IAsyncNodeManager>().Object;
-
-            data.SetNodeManager(
-                CreateMasterNodeManager([asyncOnly.Object], [syncManager.Object]));
-
-            Assert.That(
-                data.FindNodeManagers<IAsyncNodeManager>().ToList(),
-                Is.EqualTo(new[] { asyncOnly.Object, syncAsAsync }).AsCollection);
+                Is.EqualTo(new[] { first.Object, second.Object }).AsCollection);
         }
 
         [Test]
@@ -270,13 +249,11 @@ namespace Opc.Ua.Server.Tests
         }
 
         private static IMasterNodeManager CreateMasterNodeManager(
-            IAsyncNodeManager[] asyncNodeManagers,
-            INodeManager[] nodeManagers)
+            IAsyncNodeManager[] asyncNodeManagers)
         {
             var mock = new Mock<IMasterNodeManager>();
             mock.Setup(m => m.ServerNodeManager).Returns(CreateServerNodeManager());
             mock.Setup(m => m.AsyncNodeManagers).Returns(asyncNodeManagers);
-            mock.Setup(m => m.NodeManagers).Returns(nodeManagers);
             return mock.Object;
         }
 

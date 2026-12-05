@@ -18,7 +18,6 @@
     <InternalsVisibleTo Include="Opc.Ua.Core.TestFramework" />
     <InternalsVisibleTo Include="Opc.Ua.Core.Encoders.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Security.Certificates.Tests" />
-    <InternalsVisibleTo Include="Opc.Ua.MigrationAnalyzer.Core" />
     <InternalsVisibleTo Include="Opc.Ua.Bindings.Https" />
     <InternalsVisibleTo Include="Opc.Ua.Client" />
     <InternalsVisibleTo Include="Opc.Ua.Configuration" />

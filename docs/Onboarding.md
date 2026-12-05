@@ -81,9 +81,7 @@ trusting its root CA is sufficient only for tickets supplied out of band.
 The handlers pass request cancellation to the validator and `ITicketStore`,
 retain validated ticket metadata, and return a status for each input.
 An invalid ticket returns `BadTicketInvalid` without entering the store.
-The obsolete binding overload without a validator returns
-`BadConfigurationError` for registration; it does not accept unverified
-tickets. Removing a stored ticket does not revoke a device that was
+`BindToTicketStore` requires a validator. Removing a stored ticket does not revoke a device that was
 already accepted.
 
 Select filesystem persistence before registering the runtime:
@@ -1337,9 +1335,7 @@ committed when reporting fails; a retry retains the shared application identifie
 A custom identity selector using this reporter must retain the signed envelopes
 in `OnboardingIdentitySelection`.
 
-The obsolete `OnboardingClient` byte-input overloads decode UTF-8 before
-dispatching String inputs. Invalid UTF-8 is rejected locally; the wire
-representation is never changed back to ByteString.
+Pass encoded tickets to `OnboardingClient` as `ArrayOf<string>`.
 See the runnable
 [`samples/Gds` onboarding demo](../samples/Gds/README.md) for a secure
 registrar/client round trip.

@@ -16,6 +16,23 @@ namespace UaLens.Tests.Observe;
 public sealed class EventViewPluginTests
 {
     [Test]
+    public async Task NotificationsOfASubscriptionItDoesNotOwnAreIgnored()
+    {
+        await using ObserveTestHost host = new();
+        var plugin = new EventViewPlugin(host.Host);
+        await using (plugin.ConfigureAwait(false))
+        {
+            using var foreign = new Opc.Ua.Client.Subscription(host.Telemetry);
+            ArrayOf<Opc.Ua.Client.Subscriptions.EventNotification> events =
+                [new Opc.Ua.Client.Subscriptions.EventNotification(null, [new Variant("event")])];
+
+            plugin.OnEvents(foreign, events);
+            plugin.OnPublishStatus(foreign, Opc.Ua.Client.PublishStateChangedMask.Republish);
+
+            Assert.That(plugin.Events, Is.Empty);
+        }
+    }
+    [Test]
     public async Task OpensOfflineWithoutCreatingASubscriptionOrThrowing()
     {
         await using ObserveTestHost host = new();

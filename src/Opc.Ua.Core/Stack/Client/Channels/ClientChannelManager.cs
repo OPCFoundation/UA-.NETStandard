@@ -682,29 +682,6 @@ namespace Opc.Ua
         }
 
         /// <inheritdoc/>
-        [Obsolete("Use GetAsync(ConfiguredEndpoint, Func<IManagedTransportChannel, IReconnectParticipant>, " +
-            "ITransportWaitingConnection?, CancellationToken) to bind a participant atomically.")]
-        public void RebindParticipant(
-            IManagedTransportChannel channel,
-            IReconnectParticipant participant)
-        {
-            if (channel == null)
-            {
-                throw new ArgumentNullException(nameof(channel));
-            }
-            if (participant == null)
-            {
-                throw new ArgumentNullException(nameof(participant));
-            }
-            if (channel is not ManagedTransportChannelLease lease)
-            {
-                throw new ArgumentException(
-                    "Channel was not produced by this manager.", nameof(channel));
-            }
-            lease.SwapParticipant(participant);
-        }
-
-        /// <inheritdoc/>
         public void UpdateClientCertificate(
             Certificate? clientCertificate,
             CertificateCollection? clientCertificateChain)

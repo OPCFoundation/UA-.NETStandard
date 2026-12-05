@@ -22,15 +22,6 @@ namespace Opc.Ua.Server
     /// </summary>
     public partial class MasterNodeManager
     {
-        /// <summary>
-        /// Adds the references to the target.
-        /// </summary>
-        [Obsolete("Use AddReferencesAsync instead.")]
-        public virtual void AddReferences(NodeId sourceId, IList<IReference> references)
-        {
-            AddReferencesAsync(sourceId, references).AsTask().GetAwaiter().GetResult();
-        }
-
         /// <inheritdoc/>
         public virtual async ValueTask AddReferencesAsync(NodeId sourceId,
             IList<IReference> references,
@@ -47,15 +38,6 @@ namespace Opc.Ua.Server
             var map = new Dictionary<NodeId, IList<IReference>> { { sourceId, references } };
             await nodeManager!.AddReferencesAsync(map, cancellationToken)
                 .ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Deletes the references to the target.
-        /// </summary>
-        [Obsolete("Use DeleteReferencesAsync")]
-        public virtual void DeleteReferences(NodeId targetId, IList<IReference> references)
-        {
-            DeleteReferencesAsync(targetId, references).AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
@@ -86,13 +68,6 @@ namespace Opc.Ua.Server
                         cancellationToken)
                     .ConfigureAwait(false);
             }
-        }
-
-        /// <inheritdoc/>
-        [Obsolete("Use RemoveReferencesAsync instead.")]
-        public void RemoveReferences(List<LocalReference> referencesToRemove)
-        {
-            RemoveReferencesAsync(referencesToRemove).AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
@@ -865,10 +840,7 @@ namespace Opc.Ua.Server
             {
                 return true;
             }
-#pragma warning disable CS0618, UA0031 // Legacy CustomNodeManager2 owners mark their removed nodes deleted.
-            return owner is not AsyncCustomNodeManager &&
-                owner is not AsyncNodeManagerAdapter { SyncNodeManager: CustomNodeManager2 };
-#pragma warning restore CS0618, UA0031
+            return owner is not AsyncCustomNodeManager;
         }
 
         /// <summary>

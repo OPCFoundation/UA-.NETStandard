@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Concurrent;
 using System.IO;
@@ -1916,7 +1914,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns(serverNodeManager.Object);
                 Data.SetMainNodeManagerFactory(mainFactory.Object);
                 ServingManager = CreateManager(DeterministicServerMock.TestNamespaceUri);
-                Master = new MasterNodeManager(Data, configuration, [ServingManager.Object], null);
+                Master = new MasterNodeManager(Data, configuration, ServingManager.Object);
                 Data.SetNodeManager(Master);
                 var host = new Mock<INodeManagerLifecycleHost>(MockBehavior.Strict);
                 host.SetupGet(value => value.CurrentInstance).Returns(Data);
@@ -1945,7 +1943,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var manager = new Mock<IAsyncNodeManager>();
                 manager.As<IDisposable>();
                 manager.SetupGet(value => value.NamespaceUris).Returns([namespaceUri]);
-                manager.SetupGet(value => value.SyncNodeManager).Returns(new Mock<INodeManager>().Object);
                 manager.Setup(value => value.CreateAddressSpaceAsync(
                         It.IsAny<System.Collections.Generic.IDictionary<NodeId,
                             System.Collections.Generic.IList<IReference>>>(),

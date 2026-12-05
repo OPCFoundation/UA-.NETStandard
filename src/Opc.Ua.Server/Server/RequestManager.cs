@@ -144,16 +144,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Called when a request completes (normally or abnormally).
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        [Obsolete("Requests are completed by disposing the OperationContext, which owns the request scope.")]
-        public void RequestCompleted(OperationContext context)
-        {
-            CompleteRequest(context);
-        }
-
-        /// <summary>
         /// Reports a request as completed.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>

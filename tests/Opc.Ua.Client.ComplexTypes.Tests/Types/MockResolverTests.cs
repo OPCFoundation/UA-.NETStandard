@@ -946,9 +946,8 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
 
         private static Variant CreateVariantForMatrixOfT<T>(Array array)
         {
-#pragma warning disable CS0618 // Type or member is obsolete
-            return new Variant(MatrixOf.From<T>(array));
-#pragma warning restore CS0618 // Type or member is obsolete
+            VariantHelper.TryCastFromWithReflectionFallback((object)MatrixOf.From<T>(array), out Variant variant);
+            return variant;
         }
     }
 

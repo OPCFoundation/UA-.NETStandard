@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -13,19 +11,17 @@ using Opc.Ua.Tests;
 namespace Opc.Ua.Server.Tests
 {
     /// <summary>
-    /// Verifies complete method results across native asynchronous and adapted legacy node managers.
+    /// Verifies complete method results of asynchronous node managers.
     /// </summary>
     public partial class AsyncCustomNodeManagerTests
     {
         /// <summary>
         /// Verifies that ordinary callbacks retain their null-result success convention.
         /// </summary>
-        /// <param name="asynchronousLegacyCall">Whether the legacy manager opts into asynchronous method calls.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task OrdinaryMethodCallbacksRetainNullAsSuccessfulCompletion(bool asynchronousLegacyCall)
+        [Test]
+        public async Task OrdinaryMethodCallbacksRetainNullAsSuccessfulCompletion()
         {
-            using ITestNodeManager manager = CreateManager(asynchronousLegacyCall);
+            using ITestNodeManager manager = CreateManager();
             ServerSystemContext context = manager.SystemContext;
             ushort ns = manager.NamespaceIndexes[0];
             var owner = new BaseObjectState(null)
@@ -68,20 +64,18 @@ namespace Opc.Ua.Server.Tests
         /// <param name="diagnostics">Whether operation diagnostics are requested.</param>
         /// <param name="authorized">Whether additional diagnostic information is authorized.</param>
         /// <param name="successfulInputDetail">Whether a Good input result has diagnostic text.</param>
-        /// <param name="asynchronousLegacyCall">Whether the legacy manager opts into asynchronous method calls.</param>
-        [TestCase(false, false, false, false)]
-        [TestCase(false, true, false, false)]
-        [TestCase(true, false, false, false)]
-        [TestCase(true, true, false, false)]
-        [TestCase(false, false, true, false)]
-        [TestCase(false, true, true, false)]
-        [TestCase(true, false, true, false)]
-        [TestCase(true, true, true, false)]
-        [TestCase(true, true, true, true)]
+        [TestCase(false, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(true, false, false)]
+        [TestCase(true, true, false)]
+        [TestCase(false, false, true)]
+        [TestCase(false, true, true)]
+        [TestCase(true, false, true)]
+        [TestCase(true, true, true)]
         public async Task CallResultRetainsInputPositionsAndEncodesDiagnosticsInTheResponseTable(
-            bool diagnostics, bool authorized, bool successfulInputDetail, bool asynchronousLegacyCall)
+            bool diagnostics, bool authorized, bool successfulInputDetail)
         {
-            using ITestNodeManager manager = CreateManager(asynchronousLegacyCall);
+            using ITestNodeManager manager = CreateManager();
             ServerSystemContext context = manager.SystemContext;
             ushort ns = manager.NamespaceIndexes[0];
             var parent = new BaseObjectState(null);
@@ -143,14 +137,6 @@ namespace Opc.Ua.Server.Tests
                 }],
                 results, errors).ConfigureAwait(false);
 
-            if (m_managerType == AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter && !asynchronousLegacyCall)
-            {
-                Assert.That(calls, Is.Zero, "A synchronous-only manager must not block on the new async handler.");
-                Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
-                Assert.That(results[0].InputArgumentResults.IsEmpty, Is.True);
-                Assert.That(results[0].OutputArguments.IsEmpty, Is.True);
-                return;
-            }
             Assert.That(calls, Is.EqualTo(1));
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
             Assert.That(errors[0].SymbolicId, Is.EqualTo("CallRejected"));
@@ -207,7 +193,7 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
             using var resources = new ResourceManager(m_configuration);
             m_mockServer.Setup(server => server.ResourceManager).Returns(resources);
-            ITestNodeManager manager = CreateManager(asynchronousLegacyCall: true);
+            ITestNodeManager manager = CreateManager();
             var serverNodeManager = new Mock<IServerNodeManager>();
             serverNodeManager.Setup(value => value.NamespaceMetadata)
                 .Returns(CreateUnrestrictedNamespaceMetadata().Object);
@@ -280,30 +266,6 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(context.StringTable.GetString((uint)actual.NamespaceUri), Is.EqualTo("urn:dispatcher"));
                 Assert.That(context.StringTable.GetString((uint)actual.LocalizedText), Is.EqualTo("Done"));
                 Assert.That(context.StringTable.GetString((uint)actual.Locale), Is.EqualTo("en"));
-            }
-        }
-
-        /// <summary>
-        /// Enables the legacy manager's existing asynchronous method-dispatch capability for these tests.
-        /// </summary>
-        private sealed class AsyncCallTestNodeManager : TestableCustomNodeManager2, ICallAsyncNodeManager
-        {
-            /// <summary>
-            /// Initializes the legacy asynchronous method-dispatch test manager.
-            /// </summary>
-            /// <param name="server">The test server.</param>
-            /// <param name="configuration">The application configuration.</param>
-            /// <param name="useSamplingGroups">Whether the test uses sampling groups.</param>
-            /// <param name="logger">The contextual logger.</param>
-            /// <param name="namespaceUri">The manager's namespace URI.</param>
-            public AsyncCallTestNodeManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration,
-                bool useSamplingGroups,
-                ILogger logger,
-                string namespaceUri)
-                : base(server, configuration, useSamplingGroups, logger, namespaceUri)
-            {
             }
         }
     }

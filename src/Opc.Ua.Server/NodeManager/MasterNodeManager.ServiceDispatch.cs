@@ -115,50 +115,19 @@ namespace Opc.Ua.Server
             return m_serviceDispatch.FindNodeInAddressSpaceAsync(context, nodeId, cancellationToken);
         }
 
-        /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        public virtual object? GetManagerHandle(NodeId nodeId, out INodeManager? nodeManager)
-        {
-            return m_serviceDispatch.GetManagerHandle(nodeId, out nodeManager);
-        }
-
-        /// <inheritdoc/>
-        [Obsolete("Use GetManagerHandleAsync instead.")]
-        public virtual object? GetManagerHandle(NodeId nodeId, out IAsyncNodeManager? nodeManager)
-        {
-            (object? handle, IAsyncNodeManager? nodeManager) result =
-                GetManagerHandleAsync(nodeId).AsTask().GetAwaiter().GetResult();
-
-            nodeManager = result.nodeManager;
-
-            return result.handle;
-        }
-
         /// <summary>
         /// Resolves a node's handle and owning node manager on live routing.
         /// </summary>
         /// <remarks>
-        /// This is the implementation of <see cref="IMasterNodeManager.GetManagerHandleAsync"/>, which remains
-        /// the context-free lookup for callers. Overriding it is obsolete: the override receives no operation
-        /// context, so service dispatch cannot pass the operation's routing image or readiness through it, and a
-        /// call to the base implementation resolves on live routing. Override
-        /// <see cref="GetManagerHandleAsync(OperationContext, NodeId, CancellationToken)"/> instead. The base
-        /// implementation calls that overload without a context.
+        /// The context-free lookup calls
+        /// <see cref="GetManagerHandleAsync(OperationContext, NodeId, CancellationToken)"/> without a context.
         /// </remarks>
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        [Obsolete("Override GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken) instead; this " +
-            "overload receives no routing image. Callers use IMasterNodeManager.GetManagerHandleAsync or the " +
-            "context overload.")]
-        public virtual ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>
-            GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default)
+        ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> IMasterNodeManager.GetManagerHandleAsync(
+            NodeId nodeId,
+            CancellationToken cancellationToken)
         {
             return GetManagerHandleAsync(null, nodeId, cancellationToken);
         }
@@ -194,7 +163,7 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken)
         {
-            // Honors an override of either overload; the obsolete overload forwards to the context overload.
+            // Honors a reimplementation of the interface lookup and an override of the context overload.
             return ((IMasterNodeManager)this).GetManagerHandleAsync(nodeId, cancellationToken);
         }
 
@@ -273,23 +242,6 @@ namespace Opc.Ua.Server
                     processedNodes);
             }
             */
-        }
-
-        /// <summary>
-        /// Translates a start node id plus a relative paths into a node id.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="browsePaths"/> is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("Use TranslateBrowsePathsToNodeIdsAsync instead.")]
-        public virtual void TranslateBrowsePathsToNodeIds(
-            OperationContext context,
-            ArrayOf<BrowsePath> browsePaths,
-            out ArrayOf<BrowsePathResult> results,
-            out ArrayOf<DiagnosticInfo> diagnosticInfos)
-        {
-            (results, diagnosticInfos) = TranslateBrowsePathsToNodeIdsAsync(
-                context,
-                browsePaths).AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
@@ -546,36 +498,6 @@ namespace Opc.Ua.Server
             return m_serviceDispatch.ConditionRefreshAsync(context, monitoredItems, cancellationToken);
         }
 
-        /// <summary>
-        /// Creates a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentOutOfRangeException"></exception>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("Use CreateMonitoredItemsAsync")]
-        public virtual void CreateMonitoredItems(
-            OperationContext context,
-            uint subscriptionId,
-            double publishingInterval,
-            TimestampsToReturn timestampsToReturn,
-            ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterResults,
-            IList<IMonitoredItem> monitoredItems,
-            bool createDurable)
-        {
-            CreateMonitoredItemsAsync(
-                context,
-                subscriptionId,
-                publishingInterval,
-                timestampsToReturn,
-                itemsToCreate,
-                errors,
-                filterResults,
-                monitoredItems,
-                createDurable).AsTask().GetAwaiter().GetResult();
-        }
-
         /// <inheritdoc/>
         public virtual ValueTask CreateMonitoredItemsAsync(
             OperationContext context,
@@ -616,29 +538,6 @@ namespace Opc.Ua.Server
                 cancellationToken);
         }
 
-        /// <summary>
-        /// Modifies a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("Use ModifyMonitoredItemsAsync")]
-        public virtual void ModifyMonitoredItems(
-            OperationContext context,
-            TimestampsToReturn timestampsToReturn,
-            IList<IMonitoredItem> monitoredItems,
-            ArrayOf<MonitoredItemModifyRequest> itemsToModify,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterResults)
-        {
-            ModifyMonitoredItemsAsync(
-                context,
-                timestampsToReturn,
-                monitoredItems,
-                itemsToModify,
-                errors,
-                filterResults).AsTask().GetAwaiter().GetResult();
-        }
-
         /// <inheritdoc/>
         public virtual ValueTask ModifyMonitoredItemsAsync(
             OperationContext context,
@@ -659,46 +558,6 @@ namespace Opc.Ua.Server
                 cancellationToken);
         }
 
-        /// <summary>
-        /// Transfers a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        [Obsolete("Use TransferMonitoredItemsAsync")]
-        public virtual void TransferMonitoredItems(
-            OperationContext context,
-            bool sendInitialValues,
-            IList<IMonitoredItem> monitoredItems,
-            IList<ServiceResult> errors)
-        {
-            TransferMonitoredItemsAsync(
-                context,
-                sendInitialValues,
-                monitoredItems,
-                errors,
-                new MonitoredItemTransferOptions()).AsTask().GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Transfers a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        [Obsolete("Use TransferMonitoredItemsAsync with MonitoredItemTransferOptions.")]
-        public virtual ValueTask TransferMonitoredItemsAsync(
-            OperationContext context,
-            bool sendInitialValues,
-            IList<IMonitoredItem> monitoredItems,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return TransferMonitoredItemsAsync(
-                context,
-                sendInitialValues,
-                monitoredItems,
-                errors,
-                new MonitoredItemTransferOptions(),
-                cancellationToken);
-        }
-
         /// <inheritdoc/>
         public virtual ValueTask TransferMonitoredItemsAsync(
             OperationContext context,
@@ -715,24 +574,6 @@ namespace Opc.Ua.Server
                 errors,
                 transferOptions,
                 cancellationToken);
-        }
-
-        /// <summary>
-        /// Deletes a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        [Obsolete("Use DeleteMonitoredItemsAsync")]
-        public virtual void DeleteMonitoredItems(
-            OperationContext context,
-            uint subscriptionId,
-            IList<IMonitoredItem> itemsToDelete,
-            IList<ServiceResult> errors)
-        {
-            DeleteMonitoredItemsAsync(
-                context,
-                subscriptionId,
-                itemsToDelete,
-                errors).AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>

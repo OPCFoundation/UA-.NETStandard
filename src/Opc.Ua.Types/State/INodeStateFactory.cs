@@ -143,31 +143,5 @@ namespace Opc.Ua
                 typeDefinitionId,
                 new ReflectionBasedNodeStateActivator(typeof(T)));
         }
-
-        /// <summary>
-        /// Registers a type with the factory.
-        /// </summary>
-        /// <param name="builder">The builder instance used to register the type.</param>
-        /// <param name="typeDefinitionId">The type definition.</param>
-        /// <param name="type">The system type.</param>
-        /// <exception cref="ArgumentNullException"></exception>
-        [Obsolete("Use RegisterType<T> or RegisterType with INodeStateFactory instead.")]
-        public static void RegisterType(
-            this INodeStateFactoryBuilder builder,
-            NodeId typeDefinitionId,
-            [DynamicallyAccessedMembers(
-                DynamicallyAccessedMemberTypes.PublicConstructors)] Type type)
-        {
-            if (typeDefinitionId.IsNull)
-            {
-                throw new ArgumentNullException(nameof(typeDefinitionId));
-            }
-            if (type == null)
-            {
-                throw new ArgumentNullException(nameof(type));
-            }
-            var activator = new ReflectionBasedNodeStateActivator(type);
-            builder.RegisterType(typeDefinitionId, activator);
-        }
     }
 }

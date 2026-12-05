@@ -1096,8 +1096,7 @@ namespace Opc.Ua.Server.Tests
             var master = new MasterNodeManager(
                 m_server,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                managers.ToList(),
-                null);
+                managers.ToArray());
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;
         }

@@ -73,7 +73,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     (object? explicitHandle, IAsyncNodeManager? explicitOwner) =
                         await lookup.ConfigureAwait(false);
                     (object? liveHandle, IAsyncNodeManager? liveOwner) =
-                        await master.GetManagerHandleAsync(nodeId).ConfigureAwait(false);
+                        await ((IMasterNodeManager)master).GetManagerHandleAsync(nodeId).ConfigureAwait(false);
                     bool materialized = await master.IsNodeMaterializedAsync(nodeId).ConfigureAwait(false);
                     Assert.That(explicitHandle, initializer ? Is.SameAs(handle) : Is.Null);
                     Assert.That(explicitOwner, initializer ? Is.SameAs(manager.Object) : Is.Null);

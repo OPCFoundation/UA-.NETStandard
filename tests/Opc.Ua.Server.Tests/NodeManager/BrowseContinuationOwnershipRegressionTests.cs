@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -794,8 +792,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             public ExternalBrowseMaster(IServerInternal server, IAsyncNodeManager proxy, NodeHandle handle)
                 : base(server,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null, System.Array.Empty<INodeManager>())
+                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() })
             {
                 m_proxy = proxy;
                 m_handle = handle;

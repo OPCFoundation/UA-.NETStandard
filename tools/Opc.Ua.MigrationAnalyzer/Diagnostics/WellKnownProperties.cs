@@ -11,20 +11,9 @@ namespace Opc.Ua.MigrationAnalyzer.Diagnostics
     /// Defined here (in the analyzer DLL) and linked into the companion CodeFixes
     /// project so both assemblies can use the exact same string constants without
     /// the CodeFixes assembly needing a ProjectReference back to the analyzer
-    /// (which would create a NuGet restore cycle).
+    /// (which would create a NuGet restore cycle). No rule passes properties yet.
     /// </remarks>
     internal static class WellKnownProperties
     {
-        /// <summary>UA0008: method name extracted from a <c>Session.Call</c> invocation.</summary>
-        public const string MethodName = "MethodName";
-
-        /// <summary>UA0020: form discriminator key for <c>EncodeableFactory</c> rename.</summary>
-        public const string Form = "Form";
-
-        /// <summary>UA0020 form: legacy <c>EncodeableFactory.GlobalFactory</c> getter.</summary>
-        public const string FormGlobalFactory = "A";
-
-        /// <summary>UA0020 form: legacy <c>factory.Create()</c> instance call.</summary>
-        public const string FormCreate = "B";
     }
 }

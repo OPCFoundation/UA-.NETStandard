@@ -25,9 +25,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         {
             ITelemetryContext telemetryContext = NUnitTelemetryContext.Create();
             var messageContext = ServiceMessageContext.CreateEmpty(telemetryContext);
-#pragma warning disable CS0618 // Type or member is obsolete
-            var badVariant = new Variant(new DiagnosticInfo(), TypeInfo.Scalars.DiagnosticInfo);
-#pragma warning restore CS0618 // Type or member is obsolete
+            var badVariant = new Variant(default, TypeInfo.Scalars.DiagnosticInfo, new DiagnosticInfo());
             using var buffer = new PooledBufferWriter();
             using var writer = new JsonEncoder(buffer, messageContext);
             try

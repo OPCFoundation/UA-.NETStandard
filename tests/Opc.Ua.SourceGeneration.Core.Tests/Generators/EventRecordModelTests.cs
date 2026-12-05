@@ -60,9 +60,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(eventId.NamespaceIndex, Is.Zero);
 
             // The positional layout without a session keeps its positions.
-            var standardFields = (QualifiedName[][])decoder
-                .GetField("StandardFields", BindingFlags.Public | BindingFlags.Static)!
-                .GetValue(null)!;
+            var standardFields = (QualifiedName[][])getStandardFields.Invoke(null, [null])!;
             Assert.That(
                 standardFields!.Select(p => p[0].Name),
                 Is.EqualTo(paths.Select(p => p[0].Name)));
@@ -77,8 +75,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         /// the model's namespace the browse name used to fall back to
         /// namespace 0, where it could match a standard field of the same
         /// name. It now gets an index no server table holds, so the server
-        /// returns null for the field. The companion StandardFields table,
-        /// all in namespace 0, is marked obsolete.
+        /// returns null for the field. A companion model has no
+        /// StandardFields table, which would be all in namespace 0.
         /// </summary>
         [Test]
         public void VendorFieldOfAnUnknownNamespaceCannotMatchNamespaceZero()
@@ -99,13 +97,10 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             QualifiedName eventId = paths.Single(p => p[0].Name == "EventId")[0];
             Assert.That(eventId.NamespaceIndex, Is.Zero);
 
-            FieldInfo standardFields = decoder.GetField(
-                "StandardFields",
-                BindingFlags.Public | BindingFlags.Static)!;
             Assert.That(
-                standardFields!.GetCustomAttribute<ObsoleteAttribute>(),
-                Is.Not.Null,
-                "the all-namespace-0 companion table must point callers to GetStandardFields");
+                decoder.GetField("StandardFields", BindingFlags.Public | BindingFlags.Static),
+                Is.Null,
+                "a companion model has no all-namespace-0 table; callers use GetStandardFields");
         }
 
         /// <summary>

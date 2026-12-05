@@ -587,7 +587,7 @@ namespace Opc.Ua.Server.Tests
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(m_server.Object.NodeManager.ServerNodeManager!);
                 m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-                m_dispatcher = new MasterNodeManager(m_server.Object, configuration, [m_owner], null);
+                m_dispatcher = new MasterNodeManager(m_server.Object, configuration, m_owner);
                 m_server.SetupGet(value => value.NodeManager).Returns(m_dispatcher);
                 m_subscriptions = new SubscriptionManager(m_server.Object, configuration, Clock);
                 m_server.SetupGet(value => value.SubscriptionManager).Returns(m_subscriptions);

@@ -506,13 +506,19 @@ namespace Opc.Ua.Client.Tests
             session.MinPublishRequestCount = 1;
             session.MaxPublishRequestCount = 1;
             session.EnableTokenReuseFailover = recovery == "token";
-            using var subscription = new Subscription(session.DefaultSubscription)
+            using var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 PublishingInterval = 1000,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
-                PublishingEnabled = true,
-                FastKeepAliveCallback = (_, _) => initialProcessed.TrySetResult(true)
+                PublishingEnabled = true
+            };
+            subscription.PublishStatusChanged += (_, e) =>
+            {
+                if ((e.Status & PublishStateChangedMask.KeepAlive) != 0)
+                {
+                    initialProcessed.TrySetResult(true);
+                }
             };
             Assert.That(session.AddSubscription(subscription), Is.True);
             await subscription.CreateAsync(cancellation.Token).ConfigureAwait(false);

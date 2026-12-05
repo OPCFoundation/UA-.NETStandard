@@ -25,18 +25,6 @@ namespace Opc.Ua.Server
         IServerNodeManager? ServerNodeManager { get; }
 
         /// <summary>
-        /// The node managers being managed.
-        /// </summary>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        IReadOnlyList<INodeManager> NodeManagers { get; }
-
-        /// <summary>
         /// Adds the references to the target.
         /// </summary>
         ValueTask AddReferencesAsync(NodeId sourceId, IList<IReference> references, CancellationToken cancellationToken = default);
@@ -169,24 +157,6 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Returns node handle and its node manager.
         /// </summary>
-        [Obsolete("Use GetManagerHandleAsync instead.")]
-        object? GetManagerHandle(NodeId nodeId, out IAsyncNodeManager? nodeManager);
-
-        /// <summary>
-        /// Returns node handle and its node manager.
-        /// </summary>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        object? GetManagerHandle(NodeId nodeId, out INodeManager? nodeManager);
-
-        /// <summary>
-        /// Returns node handle and its node manager.
-        /// </summary>
         ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default);
 
         /// <summary>
@@ -256,43 +226,10 @@ namespace Opc.Ua.Server
         void RegisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager);
 
         /// <summary>
-        /// Registers the node manager as the node manager for Nodes in the specified namespace.
-        /// </summary>
-        /// <param name="namespaceUri">The URI of the namespace.</param>
-        /// <param name="nodeManager">The NodeManager which owns node in the namespace.</param>
-        /// <remarks>
-        /// <para>
-        /// Multiple NodeManagers may register interest in a Namespace.
-        /// The order in which this method is called determines the precedence if multiple NodeManagers exist.
-        /// This method adds the namespaceUri to the Server's Namespace table if it does not already exist.
-        /// </para>
-        /// <para>This method is thread safe and can be called at anytime.</para>
-        /// <para>
-        /// This method does not have to be called for any namespaces that were in the NodeManager's
-        /// NamespaceUri property when the MasterNodeManager was created.
-        /// </para>
-        /// </remarks>
-        /// <exception cref="ArgumentNullException">Throw if the namespaceUri or the nodeManager are null.</exception>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        void RegisterNamespaceManager(string namespaceUri, INodeManager nodeManager);
-
-        /// <summary>
         /// Registers a set of node ids.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="nodesToRegister"/> is <c>null</c>.</exception>
         void RegisterNodes(OperationContext context, ArrayOf<NodeId> nodesToRegister, out ArrayOf<NodeId> registeredNodeIds);
-
-        /// <summary>
-        /// Deletes the specified references.
-        /// </summary>
-        [Obsolete("Use RemoveReferencesAsync instead.")]
-        void RemoveReferences(List<LocalReference> referencesToRemove);
 
         /// <summary>
         /// Deletes the specified references.
@@ -374,22 +311,6 @@ namespace Opc.Ua.Server
         /// <returns>A value indicating whether the node manager was successfully unregistered.</returns>
         /// <exception cref="ArgumentNullException">Throw if the namespaceUri or the nodeManager are null.</exception>
         bool UnregisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager);
-
-        /// <summary>
-        /// Unregisters the node manager as the node manager for Nodes in the specified namespace.
-        /// </summary>
-        /// <param name="namespaceUri">The URI of the namespace.</param>
-        /// <param name="nodeManager">The NodeManager which no longer owns nodes in the namespace.</param>
-        /// <returns>A value indicating whether the node manager was successfully unregistered.</returns>
-        /// <exception cref="ArgumentNullException">Throw if the namespaceUri or the nodeManager are null.</exception>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        bool UnregisterNamespaceManager(string namespaceUri, INodeManager nodeManager);
 
         /// <summary>
         /// Unregisters a set of node ids.

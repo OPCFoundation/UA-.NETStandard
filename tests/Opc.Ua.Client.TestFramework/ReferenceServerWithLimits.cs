@@ -237,20 +237,6 @@ namespace Opc.Ua.Client.TestFramework
             m_logger = server.Telemetry.CreateLogger<MasterNodeManagerWithLimits>();
         }
 
-        /// <summary>
-        /// Creates a standalone compatibility dispatcher with preconstructed managers.
-        /// </summary>
-        [Obsolete("Pass initial factories to the constructor for hosted managers.")]
-        public MasterNodeManagerWithLimits(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            IEnumerable<IAsyncNodeManager> additionalManagers,
-            IEnumerable<INodeManager> additionalSyncManagers)
-            : base(server, configuration, additionalManagers, additionalSyncManagers)
-        {
-            m_logger = server.Telemetry.CreateLogger<MasterNodeManagerWithLimits>();
-        }
-
         public uint MaxContinuationPointsPerBrowseForUnitTest { get; set; }
 
         /// <summary>

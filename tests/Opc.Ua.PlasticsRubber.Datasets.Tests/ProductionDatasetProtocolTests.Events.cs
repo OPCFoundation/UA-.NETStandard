@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -598,7 +596,6 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             var diagnostics = new Mock<IServerDiagnostics>();
             var capabilities = new Mock<IServerCapabilitiesRegistry>();
             var configuration = new Mock<IServerNodeManager>();
-            configuration.SetupGet(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             configuration.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
             configuration.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
             configuration.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
@@ -609,10 +606,8 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
             server.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
             server.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
-#pragma warning disable CS0618 // Standalone fixture; TODO: replace when the compatibility constructor is removed.
             var master = new MasterNodeManager(server.Object,
-                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, [owner]);
-#pragma warning restore CS0618
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, owner);
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;
         }

@@ -103,21 +103,6 @@ namespace Opc.Ua.Client.Tests
         }
 
         [Test]
-        public void ObsoleteParameterlessConstructorProducesDefaults()
-        {
-#pragma warning disable CS0618 // Type or member is obsolete
-            using var subscription = new Subscription();
-#pragma warning restore CS0618 // Type or member is obsolete
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(subscription.DisplayName, Is.EqualTo("Subscription"));
-                Assert.That(subscription.MaxMessageCount, Is.EqualTo(10));
-                Assert.That(subscription.DefaultItem, Is.Not.Null);
-            });
-        }
-
-        [Test]
         public void PropertySettersRoundTripExpectedValues()
         {
             using Subscription subscription = CreateSubscription();

@@ -102,24 +102,6 @@ namespace Opc.Ua.Configuration
         }
 
         /// <summary>
-        /// Obsolete constructor
-        /// </summary>
-        [Obsolete("Use ApplicationInstance(ITelemetryContext) instead.")]
-        public ApplicationInstance()
-            : this((ITelemetryContext?)null)
-        {
-        }
-
-        /// <summary>
-        /// Obsolete constructor
-        /// </summary>
-        [Obsolete("Use ApplicationInstance(ApplicationConfiguration, ITelemetryContext) instead.")]
-        public ApplicationInstance(ApplicationConfiguration applicationConfiguration)
-            : this(applicationConfiguration, null)
-        {
-        }
-
-        /// <summary>
         /// Initializes a new instance of the <see cref="ApplicationInstance"/> class.
         /// </summary>
         public ApplicationInstance(ITelemetryContext? telemetry)
@@ -225,15 +207,6 @@ namespace Opc.Ua.Configuration
         public ValueTask StopAsync(CancellationToken ct = default)
         {
             return Server?.StopAsync(ct) ?? default;
-        }
-
-        /// <summary>
-        /// Stops the UA server.
-        /// </summary>
-        [Obsolete("Use StopAsync")]
-        public void Stop()
-        {
-            Server?.StopAsync().AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>

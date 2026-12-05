@@ -58,10 +58,8 @@ namespace Opc.Ua.XRegistry.Tests
             factory.Setup(value => value.CreateServerNodeManager()).Returns(configuration.Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             server.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
-#pragma warning disable CS0618 // Standalone fixture; TODO: replace when the compatibility constructor is removed.
             var master = new MasterNodeManager(server.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, owner);
-#pragma warning restore CS0618
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;
         }

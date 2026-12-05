@@ -22,21 +22,18 @@ namespace Opc.Ua.Client
         public ConfiguredEndpoint? Endpoint { get; init; }
 
         /// <summary>
-        /// Optional lazy identity provider. When both <see cref="IdentityProvider"/>
-        /// and <see cref="Identity"/> are set, the provider takes precedence
-        /// and can refresh identities after the session is connected.
+        /// Optional lazy identity provider. It takes precedence over an eager identity
+        /// set through <c>ManagedSessionBuilder.WithUserIdentity</c> and can refresh
+        /// identities after the session is connected.
         /// </summary>
         public IClientIdentityProvider? IdentityProvider { get; init; }
 
         /// <summary>
-        /// Optional eager user identity. If null, the session uses anonymous.
-        /// When both <see cref="IdentityProvider"/> and <see cref="Identity"/>
-        /// are set, <see cref="IdentityProvider"/> takes precedence.
+        /// Eager user identity set through <c>ManagedSessionBuilder.WithUserIdentity</c>.
+        /// If null, the session uses anonymous. <see cref="IdentityProvider"/> takes
+        /// precedence when both are set.
         /// </summary>
-        [Obsolete(
-            "Use IdentityProvider for lazy/refresh-capable identities; the eager Identity setter " +
-            "cannot refresh on token expiry. See docs/IdentityProviders.md.")]
-        public IUserIdentity? Identity { get; init; }
+        internal IUserIdentity? Identity { get; init; }
 
         /// <summary>
         /// Optional time provider for proactive identity refresh scheduling.
@@ -182,8 +179,7 @@ namespace Opc.Ua.Client
 
         /// <summary>
         /// Optional provider that decides which acknowledgements are sent and which are
-        /// deferred. Replaces the obsolete
-        /// <see cref="ISession.PublishSequenceNumbersToAcknowledge"/> event.
+        /// deferred.
         /// </summary>
         public ISubscriptionAcknowledgementProvider? AcknowledgementProvider { get; init; }
 

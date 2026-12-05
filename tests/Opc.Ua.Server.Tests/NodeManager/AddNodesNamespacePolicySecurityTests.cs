@@ -384,7 +384,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 factory.Setup(value => value.CreateServerNodeManager())
                     .Returns(server.Object.NodeManager.ServerNodeManager!);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-                Dispatcher = new MasterNodeManager(server.Object, configuration, [Owner], null);
+                Dispatcher = new MasterNodeManager(server.Object, configuration, Owner);
                 server.SetupGet(value => value.NodeManager).Returns(Dispatcher);
                 var identity = new Mock<IUserIdentity>();
                 identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Observer]);
