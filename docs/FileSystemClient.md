@@ -473,7 +473,7 @@ closing the node manager's file handles. Direct node-manager disposal can
 request file-handle shutdown while cursor cleanup is still pending. If cursor
 disposal fails, the host retains the exact
 cursor and error and does not retry disposal. Deletion reports the failure and
-leaves the nodes in place until an authorized host verifies cleanup through
+leaves the nodes in place; the server retains the failed cleanup through its internal
 [NodeManager cleanup recovery](NodeManagers.md#recovering-retained-cleanup).
 Active browsers must receive distinct enumerator instances, including across
 mounts. A second browser is rejected if the provider returns an enumerator
@@ -482,8 +482,8 @@ the first browser's enumerator.
 
 Synchronous continuation release cannot report an asynchronous cleanup
 failure; it is logged and remains available to the host's recovery service.
-If the node manager's bounded disposal wait expires, `NodeManagerCleanupDeferredException`
-provides a completion task for the still-owned cleanup.
+If the node manager's bounded disposal wait expires, disposal throws an
+`InvalidOperationException` and the server keeps owning the pending cleanup.
 
 Before Delete or MoveOrCopy reaches an arbitrary provider, the lazy host
 validates the decoded provider path. Separator-only root aliases resolve to

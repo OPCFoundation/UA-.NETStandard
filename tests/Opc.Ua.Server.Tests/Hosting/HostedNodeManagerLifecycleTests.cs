@@ -77,7 +77,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         [Test]
         public void SnapshotMembersDelegateToAttachedLifecycle()
         {
-            var inner = new Mock<INodeManagerLifecycle>(MockBehavior.Strict);
+            var inner = new Mock<INodeManagerCallbackLifecycle>(MockBehavior.Strict);
             NodeManagerRegistration registration = NewRegistration();
             inner.SetupGet(owner => owner.Revision).Returns(17);
             inner.SetupGet(owner => owner.Slots).Returns([registration.Slot]);
@@ -185,7 +185,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             writer.Setup(owner => owner.DisposeAsync()).Returns(default(ValueTask));
             var capture = new Mock<ILifecycleCapture>(MockBehavior.Strict);
             capture.Setup(owner => owner.BeginAsync(cancellation.Token)).ReturnsAsync(writer.Object);
-            var inner = new Mock<INodeManagerLifecycle>(MockBehavior.Strict);
+            var inner = new Mock<INodeManagerCallbackLifecycle>(MockBehavior.Strict);
             inner.Setup(owner => owner.CaptureChanges()).Returns(capture.Object);
             if (operation != "Add")
             {
@@ -254,7 +254,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             writer.Setup(owner => owner.DisposeAsync()).Returns(default(ValueTask));
             var capture = new Mock<ILifecycleCapture>(MockBehavior.Strict);
             capture.Setup(owner => owner.BeginAsync(CancellationToken.None)).ReturnsAsync(writer.Object);
-            var inner = new Mock<INodeManagerLifecycle>(MockBehavior.Strict);
+            var inner = new Mock<INodeManagerCallbackLifecycle>(MockBehavior.Strict);
             inner.Setup(owner => owner.CaptureChanges()).Returns(capture.Object);
             if (operation != "Add")
             {

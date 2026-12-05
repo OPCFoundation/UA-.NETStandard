@@ -61,9 +61,9 @@ operations that require authorization.
 
 ## Startup and live lifecycle semantics
 
-`AddRuntimeNodeSet` on `IOpcUaServerBuilder` remains the startup path: its factory is created before the server starts and its NodeSet is imported during `CreateAddressSpaceAsync`. After startup, the resulting generation-1 registration is available from `INodeManagerLifecycle.Registrations`, so a model composed at startup can use the same reload and removal APIs as one added while the server is already running.
+`AddRuntimeNodeSet` on `IOpcUaServerBuilder` remains the startup path: its factory is created before the server starts and its NodeSet is imported during `CreateAddressSpaceAsync`. After startup, the slot of the resulting generation-1 NodeManager is available from `INodeManagerLifecycle.Slots`, so a model composed at startup can use the same reload and removal APIs as one added while the server is already running.
 
-For example, a startup task can locate the registration by an owned model namespace:
+For example, a startup task can locate the slot by an owned model namespace:
 
 ```csharp
 public sealed class ModelRegistration(INodeManagerLifecycle lifecycle)
@@ -75,10 +75,10 @@ public sealed class ModelRegistration(INodeManagerLifecycle lifecycle)
         IServerContext server,
         CancellationToken ct)
     {
-        NodeManagerRegistration? registration = lifecycle.Registrations.Find(item =>
-            item.NamespaceUris.Contains("urn:example:MyMachine"));
-        Slot = registration?.Slot ??
-            throw new InvalidOperationException("The startup NodeSet registration was not found.");
+        Slot = lifecycle.Slots.Find(slot =>
+            slot.TryGetCurrent(out NodeManagerSlotSnapshot current) &&
+            current.NodeManager.NamespaceUris.Contains("urn:example:MyMachine")) ??
+            throw new InvalidOperationException("The startup NodeSet slot was not found.");
         return default;
     }
 }
@@ -100,7 +100,7 @@ public sealed class ModelLoader(INodeManagerLifecycle lifecycle)
             Sources = [RuntimeNodeSetSource.FromFile("Models/MyMachine.NodeSet2.xml")]
         });
         LifecycleResult result = await lifecycle.ApplyAsync([LifecycleChange.Add(factory)], ct);
-        m_slot = result.Registrations[0].Slot;
+        m_slot = result.ChangedSlots[0];
         return result;
     }
 
@@ -126,13 +126,13 @@ public sealed class ModelLoader(INodeManagerLifecycle lifecycle)
 }
 ```
 
-An addition returns a registration snapshot; retain its stable `Slot` for later changes.
+An addition reports its new slot in `ChangedSlots`; retain that stable slot for later changes.
 Replacement publishes the next generation in that slot, so the slot remains the lifecycle target.
 The result is authoritative after publication even when reconciliation reports issues. Inspect
 `Issues` and call `RetryReconciliationAsync` for unfinished callbacks; do not replay the change.
 
-A registration obtained from `Registrations` for an `AddRuntimeNodeSet` model is already the first
-live generation; retain its `Slot` and use `LifecycleChange.Replace` or `LifecycleChange.Remove`.
+A slot obtained from `Slots` for an `AddRuntimeNodeSet` model already holds the first
+live generation; retain it and use `LifecycleChange.Replace` or `LifecycleChange.Remove`.
 
 Preparation is context-free, including inside a NodeManager or Method callback; ordinary factories
 require no callback-specific opt-in. Applying a change awaits reconciliation and readiness but not

@@ -467,7 +467,7 @@ public sealed class RuntimeModelService(INodeManagerLifecycle lifecycle)
 
 The returned `LifecycleResult` identifies the committed publication even when reconciliation reports
 issues. Inspect `Issues` and retry unfinished callbacks with `RetryReconciliationAsync`; do not
-repeat the addition. Retain `result.Registrations[0].Slot` for later replacement or removal.
+repeat the addition. Retain `result.ChangedSlots[0]` for later replacement or removal.
 Use [explicit preparation](NodeManagers.md#preparation-decision-and-abort) when publication must
 follow a durable application decision.
 

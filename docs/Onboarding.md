@@ -1684,7 +1684,8 @@ establish FDO protocol interoperability.
 A host can replace the address-space manager for a running
 `ProvisionableDevice` without replacing its runtime or its managed
 applications. Use `ProvisionableDeviceNodeManagerFactory.QueueReplacement` from
-host control-plane code with the exact current `NodeManagerRegistration`.
+host control-plane code with the exact current `NodeManagerSlotSnapshot`, captured with
+`NodeManagerSlot.TryGetCurrent`.
 This applies to a single replacement on the standard server. Generic
 `PrepareAsync` and `ApplyAsync` are not the handoff entry points.
 
