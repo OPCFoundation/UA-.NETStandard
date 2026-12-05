@@ -532,10 +532,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(result.CleanupFailure, Is.Null);
                         Assert.That(prepared.IsCommitted, Is.True);
                         Assert.That(factory.CreateCount, Is.EqualTo(1));
+                        // The session activated during the commit binds to the candidate. The nested manager is
+                        // published after every activation completed, so no idle session is replayed into it.
                         Assert.That(candidateManager.ActivatedSessionIds.ToList(),
-                            Is.EquivalentTo(new[] { initialId, activatedSession.SessionId }));
-                        Assert.That(nestedManager.ActivatedSessionIds.ToList(),
-                            Is.EquivalentTo(new[] { initialId, activatedSession.SessionId }));
+                            Is.EquivalentTo(new[] { activatedSession.SessionId }));
+                        Assert.That(candidateManager.ActivatedSessionIds.ToList(), Does.Not.Contain(initialId));
+                        Assert.That(nestedManager.ActivatedSessionIds.ToList(), Is.Empty);
                     }
                     await originalManager.DisposalCompleted.WaitAsync(timeout.Token).ConfigureAwait(false);
                     Assert.That(originalManager.DeleteAddressSpaceCount, Is.EqualTo(1));

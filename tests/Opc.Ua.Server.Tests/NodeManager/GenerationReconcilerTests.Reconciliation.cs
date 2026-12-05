@@ -257,9 +257,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 work.Publish(1);
                 await work.RunAsync(NodeManagerReconciliationStage.Bindings, [generation], async () =>
                 {
-                    GenerationReconciler.Bindings bindings =
-                        await reconciler.BindAsync(generation, CancellationToken.None).ConfigureAwait(false);
-                    await reconciler.ReconcileAsync(generation, bindings, CancellationToken.None).ConfigureAwait(false);
+                    // Sessions bind when they activate; a retried step must not replay a completed binding.
+                    await reconciler.ActivateSessionAsync(generation, first.Object, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    await reconciler.ActivateSessionAsync(generation, second.Object, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    await reconciler.ReconcileAsync(
+                        generation, new GenerationReconciler.Bindings(), CancellationToken.None).ConfigureAwait(false);
                 }).ConfigureAwait(false);
                 work.Seal();
                 Assert.That(work.Ticket.Issues[0].InitialFailure, Is.SameAs(original));
