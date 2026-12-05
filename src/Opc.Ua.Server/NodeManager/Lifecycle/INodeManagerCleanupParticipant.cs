@@ -1,29 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Threading;
@@ -41,7 +17,7 @@ namespace Opc.Ua.Server
     /// Discovery and recovery operations must remain available until the lifecycle owner has finished
     /// cleanup, including after the manager's disposal callback has returned.
     /// </remarks>
-    public interface INodeManagerCleanupParticipant
+    internal interface INodeManagerCleanupParticipant
     {
         /// <summary>
         /// Captures the retained failures after validating the supplied discovery capability.
@@ -88,7 +64,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// A one-use capability to resolve an exact resource for trusted host verification.
     /// </summary>
-    public sealed class NodeManagerCleanupVerification
+    internal sealed class NodeManagerCleanupVerification
     {
         /// <summary>
         /// Creates a verification capability for the exact participant and failure.
@@ -137,7 +113,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Describes a retained resource failure without exposing the resource or its exception.
     /// </summary>
-    public sealed class NodeManagerCleanupFailure
+    internal sealed class NodeManagerCleanupFailure
     {
         /// <summary>
         /// Creates a description of one exact retained failure.
@@ -199,7 +175,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// A short-lived discovery capability issued to one cleanup participant.
     /// </summary>
-    public sealed class NodeManagerCleanupAccess
+    internal sealed class NodeManagerCleanupAccess
     {
         /// <summary>
         /// Creates a discovery capability for the exact participant.
@@ -246,7 +222,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// A one-use confirmation capability for one participant's exact retained failure.
     /// </summary>
-    public sealed class NodeManagerCleanupConfirmation
+    internal sealed class NodeManagerCleanupConfirmation
     {
         /// <summary>
         /// Creates a confirmation capability for the exact participant and failure.

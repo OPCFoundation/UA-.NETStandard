@@ -698,12 +698,13 @@ namespace Opc.Ua.Redundancy.Server.Tests.Identity
             {
                 INodeManagerLifecycle lifecycle = m_fixture.Server.NodeManagerLifecycle;
                 ILifecycleCapture capture = lifecycle.CaptureChanges();
-                NodeManagerRegistration registration = lifecycle.Registrations.ToList().Single(value =>
-                    value.NamespaceUris.ToList().Contains(InstanceNamespaceUri));
+                NodeManagerSlot slot = lifecycle.Slots.ToList().Single(value =>
+                    value.TryGetCurrent(out NodeManagerSlotSnapshot current) &&
+                    current.NodeManager.NamespaceUris.Contains(InstanceNamespaceUri));
                 await using ILifecycleWriter writer = await capture.BeginAsync(ct).ConfigureAwait(false);
                 await using IPreparedChanges prepared = await writer.PrepareAsync(
                     [LifecycleChange.Reload(
-                        registration.Slot,
+                        slot,
                         new ReplicaNodeManagerFactory(InstanceNamespaceUri, PlantRootName, true, 0))],
                     ct).ConfigureAwait(false);
                 LifecycleResult result = await prepared.CommitAsync(static _ => default, ct)

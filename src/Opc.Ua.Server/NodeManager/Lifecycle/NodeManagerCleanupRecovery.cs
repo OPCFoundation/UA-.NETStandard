@@ -14,7 +14,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Enforces host authorization, exact-resource verification, and auditing for cleanup recovery.
     /// </summary>
-    public sealed class NodeManagerCleanupRecovery : INodeManagerCleanupRecovery
+    internal sealed class NodeManagerCleanupRecovery : INodeManagerCleanupRecovery
     {
         /// <summary>
         /// Binds the trusted recovery adapters and creates a service for a directly constructed server.
