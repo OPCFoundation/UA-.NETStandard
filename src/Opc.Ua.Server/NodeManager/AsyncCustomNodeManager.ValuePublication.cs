@@ -162,7 +162,10 @@ namespace Opc.Ua.Server
                     DataEncoding = item.DataEncoding
                 };
                 DataValue[] values = [default];
-                ServiceResult[] errors = [ServiceResult.Good];
+                // Unanswered (no handle, or an override that leaves the operation untouched)
+                // stays BadNodeIdUnknown like every routed operation, so only an answered
+                // read reaches publication.
+                ServiceResult[] errors = [new ServiceResult(StatusCodes.BadNodeIdUnknown)];
                 NodeHandle? handle = await GetManagerHandleAsync(item.NodeId, ct).ConfigureAwait(false);
                 if (handle != null)
                 {

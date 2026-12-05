@@ -574,6 +574,25 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A final read that the manager leaves unanswered reports BadNodeIdUnknown instead of
+        /// publishing an empty sample.
+        /// </summary>
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task UnansweredFinalReadReportsNodeIdUnknown(CancellationToken cancellationToken)
+        {
+            uint subscriptionId = await SubscribeAsync(1, cancellationToken).ConfigureAwait(false);
+            await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false);
+            m_manager.LeaveReadsUnanswered = true;
+
+            ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await m_manager.WaitForValuePublicationAsync([m_manager.Job], cancellationToken)
+                    .ConfigureAwait(false));
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            Assert.That(m_manager.FindPredefinedNode<NodeState>(m_manager.Job.NodeId), Is.SameAs(m_manager.Job));
+        }
+
+        /// <summary>
         /// Prior report-by-exception work must drain before the final sample; enqueue alone is not a fence.
         /// </summary>
         [Test]
@@ -780,6 +799,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public BaseDataVariableState Value { get; }
 
             public bool UseUnsupportedCustomItem { get; set; }
+
+            public bool LeaveReadsUnanswered { get; set; }
+
+            public override ValueTask ReadAsync(
+                OperationContext context,
+                double maxAge,
+                ReadOnlyMemory<ReadOperation> operations,
+                CancellationToken cancellationToken = default)
+            {
+                return LeaveReadsUnanswered
+                    ? default
+                    : base.ReadAsync(context, maxAge, operations, cancellationToken);
+            }
 
             public bool BlockNextPermissionCheck
             {
