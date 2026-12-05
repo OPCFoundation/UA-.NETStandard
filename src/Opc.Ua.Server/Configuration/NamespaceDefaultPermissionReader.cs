@@ -42,7 +42,7 @@ namespace Opc.Ua.Server
     /// The single reader of the namespace defaults (<c>DefaultAccessRestrictions</c>,
     /// <c>DefaultRolePermissions</c> and <c>DefaultUserRolePermissions</c>, OPC 10000-5 6.3.13)
     /// used by permission checks. Values are read with the caller's system context, so
-    /// <c>OnReadValue</c>/<c>OnSimpleReadValue</c> callbacks see the caller. A missing property,
+    /// value source callbacks see the caller. A missing property,
     /// a null value or a stored property that was never initialized (declared without a value,
     /// reporting <c>BadWaitingForInitialData</c>) is reported as absent, a configured zero/empty
     /// value as present. A failed
@@ -470,10 +470,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private static bool IsWithoutReadCallbacks(BaseVariableState property)
         {
-            return property.OnReadValue == null &&
-                property.OnSimpleReadValue == null &&
-                property.OnReadValueAsync == null &&
-                property.OnSimpleReadValueAsync == null;
+            return !property.ValueSource.HasReader && property.Middleware.Count == 0;
         }
 
         /// <summary>

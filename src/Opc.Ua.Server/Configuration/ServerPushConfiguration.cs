@@ -258,26 +258,43 @@ namespace Opc.Ua.Server
             configNode.MulticastDnsEnabled!.Value = serverConfiguration
                 .MultiCastDnsEnabled;
 
-            configNode.UpdateCertificate!.OnCallAsync
-                = new UpdateCertificateMethodStateMethodAsyncCallHandler(
-                CertificatePush.UpdateCertificateAsync);
-            configNode.CreateSigningRequest!.OnCallAsync =
-                new CreateSigningRequestMethodStateMethodAsyncCallHandler(CertificatePush.CreateSigningRequestAsync);
-            configNode.CreateSelfSignedCertificate?.OnCallAsync =
-                    new CreateSelfSignedCertificateMethodStateMethodAsyncCallHandler(
-                        CertificatePush.CreateSelfSignedCertificateAsync);
-            configNode.DeleteCertificate?.OnCallAsync =
-                new DeleteCertificateMethodStateMethodAsyncCallHandler(CertificatePush.DeleteCertificateAsync);
-            configNode.ApplyChanges!.OnCallMethod2Async
-                = new GenericMethodCalledEventHandler2Async(ApplyChanges.ApplyChangesAsync);
-            configNode.CancelChanges?.OnCallMethod2Async
-                = new GenericMethodCalledEventHandler2Async(ApplyChanges.CancelChangesAsync);
-            configNode.GetRejectedList!.OnCall
-                = new GetRejectedListMethodStateMethodCallHandler(
-                CertificatePush.GetRejectedList);
-            configNode.GetCertificates!.OnCall
-                = new GetCertificatesMethodStateMethodCallHandler(
-                CertificatePush.GetCertificates);
+            configNode.UpdateCertificate!.OnCall = (c, m, o, groupId, typeId, certificate, issuers, keyFormat, key) =>
+                CertificatePush.UpdateCertificateAsync(
+                    c.SystemContext, m, o, groupId, typeId, certificate, issuers, keyFormat, key, c.CancellationToken);
+            configNode.CreateSigningRequest!.OnCall = (c, m, o, groupId, typeId, subject, regenerate, nonce) =>
+                CertificatePush.CreateSigningRequestAsync(
+                    c.SystemContext, m, o, groupId, typeId, subject, regenerate, nonce, c.CancellationToken);
+            configNode.CreateSelfSignedCertificate?.OnCall =
+                (c, m, o, groupId, typeId, subject, dns, ips, lifetime, keySize) =>
+                    CertificatePush.CreateSelfSignedCertificateAsync(
+                        c.SystemContext, m, o, groupId, typeId, subject, dns, ips, lifetime, keySize, c.CancellationToken);
+            configNode.DeleteCertificate?.OnCall = (c, m, o, groupId, typeId) =>
+                CertificatePush.DeleteCertificateAsync(c.SystemContext, m, o, groupId, typeId, c.CancellationToken);
+            configNode.ApplyChanges!.OnCall = (c, call) =>
+                ApplyChanges.ApplyChangesAsync(c.SystemContext, call.Method, call.ObjectId, c.CancellationToken);
+            configNode.CancelChanges?.OnCall = (c, call) =>
+                ApplyChanges.CancelChangesAsync(c.SystemContext, call.Method, call.ObjectId, c.CancellationToken);
+            configNode.GetRejectedList!.OnCall = (c, m, o) =>
+            {
+                ArrayOf<ByteString> certificates = default;
+                ServiceResult result = CertificatePush.GetRejectedList(c.SystemContext, m, o, ref certificates);
+                return new ValueTask<GetRejectedListMethodStateResult>(
+                    new GetRejectedListMethodStateResult { ServiceResult = result, Certificates = certificates });
+            };
+            configNode.GetCertificates!.OnCall = (c, m, o, groupId) =>
+            {
+                ArrayOf<NodeId> certificateTypeIds = default;
+                ArrayOf<ByteString> certificates = default;
+                ServiceResult result = CertificatePush.GetCertificates(
+                    c.SystemContext, m, o, groupId, ref certificateTypeIds, ref certificates);
+                return new ValueTask<GetCertificatesMethodStateResult>(
+                    new GetCertificatesMethodStateResult
+                    {
+                        ServiceResult = result,
+                        CertificateTypeIds = certificateTypeIds,
+                        Certificates = certificates
+                    });
+            };
             configNode.SupportsTransactions?.Value = true;
         }
 
@@ -367,8 +384,8 @@ namespace Opc.Ua.Server
             if (configNode.ResetToServerDefaults != null &&
                 Options.ResetProvider != null)
             {
-                configNode.ResetToServerDefaults.OnCallMethod2Async
-                    = new GenericMethodCalledEventHandler2Async(ApplyChanges.ResetToServerDefaultsAsync);
+                configNode.ResetToServerDefaults.OnCall = (c, call) =>
+                    ApplyChanges.ResetToServerDefaultsAsync(c.SystemContext, call.Method, call.ObjectId, c.CancellationToken);
             }
         }
 

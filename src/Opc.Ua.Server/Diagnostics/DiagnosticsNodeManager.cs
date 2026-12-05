@@ -230,79 +230,61 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Called when a client gets the monitored items of a subscription.
         /// </summary>
-        protected ServiceResult OnGetMonitoredItems(
-            ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        protected ValueTask<GetMonitoredItemsMethodStateResult> OnGetMonitoredItems(
+            NodeCallbackContext context,
+            GetMonitoredItemsMethodState method,
+            NodeId objectId,
+            uint subscriptionId)
         {
-            if (inputArguments.Count != 1)
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
-            if (!inputArguments[0].TryGetValue(out uint subscriptionId))
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
             if (!Server.SubscriptionManager.TryGetSubscription(subscriptionId, out ISubscription? subscription))
             {
-                return StatusCodes.BadSubscriptionIdInvalid;
+                return new ValueTask<GetMonitoredItemsMethodStateResult>(StatusCodes.BadSubscriptionIdInvalid);
             }
 
-            if (context is not ISessionSystemContext session ||
+            if (context.SessionId is not NodeId sessionId ||
                 subscription.SessionId.IsNull ||
-                !subscription.SessionId.Equals(session.SessionId))
+                !subscription.SessionId.Equals(sessionId))
             {
                 // user tries to access subscription of different session
-                return StatusCodes.BadUserAccessDenied;
+                return new ValueTask<GetMonitoredItemsMethodStateResult>(StatusCodes.BadUserAccessDenied);
             }
 
             subscription.GetMonitoredItems(
                 out ArrayOf<uint> serverHandles,
                 out ArrayOf<uint> clientHandles);
 
-            outputArguments[0] = serverHandles;
-            outputArguments[1] = clientHandles;
-
-            return ServiceResult.Good;
+            return new ValueTask<GetMonitoredItemsMethodStateResult>(
+                new GetMonitoredItemsMethodStateResult
+                {
+                    ServerHandles = serverHandles,
+                    ClientHandles = clientHandles
+                });
         }
 
         /// <summary>
         /// Called when a client initiates resending of all data monitored items in a Subscription.
         /// </summary>
-        protected ServiceResult OnResendData(
-            ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        protected ValueTask<ResendDataMethodStateResult> OnResendData(
+            NodeCallbackContext context,
+            ResendDataMethodState method,
+            NodeId objectId,
+            uint subscriptionId)
         {
-            if (inputArguments.Count != 1)
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
-            if (!inputArguments[0].TryGetValue(out uint subscriptionId))
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
             if (!Server.SubscriptionManager.TryGetSubscription(subscriptionId, out ISubscription? subscription))
             {
-                return StatusCodes.BadSubscriptionIdInvalid;
+                return new ValueTask<ResendDataMethodStateResult>(StatusCodes.BadSubscriptionIdInvalid);
             }
 
-            if (context is not ServerSystemContext session ||
+            if (context.SystemContext is not ServerSystemContext session ||
                 (subscription.SessionId != null! && !subscription.SessionId.Equals(session.SessionId)))
             {
                 // user tries to access subscription of different session
-                return StatusCodes.BadUserAccessDenied;
+                return new ValueTask<ResendDataMethodStateResult>(StatusCodes.BadUserAccessDenied);
             }
 
             subscription.ResendData(session.OperationContext!);
 
-            return ServiceResult.Good;
+            return new ValueTask<ResendDataMethodStateResult>(ServiceResult.Good);
         }
 
         /// <summary>
@@ -503,7 +485,7 @@ namespace Opc.Ua.Server
         /// six modifiable well-known roles (Observer, Operator, Engineer,
         /// Supervisor, ConfigureAdmin, SecurityAdmin)
         /// so <see cref="RoleStateBinding"/> finds them and
-        /// can wire OnCallAsync delegates and OnWriteValue handlers.
+        /// can wire OnCall delegates and value sources.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -572,31 +554,45 @@ namespace Opc.Ua.Server
                 {
                     var activeNode = (ConditionRefreshMethodState)passiveMethod;
 
-                    activeNode.OnCall = OnConditionRefresh;
+                    activeNode.OnCall = (c, m, o, subscriptionId) =>
+                        new ValueTask<ConditionRefreshMethodStateResult>(OnConditionRefresh(c.SystemContext, m, o, subscriptionId));
                 }
                 else if (passiveMethod.NodeId == MethodIds.ConditionType_ConditionRefresh2)
                 {
                     var activeNode = (ConditionRefresh2MethodState)passiveMethod;
 
-                    activeNode.OnCall = OnConditionRefresh2;
+                    activeNode.OnCall = (c, m, o, subscriptionId, monitoredItemId) =>
+                        new ValueTask<ConditionRefresh2MethodStateResult>(
+                            OnConditionRefresh2(c.SystemContext, m, o, subscriptionId, monitoredItemId));
                 }
                 else if (passiveMethod.NodeId == MethodIds.Server_SetSubscriptionDurable)
                 {
                     var activeNode = (SetSubscriptionDurableMethodState)passiveMethod;
                     if (m_durableSubscriptionsEnabled)
                     {
-                        activeNode.OnCall = OnSetSubscriptionDurable;
+                        activeNode.OnCall = (c, m, o, subscriptionId, lifetimeInHours) =>
+                        {
+                            uint revisedLifetimeInHours = 0;
+                            ServiceResult result = OnSetSubscriptionDurable(
+                                c.SystemContext, m, o, subscriptionId, lifetimeInHours, ref revisedLifetimeInHours);
+                            return new ValueTask<SetSubscriptionDurableMethodStateResult>(
+                                new SetSubscriptionDurableMethodStateResult
+                                {
+                                    ServiceResult = result,
+                                    RevisedLifetimeInHours = revisedLifetimeInHours
+                                });
+                        };
                     }
                 }
                 else if (passiveMethod.NodeId == MethodIds.Server_GetMonitoredItems)
                 {
                     var activeNode = (GetMonitoredItemsMethodState)passiveMethod;
-                    activeNode.OnCallMethod = OnGetMonitoredItems;
+                    activeNode.OnCall = OnGetMonitoredItems;
                 }
                 else if (passiveMethod.NodeId == MethodIds.Server_ResendData)
                 {
                     var activeNode = (ResendDataMethodState)passiveMethod;
-                    activeNode.OnCallMethod = OnResendData;
+                    activeNode.OnCall = OnResendData;
                 }
 
                 return predefinedNode;
@@ -931,7 +927,7 @@ namespace Opc.Ua.Server
         public async ValueTask CreateServerDiagnosticsAsync(
             ServerSystemContext systemContext,
             ServerDiagnosticsSummaryDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             CancellationToken cancellationToken)
         {
             using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
@@ -966,7 +962,7 @@ namespace Opc.Ua.Server
 
                 if (array1 != null)
                 {
-                    array1.OnSimpleReadValue = OnReadDiagnosticsArray;
+                    array1.ValueSource = ReadThrough(OnReadDiagnosticsArray);
                     // Hook the OnReadUserRolePermissions callback to control which user roles can access the services on this node
                     array1.OnReadUserRolePermissions = OnReadUserRolePermissions;
                 }
@@ -977,7 +973,7 @@ namespace Opc.Ua.Server
 
                 if (array2 != null)
                 {
-                    array2.OnSimpleReadValue = OnReadDiagnosticsArray;
+                    array2.ValueSource = ReadThrough(OnReadDiagnosticsArray);
                     // Hook the OnReadUserRolePermissions callback to control which user roles can access the services on this node
                     array2.OnReadUserRolePermissions = OnReadUserRolePermissions;
                 }
@@ -988,7 +984,7 @@ namespace Opc.Ua.Server
 
                 if (array3 != null)
                 {
-                    array3.OnSimpleReadValue = OnReadDiagnosticsArray;
+                    array3.ValueSource = ReadThrough(OnReadDiagnosticsArray);
                     // Hook the OnReadUserRolePermissions callback to control which user roles can access the services on this node
                     array3.OnReadUserRolePermissions = OnReadUserRolePermissions;
                 }
@@ -1006,9 +1002,9 @@ namespace Opc.Ua.Server
         public async ValueTask<NodeId> CreateSessionDiagnosticsAsync(
             ServerSystemContext systemContext,
             SessionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             SessionSecurityDiagnosticsDataType securityDiagnostics,
-            NodeValueSimpleEventHandler updateSecurityCallback,
+            DiagnosticsUpdateHandler updateSecurityCallback,
             CancellationToken cancellationToken = default)
         {
             NodeId nodeId = default;
@@ -1155,9 +1151,9 @@ namespace Opc.Ua.Server
         private SessionDiagnosticsData CreateSessionDiagnosticsData(
             SessionDiagnosticsObjectState sessionNode,
             SessionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             SessionSecurityDiagnosticsDataType securityDiagnostics,
-            NodeValueSimpleEventHandler updateSecurityCallback)
+            DiagnosticsUpdateHandler updateSecurityCallback)
         {
             // initialize diagnostics node.
             var diagnosticsNode =
@@ -1298,7 +1294,7 @@ namespace Opc.Ua.Server
         public async ValueTask<NodeId> CreateSubscriptionDiagnosticsAsync(
             ServerSystemContext systemContext,
             SubscriptionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback,
+            DiagnosticsUpdateHandler updateCallback,
             CancellationToken cancellationToken = default)
         {
             NodeId nodeId = default;
@@ -1370,7 +1366,7 @@ namespace Opc.Ua.Server
         private SubscriptionDiagnosticsData CreateSubscriptionDiagnosticsData(
             SubscriptionDiagnosticsState diagnosticsNode,
             SubscriptionDiagnosticsDataType diagnostics,
-            NodeValueSimpleEventHandler updateCallback)
+            DiagnosticsUpdateHandler updateCallback)
         {
             // wrap diagnostics in a thread safe object.
             var diagnosticsValue = new SubscriptionDiagnosticsValue(
@@ -1826,7 +1822,7 @@ namespace Opc.Ua.Server
 
                 if (conformanceUnitsNode != null)
                 {
-                    conformanceUnitsNode.OnSimpleReadValue = ReadConformanceValue;
+                    conformanceUnitsNode.ValueSource = ReadThrough(ReadConformanceValue);
                 }
 
                 BaseVariableState? profileArrayNode = FindPredefinedNode<BaseVariableState>(
@@ -1870,7 +1866,7 @@ namespace Opc.Ua.Server
                 }
                 if (profileArrayNode is not null)
                 {
-                    profileArrayNode.OnSimpleReadValue = ReadConformanceValue;
+                    profileArrayNode.ValueSource = ReadThrough(ReadConformanceValue);
                     profileArrayNode.Value = Variant.From(MergeDeclaredProfiles(serverProfiles));
                     profileArrayNode.ClearChangeMasks(SystemContext, false);
                 }
@@ -2237,6 +2233,17 @@ namespace Opc.Ua.Server
                 value = [.. rolePermissionTypes];
             }
             return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Creates a value source that reads through a diagnostics read handler.
+        /// </summary>
+        private static CallbackValueSource ReadThrough(DiagnosticsUpdateHandler read)
+        {
+            return VariableValueSource.Callback(
+                (NodeCallbackContext context, BaseVariableState node, ref Variant value) =>
+                    read(context.SystemContext, node, ref value),
+                null);
         }
 
         /// <summary>
@@ -2701,9 +2708,9 @@ namespace Opc.Ua.Server
             public SessionDiagnosticsData(
                 SessionDiagnosticsObjectState summary,
                 SessionDiagnosticsVariableValue value,
-                NodeValueSimpleEventHandler updateCallback,
+                DiagnosticsUpdateHandler updateCallback,
                 SessionSecurityDiagnosticsValue securityValue,
-                NodeValueSimpleEventHandler securityUpdateCallback,
+                DiagnosticsUpdateHandler securityUpdateCallback,
                 SessionDiagnosticsDataType diagnostics,
                 SessionSecurityDiagnosticsDataType securityDiagnostics)
             {
@@ -2718,9 +2725,9 @@ namespace Opc.Ua.Server
 
             public SessionDiagnosticsObjectState Summary;
             public SessionDiagnosticsVariableValue Value;
-            public NodeValueSimpleEventHandler UpdateCallback;
+            public DiagnosticsUpdateHandler UpdateCallback;
             public SessionSecurityDiagnosticsValue SecurityValue;
-            public NodeValueSimpleEventHandler SecurityUpdateCallback;
+            public DiagnosticsUpdateHandler SecurityUpdateCallback;
             public SessionDiagnosticsDataType Diagnostics;
             public SessionSecurityDiagnosticsDataType SecurityDiagnostics;
         }
@@ -2732,7 +2739,7 @@ namespace Opc.Ua.Server
         {
             public SubscriptionDiagnosticsData(
                 SubscriptionDiagnosticsValue value,
-                NodeValueSimpleEventHandler updateCallback,
+                DiagnosticsUpdateHandler updateCallback,
                 SubscriptionDiagnosticsDataType diagnostics)
             {
                 Value = value;
@@ -2741,7 +2748,7 @@ namespace Opc.Ua.Server
             }
 
             public SubscriptionDiagnosticsValue Value;
-            public NodeValueSimpleEventHandler UpdateCallback;
+            public DiagnosticsUpdateHandler UpdateCallback;
             public SubscriptionDiagnosticsDataType Diagnostics;
         }
 
@@ -2866,7 +2873,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private volatile bool m_forceDiagnosticsScan = true;
         private ServerDiagnosticsSummaryValue? m_serverDiagnostics;
-        private NodeValueSimpleEventHandler? m_serverDiagnosticsCallback;
+        private DiagnosticsUpdateHandler? m_serverDiagnosticsCallback;
         private readonly List<SessionDiagnosticsData> m_sessions;
         private readonly List<SubscriptionDiagnosticsData> m_subscriptions;
         private NodeId m_serverLockHolder;
