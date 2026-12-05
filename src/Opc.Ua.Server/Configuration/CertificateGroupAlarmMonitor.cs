@@ -16,7 +16,7 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// <para>
     /// Instances are created and owned by the
-    /// <see cref="ConfigurationNodeManager"/>. The monitor evaluates the
+    /// <see cref="ServerConfigurationService"/>. The monitor evaluates the
     /// certificate expiration and trust-list staleness on each periodic tick
     /// (and after a committed certificate/TrustList change) and drives the
     /// standard active/inactive, severity, retain and acknowledgement state of

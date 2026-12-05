@@ -231,26 +231,9 @@ namespace Opc.Ua.Server
                 return nodeManager.GetManagerHandle(nodeId);
             }
 
-            // check if node managers are registered - use the core node manager if unknown.
+            // a namespace no node manager registered for has no owner.
             if (!routing.NamespaceManagers.TryGetValue(index, out IReadOnlyList<IAsyncNodeManager>? nodeManagers))
             {
-                // Routing is withdrawn before disposal callbacks release their remaining node references.
-                if (routing.NodeManagers.Length < 2)
-                {
-                    return null;
-                }
-                if (!CanDispatchTo(snapshot, routing.NodeManagers[1], null))
-                {
-                    return null;
-                }
-                INodeManager core = routing.NodeManagers[1].SyncNodeManager;
-                handle = core.GetManagerHandle(nodeId);
-
-                if (handle != null)
-                {
-                    nodeManager = core;
-                    return handle;
-                }
                 return null;
             }
 
@@ -361,29 +344,9 @@ namespace Opc.Ua.Server
                 return handle is null ? (null, null, null) : (handle, overrideManager, null);
             }
 
-            // check if node managers are registered - use the core node manager if unknown.
+            // a namespace no node manager registered for has no owner.
             if (!routing.NamespaceManagers.TryGetValue(index, out IReadOnlyList<IAsyncNodeManager>? nodeManagers))
             {
-                if (routing.NodeManagers.Length < 2)
-                {
-                    return (null, null, null);
-                }
-                IAsyncNodeManager core = routing.NodeManagers[1];
-                if (!CanDispatchTo(snapshot, core, readiness))
-                {
-                    return (null, null, null);
-                }
-                if ((node = FindNode(core, nodeId, findNode)) != null)
-                {
-                    return (null, core, node);
-                }
-                handle = await core.GetManagerHandleAsync(nodeId, cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (handle != null)
-                {
-                    return (handle, core, null);
-                }
                 return (null, null, null);
             }
 
@@ -4957,7 +4920,7 @@ namespace Opc.Ua.Server
 
             AsyncCustomNodeManager? evaluator =
                 objectOwner as AsyncCustomNodeManager ??
-                Server.TryGetCoreNodeManager() as AsyncCustomNodeManager;
+                Server.TryGetServerNodeManager() as AsyncCustomNodeManager;
             if (evaluator == null)
             {
                 // a legacy owner without an asynchronous evaluator keeps the 2.0 behaviour.

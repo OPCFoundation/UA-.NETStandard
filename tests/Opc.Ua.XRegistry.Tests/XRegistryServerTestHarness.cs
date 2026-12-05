@@ -45,17 +45,22 @@ namespace Opc.Ua.XRegistry.Tests
             Mock<IServerInternal> server,
             IAsyncNodeManager owner)
         {
-            var configuration = new Mock<IConfigurationNodeManager>();
-            var core = new Mock<ICoreNodeManager>();
+            var namespaceMetadata = new Mock<INamespaceMetadataService>();
+            var diagnostics = new Mock<IServerDiagnostics>();
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            var configuration = new Mock<IServerNodeManager>();
+            configuration.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
+            configuration.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+            configuration.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
+            server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+            server.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(configuration.Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
+            factory.Setup(value => value.CreateServerNodeManager()).Returns(configuration.Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
-            server.SetupGet(value => value.CoreNodeManager).Returns(core.Object);
+            server.SetupGet(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
 #pragma warning disable CS0618 // Standalone fixture; TODO: replace when the compatibility constructor is removed.
             var master = new MasterNodeManager(server.Object,
-                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, null, [owner]);
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, owner);
 #pragma warning restore CS0618
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;

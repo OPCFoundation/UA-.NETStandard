@@ -53,7 +53,7 @@ namespace Quickstarts.ReferenceServer
         {
             m_masterNodeManagerFactory = masterNodeManagerFactory ??
                 (static (server, configuration, factories) =>
-                    new MasterNodeManager(server, configuration, null, factories));
+                    new MasterNodeManager(server, configuration, factories));
             m_telemetry = telemetry;
             // Each server owns its database; only the demo users' password verifiers are
             // shared, so later user changes stay private to this instance.
@@ -144,7 +144,8 @@ namespace Quickstarts.ReferenceServer
         /// </summary>
         /// <remarks>
         /// This method allows the sub-class create any additional node managers which it uses. The SDK
-        /// always creates a CoreNodeManager which handles the built-in nodes defined by the specification.
+        /// always creates the server node manager (ServerNodeManager), which owns the built-in nodes
+        /// defined by the specification.
         /// Any additional NodeManagers are expected to handle application specific nodes.
         /// </remarks>
         protected override ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
@@ -165,7 +166,7 @@ namespace Quickstarts.ReferenceServer
             // Registers a Part 17 InMemoryAliasNameStore directly with the
             // server-wide IAliasNameStoreRegistry so the standard
             // well-known FindAlias methods on TagVariables (i=23485) and
-            // Topics (i=23494) — wired by DiagnosticsNodeManager — return
+            // Topics (i=23494) — wired by ServerNodeManager — return
             // the sample tag/topic aliases below.
             //
             // No standalone AliasNameNodeManager is needed for read-only
@@ -235,7 +236,7 @@ namespace Quickstarts.ReferenceServer
             // another, and FindAlias on the parent searches the whole
             // sub-tree while FindAlias on the child is restricted to it.
             // Its NodeId lives in the diagnostics namespace because that is
-            // where DiagnosticsNodeManager materializes the node — which
+            // where ServerNodeManager materializes the node — which
             // means the namespace is registered here, ahead of the node
             // manager that would otherwise be the first to add it.
             // BrowseName and NodeId share the diagnostics namespace:
@@ -274,7 +275,7 @@ namespace Quickstarts.ReferenceServer
             //
             // Every category declares the full capability set: the standard
             // NodeSet instantiates none of the optional Part 17 children on
-            // the well-known objects, so DiagnosticsNodeManager adds them
+            // the well-known objects, so ServerNodeManager adds them
             // during materialization.
             // AddAliasesToCategory / DeleteAliasesFromCategory require a
             // SecurityAdmin caller on a SignAndEncrypt channel.
@@ -340,11 +341,11 @@ namespace Quickstarts.ReferenceServer
             // The Topics aliases are NOT seeded here: Part 17 §9 constrains
             // that hierarchy to aliases for PublishedDataSetType instances,
             // and those dataset nodes are created by
-            // ReferenceServerConfigurationNodeManager.AddConformanceDataSetsAsync
+            // ReferenceServerSystemNodeManager.AddConformanceDataSetsAsync
             // — which seeds the aliases in the same place, so an alias can
             // never point at a dataset that was not created.
 
-            if (server.ConfigurationNodeManager is ReferenceServerConfigurationNodeManager manager)
+            if (server.ServerNodeManager is ReferenceServerSystemNodeManager manager)
             {
                 await manager.InitializeSampleAliasesAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -368,9 +369,9 @@ namespace Quickstarts.ReferenceServer
         private const string DevicesCategoryName = "Devices";
 
         /// <summary>
-        /// Namespace that <c>DiagnosticsNodeManager</c> owns and in which
+        /// Namespace that <c>ServerNodeManager</c> owns and in which
         /// the materialized alias nodes and the conformance datasets live.
-        /// Shared with <see cref="ReferenceServerConfigurationNodeManager"/>
+        /// Shared with <see cref="ReferenceServerSystemNodeManager"/>
         /// so the dataset NodeIds and the alias seeds that target them can
         /// never drift apart.
         /// </summary>
@@ -378,7 +379,7 @@ namespace Quickstarts.ReferenceServer
 
         /// <summary>
         /// Overrides the SDK default factory to plug in a
-        /// reference-server-specific <see cref="ConfigurationNodeManager"/>
+        /// reference-server-specific <see cref="ServerNodeManager"/>
         /// that applies a few CTT-only address-space tweaks (Server-node
         /// RolePermissions, HasAddIn instance, optional EngineeringUnits
         /// on AnalogItemType). Keeping these out of the SDK avoids

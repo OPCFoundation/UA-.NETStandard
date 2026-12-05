@@ -152,7 +152,7 @@ namespace Opc.Ua.Server.Tests
                     ? [a.Object, b.Object]
                     : [a.Object, sameNamespaceAsA.Object, b.Object];
                 using var sut = new MasterNodeManager(
-                    server.CurrentInstance, fixture.Config, null, managers);
+                    server.CurrentInstance, fixture.Config, managers);
                 NamespaceTable namespaces = server.CurrentInstance.NamespaceUris;
                 a.NamespaceIndex = (ushort)namespaces.GetIndex(kNamespaceA);
                 b.NamespaceIndex = (ushort)namespaces.GetIndex(kNamespaceB);

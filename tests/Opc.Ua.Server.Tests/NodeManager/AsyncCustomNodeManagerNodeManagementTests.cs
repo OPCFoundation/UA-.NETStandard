@@ -1944,7 +1944,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var mockServer = new Mock<IServerInternal>();
             var mockLogger = new Mock<ILogger>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
 
             var mockSession = new Mock<ISession>();
             mockSession.Setup(s => s.EffectiveIdentity).Returns(new Mock<IUserIdentity>().Object);
@@ -1958,7 +1958,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager).Returns(mockConfigurationNodeManager.Object);
+            mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);

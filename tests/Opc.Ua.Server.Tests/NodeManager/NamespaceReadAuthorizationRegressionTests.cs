@@ -170,17 +170,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private sealed class Harness : IAsyncDisposable
         {
             /// <summary>
-            /// Wires the real dispatcher to deterministic core/configuration services without starting a server.
+            /// Wires the real dispatcher to deterministic server node manager services without starting a server.
             /// </summary>
             public Harness()
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
                 server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
-                IConfigurationNodeManager configuration = server.Object.NodeManager.ConfigurationNodeManager!;
-                ICoreNodeManager core = server.Object.CoreNodeManager;
+                IServerNodeManager serverNodeManager = server.Object.NodeManager.ServerNodeManager!;
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(configuration);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core);
+                factory.Setup(value => value.CreateServerNodeManager()).Returns(serverNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 Manager = new ReadManager(server.Object);
                 Manager.Node.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
@@ -194,7 +192,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_dispatcher = new MasterNodeManager(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null, null, [Manager]);
+                    null, [Manager]);
                 server.SetupGet(value => value.NodeManager).Returns(m_dispatcher);
                 var identity = new Mock<IUserIdentity>();
                 identity.SetupGet(value => value.GrantedRoleIds).Returns([ObjectIds.WellKnownRole_Anonymous]);

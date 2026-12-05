@@ -17,16 +17,16 @@ namespace Opc.Ua.Server.Tests
     public class ModellingRulesManagerTests
     {
         private static Mock<IServerInternal> CreateServerMock(
-            out Mock<IDiagnosticsNodeManager> diagnosticsNodeManager)
+            out Mock<IServerCapabilitiesRegistry> capabilities)
         {
-            diagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
-            diagnosticsNodeManager
+            capabilities = new Mock<IServerCapabilitiesRegistry>();
+            capabilities
                 .Setup(m => m.AddModellingRuleAsync(
                     It.IsAny<NodeId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
 
             var server = new Mock<IServerInternal>();
-            server.SetupGet(s => s.DiagnosticsNodeManager).Returns(diagnosticsNodeManager.Object);
+            server.SetupGet(s => s.Capabilities).Returns(capabilities.Object);
             return server;
         }
 
@@ -52,14 +52,14 @@ namespace Opc.Ua.Server.Tests
         public async Task RegisterModellingRuleAsyncMakesRuleSupportedAsync()
         {
             Mock<IServerInternal> server = CreateServerMock(
-                out Mock<IDiagnosticsNodeManager> diagnostics);
+                out Mock<IServerCapabilitiesRegistry> capabilities);
             using var manager = new ModellingRulesManager(server.Object);
             var ruleId = new NodeId(42, 1);
 
             await manager.RegisterModellingRuleAsync(ruleId, "MyRule").ConfigureAwait(false);
 
             Assert.That(manager.IsSupported(ruleId), Is.True);
-            diagnostics.Verify(
+            capabilities.Verify(
                 m => m.AddModellingRuleAsync(ruleId, "MyRule", It.IsAny<CancellationToken>()),
                 Times.Once);
         }

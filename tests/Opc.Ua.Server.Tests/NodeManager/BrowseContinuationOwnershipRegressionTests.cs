@@ -497,10 +497,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(new Mock<IServerNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var handle = new NodeHandle { NodeId = new NodeId(1, 1) };
                 Metadata = new NodeMetadata(handle, handle.NodeId) { NodeClass = NodeClass.Object };
@@ -518,7 +516,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                         ServerConfiguration = new ServerConfiguration { MaxBrowseContinuationPoints = maxPerBrowse }
                     },
-                    null,
                     Manager.Object);
                 Points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
                 var session = new Mock<ISession>();

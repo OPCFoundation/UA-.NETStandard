@@ -219,12 +219,14 @@ See [CertificateManager.md](../../CertificateManager.md#materializing-a-certific
 
 A caller that only ever called `Close()` on the returned store previously kept the shared cache warm; the same code now leaks the instance it owns — add a `using` or `Dispose()`. Standard IDisposable analyzers (`CA2000` / `IDE0067`) flag the pattern; no dedicated `UA00xx` migration rule exists because the API surface is unchanged.
 
-**Server `TrustList` is `IDisposable`:** the Part 12 TrustList handler now holds its trusted/issuer store instances open across operations. Hosts that create `TrustList` handlers directly (custom node managers) must dispose them at shutdown; the in-tree `ConfigurationNodeManager` and GDS `ApplicationsNodeManager` do this for the handlers they own.
+**Server `TrustList` is `IDisposable`:** the Part 12 TrustList handler now holds its trusted/issuer store instances open across operations. Hosts that create `TrustList` handlers directly (custom node managers) must dispose them at shutdown; the in-tree `ServerConfigurationService` (formerly `ConfigurationNodeManager`) and GDS `ApplicationsNodeManager` do this for the handlers they own.
 
 ### PushManagement transactions: TrustList/Certificate updates now require `ApplyChanges`
 
-`ConfigurationNodeManager` now implements the full OPC UA Part 12 §7.10.2
-PushManagement transaction model. This affects any code (Client or
+The server's Part 12 `ServerConfiguration` (`ServerConfigurationService`,
+hosted by `ServerNodeManager`; formerly `ConfigurationNodeManager`) now
+implements the full OPC UA Part 12 §7.10.2 PushManagement transaction
+model. This affects any code (Client or
 custom `ServerConfiguration`-adjacent NodeManager) that calls the
 `TrustList` `AddCertificate` / `RemoveCertificate` / `CloseAndUpdate`
 Methods directly and previously observed the change take effect
@@ -251,8 +253,9 @@ For the **final, per-requirement Part 12 support status** — every ServerConfig
 
 ### ServerConfiguration identity properties and opt-in members
 
-`ConfigurationNodeManager` exposes the following Optional OPC UA Part 12
-§7.10.3 `ServerConfigurationType` members:
+`ServerConfigurationService` (formerly `ConfigurationNodeManager`) exposes
+the following Optional OPC UA Part 12 §7.10.3 `ServerConfigurationType`
+members:
 
 | Member | Change |
 |---|---|
@@ -263,7 +266,9 @@ For the **final, per-requirement Part 12 support status** — every ServerConfig
 
 Configure the surface fluently (`ConfigureServerConfiguration`,
 `WithServerConfigurationReset`, `WithApplicationConfigurationFile`), via DI, or
-through the new `ServerConfigurationOptions` argument on
+through `PushConfigurationDependencies.Options` (a `ServerConfigurationOptions`)
+passed to `MainNodeManagerFactory` or the `ServerNodeManager` constructor. In
+earlier 2.0 previews this was a `ServerConfigurationOptions` argument on
 `ConfigurationNodeManager`/`MainNodeManagerFactory`. See
 [CertificateManager.md § Optional ServerConfiguration Surface](../../CertificateManager.md#optional-serverconfiguration-surface-opc-ua-part-12-7103-71013-71020).
 

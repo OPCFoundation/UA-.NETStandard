@@ -134,14 +134,14 @@ require both a role and a group simultaneously, implement a custom
 
 ### Typed-proxy address-space binding
 
-`RoleStateBinding.BindAsync(diagnosticsNodeManager, roleManager, auditServer)` uses the source-generated typed proxies (`RoleSetState`, `RoleState`, `AddIdentityMethodState`, `AddRoleMethodState`, ...). Each typed `OnCallAsync` delegate:
+`RoleStateBinding.BindAsync(serverNodeManager, roleManager, auditServer)` uses the source-generated typed proxies (`RoleSetState`, `RoleState`, `AddIdentityMethodState`, `AddRoleMethodState`, ...). Each typed `OnCallAsync` delegate:
 
 1. Enforces `RoleAuthorizationGate.CheckAdmin` (SecurityAdmin role over a `SignAndEncrypt` channel) - returns `Bad_SecurityModeInsufficient` or `Bad_UserAccessDenied` otherwise (Part 18 4.2 / 4.4).
 2. Delegates to `IRoleManager`.
 3. Reports a `RoleMappingRuleChangedAuditEvent` (Part 18 4.5).
 4. Keeps the typed `Identities`, `Applications`, `Endpoints`, `ApplicationsExclude`, `EndpointsExclude` and `CustomConfiguration` property values in sync with the manager via the `RoleConfigurationChanged` event.
 
-`DiagnosticsNodeManager.AddBehaviourToPredefinedNodeAsync` upgrades passive `BaseObjectState` instances of `RoleSetType` and `RoleType` to the typed `RoleSetState` and `RoleState` proxies at predefined-node load time.
+`ServerNodeManager`, the single owner of namespace 0, exposes the `Server.ServerCapabilities.RoleSet` object and its roles as the typed `RoleSetState` and `RoleState` proxies; `RoleStateBinding.BindAsync` resolves them through `FindPredefinedNode<RoleSetState>` and binds their methods.
 
 Queued removal retains the exact binding generation and node reference it owns.
 Re-adding a role advances that generation, even when the same well-known NodeId
@@ -180,7 +180,7 @@ The Part 18 §5 `UserManagementType` is bound to the standard
 For DI-hosted servers, register `IUserManagement` in the service collection
 before building the host. For a custom non-DI `StandardServer`, override
 `CreateUserManagement`. These startup hooks supply the implementation before
-the configuration node manager binds the address space. The default
+the server configuration service binds the address space. The default
 `UserManagement` implementation wraps
 an existing `IUserDatabase` for credential persistence. Built-in
 `LinqUserDatabase` and `JsonUserDatabase` also persist the per-user
@@ -220,7 +220,7 @@ verifiers must check `IUserManagement.IsUserActive` before granting an identity;
 a matching password alone does not authorize a disabled account.
 
 `UserManagementBinding.Bind` (called automatically by
-`ConfigurationNodeManager.CreateServerConfiguration` when an
+`ServerConfigurationService.CreateServerConfigurationAsync` when an
 `IUserManagement` is injected) wires the typed `AddUser`, `ModifyUser`,
 `RemoveUser` and `ChangePassword` method-state proxies, enforces
 `RoleAuthorizationGate.CheckAdmin` on the admin methods (SecurityAdmin +

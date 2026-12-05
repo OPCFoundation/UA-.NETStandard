@@ -24,7 +24,9 @@ namespace Opc.Ua.Server.Tests
     {
         private Mock<IServerInternal> m_serverMock;
         private Mock<ISession> m_sessionMock;
-        private Mock<IDiagnosticsNodeManager> m_diagnosticsNodeManagerMock;
+        private Mock<IServerNodeManager> m_serverNodeManagerMock;
+        private Mock<IServerDiagnostics> m_diagnosticsMock;
+        private Mock<IServerCapabilitiesRegistry> m_capabilitiesMock;
         private Mock<IMasterNodeManager> m_nodeManagerMock;
         private Mock<IMonitoredItemQueueFactory> m_queueFactoryMock;
         private ITelemetryContext m_telemetry;
@@ -35,12 +37,18 @@ namespace Opc.Ua.Server.Tests
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
             m_sessionMock = new Mock<ISession>();
-            m_diagnosticsNodeManagerMock = new Mock<IDiagnosticsNodeManager>();
+            m_serverNodeManagerMock = new Mock<IServerNodeManager>();
+            m_diagnosticsMock = new Mock<IServerDiagnostics>();
+            m_capabilitiesMock = new Mock<IServerCapabilitiesRegistry>();
+            m_serverNodeManagerMock.Setup(m => m.Diagnostics).Returns(m_diagnosticsMock.Object);
+            m_serverNodeManagerMock.Setup(m => m.Capabilities).Returns(m_capabilitiesMock.Object);
             m_nodeManagerMock = new Mock<IMasterNodeManager>();
             m_queueFactoryMock = new Mock<IMonitoredItemQueueFactory>();
 
             m_serverMock.Setup(s => s.Telemetry).Returns(m_telemetry);
-            m_serverMock.Setup(s => s.DiagnosticsNodeManager).Returns(m_diagnosticsNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.ServerNodeManager).Returns(m_serverNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.Diagnostics).Returns(m_diagnosticsMock.Object);
+            m_serverMock.Setup(s => s.Capabilities).Returns(m_capabilitiesMock.Object);
             m_serverMock.Setup(s => s.NodeManager).Returns(m_nodeManagerMock.Object);
             m_serverMock.Setup(s => s.MonitoredItemQueueFactory).Returns(m_queueFactoryMock.Object);
             var serverDiagnostics = new ServerDiagnosticsSummaryDataType();
@@ -78,7 +86,7 @@ namespace Opc.Ua.Server.Tests
             m_sessionMock.Setup(s => s.ClientApplicationUri)
                 .Returns(() => sessionDiagnostics.ClientDescription?.ApplicationUri);
 
-            m_diagnosticsNodeManagerMock
+            m_diagnosticsMock
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
@@ -313,14 +321,8 @@ namespace Opc.Ua.Server.Tests
                 ServiceMessageContext.Create(m_telemetry));
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager
-                .SetupGet(manager => manager.DiagnosticsNodeManager)
-                .Returns(m_diagnosticsNodeManagerMock.Object);
-            masterNodeManager
-                .SetupGet(manager => manager.ConfigurationNodeManager)
-                .Returns((IConfigurationNodeManager)null!);
-            masterNodeManager
-                .SetupGet(manager => manager.CoreNodeManager)
-                .Returns((ICoreNodeManager)null!);
+                .SetupGet(manager => manager.ServerNodeManager)
+                .Returns(m_serverNodeManagerMock.Object);
             server.SetNodeManager(masterNodeManager.Object);
             server.SetMonitoredItemQueueFactory(m_queueFactoryMock.Object);
             return server;
@@ -1236,7 +1238,7 @@ namespace Opc.Ua.Server.Tests
                     calls.Add("unregister");
                     return default;
                 });
-            m_diagnosticsNodeManagerMock.Setup(manager => manager.DeleteSubscriptionDiagnosticsAsync(
+            m_diagnosticsMock.Setup(manager => manager.DeleteSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(), It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns((ServerSystemContext _, NodeId _, CancellationToken ct) =>
                 {
@@ -1869,26 +1871,18 @@ namespace Opc.Ua.Server.Tests
                         transferEntered.TrySetResult(true);
                         await releaseTransfer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
                     });
-            var configurationNodeManager = new Mock<IConfigurationNodeManager>();
-            configurationNodeManager
-                .SetupGet(nodeManager => nodeManager.NamespaceUris)
-                .Returns([]);
-            var coreNodeManager = new Mock<ICoreNodeManager>();
-            coreNodeManager
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager
                 .SetupGet(nodeManager => nodeManager.NamespaceUris)
                 .Returns([]);
             var factory = new Mock<IMainNodeManagerFactory>();
             factory
-                .Setup(nodeManagerFactory => nodeManagerFactory.CreateConfigurationNodeManager())
-                .Returns(configurationNodeManager.Object);
-            factory
-                .Setup(nodeManagerFactory => nodeManagerFactory.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(coreNodeManager.Object);
+                .Setup(nodeManagerFactory => nodeManagerFactory.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             m_serverMock.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
             using var masterNodeManager = new MasterNodeManager(
                 m_serverMock.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                null,
                 itemOwner.Object);
             m_serverMock.Setup(server => server.NodeManager).Returns(masterNodeManager);
 
@@ -3345,22 +3339,23 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task FailedTransferRestoresDiagnosticsLinksAndSourcePermissionsAsync()
         {
-            m_serverMock.SetupGet(server => server.CoreNodeManager).Returns(Mock.Of<ICoreNodeManager>());
             m_serverMock.SetupGet(server => server.SubscriptionManager).Returns(Mock.Of<ISubscriptionManager>());
             m_serverMock.SetupGet(server => server.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
-            using var diagnostics = new DiagnosticsNodeManager(m_serverMock.Object,
+            using var diagnostics = new ServerNodeManager(m_serverMock.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                m_telemetry.CreateLogger<DiagnosticsNodeManager>());
-            m_serverMock.SetupGet(server => server.DiagnosticsNodeManager).Returns(diagnostics);
+                m_telemetry.CreateLogger<ServerNodeManager>());
+            m_serverMock.SetupGet(server => server.ServerNodeManager).Returns(diagnostics);
+            m_serverMock.SetupGet(server => server.Diagnostics).Returns(diagnostics.Diagnostics);
+            m_serverMock.SetupGet(server => server.Capabilities).Returns(diagnostics.Capabilities);
             await diagnostics.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
 
             static ServiceResult Update(ISystemContext context, NodeState node, ref Variant value) => ServiceResult.Good;
 
-            NodeId sourceId = await diagnostics.CreateSessionDiagnosticsAsync(
+            NodeId sourceId = await diagnostics.Diagnostics.CreateSessionDiagnosticsAsync(
                 diagnostics.SystemContext, new SessionDiagnosticsDataType { SessionName = "source" }, Update,
                 new SessionSecurityDiagnosticsDataType(), Update).ConfigureAwait(false);
-            NodeId destinationId = await diagnostics.CreateSessionDiagnosticsAsync(
+            NodeId destinationId = await diagnostics.Diagnostics.CreateSessionDiagnosticsAsync(
                 diagnostics.SystemContext, new SessionDiagnosticsDataType { SessionName = "destination" }, Update,
                 new SessionSecurityDiagnosticsDataType(), Update).ConfigureAwait(false);
             m_sessionMock.SetupGet(session => session.Id).Returns(sourceId);

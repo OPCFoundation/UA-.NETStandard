@@ -1316,7 +1316,7 @@ namespace Opc.Ua.Bindings
 
             // Nothing to do if the listener was never opened. This keeps
             // the call safe to invoke unconditionally from the
-            // ConfigurationNodeManager fan-out.
+            // ServerConfigurationService fan-out.
             if (m_descriptions == null)
             {
                 return [];

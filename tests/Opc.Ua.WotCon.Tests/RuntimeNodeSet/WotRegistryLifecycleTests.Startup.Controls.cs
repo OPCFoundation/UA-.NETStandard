@@ -227,7 +227,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             (_, DeadlineProjectionHost host, _) = await PrepareControlledStartupAsync(runtime).ConfigureAwait(false);
             ushort namespaceIndex = m_server.CurrentInstance.NamespaceUris.GetIndexOrAppend(
                 Opc.Ua.WotCon.Namespaces.WotCon);
-            CoreNodeManager? readyOwner = null;
+            ReadyCoOwnerNodeManager? readyOwner = null;
             NodeId readyObjectId = NodeId.Null;
             NodeId readyMethodId = NodeId.Null;
             int readyCalls = 0;
@@ -241,12 +241,13 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     It.IsAny<CancellationToken>())).Returns((IServerInternal server,
                         ApplicationConfiguration configuration, CancellationToken _) =>
                     {
-                        readyOwner = new CoreNodeManager(server, configuration, namespaceIndex);
+                        readyOwner = new ReadyCoOwnerNodeManager(
+                            server, configuration, Opc.Ua.WotCon.Namespaces.WotCon);
                         return new ValueTask<IAsyncNodeManager>(readyOwner);
                     });
                 await m_server.NodeManagerLifecycle.ApplyAsync([LifecycleChange.Add(readyFactory.Object)])
                     .ConfigureAwait(false);
-                CoreNodeManager readyManager = readyOwner
+                ReadyCoOwnerNodeManager readyManager = readyOwner
                     ?? throw new InvalidOperationException("The ready co-owner was not created.");
                 var readyObject = new BaseObjectState(null)
                 {
@@ -267,8 +268,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     }
                 };
                 readyObject.AddChild(readyMethod);
-                await readyManager.ImportNodesAsync(m_server.CurrentInstance.DefaultSystemContext, [readyObject])
-                    .ConfigureAwait(false);
+                await readyManager.AddPredefinedNodeAsync(readyObject).ConfigureAwait(false);
                 readyObjectId = readyObject.NodeId;
                 readyMethodId = readyMethod.NodeId;
                 Assert.That(await readyManager.GetManagerHandleAsync(readyObjectId).ConfigureAwait(false), Is.Not.Null);
@@ -829,6 +829,15 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 }
             }
         }
+
+        /// <summary>
+        /// A plain application manager that co-owns the registry namespace.
+        /// </summary>
+        private sealed class ReadyCoOwnerNodeManager(
+            IServerInternal server,
+            ApplicationConfiguration configuration,
+            string namespaceUri) : AsyncCustomNodeManager(
+                server, configuration, useSamplingGroups: true, namespaceUri);
 
         private sealed class StartupRuntimeProbe(
             bool fail = false,

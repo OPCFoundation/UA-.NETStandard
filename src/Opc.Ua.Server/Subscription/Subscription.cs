@@ -160,7 +160,7 @@ namespace Opc.Ua.Server
 
             ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy(session);
 
-            m_diagnosticsId = server.DiagnosticsNodeManager.CreateSubscriptionDiagnosticsAsync(
+            m_diagnosticsId = server.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 systemContext,
                 Diagnostics,
                 OnUpdateDiagnostics).AsTask().GetAwaiter().GetResult();
@@ -383,7 +383,7 @@ namespace Opc.Ua.Server
 
             ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy();
 
-            m_diagnosticsId = server.DiagnosticsNodeManager.CreateSubscriptionDiagnosticsAsync(
+            m_diagnosticsId = server.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 systemContext,
                 Diagnostics,
                 OnUpdateDiagnostics).AsTask().GetAwaiter().GetResult();
@@ -536,7 +536,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         private void MarkDiagnosticsDirty()
         {
-            m_server?.TryGetDiagnosticsNodeManager()?.ForceDiagnosticsScan();
+            m_server?.TryGetDiagnostics()?.ForceDiagnosticsScan();
         }
 
         /// <summary>
@@ -810,7 +810,7 @@ namespace Opc.Ua.Server
             if (!m_diagnosticsId.IsNull)
             {
                 ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy(Session);
-                await m_server.DiagnosticsNodeManager.DeleteSubscriptionDiagnosticsAsync(
+                await m_server.Diagnostics.DeleteSubscriptionDiagnosticsAsync(
                     systemContext, m_diagnosticsId, CancellationToken.None).ConfigureAwait(false);
             }
         }
@@ -1801,9 +1801,9 @@ namespace Opc.Ua.Server
                     });
                 }
 
-                if (m_subscription.m_server.TryGetDiagnosticsNodeManager() is DiagnosticsNodeManager diagnosticsNodeManager)
+                if (m_subscription.m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
                 {
-                    diagnosticsNodeManager.RelinkSubscriptionDiagnostics(
+                    serverDiagnostics.RelinkSubscriptionDiagnostics(
                         m_subscription.m_diagnosticsId,
                         m_sourceSession?.Id ?? default,
                         m_destinationSession.Id);
@@ -1848,9 +1848,9 @@ namespace Opc.Ua.Server
                         }
                     }
 
-                    if (m_subscription.m_server.TryGetDiagnosticsNodeManager() is DiagnosticsNodeManager diagnosticsNodeManager)
+                    if (m_subscription.m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
                     {
-                        diagnosticsNodeManager.RelinkSubscriptionDiagnostics(
+                        serverDiagnostics.RelinkSubscriptionDiagnostics(
                             m_subscription.m_diagnosticsId,
                             m_destinationSession.Id,
                             m_sourceSession?.Id ?? default);
@@ -2004,9 +2004,9 @@ namespace Opc.Ua.Server
                     m_savedOwnerIdentity = closingSession.EffectiveIdentity;
                     UpdateOwnerIdentity(closingSession);
                     if (!m_diagnosticsId.IsNull &&
-                        m_server.TryGetDiagnosticsNodeManager() is DiagnosticsNodeManager diagnosticsNodeManager)
+                        m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
                     {
-                        diagnosticsNodeManager.RelinkSubscriptionDiagnostics(
+                        serverDiagnostics.RelinkSubscriptionDiagnostics(
                             m_diagnosticsId,
                             closingSession.Id,
                             default);

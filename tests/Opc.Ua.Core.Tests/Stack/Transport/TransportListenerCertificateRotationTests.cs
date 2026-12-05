@@ -34,7 +34,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         /// <summary>
         /// The TCP listener implements the optional rotation capability
-        /// so <c>ConfigurationNodeManager.ApplyChanges</c> can fan out
+        /// so <c>ServerConfigurationService</c> ApplyChanges can fan out
         /// post-response channel cuts.
         /// </summary>
         [Test]

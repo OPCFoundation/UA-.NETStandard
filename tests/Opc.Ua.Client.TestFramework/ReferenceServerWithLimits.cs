@@ -86,7 +86,6 @@ namespace Opc.Ua.Client.TestFramework
             MasterNodeManagerReference = new MasterNodeManagerWithLimits(
                 server,
                 configuration,
-                null,
                 GetReferenceInitialNodeManagerFactories());
             return new ValueTask<IMasterNodeManager>(MasterNodeManagerReference);
         }
@@ -221,9 +220,8 @@ namespace Opc.Ua.Client.TestFramework
         /// </summary>
         public MasterNodeManagerWithLimits(
             IServerInternal server,
-            ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri)
-            : this(server, configuration, dynamicNamespaceUri, [])
+            ApplicationConfiguration configuration)
+            : this(server, configuration, ArrayOf<IAsyncNodeManagerFactory>.Empty)
         {
         }
 
@@ -233,9 +231,8 @@ namespace Opc.Ua.Client.TestFramework
         public MasterNodeManagerWithLimits(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
             ArrayOf<IAsyncNodeManagerFactory> initialFactories)
-            : base(server, configuration, dynamicNamespaceUri, initialFactories)
+            : base(server, configuration, initialFactories)
         {
             m_logger = server.Telemetry.CreateLogger<MasterNodeManagerWithLimits>();
         }
@@ -247,10 +244,9 @@ namespace Opc.Ua.Client.TestFramework
         public MasterNodeManagerWithLimits(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string dynamicNamespaceUri,
             IEnumerable<IAsyncNodeManager> additionalManagers,
             IEnumerable<INodeManager> additionalSyncManagers)
-            : base(server, configuration, dynamicNamespaceUri, additionalManagers, additionalSyncManagers)
+            : base(server, configuration, additionalManagers, additionalSyncManagers)
         {
             m_logger = server.Telemetry.CreateLogger<MasterNodeManagerWithLimits>();
         }

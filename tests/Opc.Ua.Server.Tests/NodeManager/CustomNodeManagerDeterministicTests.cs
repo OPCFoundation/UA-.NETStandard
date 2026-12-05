@@ -107,8 +107,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IDynamicNodeManagerHost> recovery = master.As<IDynamicNodeManagerHost>();
             NodeManagerGenerationRegistry.Of(h.MockServer.Object)
                 .GetOrCreate(h.Manager.ToAsyncNodeManager()).Slot.BindHost(recovery.Object);
-            master.SetupGet(value => value.ConfigurationNodeManager).Returns(previous.ConfigurationNodeManager);
-            master.SetupGet(value => value.CoreNodeManager).Returns(previous.CoreNodeManager);
+            master.SetupGet(value => value.ServerNodeManager).Returns(previous.ServerNodeManager);
             h.MockServer.SetupGet(value => value.NodeManager).Returns(master.Object);
             using var cancellation = new CancellationTokenSource();
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1370,9 +1369,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var mockServer = new Mock<IServerInternal>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
+            var mockDiagnostics = new Mock<IServerDiagnostics>();
+            var mockCapabilities = new Mock<IServerCapabilitiesRegistry>();
+            mockServerNodeManager.Setup(m => m.Diagnostics).Returns(mockDiagnostics.Object);
+            mockServerNodeManager.Setup(m => m.Capabilities).Returns(mockCapabilities.Object);
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
             NamespaceMetadataNode? noMetadata = null;
-            mockConfigurationNodeManager.As<INamespaceMetadataSnapshot>()
+            mockNamespaceMetadata.As<INamespaceMetadataSnapshot>()
                 .Setup(manager => manager.TryGetNamespaceMetadataState(It.IsAny<ushort>(), out noMetadata))
                 .Returns(true);
 
@@ -1384,8 +1388,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager)
-                .Returns(mockConfigurationNodeManager.Object);
+            mockServerNodeManager.Setup(m => m.NamespaceMetadata)
+                .Returns(mockNamespaceMetadata.Object);
+            mockMasterNodeManager.Setup(m => m.ServerNodeManager)
+                .Returns(mockServerNodeManager.Object);
+            mockServer.Setup(s => s.Diagnostics).Returns(mockDiagnostics.Object);
+            mockServer.Setup(s => s.Capabilities).Returns(mockCapabilities.Object);
+            mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
             mockMasterNodeManager
                 .Setup(m => m.AsyncNodeManagers)
                 .Returns([]);

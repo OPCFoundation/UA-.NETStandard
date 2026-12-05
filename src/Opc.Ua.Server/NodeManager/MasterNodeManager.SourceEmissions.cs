@@ -573,7 +573,7 @@ namespace Opc.Ua.Server
                 NodeManagerGeneration? generation = Volatile.Read(ref m_generation);
                 if (generation is null ||
                     !ReferenceEquals(Volatile.Read(ref m_owner), owner) ||
-                    (!(globalSink || ReferenceEquals(nodeManager, owner.CoreNodeManager)) &&
+                    (!globalSink &&
                         (!IsBoundSource(generation, nodeManager) ||
                             (reference is not null &&
                                 (!reference.TryGetGeneration(out NodeManagerGeneration? bound) ||

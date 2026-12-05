@@ -110,7 +110,7 @@ namespace Opc.Ua.PubSub.Server.Tests
         public void Bind_WhenStateVariableMissing_DoesNotBindStateButCountersStillWork()
         {
             var diag = new Mock<IPubSubDiagnostics>();
-            var nm = new Mock<IDiagnosticsNodeManager>();
+            var nm = new Mock<IServerNodeManager>();
             nm.Setup(m => m.FindPredefinedNode<BaseVariableState>(It.IsAny<NodeId>())).Returns((BaseVariableState)null!);
 
             var machine = new PubSubStateMachine("c", PubSubComponentKind.Application, NullLogger.Instance);
@@ -130,7 +130,7 @@ namespace Opc.Ua.PubSub.Server.Tests
         public void Constructor_NullArgs_Throw()
         {
             var diag = new Mock<IPubSubDiagnostics>();
-            var nm = new Mock<IDiagnosticsNodeManager>();
+            var nm = new Mock<IServerNodeManager>();
             var machine = new PubSubStateMachine("c", PubSubComponentKind.Application, NullLogger.Instance);
             var appMock = new Mock<IPubSubApplication>();
             appMock.SetupGet(a => a.State).Returns(machine);
@@ -172,7 +172,7 @@ namespace Opc.Ua.PubSub.Server.Tests
             var diagMock = new Mock<IPubSubDiagnostics>(MockBehavior.Loose);
             diagMock.Setup(d => d.Read(It.IsAny<PubSubDiagnosticsCounterKind>())).Returns(0L);
 
-            var nm = new Mock<IDiagnosticsNodeManager>(MockBehavior.Loose);
+            var nm = new Mock<IServerNodeManager>(MockBehavior.Loose);
             nm.Setup(m => m.FindPredefinedNode<BaseVariableState>(new NodeId(StatusStateNodeId))).Returns(stateVar);
             nm.Setup(m => m.FindPredefinedNode<BaseVariableState>(new NodeId(StateOperationalByMethod))).Returns(counters[0]);
             nm.Setup(m => m.FindPredefinedNode<BaseVariableState>(new NodeId(StateOperationalByParent))).Returns(counters[1]);

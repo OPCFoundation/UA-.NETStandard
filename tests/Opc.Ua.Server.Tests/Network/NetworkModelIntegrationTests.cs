@@ -349,7 +349,7 @@ namespace Opc.Ua.Server.Tests.Network
 
             ArrayOf<NetworkParameterValue> before = await m_client.ReadParametersAsync(
                 ObjectIds.LLDP_LocalSystemData, cancellationToken).ConfigureAwait(false);
-            LldpLocalSystemState local = m_server.Server.CurrentInstance.DiagnosticsNodeManager
+            LldpLocalSystemState local = m_server.Server.CurrentInstance.ServerNodeManager
                 .FindPredefinedNode<LldpLocalSystemState>(ObjectIds.LLDP_LocalSystemData)
                 ?? throw new AssertionException("The live LLDP local system is missing.");
             PropertyState<uint>? supported = local.SystemCapabilitiesSupported;
@@ -429,7 +429,7 @@ namespace Opc.Ua.Server.Tests.Network
                     await FindInterfaceAsync("eth0", cancellationToken).ConfigureAwait(false), cancellationToken)
                     .ConfigureAwait(false)).Speed;
             BaseVariableState variable = lldp
-                ? m_server.Server.CurrentInstance.NodeManager.DiagnosticsNodeManager!
+                ? m_server.Server.CurrentInstance.NodeManager.ServerNodeManager!
                     .FindPredefinedNode<BaseVariableState>(parameter.NodeId)
                 : m_server.Server.CurrentInstance.NodeManager.AsyncNodeManagers
                     .OfType<NetworkModelNodeManager>().Single()
@@ -1367,10 +1367,10 @@ namespace Opc.Ua.Server.Tests.Network
             BaseVariableState retained;
             if (valuePath == "local chassis subtype")
             {
-                retained = m_server.Server.CurrentInstance.NodeManager.DiagnosticsNodeManager?
+                retained = m_server.Server.CurrentInstance.NodeManager.ServerNodeManager?
                     .FindPredefinedNode<BaseVariableState>(beforeParameter.NodeId)
                     ?? throw new InvalidOperationException(
-                        "The LLDP local value is not owned by the diagnostics manager.");
+                        "The LLDP local value is not owned by the server node manager.");
             }
             else
             {

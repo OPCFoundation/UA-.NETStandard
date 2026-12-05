@@ -21,7 +21,7 @@ namespace Opc.Ua.Server
     /// effects) and, for an independently managed application, <see cref="ManagedApplicationPush"/>.
     /// </summary>
     /// <remarks>
-    /// The engine does not host nodes. <see cref="ConfigurationNodeManager"/> composes one
+    /// The engine does not host nodes. <see cref="ServerConfigurationService"/> composes one
     /// engine for the server's own ServerConfiguration Object, and
     /// <see cref="ApplicationConfigurationPushBinding"/> composes one per managed
     /// ApplicationConfiguration instance. Both hand the engine the nodes to wire and the node

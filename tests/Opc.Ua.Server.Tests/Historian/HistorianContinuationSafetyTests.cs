@@ -1869,8 +1869,14 @@ namespace Opc.Ua.Server.Tests.Historian
             server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             server.Setup(s => s.Telemetry).Returns(telemetry.Object);
             server
-                .Setup(s => s.DiagnosticsNodeManager)
-                .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                .Setup(s => s.ServerNodeManager)
+                .Returns(new Mock<IServerNodeManager>().Object);
+            server
+                .Setup(s => s.Diagnostics)
+                .Returns(new Mock<IServerDiagnostics>().Object);
+            server
+                .Setup(s => s.Capabilities)
+                .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
             aggregateManager = new AggregateManager(server.Object);
             server.Setup(s => s.AggregateManager).Returns(aggregateManager);
             var operationContext = new OperationContext(

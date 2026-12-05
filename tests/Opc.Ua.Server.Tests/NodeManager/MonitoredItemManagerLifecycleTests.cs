@@ -32,23 +32,14 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A lost item belongs only to its stable slot, never an artificial Core binding.
+        /// A lost item belongs only to its stable slot, never an artificial system manager binding.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void UnresolvedItemDropsManagerBindingWithoutCoreParking(bool hasCore)
+        [Test]
+        public void UnresolvedItemDropsManagerBindingWithoutSystemParking()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                if (hasCore)
-                {
-                    server.SetupGet(value => value.CoreNodeManager).Returns(new Mock<ICoreNodeManager>().Object);
-                }
-                else
-                {
-                    server.SetupGet(value => value.CoreNodeManager).Returns(() => null!);
-                }
                 var manager = new Mock<IAsyncNodeManager>();
                 using MonitoredItem item = CreateMonitoredItem(
                     server.Object, manager.Object, new NodeHandle(), new NodeId("UnresolvedOwnership", 1));
@@ -70,7 +61,6 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(original.MonitoredItems.ContainsKey(item), Is.False);
                     Assert.That(original.Slot.UnresolvedItems.ContainsKey(item), Is.True);
                 });
-                server.VerifyGet(value => value.CoreNodeManager, Times.Never);
             }
         }
 
@@ -99,8 +89,10 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.AggregateManager).Returns(aggregates);
                 if (filter == "aggregate")
                 {
-                    server.SetupGet(value => value.DiagnosticsNodeManager)
-                        .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                    server.SetupGet(value => value.ServerNodeManager)
+                        .Returns(new Mock<IServerNodeManager>().Object);
+                    server.SetupGet(value => value.Capabilities)
+                        .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
                     var calculator = new Mock<IAggregateCalculator>();
                     await aggregates.RegisterFactoryAsync(
                         ObjectIds.AggregateFunction_Average, "Average",
@@ -115,10 +107,8 @@ namespace Opc.Ua.Server.Tests
                     server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(durableQueues.Object);
                 }
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(new Mock<IServerNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,
@@ -131,7 +121,6 @@ namespace Opc.Ua.Server.Tests
                             MaxDurableNotificationQueueSize = 8
                         }
                     },
-                    null,
                     Array.Empty<IAsyncNodeManager>(),
                     null);
                 server.SetupGet(value => value.NodeManager).Returns(master);
@@ -197,7 +186,6 @@ namespace Opc.Ua.Server.Tests
                         async () => await ModifyAsync().ConfigureAwait(false));
                     Assert.That(item.ClientHandle, Is.EqualTo(3U));
                     Assert.That(item.NodeManager, Is.Null);
-                    server.VerifyGet(value => value.CoreNodeManager, Times.Never);
                     return;
                 }
                 await ModifyAsync().ConfigureAwait(false);
@@ -242,7 +230,6 @@ namespace Opc.Ua.Server.Tests
                         Assert.That(revised.RevisedAggregateConfiguration.PercentDataGood, Is.EqualTo(100));
                     }
                 });
-                server.VerifyGet(value => value.CoreNodeManager, Times.Never);
             }
         }
 
@@ -2040,13 +2027,10 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.MonitoredItemQueueFactory)
                     .Returns(durableQueueFactory.Object);
 
-                var configurationManager = new Mock<IConfigurationNodeManager>();
-                var coreManager = new Mock<ICoreNodeManager>();
+                var configurationManager = new Mock<IServerNodeManager>();
                 var mainFactory = new Mock<IMainNodeManagerFactory>();
-                mainFactory.Setup(value => value.CreateConfigurationNodeManager())
+                mainFactory.Setup(value => value.CreateServerNodeManager())
                     .Returns(configurationManager.Object);
-                mainFactory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(coreManager.Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(mainFactory.Object);
 
                 ApplicationConfiguration configuration = CreateConfiguration();
@@ -2059,7 +2043,6 @@ namespace Opc.Ua.Server.Tests
                 using var master = new MasterNodeManager(
                     server.Object,
                     configuration,
-                    null,
                     [recoverableManager],
                     null);
                 server.SetupGet(value => value.NodeManager).Returns(master);
@@ -5134,10 +5117,8 @@ namespace Opc.Ua.Server.Tests
             {
                 var routing = new NodeManagerRoutingTable();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.ServerNodeManager!);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,

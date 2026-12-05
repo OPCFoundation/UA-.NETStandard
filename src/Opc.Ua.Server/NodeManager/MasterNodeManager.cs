@@ -27,12 +27,10 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server hosting the NodeManagers.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic namespace URI, or null.</param>
         public MasterNodeManager(
             IServerInternal server,
-            ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri)
-            : this(server, configuration, dynamicNamespaceUri, (null, null))
+            ApplicationConfiguration configuration)
+            : this(server, configuration, (null, null))
         {
         }
 
@@ -41,14 +39,12 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server hosting the NodeManagers.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic namespace URI, or null.</param>
         /// <param name="initialFactories">The application factories to publish through the initial Add pipeline.</param>
         public MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
             ArrayOf<IAsyncNodeManagerFactory> initialFactories)
-            : this(server, configuration, dynamicNamespaceUri, (null, null), initialFactories)
+            : this(server, configuration, (null, null), initialFactories)
         {
         }
 
@@ -57,15 +53,13 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server hosting the NodeManagers.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic NodeManager namespace URI, or <c>null</c>.</param>
         /// <param name="additionalManagers">The synchronous NodeManagers to add.</param>
         [Obsolete("Preconstructed managers support standalone dispatch only. Use InitialFactories for hosted managers.")]
         public MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
             params INodeManager[] additionalManagers)
-            : this(server, configuration, dynamicNamespaceUri, (null, additionalManagers))
+            : this(server, configuration, (null, additionalManagers))
         {
         }
 
@@ -74,15 +68,13 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server hosting the NodeManagers.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic NodeManager namespace URI, or <c>null</c>.</param>
         /// <param name="additionalManagers">The asynchronous NodeManagers to add.</param>
         [Obsolete("Preconstructed managers support standalone dispatch only. Use InitialFactories for hosted managers.")]
         public MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
             params IAsyncNodeManager[] additionalManagers)
-            : this(server, configuration, dynamicNamespaceUri, (additionalManagers, null))
+            : this(server, configuration, (additionalManagers, null))
         {
         }
 
@@ -91,17 +83,15 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server hosting the NodeManagers.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic NodeManager namespace URI, or <c>null</c>.</param>
         /// <param name="additionalManagers">The asynchronous NodeManagers to add, or <c>null</c>.</param>
         /// <param name="additionalSyncManagers">The synchronous NodeManagers to add, or <c>null</c>.</param>
         [Obsolete("Preconstructed managers support standalone dispatch only. Use InitialFactories for hosted managers.")]
         public MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
             IEnumerable<IAsyncNodeManager>? additionalManagers,
             IEnumerable<INodeManager>? additionalSyncManagers)
-            : this(server, configuration, dynamicNamespaceUri, (additionalManagers, additionalSyncManagers))
+            : this(server, configuration, (additionalManagers, additionalSyncManagers))
         {
         }
 
@@ -115,7 +105,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration,
             NodeManagerRoutingTable routingTable)
-            : this(server, configuration, null, (null, null), default,
+            : this(server, configuration, (null, null), default,
                 routingTable ?? throw new ArgumentNullException(nameof(routingTable)))
         {
         }
@@ -127,9 +117,8 @@ namespace Opc.Ua.Server
             INodeManagerHostBoundary hostBoundary,
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
             ArrayOf<IAsyncNodeManagerFactory> initialFactories)
-            : this(server, configuration, dynamicNamespaceUri, initialFactories)
+            : this(server, configuration, initialFactories)
         {
             m_hostBoundary = hostBoundary ?? throw new ArgumentNullException(nameof(hostBoundary));
         }
@@ -139,14 +128,12 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The hosting server.</param>
         /// <param name="configuration">The server configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic namespace URI, or null.</param>
         /// <param name="additionalManagers">Preconstructed managers for standalone dispatch only.</param>
         /// <param name="initialFactories">The configured factories whose declarations precede system namespaces.</param>
         /// <param name="routingTable">The explicit routing owner, or null to create one.</param>
         private MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
             (IEnumerable<IAsyncNodeManager>? Async, IEnumerable<INodeManager>? Sync) additionalManagers,
             ArrayOf<IAsyncNodeManagerFactory> initialFactories = default,
             NodeManagerRoutingTable? routingTable = null)
@@ -165,19 +152,6 @@ namespace Opc.Ua.Server
             NodeManagerGenerationRegistry.BindHost(server, m_nodeManagers);
             m_maxContinuationPointsPerBrowse = (uint)configuration.ServerConfiguration!
                 .MaxBrowseContinuationPoints;
-
-            // ensure the dynamic namespace uris.
-            int dynamicNamespaceIndex = 1;
-
-            if (!string.IsNullOrEmpty(dynamicNamespaceUri))
-            {
-                dynamicNamespaceIndex = server.NamespaceUris.GetIndex(dynamicNamespaceUri!);
-
-                if (dynamicNamespaceIndex == -1)
-                {
-                    dynamicNamespaceIndex = server.NamespaceUris.Append(dynamicNamespaceUri!);
-                }
-            }
 
             InitialFactories = initialFactories;
             foreach (IAsyncNodeManagerFactory initialFactory in initialFactories)
@@ -206,36 +180,27 @@ namespace Opc.Ua.Server
             }
 
             // need to build a table of NamespaceIndexes and their NodeManagers.
-            List<IAsyncNodeManager> registeredManagers;
+            List<IAsyncNodeManager> registeredManagers = [];
             var namespaceManagers = new Dictionary<int, List<IAsyncNodeManager>>
             {
-                [0] = [],
-                [1] = registeredManagers = []
+                [0] = registeredManagers
             };
 
-            // always add the diagnostics and configuration node manager to the start of the list.
-            IConfigurationNodeManager configurationAndDiagnosticsManager
-                = server.MainNodeManagerFactory.CreateConfigurationNodeManager();
+            // the server node manager owns namespace 0 and the diagnostics namespace; it is
+            // always the first manager.
+            IServerNodeManager serverNodeManager = server.MainNodeManagerFactory.CreateServerNodeManager();
 
             RegisterNodeManager(
-                configurationAndDiagnosticsManager,
+                serverNodeManager,
                 registeredManagers,
                 namespaceManagers);
-            m_configurationSlot =
-                Generations.GetRegistered(configurationAndDiagnosticsManager).Slot;
 
-            // add the core node manager second because the diagnostics node manager takes priority.
-            // always add the core node manager to the second of the list.
-            ICoreNodeManager coreNodeManager = server.MainNodeManagerFactory.CreateCoreNodeManager((ushort)dynamicNamespaceIndex);
-
-            m_nodeManagers.AddInitial(coreNodeManager);
-            m_coreSlot = Generations.GetRegistered(coreNodeManager).Slot;
-
-            // register core node manager for default UA namespace.
-            namespaceManagers[0].Add(coreNodeManager);
-
-            // register core node manager for built-in server namespace.
-            namespaceManagers[1].Add(coreNodeManager);
+            // namespace 0 is owned by the server node manager whatever namespaces it declares.
+            if (!namespaceManagers[0].Contains(serverNodeManager))
+            {
+                namespaceManagers[0].Insert(0, serverNodeManager);
+            }
+            m_serverSlot = Generations.GetRegistered(serverNodeManager).Slot;
 
             // add the custom NodeManagers provided by the application.
             if (additionalManagers.Async != null)
@@ -470,15 +435,8 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public ICoreNodeManager? CoreNodeManager => m_coreSlot.Current?.NodeManager as ICoreNodeManager;
-
-        /// <inheritdoc/>
-        public IDiagnosticsNodeManager? DiagnosticsNodeManager
-            => m_configurationSlot.Current?.NodeManager as IDiagnosticsNodeManager;
-
-        /// <inheritdoc/>
-        public IConfigurationNodeManager? ConfigurationNodeManager
-            => m_configurationSlot.Current?.NodeManager as IConfigurationNodeManager;
+        public IServerNodeManager? ServerNodeManager
+            => m_serverSlot.Current?.NodeManager as IServerNodeManager;
 
         /// <summary>
         /// Gets the application factories that server startup publishes as initial Add changes.
@@ -489,8 +447,7 @@ namespace Opc.Ua.Server
         void IDynamicNodeManagerHost.ValidateStartupFactories()
         {
             if (m_nodeManagers.Any(manager =>
-                !ReferenceEquals(manager, m_configurationSlot.Current?.NodeManager) &&
-                !ReferenceEquals(manager, m_coreSlot.Current?.NodeManager)))
+                !ReferenceEquals(manager, m_serverSlot.Current?.NodeManager)))
             {
                 throw new InvalidOperationException(
                     "Hosted application NodeManagers must be registered through InitialFactories, not preconstructed.");
@@ -1172,7 +1129,7 @@ namespace Opc.Ua.Server
             {
                 return owners;
             }
-            return view.VisibleNodeManagers.Length < 2 ? [] : [view.VisibleNodeManagers[1]];
+            return [];
         }
 
         /// <summary>
@@ -3049,7 +3006,7 @@ namespace Opc.Ua.Server
         GenerationReconciler IDynamicNodeManagerHost.GenerationReconciler => GenerationReconciler;
 
         /// <inheritdoc/>
-        ArrayOf<NodeManagerSlot> IDynamicNodeManagerHost.SystemSlots => [m_configurationSlot, m_coreSlot];
+        ArrayOf<NodeManagerSlot> IDynamicNodeManagerHost.SystemSlots => [m_serverSlot];
 
         /// <inheritdoc/>
         void IDynamicNodeManagerHost.SetLifetimeOwner(
@@ -3440,14 +3397,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Identifies the system configuration and diagnostics role across view changes.
+        /// Identifies the server node manager, the owner of namespace 0, across view changes.
         /// </summary>
-        private readonly NodeManagerSlot m_configurationSlot;
+        private readonly NodeManagerSlot m_serverSlot;
 
         /// <summary>
         /// Identifies the core system role independently of manager enumeration order.
         /// </summary>
-        private readonly NodeManagerSlot m_coreSlot;
 
         /// <summary>The canonical hosted lifetime; null only for standalone compatibility construction.</summary>
         private HostedLifetimeOwner? m_lifetimeOwner;

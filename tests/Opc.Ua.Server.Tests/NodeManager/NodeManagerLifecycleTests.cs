@@ -9080,7 +9080,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             private LifecycleTestServer(ITelemetryContext telemetry, LifecycleHostBoundary boundary)
                 : base(telemetry, (server, configuration, factories) =>
-                    new MasterNodeManager(boundary, server, configuration, null, factories))
+                    new MasterNodeManager(boundary, server, configuration, factories))
             {
                 HostBoundary = boundary;
             }

@@ -172,8 +172,8 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         /// <remarks>
         /// This method allows the sub-class create any additional node managers which it uses.
-        /// The SDK always creates a CoreNodeManager which handles the built-in nodes defined
-        /// by the specification.
+        /// The SDK always creates the server node manager (ServerNodeManager), which owns the
+        /// built-in nodes defined by the specification.
         /// Any additional NodeManagers are expected to handle application specific nodes.
         /// </remarks>
         protected override async ValueTask<IMasterNodeManager> CreateMasterNodeManagerAsync(
@@ -187,11 +187,12 @@ namespace Opc.Ua.Gds.Server
             MasterNodeManager? master = null;
             try
             {
-                master = new MasterNodeManager(server, configuration, null,
-                    [
-                        new ApplicationsStartupFactory(m_database, m_request, m_certificateGroup, m_autoApprove),
-                        .. GetInitialNodeManagerFactories()
-                    ]);
+                ArrayOf<IAsyncNodeManagerFactory> factories =
+                [
+                    new ApplicationsStartupFactory(m_database, m_request, m_certificateGroup, m_autoApprove),
+                    .. GetInitialNodeManagerFactories()
+                ];
+                master = new MasterNodeManager(server, configuration, factories);
                 IMasterNodeManager result = await new ValueTask<IMasterNodeManager>(master).ConfigureAwait(false);
                 master = null;
                 return result;

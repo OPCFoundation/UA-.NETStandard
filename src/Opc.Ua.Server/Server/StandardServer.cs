@@ -3493,7 +3493,7 @@ namespace Opc.Ua.Server
             MasterNodeManager? master = null;
             try
             {
-                master = new MasterNodeManager(server, configuration, null, initialFactories);
+                master = new MasterNodeManager(server, configuration, initialFactories);
                 IMasterNodeManager result = await new ValueTask<IMasterNodeManager>(master)
                     .ConfigureAwait(false);
                 master = null;
@@ -4069,7 +4069,7 @@ namespace Opc.Ua.Server
             bool OwnsProvider);
 
         /// <summary>
-        /// The interval at which the <see cref="ConfigurationNodeManager"/>
+        /// The interval at which the <see cref="ServerConfigurationService"/>
         /// re-evaluates the certificate-expiration and TrustList-staleness
         /// alarms (OPC 10000-12 §7.8.3) once the server is running.
         /// </summary>

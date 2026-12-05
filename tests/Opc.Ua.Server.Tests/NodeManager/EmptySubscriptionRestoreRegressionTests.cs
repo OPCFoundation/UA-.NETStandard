@@ -29,14 +29,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (queueFactory)
             {
                 server.SetupGet(value => value.IsRunning).Returns(false);
+                IServerNodeManager serverNodeManager = Mock.Of<IServerNodeManager>(
+                    value => value.Diagnostics == server.Object.Diagnostics &&
+                        value.Capabilities == server.Object.Capabilities);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(serverNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-                server.SetupGet(value => value.DiagnosticsNodeManager)
-                    .Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                server.SetupGet(value => value.ServerNodeManager)
+                    .Returns(serverNodeManager);
 
                 var stored = new StoredSubscription
                 {
@@ -75,7 +76,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         MaxDurableSubscriptionLifetimeInHours = 24
                     }
                 };
-                using var master = new MasterNodeManager(server.Object, configuration, null, [], null);
+                using var master = new MasterNodeManager(server.Object, configuration, [], null);
                 server.SetupGet(value => value.NodeManager).Returns(master);
                 using var manager = new SubscriptionManager(server.Object, configuration, new FakeTimeProvider());
 

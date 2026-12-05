@@ -52,7 +52,7 @@ namespace Opc.Ua.PubSub.Server.Internal
 
         private readonly IPubSubApplication m_application;
         private readonly IPubSubDiagnostics m_diagnostics;
-        private readonly IDiagnosticsNodeManager m_diagnosticsNodeManager;
+        private readonly IServerNodeManager m_diagnosticsNodeManager;
         private readonly PubSubDiagnosticsExposure m_exposure;
         private readonly ILogger m_logger;
         private readonly Lock m_gate = new();
@@ -74,7 +74,7 @@ namespace Opc.Ua.PubSub.Server.Internal
         public PubSubStatusBinding(
             IPubSubApplication application,
             IPubSubDiagnostics diagnostics,
-            IDiagnosticsNodeManager diagnosticsNodeManager,
+            IServerNodeManager diagnosticsNodeManager,
             PubSubDiagnosticsExposure exposure,
             ITelemetryContext telemetry)
         {

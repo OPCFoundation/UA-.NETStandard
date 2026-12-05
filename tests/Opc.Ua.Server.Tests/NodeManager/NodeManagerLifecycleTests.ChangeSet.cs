@@ -2225,17 +2225,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Data.TypeTree.AddSubtype(DataTypeIds.BaseDataType, NodeId.Null);
                 Data.TypeTree.AddSubtype(DataTypeIds.Structure, DataTypeIds.BaseDataType);
                 var mainFactory = new Mock<IMainNodeManagerFactory>();
-                var configurationNodeManager = new Mock<IConfigurationNodeManager>();
-                configurationNodeManager.As<IDiagnosticsNodeManager>()
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager
                     .Setup(value => value.FindPredefinedNode<ServerObjectState>(ObjectIds.Server))
                     .Returns(new ServerObjectState(null));
-                mainFactory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(configurationNodeManager.Object);
-                mainFactory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
+                serverNodeManager.SetupGet(value => value.Diagnostics)
+                    .Returns(new Mock<IServerDiagnostics>().Object);
+                serverNodeManager.SetupGet(value => value.Capabilities)
+                    .Returns(new Mock<IServerCapabilitiesRegistry>().Object);
+                mainFactory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(serverNodeManager.Object);
                 Data.SetMainNodeManagerFactory(mainFactory.Object);
                 ServingManager = CreateManager(DeterministicServerMock.TestNamespaceUri);
-                Master = new MasterNodeManager(Data, configuration, null, [ServingManager.Object], null);
+                Master = new MasterNodeManager(Data, configuration, [ServingManager.Object], null);
                 Data.SetNodeManager(Master);
                 var host = new Mock<INodeManagerLifecycleHost>(MockBehavior.Strict);
                 m_host = host;

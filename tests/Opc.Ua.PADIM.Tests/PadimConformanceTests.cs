@@ -729,7 +729,7 @@ namespace Opc.Ua.PADIM.Tests
                 Does.Contain(new QualifiedName("PA-DIM Nano Embedded")));
 
             BaseVariableState profileArray =
-                m_manager.Server.DiagnosticsNodeManager.FindPredefinedNode<BaseVariableState>(
+                m_manager.Server.ServerNodeManager.FindPredefinedNode<BaseVariableState>(
                     Opc.Ua.VariableIds.Server_ServerCapabilities_ServerProfileArray);
             Assert.That(profileArray.Value.TryGetValue(out ArrayOf<string> originalProfiles), Is.True);
             try
@@ -893,7 +893,7 @@ namespace Opc.Ua.PADIM.Tests
             SetIdentity(device);
             device.BindValue(device.State.DeviceHealth!, "health", new Mock<IPadimValueProvider>().Object);
             BaseVariableState profileArray =
-                m_manager.Server.DiagnosticsNodeManager.FindPredefinedNode<BaseVariableState>(
+                m_manager.Server.ServerNodeManager.FindPredefinedNode<BaseVariableState>(
                     Opc.Ua.VariableIds.Server_ServerCapabilities_ServerProfileArray);
             Assert.That(profileArray.Value.TryGetValue(out ArrayOf<string> originalProfiles), Is.True);
             try

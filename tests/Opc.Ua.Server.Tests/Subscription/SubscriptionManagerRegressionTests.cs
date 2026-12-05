@@ -35,8 +35,12 @@ namespace Opc.Ua.Server.Tests
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
             m_nodeManagerMock = new Mock<IMasterNodeManager>();
-            var diagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
-            diagnosticsNodeManager
+            var diagnostics = new Mock<IServerDiagnostics>();
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(d => d.Diagnostics).Returns(diagnostics.Object);
+            serverNodeManager.Setup(d => d.Capabilities).Returns(capabilities.Object);
+            diagnostics
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
@@ -44,7 +48,9 @@ namespace Opc.Ua.Server.Tests
                 .ReturnsAsync(new NodeId(1));
 
             m_serverMock.Setup(s => s.Telemetry).Returns(m_telemetry);
-            m_serverMock.Setup(s => s.DiagnosticsNodeManager).Returns(diagnosticsNodeManager.Object);
+            m_serverMock.Setup(s => s.ServerNodeManager).Returns(serverNodeManager.Object);
+            m_serverMock.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
+            m_serverMock.Setup(s => s.Capabilities).Returns(capabilities.Object);
             m_serverMock.Setup(s => s.NodeManager).Returns(m_nodeManagerMock.Object);
             m_serverMock.Setup(s => s.MonitoredItemQueueFactory)
                 .Returns(new Mock<IMonitoredItemQueueFactory>().Object);
@@ -213,13 +219,13 @@ namespace Opc.Ua.Server.Tests
             using (queueFactory)
             {
                 server.SetupGet(value => value.IsRunning).Returns(false);
-                server.SetupGet(value => value.DiagnosticsNodeManager)
-                    .Returns(Mock.Of<IDiagnosticsNodeManager>());
+                IServerNodeManager serverNodeManager = Mock.Of<IServerNodeManager>(
+                    value => value.Diagnostics == server.Object.Diagnostics &&
+                        value.Capabilities == server.Object.Capabilities);
+                server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(Mock.Of<IConfigurationNodeManager>());
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(Mock.Of<ICoreNodeManager>());
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(serverNodeManager);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var stored = new StoredSubscription
                 {
@@ -249,7 +255,7 @@ namespace Opc.Ua.Server.Tests
                         MaxDurableSubscriptionLifetimeInHours = 24
                     }
                 };
-                using var master = new MasterNodeManager(server.Object, configuration, null, [], null);
+                using var master = new MasterNodeManager(server.Object, configuration, [], null);
                 server.SetupGet(value => value.NodeManager).Returns(master);
                 using var manager = new SubscriptionManager(server.Object, configuration, clock);
 

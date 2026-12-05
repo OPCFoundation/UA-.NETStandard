@@ -78,7 +78,7 @@ namespace Opc.Ua.Server
     /// §7.10.9.
     /// </summary>
     /// <remarks>
-    /// The context is built by <see cref="ConfigurationNodeManager"/> from
+    /// The context is built by <see cref="ServerConfigurationService"/> from
     /// the running server after the <c>ApplyChanges</c> response has been
     /// flushed, so the handler stays free of any direct server dependency
     /// and remains trivially injectable and testable.
@@ -132,7 +132,7 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <see cref="ConfigurationNodeManager"/> creates a private
+    /// <see cref="ServerConfigurationService"/> creates a private
     /// <see cref="PushConfigurationTrustListEffectHandler"/> by default;
     /// hosts that need to observe or customize the effect behavior can
     /// supply their own via dependency injection or direct construction.

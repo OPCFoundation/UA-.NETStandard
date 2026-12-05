@@ -24,20 +24,35 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         public static Mock<IServerInternal> Create(
             out MonitoredItemQueueFactory queueFactory,
-            TimeProvider? timeProvider = null)
+            TimeProvider? timeProvider = null,
+            ArrayOf<RolePermissionType> namespaceDefaultRolePermissions = default)
         {
             var mockServer = new Mock<IServerInternal>();
+            if (!namespaceDefaultRolePermissions.IsEmpty)
+            {
+                mockServer.As<IServerNamespaceDefaultPermissionsProvider>()
+                    .SetupGet(server => server.NamespaceDefaultRolePermissions)
+                    .Returns(namespaceDefaultRolePermissions);
+            }
             if (timeProvider != null)
             {
                 mockServer.As<ITimeProviderProvider>().SetupGet(server => server.TimeProvider).Returns(timeProvider);
             }
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
+            var mockDiagnostics = new Mock<IServerDiagnostics>();
+            var mockCapabilities = new Mock<IServerCapabilitiesRegistry>();
+            mockServerNodeManager.Setup(manager => manager.Diagnostics).Returns(mockDiagnostics.Object);
+            mockServerNodeManager.Setup(manager => manager.Capabilities).Returns(mockCapabilities.Object);
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
             NamespaceMetadataNode? noMetadata = null;
-            mockConfigurationNodeManager.As<INamespaceMetadataSnapshot>()
+            mockNamespaceMetadata.As<INamespaceMetadataSnapshot>()
                 .Setup(manager => manager.TryGetNamespaceMetadataState(It.IsAny<ushort>(), out noMetadata))
                 .Returns(true);
-            var mockCoreNodeManager = new Mock<ICoreNodeManager>();
+            mockServerNodeManager.Setup(manager => manager.NamespaceMetadata)
+                .Returns(mockNamespaceMetadata.Object);
+            mockServerNodeManager.Setup(manager => manager.ServerConfiguration)
+                .Returns((IServerConfigurationService?)null);
 
             var namespaceTable = new NamespaceTable();
             namespaceTable.Append(TestNamespaceUri);
@@ -47,12 +62,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
-            mockServer.Setup(s => s.CoreNodeManager).Returns(mockCoreNodeManager.Object);
             mockServer.Setup(s => s.IsRunning).Returns(true);
-            mockMasterNodeManager.Setup(m => m.ConfigurationNodeManager)
-                .Returns(mockConfigurationNodeManager.Object);
-            mockMasterNodeManager.Setup(m => m.CoreNodeManager)
-                .Returns(mockCoreNodeManager.Object);
+            mockServer.Setup(s => s.ServerNodeManager).Returns(mockServerNodeManager.Object);
+            mockServer.Setup(s => s.Diagnostics).Returns(mockDiagnostics.Object);
+            mockServer.Setup(s => s.Capabilities).Returns(mockCapabilities.Object);
+            mockServer.Setup(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
+            mockServer.Setup(s => s.ServerConfiguration).Returns((IServerConfigurationService?)null);
+            mockMasterNodeManager.Setup(m => m.ServerNodeManager)
+                .Returns(mockServerNodeManager.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
@@ -84,15 +101,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ArrayOf<IAsyncNodeManager> managers)
         {
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(server.Object.CoreNodeManager);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(server.Object.NodeManager.ServerNodeManager!);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var master = new MasterNodeManager(
                 server.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                null,
                 managers.ToList(),
                 null);
             server.SetupGet(value => value.NodeManager).Returns(master);
@@ -109,9 +123,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var master = (MasterNodeManager)server.NodeManager;
             if (!MasterNodeManager.TryCaptureSourceEmission(
-                server, master.CoreNodeManager!, out var probe, isGlobalServerEventSink: true))
+                server, master.ServerNodeManager!, out var probe, isGlobalServerEventSink: true))
             {
-                throw new InvalidOperationException("The serving core event source unexpectedly refused the probe.");
+                throw new InvalidOperationException("The serving server event source unexpectedly refused the probe.");
             }
             using var admission = probe;
             return ReferenceEquals(probe?.Generation.NodeManager, source);
@@ -125,8 +139,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort namespaceIndex,
             NamespaceMetadataState? metadata)
         {
-            Mock<IConfigurationNodeManager> configuration = Mock.Get(
-                server.Object.NodeManager.ConfigurationNodeManager!);
+            Mock<INamespaceMetadataService> configuration = Mock.Get(
+                server.Object.NamespaceMetadata!);
             NamespaceMetadataNode? node = NamespaceMetadataNode.From(metadata);
             configuration.As<INamespaceMetadataSnapshot>()
                 .Setup(manager => manager.TryGetNamespaceMetadataState(namespaceIndex, out node))
@@ -197,9 +211,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             server.SetupGet(s => s.IsRunning).Returns(() => template.IsRunning);
             server.SetupGet(s => s.Auditing).Returns(() => template.Auditing);
             server.SetupGet(s => s.NodeManager).Returns(() => manager!);
-            server.SetupGet(s => s.CoreNodeManager).Returns(() => manager?.CoreNodeManager!);
-            server.SetupGet(s => s.ConfigurationNodeManager).Returns(() => manager?.ConfigurationNodeManager!);
-            server.SetupGet(s => s.DiagnosticsNodeManager).Returns(() => manager?.DiagnosticsNodeManager!);
+            server.SetupGet(s => s.ServerConfiguration)
+                .Returns(() => manager?.ServerNodeManager?.ServerConfiguration);
+            server.SetupGet(s => s.NamespaceMetadata)
+                .Returns(() => manager?.ServerNodeManager?.NamespaceMetadata);
+            server.SetupGet(s => s.ServerNodeManager).Returns(() => manager?.ServerNodeManager!);
+            server.SetupGet(s => s.Diagnostics).Returns(() => manager?.ServerNodeManager?.Diagnostics!);
+            server.SetupGet(s => s.Capabilities).Returns(() => manager?.ServerNodeManager?.Capabilities!);
             server.SetupGet(s => s.MainNodeManagerFactory)
                 .Returns(new MainNodeManagerFactory(configuration, server.Object));
             var systemContext = new ServerSystemContext(server.Object);
@@ -229,7 +247,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             configure?.Invoke(server);
 
             manager = new MasterNodeManager(
-                server.Object, configuration, null,
+                server.Object, configuration,
                 additionalAsyncManagers.ToArray(), additionalManagers.ToArray());
             return manager;
         }

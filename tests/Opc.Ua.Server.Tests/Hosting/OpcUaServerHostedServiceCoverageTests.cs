@@ -591,6 +591,46 @@ namespace Opc.Ua.Server.Tests.Hosting
                 Throws.TypeOf<ArgumentOutOfRangeException>());
         }
 
+        /// <summary>
+        /// A server that hosts no push configuration starts when no KeyCredential push subject
+        /// is registered.
+        /// </summary>
+        [Test]
+        public async Task KeyCredentialPushBindingWithoutSubjectsNeedsNoPushConfigurationAsync()
+        {
+            var server = new Mock<IServerInternal>(MockBehavior.Strict);
+
+            await Assert.ThatAsync(
+                () => OpcUaServerHostedService.BindKeyCredentialPushAsync(server.Object, [], CancellationToken.None),
+                Throws.Nothing).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A registered subject binds to the push configuration, and fails clearly when the
+        /// server hosts none.
+        /// </summary>
+        [Test]
+        public async Task KeyCredentialPushBindingUsesPushConfigurationForRegisteredSubjectAsync()
+        {
+            var subject = new KeyCredentialPushSubject(Mock.Of<IKeyCredentialStore>());
+
+            var withoutPush = new Mock<IServerInternal>();
+            withoutPush.SetupGet(value => value.ServerConfiguration).Returns((IServerConfigurationService?)null);
+            await Assert.ThatAsync(
+                () => OpcUaServerHostedService.BindKeyCredentialPushAsync(
+                    withoutPush.Object, [subject], CancellationToken.None),
+                Throws.InvalidOperationException).ConfigureAwait(false);
+
+            var push = new Mock<IServerConfigurationService>();
+            push.Setup(value => value.BindKeyCredentialPushAsync(subject, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask());
+            var withPush = new Mock<IServerInternal>();
+            withPush.SetupGet(value => value.ServerConfiguration).Returns(push.Object);
+            await OpcUaServerHostedService.BindKeyCredentialPushAsync(
+                withPush.Object, [subject], CancellationToken.None).ConfigureAwait(false);
+            push.Verify(value => value.BindKeyCredentialPushAsync(subject, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         private static void ConfigureHostedOptions(OpcUaServerOptions options, string applicationName)
         {
             string testRoot = System.IO.Path.Combine(
