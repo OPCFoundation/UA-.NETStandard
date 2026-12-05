@@ -698,7 +698,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         [new ReadValueId { NodeId = child, AttributeId = Attributes.NodeClass }],
                         CancellationToken.None).ConfigureAwait(false);
                     Assert.That(hidden.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
-                    Assert.That(() => candidate.BindPreparedRegistrations([harness.RegistryRegistration]),
+                    Assert.That(() => ((IWotPreparedViewRegistrationBinding)candidate).BindPreparedRegistrations(
+                        [harness.RegistryRegistration]),
                         Throws.ArgumentException);
                     if (publish)
                     {
@@ -981,6 +982,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WotRegistrySnapshot snapshot = harness.Registry.Current;
             var factory = new BlockingSourceFactory();
             var views = new Mock<IWotPreparedViewPublication>();
+            Mock<IWotPreparedViewRegistrationBinding> binding = views.As<IWotPreparedViewRegistrationBinding>();
             ArrayOf<LifecycleChange> changes = [LifecycleChange.Add(factory)];
             views.SetupGet(value => value.Changes).Returns(changes);
 
@@ -993,7 +995,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             Assert.That(harness.Registrations, Is.EqualTo(registrations));
             Assert.That(harness.Registry.Current, Is.SameAs(snapshot));
-            views.Verify(value => value.BindPreparedRegistrations(It.IsAny<ArrayOf<NodeManagerRegistration>>()),
+            binding.Verify(value => value.BindPreparedRegistrations(It.IsAny<ArrayOf<NodeManagerRegistration>>()),
                 Times.Never);
             ReadResponse hidden = await harness.Session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                 [new ReadValueId { NodeId = factory.Created.Identity("First"), AttributeId = Attributes.NodeClass }],
@@ -1903,8 +1905,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public async Task<NodeManagerRegistration> PublishCanonicalAsync(
                 WotCanonicalViewState state, NodeManagerRegistration? previous = null)
             {
-                IAsyncNodeManagerFactory factory = WotProjectionViewBuilder.CreateCanonicalNodeManagerFactory(
-                    state, previous);
+                IAsyncNodeManagerFactory factory = previous is null
+                    ? WotProjectionViewBuilder.CreateCanonicalNodeManagerFactory(state)
+                    : WotProjectionViewBuilder.CreateCanonicalNodeManagerFactory(state, previous);
                 ILifecycleCapture capture = m_server!.NodeManagerLifecycle.CaptureChanges();
                 await using ILifecycleWriter writer = await capture.BeginAsync().ConfigureAwait(false);
                 if (previous is not null && !IsCurrent(previous))

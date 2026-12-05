@@ -13,9 +13,9 @@ namespace Opc.Ua.Server
     /// Prepare an addition, replacement, removal, or batch with
     /// <see cref="PrepareAsync"/>, then commit
     /// the returned owner. Commit waits through reconciliation and readiness, but not generation drain.
-    /// Its result describes the authoritative published revision, registrations, slots, post-commit
-    /// failures, and asynchronous retirement. Dispose an uncommitted owner to release its candidates.
-    /// Callback re-entry uses <see cref="INodeManagerCallbackLifecycle"/> when admission must be passed explicitly.
+    /// Its result describes the authoritative published revision, slots, post-commit failures, and
+    /// asynchronous retirement. Dispose an uncommitted owner to release its candidates.
+    /// Use <see cref="NodeManagerSlot.TryGetCurrent"/> to inspect the live generation of a slot.
     /// Capture revisions before acquiring application inputs with <see cref="CaptureChanges"/>.
     /// A writer advances its evidence only through its own commits; stale work never retries factories or decisions.
     /// </remarks>
@@ -31,13 +31,6 @@ namespace Opc.Ua.Server
         /// Built-in diagnostics, configuration, and core NodeManagers are excluded.
         /// </summary>
         ArrayOf<NodeManagerSlot> Slots { get; }
-
-        /// <summary>
-        /// Gets a snapshot of live application registrations, including managers composed before startup.
-        /// Built-in diagnostics, configuration, and core NodeManagers are excluded.
-        /// These inspection handles are strong; prepared and committed results expose weak snapshots.
-        /// </summary>
-        ArrayOf<NodeManagerRegistration> Registrations { get; }
 
         /// <summary>
         /// Gets whether the server has started its ordered shutdown sequence.
@@ -66,8 +59,15 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Captures and prepares lifecycle changes from callbacks with explicitly supplied admission.
     /// </summary>
-    public interface INodeManagerCallbackLifecycle : INodeManagerLifecycle
+    internal interface INodeManagerCallbackLifecycle : INodeManagerLifecycle
     {
+        /// <summary>
+        /// Gets a snapshot of live application registrations, including managers composed before startup.
+        /// Built-in diagnostics, configuration, and core NodeManagers are excluded.
+        /// These inspection handles are strong; prepared and committed results expose weak snapshots.
+        /// </summary>
+        ArrayOf<NodeManagerRegistration> Registrations { get; }
+
         /// <summary>
         /// Captures changes using the readiness initializer's explicit admission.
         /// </summary>

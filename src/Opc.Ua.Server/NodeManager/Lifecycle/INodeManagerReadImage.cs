@@ -20,7 +20,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Provides live published application state. Use the context-aware extension to select a request's view.
     /// </summary>
-    public interface INodeManagerReadImageSource
+    internal interface INodeManagerReadImageSource
     {
         /// <summary>
         /// Gets the image for an exact owner, or null when no state has been published for that owner.
@@ -33,7 +33,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Selects immutable application state through an explicit request view.
     /// </summary>
-    public static class NodeManagerReadImageExtensions
+    internal static class NodeManagerReadImageExtensions
     {
         /// <summary>
         /// Gets the visible owners from the request's routing image, or live owners without a request pin.

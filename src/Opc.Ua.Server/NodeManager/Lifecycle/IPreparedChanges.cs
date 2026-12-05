@@ -41,15 +41,6 @@ namespace Opc.Ua.Server
             ArrayOf<LifecycleChange> changes, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Prepares typed immutable metadata for live owners without replacing their managers.
-        /// </summary>
-        /// <param name="images">The immutable generation-owned images.</param>
-        /// <param name="cancellationToken">Cancels preparation.</param>
-        /// <returns>The unpublished metadata unit.</returns>
-        ValueTask<IPreparedChanges> PrepareReadImagesAsync(
-            ArrayOf<INodeManagerReadImage> images, CancellationToken cancellationToken = default);
-
-        /// <summary>
         /// Inspects and validates private candidates, then joins their cleanup without publishing.
         /// A retained inspection view cannot commit or access candidates after inspection ends.
         /// </summary>
@@ -75,28 +66,9 @@ namespace Opc.Ua.Server
         ArrayOf<NodeManagerSlot> Slots { get; }
 
         /// <summary>
-        /// Gets weak candidate registration snapshots in addition/replacement order.
-        /// </summary>
-        ArrayOf<NodeManagerRegistrationSnapshot> Registrations { get; }
-
-        /// <summary>
         /// Gets whether this unit crossed the routing publication commit point.
         /// </summary>
         bool IsCommitted { get; }
-
-        /// <summary>
-        /// Binds immutable metadata once per slot before consumption.
-        /// The exact owner must be a candidate or an unchanged live generation in the resulting view.
-        /// </summary>
-        /// <param name="slot">The slot that remains in the resulting view.</param>
-        /// <param name="metadata">The generation-owned immutable image.</param>
-        void SetMetadata(NodeManagerSlot slot, INodeManagerReadImage metadata);
-
-        /// <summary>
-        /// Binds immutable metadata using its exact owner's registered slot.
-        /// </summary>
-        /// <param name="metadata">The candidate or unchanged live owner's immutable image.</param>
-        void SetMetadata(INodeManagerReadImage metadata);
 
         /// <summary>
         /// Decides and publishes once, returning reconciliation and independent retirement status.
@@ -128,6 +100,47 @@ namespace Opc.Ua.Server
             Func<CancellationToken, ValueTask>? decideAsync,
             Action publishCommittedState,
             CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>
+    /// Adds read-image preparation, which only the server and its friend assemblies use, to a writer.
+    /// </summary>
+    internal interface IInternalLifecycleWriter : ILifecycleWriter
+    {
+        /// <summary>
+        /// Prepares typed immutable metadata for live owners without replacing their managers.
+        /// </summary>
+        /// <param name="images">The immutable generation-owned images.</param>
+        /// <param name="cancellationToken">Cancels preparation.</param>
+        /// <returns>The unpublished metadata unit.</returns>
+        ValueTask<IPreparedChanges> PrepareReadImagesAsync(
+            ArrayOf<INodeManagerReadImage> images, CancellationToken cancellationToken = default);
+    }
+
+    /// <summary>
+    /// Adds the read-image, registration and decision-context members that only the server and its
+    /// friend assemblies use to prepared changes.
+    /// </summary>
+    internal interface IInternalPreparedChanges : IPreparedChanges
+    {
+        /// <summary>
+        /// Gets weak candidate registration snapshots in addition/replacement order.
+        /// </summary>
+        ArrayOf<NodeManagerRegistrationSnapshot> Registrations { get; }
+
+        /// <summary>
+        /// Binds immutable metadata once per slot before consumption.
+        /// The exact owner must be a candidate or an unchanged live generation in the resulting view.
+        /// </summary>
+        /// <param name="slot">The slot that remains in the resulting view.</param>
+        /// <param name="metadata">The generation-owned immutable image.</param>
+        void SetMetadata(NodeManagerSlot slot, INodeManagerReadImage metadata);
+
+        /// <summary>
+        /// Binds immutable metadata using its exact owner's registered slot.
+        /// </summary>
+        /// <param name="metadata">The candidate or unchanged live owner's immutable image.</param>
+        void SetMetadata(INodeManagerReadImage metadata);
 
         /// <summary>
         /// Commits with a durable decision that can identify its own reservation when calling back into the host.
@@ -168,7 +181,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Identifies a durable decision without owning its writer, server, or routing image.
     /// </summary>
-    public sealed class NodeManagerDecisionContext
+    internal sealed class NodeManagerDecisionContext
     {
         internal NodeManagerDecisionContext(Guid writerId)
         {
@@ -371,7 +384,7 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// The authoritative committed revision with weak registration views and non-owning status tickets.
+    /// The authoritative committed revision with its slots and non-owning status tickets.
     /// </summary>
     public sealed class LifecycleResult
     {
@@ -386,7 +399,8 @@ namespace Opc.Ua.Server
             ArrayOf<NodeManagerSlot> slots,
             Task retirement,
             GenerationReconciler.Reconciliation? reconciliation = null,
-            ArrayOf<NodeManagerGenerationSnapshot> publishedSlots = default)
+            ArrayOf<NodeManagerGenerationSnapshot> publishedSlots = default,
+            ArrayOf<NodeManagerSlot> changedSlots = default)
         {
             Registrations = registrations;
             RetiredCount = retired;
@@ -394,6 +408,7 @@ namespace Opc.Ua.Server
             Revision = revision;
             Slots = slots;
             PublishedSlots = publishedSlots;
+            ChangedSlots = changedSlots;
             Retired = retirement ?? throw new ArgumentNullException(nameof(retirement));
             m_reconciliation = reconciliation;
         }
@@ -401,7 +416,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets weak snapshots of committed additions and replacements.
         /// </summary>
-        public ArrayOf<NodeManagerRegistrationSnapshot> Registrations { get; }
+        internal ArrayOf<NodeManagerRegistrationSnapshot> Registrations { get; }
 
         /// <summary>
         /// Gets the number of old generations cleaned up before this result was created.
@@ -424,9 +439,15 @@ namespace Opc.Ua.Server
         public ArrayOf<NodeManagerSlot> Slots { get; }
 
         /// <summary>
+        /// Gets the slots this commit targeted, in change order, including additions and removals.
+        /// An addition's slot identifies the new NodeManager for later replacement or removal.
+        /// </summary>
+        public ArrayOf<NodeManagerSlot> ChangedSlots { get; }
+
+        /// <summary>
         /// Gets generation snapshots at publication, unaffected by later slot replacement.
         /// </summary>
-        public ArrayOf<NodeManagerGenerationSnapshot> PublishedSlots { get; }
+        internal ArrayOf<NodeManagerGenerationSnapshot> PublishedSlots { get; }
 
         /// <summary>
         /// Gets physical retirement completion, including earlier failed attempts after eventual cleanup.
@@ -436,7 +457,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets physical retirement completion independently of reconciliation.
         /// </summary>
-        public NodeManagerRetirementStatus RetirementStatus => Retired.Status switch
+        internal NodeManagerRetirementStatus RetirementStatus => Retired.Status switch
         {
             TaskStatus.RanToCompletion => NodeManagerRetirementStatus.Completed,
             TaskStatus.Faulted => NodeManagerRetirementStatus.CompletedWithFailure,
@@ -467,7 +488,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Describes physical retirement completion, not publication outcome.
     /// </summary>
-    public enum NodeManagerRetirementStatus
+    internal enum NodeManagerRetirementStatus
     {
         /// <summary>
         /// An old generation is still waiting for drain or cleanup.
