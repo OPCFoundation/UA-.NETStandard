@@ -1018,12 +1018,8 @@ namespace Alarms
                 CallMethodRequest methodToCall = operation.Request;
 
                 // the handle the dispatcher routed the call by.
-                NodeHandle? initialHandle = operation.Handle switch
-                {
-                    NodeHandle nodeHandle => nodeHandle,
-                    NodeState node => new NodeHandle(node.NodeId, node),
-                    _ => null
-                };
+                NodeHandle? initialHandle = operation.Handle
+                    ?? (operation.Node is { } node ? new NodeHandle(node.NodeId, node) : null);
 
                 if (initialHandle == null)
                 {

@@ -87,7 +87,7 @@ namespace Opc.Ua.Server
                 return ServiceResult.Good;
             }
             using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
-            (object? handle, IAsyncNodeManager? source) = await GetManagerHandleAsync(
+            (NodeHandle? handle, IAsyncNodeManager? source) = await GetManagerHandleAsync(
                 context, state.OriginNodeId.IsNull ? state.NodeId : state.OriginNodeId, cancellationToken)
                 .ConfigureAwait(false);
             if (handle is null || source is null)
@@ -204,14 +204,14 @@ namespace Opc.Ua.Server
                 {
                     IDisposable currentRequest = historyRequest ??
                         throw new InvalidOperationException("The history request is unavailable.");
-                    object? handle = await generation.NodeManager.GetManagerHandleAsync(node.NodeId, cancellationToken)
+                    NodeHandle? handle = await generation.NodeManager.GetManagerHandleAsync(node.NodeId, cancellationToken)
                         .ConfigureAwait(false);
                     if (handle is null)
                     {
                         return (result, StatusCodes.BadNodeIdUnknown);
                     }
                     var batch = new OperationBatch<HistoryReadValueId, HistoryReadResult>(
-                        [node], [handle], results!, errors);
+                        [node], [handle], null, results!, errors);
                     using IDisposable historyDispatch = holder.BeginHistoryDispatch(currentRequest, generation);
                     // Each callback gets its own context so work it leaves running keeps this callback's flow.
                     using (var callbackContext = new OperationContext(

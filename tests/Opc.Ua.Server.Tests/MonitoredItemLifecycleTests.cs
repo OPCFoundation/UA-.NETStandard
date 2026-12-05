@@ -194,8 +194,8 @@ namespace Opc.Ua.Server.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var originalManager = new Mock<IAsyncNodeManager>();
             var reboundManager = new Mock<IAsyncNodeManager>();
-            object originalHandle = new();
-            object reboundHandle = new();
+            NodeHandle originalHandle = new();
+            NodeHandle reboundHandle = new();
             using MonitoredItem item = CreateMonitoredItem(
                 telemetry,
                 nodeManager: originalManager.Object,
@@ -234,7 +234,7 @@ namespace Opc.Ua.Server.Tests
             item.QueueValue(new DataValue(new Variant(1), StatusCodes.Good), ServiceResult.Good);
             Queue<MonitoredItemNotification> firstEpoch = Publish(item, telemetry, 2, out _);
 
-            lifecycle.BindSource(reboundManager.Object, new object());
+            lifecycle.BindSource(reboundManager.Object, new NodeHandle());
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
             Queue<MonitoredItemNotification> secondEpoch = Publish(item, telemetry, 1, out _);
 
@@ -271,7 +271,7 @@ namespace Opc.Ua.Server.Tests
             using var restored = new MonitoredItem(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                new NodeHandle(),
                 stored);
             var restoredLifecycle = (IMonitoredItemGenerationBinding)restored;
 
@@ -303,7 +303,7 @@ namespace Opc.Ua.Server.Tests
             using var restored = new MonitoredItem(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                new NodeHandle(),
                 stored);
             var restoredLifecycle = (IMonitoredItemGenerationBinding)restored;
 
@@ -334,7 +334,7 @@ namespace Opc.Ua.Server.Tests
             item.QueueValue(
                 new DataValue(new Variant(1), StatusCodes.Good),
                 ServiceResult.Good);
-            lifecycle.BindSource(reboundManager.Object, new object());
+            lifecycle.BindSource(reboundManager.Object, new NodeHandle());
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
             item.QueueValue(
                 new DataValue(new Variant(2), StatusCodes.Good),
@@ -1074,7 +1074,7 @@ namespace Opc.Ua.Server.Tests
             bool discardOldest = true,
             MonitoringMode monitoringMode = MonitoringMode.Reporting,
             IAsyncNodeManager? nodeManager = null,
-            object? managerHandle = null,
+            NodeHandle? managerHandle = null,
             MonitoringFilter? filter = null,
             double samplingInterval = 1000)
         {

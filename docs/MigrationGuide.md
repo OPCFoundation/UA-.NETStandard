@@ -164,6 +164,7 @@ The service methods of `IAsyncNodeManager` and `AsyncCustomNodeManager`
 `HistoryUpdateAsync` and the monitored-item methods) receive only that
 manager's operations as `ReadOnlyMemory<…Operation>`, and the `Processed`
 claim flag and `ReadValueId.Handle` are removed from the request types.
+Node manager handles are typed as `NodeHandle` instead of `object`.
 Managers that only override per-node hooks usually need no change. See
 [Node managers in 2.1](migrate/2.1/node-managers.md).
 

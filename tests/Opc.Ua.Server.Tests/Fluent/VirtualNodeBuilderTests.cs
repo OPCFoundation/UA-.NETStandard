@@ -669,15 +669,15 @@ namespace Opc.Ua.Server.Tests.Fluent
                         Fail(token);
                     }
                     return nodes.TryGetValue(id, out BaseObjectState? node)
-                        ? new ValueTask<object?>(node)
+                        ? new ValueTask<NodeHandle?>(new NodeHandle(node.NodeId, node))
                         : throw new AssertionException($"Unexpected external node {id}.");
                 });
             external.Setup(value => value.GetNodeMetadataAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(),
+                    It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, object handle, BrowseResultMask _, CancellationToken token) =>
+                .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, CancellationToken token) =>
                 {
-                    var node = (BaseObjectState)handle;
+                    var node = (BaseObjectState)handle.Node;
                     if (node.NodeId == branches[1])
                     {
                         failedBranchMetadataRead = true;
@@ -690,7 +690,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     {
                         Fail(token);
                     }
-                    return new ValueTask<NodeMetadata?>(new NodeMetadata(node, node.NodeId)
+                    return new ValueTask<NodeMetadata?>(new NodeMetadata(handle, node.NodeId)
                     {
                         NodeClass = NodeClass.Object,
                         BrowseName = node.BrowseName,
@@ -699,12 +699,12 @@ namespace Opc.Ua.Server.Tests.Fluent
                     });
                 });
             external.Setup(value => value.TranslateBrowsePathAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(), It.IsAny<RelativePathElement>(),
+                    It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<RelativePathElement>(),
                     It.IsAny<IList<ExpandedNodeId>>(), It.IsAny<IList<NodeId>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, object handle, RelativePathElement element,
+                .Returns((OperationContext _, NodeHandle handle, RelativePathElement element,
                     IList<ExpandedNodeId> targets, IList<NodeId> _, CancellationToken token) =>
                 {
-                    var node = (BaseObjectState)handle;
+                    var node = (BaseObjectState)handle.Node;
                     translated.Add(node.NodeId);
                     Assert.That(element.TargetName, Is.EqualTo(leafName),
                         "The external manager must be reached for the second relative element.");
@@ -1331,7 +1331,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     new ValueTask<NodeState?>((NodeState?)null));
             await manager.Builder.SealAsync().ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(requestedId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(requestedId).ConfigureAwait(false))!;
             Assert.That(handle, Is.Null);
         }
 
@@ -1734,7 +1734,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             bool browse,
             CancellationToken cancellationToken)
         {
-            object handle = (await manager.GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false)
+            NodeHandle handle = (await manager.GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false)
                 ?? throw new AssertionException("The registered virtual source must have a manager handle."))!;
             if (browse)
             {

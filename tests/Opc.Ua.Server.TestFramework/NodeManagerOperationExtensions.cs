@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.TestFramework
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveAsync(manager, nodesToRead, r => r.NodeId, cancellationToken)
+            NodeHandle?[] handles = await ResolveAsync(manager, nodesToRead, r => r.NodeId, cancellationToken)
                 .ConfigureAwait(false);
             ReadOperation[] operations = NodeManagerOperations.CreateRead(
                 nodesToRead, handles, out DataValue[] results, out ServiceResult[] resultErrors);
@@ -61,7 +61,7 @@ namespace Opc.Ua.Server.TestFramework
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveAsync(manager, nodesToWrite, r => r.NodeId, cancellationToken)
+            NodeHandle?[] handles = await ResolveAsync(manager, nodesToWrite, r => r.NodeId, cancellationToken)
                 .ConfigureAwait(false);
             WriteOperation[] operations = NodeManagerOperations.CreateWrite(
                 nodesToWrite, handles, out ServiceResult[] resultErrors);
@@ -81,7 +81,7 @@ namespace Opc.Ua.Server.TestFramework
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveAsync(manager, methodsToCall, r => r.ObjectId, cancellationToken)
+            NodeHandle?[] handles = await ResolveAsync(manager, methodsToCall, r => r.ObjectId, cancellationToken)
                 .ConfigureAwait(false);
             CallOperation[] operations = NodeManagerOperations.CreateCall(
                 methodsToCall, handles, out CallMethodResult[] callResults, out ServiceResult[] resultErrors);
@@ -114,7 +114,7 @@ namespace Opc.Ua.Server.TestFramework
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveAsync(manager, nodesToRead, r => r.NodeId, cancellationToken)
+            NodeHandle?[] handles = await ResolveAsync(manager, nodesToRead, r => r.NodeId, cancellationToken)
                 .ConfigureAwait(false);
             HistoryReadOperation[] operations = NodeManagerOperations.CreateHistoryRead(
                 nodesToRead, handles, out HistoryReadResult[] readResults, out ServiceResult[] resultErrors);
@@ -151,7 +151,7 @@ namespace Opc.Ua.Server.TestFramework
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveAsync(manager, nodesToUpdate, r => r.NodeId, cancellationToken)
+            NodeHandle?[] handles = await ResolveAsync(manager, nodesToUpdate, r => r.NodeId, cancellationToken)
                 .ConfigureAwait(false);
             HistoryUpdateOperation[] operations = NodeManagerOperations.CreateHistoryUpdate(
                 nodesToUpdate, handles, out HistoryUpdateResult[] updateResults, out ServiceResult[] resultErrors);
@@ -188,7 +188,7 @@ namespace Opc.Ua.Server.TestFramework
             MonitoredItemIdFactory monitoredItemIdFactory,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveAsync(
+            NodeHandle?[] handles = await ResolveAsync(
                 manager, itemsToCreate, r => r.ItemToMonitor.NodeId, cancellationToken).ConfigureAwait(false);
             MonitoredItemCreateOperation[] operations = NodeManagerOperations.CreateMonitoredItemCreate(
                 itemsToCreate,
@@ -356,13 +356,13 @@ namespace Opc.Ua.Server.TestFramework
             }
         }
 
-        private static async ValueTask<object?[]> ResolveAsync<T>(
+        private static async ValueTask<NodeHandle?[]> ResolveAsync<T>(
             IAsyncNodeManager manager,
             ArrayOf<T> requests,
             Func<T, NodeId> nodeId,
             CancellationToken cancellationToken)
         {
-            var handles = new object?[requests.Count];
+            var handles = new NodeHandle?[requests.Count];
             for (int ii = 0; ii < handles.Length; ii++)
             {
                 handles[ii] = await manager.GetManagerHandleAsync(nodeId(requests[ii]), cancellationToken)

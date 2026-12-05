@@ -361,7 +361,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The node being browsed.
         /// </summary>
-        public object NodeToBrowse { get; set; } = null!;
+        public NodeHandle NodeToBrowse { get; set; } = null!;
 
         /// <summary>
         /// The NodeId from the original Browse request, when available.

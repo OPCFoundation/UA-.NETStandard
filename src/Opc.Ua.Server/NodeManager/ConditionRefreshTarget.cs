@@ -47,7 +47,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public object? ManagerHandle => item.ManagerHandle;
+        public NodeHandle? ManagerHandle => item.ManagerHandle;
 
         /// <inheritdoc/>
         public int MonitoredItemType => item.MonitoredItemType;

@@ -1313,7 +1313,7 @@ namespace Opc.Ua.Server.Tests
                 using var restored = new MonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
-                    new object(),
+                    new NodeHandle(),
                     stored);
                 var restoredLifecycle = (IMonitoredItemGenerationBinding)restored;
                 var restoredNotifications = new Queue<MonitoredItemNotification>();

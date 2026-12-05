@@ -65,16 +65,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(unbound.handle, Is.Null);
                     Assert.That(unbound.nodeManager, Is.Null);
                     context.Readiness = readiness;
-                    Task<(object? handle, IAsyncNodeManager? nodeManager)> lookup;
+                    Task<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> lookup;
                     using (ExecutionContext.SuppressFlow())
                     {
                         lookup = Task.Run(async () => await routing
                             .GetManagerHandleAsync(context, nodeId, CancellationToken.None)
                             .ConfigureAwait(false));
                     }
-                    (object? explicitHandle, IAsyncNodeManager? explicitOwner) =
+                    (NodeHandle? explicitHandle, IAsyncNodeManager? explicitOwner) =
                         await lookup.ConfigureAwait(false);
-                    (object? liveHandle, IAsyncNodeManager? liveOwner) =
+                    (NodeHandle? liveHandle, IAsyncNodeManager? liveOwner) =
                         await ((IMasterNodeManager)master).GetManagerHandleAsync(nodeId).ConfigureAwait(false);
                     bool materialized = await master.IsNodeMaterializedAsync(nodeId).ConfigureAwait(false);
                     Assert.That(explicitHandle, initializer ? Is.SameAs(handle) : Is.Null);
@@ -98,7 +98,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(await master.IsNodeMaterializedAsync(new NodeId("UnknownLookup", 1))
                     .ConfigureAwait(false), Is.False);
                 Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
-                (object? readyHandle, IAsyncNodeManager? readyOwner) =
+                (NodeHandle? readyHandle, IAsyncNodeManager? readyOwner) =
                     await routing.GetManagerHandleAsync(context, nodeId, CancellationToken.None)
                         .ConfigureAwait(false);
                 Assert.That(readyHandle, Is.SameAs(handle));

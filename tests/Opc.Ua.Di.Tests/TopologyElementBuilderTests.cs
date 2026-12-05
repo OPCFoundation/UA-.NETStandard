@@ -123,7 +123,7 @@ namespace Opc.Ua.Di.Tests
                 measurement,
                 Opc.Ua.BrowseNames.EURange).NodeId;
 
-            object? handle = await m_manager.GetManagerHandleAsync(measurementId)
+            NodeHandle? handle = await m_manager.GetManagerHandleAsync(measurementId)
                 .ConfigureAwait(false);
             Assert.That(handle, Is.Not.Null);
 

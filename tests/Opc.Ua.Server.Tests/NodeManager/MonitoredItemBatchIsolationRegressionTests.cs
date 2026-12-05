@@ -113,28 +113,29 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     NodeId = new NodeId("Source", ns),
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
+                var sourceHandle = new NodeHandle(source.NodeId, source);
                 var owner = new Mock<IAsyncNodeManager>();
                 owner.As<IAllEventsSubscriptionAsyncNodeManager>();
                 owner.SetupGet(value => value.NamespaceUris).Returns([uri]);
                 owner.Setup(value => value.GetManagerHandleAsync(
                         source.NodeId, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<object?>(source));
+                    .Returns(new ValueTask<NodeHandle?>(sourceHandle));
                 owner.Setup(value => value.GetNodeMetadataAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<object>(),
+                        It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(source, source.NodeId)
+                    .Returns(new ValueTask<NodeMetadata?>(new NodeMetadata(sourceHandle, source.NodeId)
                     {
                         NodeClass = NodeClass.Object,
                         EventNotifier = EventNotifiers.SubscribeToEvents
                     }));
                 owner.Setup(value => value.SubscribeToEventsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<object>(), 1,
+                        It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), 1,
                         It.IsAny<IEventMonitoredItem>(), false, It.IsAny<CancellationToken>()))
                     .Returns(() => throws
                         ? throw new ServiceResultException(StatusCodes.BadServerNotConnected)
                         : new ValueTask<ServiceResult>(StatusCodes.BadServerNotConnected));
                 owner.Setup(value => value.SubscribeToEventsAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<object>(), 1,
+                        It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), 1,
                         It.IsAny<IEventMonitoredItem>(), true, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 var factory = new Mock<IMainNodeManagerFactory>();
@@ -185,7 +186,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(items[0], Is.Null);
                 Assert.That(events.GetMonitoredItems(), Is.Empty);
                 owner.Verify(value => value.SubscribeToEventsAsync(
-                    context, source, 1, It.IsAny<IEventMonitoredItem>(), true, CancellationToken.None), Times.Once);
+                    context, sourceHandle, 1, It.IsAny<IEventMonitoredItem>(), true, CancellationToken.None), Times.Once);
             }
         }
 
@@ -270,7 +271,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             true, It.IsAny<AllEventsBinding?>(), It.IsAny<CancellationToken>()))
                         .Returns(() => Unsubscribe(ownerIndex, all: true));
                     owner.Setup(value => value.SubscribeToEventsAsync(
-                            It.IsAny<OperationContext>(), It.IsAny<object>(), 1, It.IsAny<IEventMonitoredItem>(),
+                            It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), 1, It.IsAny<IEventMonitoredItem>(),
                             true, It.IsAny<CancellationToken>()))
                         .Returns(() => Unsubscribe(ownerIndex, all: false));
                 }

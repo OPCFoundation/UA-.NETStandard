@@ -1268,7 +1268,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var metadata = new NodeMetadata(handle, handle.NodeId) { NodeClass = NodeClass.Variable };
                 Manager.SetupGet(value => value.NamespaceUris).Returns([DeterministicServerMock.TestNamespaceUri]);
                 Manager.Setup(value => value.GetNodeMetadataAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<object>(),
+                        It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(metadata);
                 Manager.Setup(value => value.GetManagerHandleAsync(

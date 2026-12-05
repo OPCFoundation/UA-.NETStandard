@@ -1610,14 +1610,14 @@ namespace Opc.Ua.Server
                     }
                     try
                     {
-                        object? handle = await candidate.Source.GetManagerHandleAsync(
+                        NodeHandle? handle = await candidate.Source.GetManagerHandleAsync(
                             candidate.Reference.SourceId, cancellationToken).ConfigureAwait(false);
                         if (handle is null)
                         {
                             continue;
                         }
                         first ??= candidate;
-                        if (handle is not NodeHandle { Validated: true, Node: not null })
+                        if (handle is not { Validated: true, Node: not null })
                         {
                             opaque = true;
                             break;
@@ -1682,7 +1682,7 @@ namespace Opc.Ua.Server
                     return true;
                 }
                 LocalReference reference = pending.Reference;
-                (object? handle, IAsyncNodeManager? source) = await m_serviceDispatch.GetManagerHandleAsync(
+                (NodeHandle? handle, IAsyncNodeManager? source) = await m_serviceDispatch.GetManagerHandleAsync(
                     context, reference.SourceId, cancellationToken).ConfigureAwait(false);
                 if (handle is null || source is null)
                 {
@@ -1719,7 +1719,7 @@ namespace Opc.Ua.Server
                 }
 
                 LocalReference reference = pending.Reference;
-                object? handle = await pending.Source.GetManagerHandleAsync(reference.SourceId, cancellationToken)
+                NodeHandle? handle = await pending.Source.GetManagerHandleAsync(reference.SourceId, cancellationToken)
                     .ConfigureAwait(false);
                 if (handle is null)
                 {
@@ -1728,10 +1728,10 @@ namespace Opc.Ua.Server
                 if (pending.SourceHandle is null)
                 {
                     pending.SourceHandle = handle;
-                    pending.SourceNode = handle is NodeHandle { Validated: true, Node: { } node } ? node : null;
+                    pending.SourceNode = handle is { Validated: true, Node: { } node } ? node : null;
                 }
                 else if (pending.SourceNode is { } captured &&
-                    (handle is not NodeHandle { Validated: true, Node: { } current } ||
+                    (handle is not { Validated: true, Node: { } current } ||
                         !ReferenceEquals(captured, current)))
                 {
                     return true;
@@ -1821,9 +1821,9 @@ namespace Opc.Ua.Server
             }
             if (source is not null)
             {
-                object? current = await sourceOwner.GetManagerHandleAsync(reference.SourceId, CancellationToken.None)
+                NodeHandle? current = await sourceOwner.GetManagerHandleAsync(reference.SourceId, CancellationToken.None)
                     .ConfigureAwait(false);
-                if (current is not NodeHandle { Validated: true, Node: { } currentNode } ||
+                if (current is not { Validated: true, Node: { } currentNode } ||
                     !ReferenceEquals(currentNode, source) ||
                     source.ReferenceExists(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId))
                 {
@@ -1857,7 +1857,7 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            (object? targetHandle, IAsyncNodeManager? targetManager) =
+            (NodeHandle? targetHandle, IAsyncNodeManager? targetManager) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, reference.TargetId, cancellationToken)
                     .ConfigureAwait(false);
             if (pending.Target is null)
@@ -1985,7 +1985,7 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets or sets the source handle captured before the first removal attempt.
             /// </summary>
-            public object? SourceHandle { get; set; }
+            public NodeHandle? SourceHandle { get; set; }
 
             /// <summary>
             /// Gets or sets the physical source node, when exposed by the handle.
@@ -2150,7 +2150,7 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                (object? handle, IAsyncNodeManager? currentOwner) =
+                (NodeHandle? handle, IAsyncNodeManager? currentOwner) =
                     await LookupManagerHandleAsync(notifierId, cancellationToken).ConfigureAwait(false);
                 if ((handle is not null && !ReferenceEquals(currentOwner, registeredFacade)) ||
                     owner.IsRootNotifier(notifierId) ||

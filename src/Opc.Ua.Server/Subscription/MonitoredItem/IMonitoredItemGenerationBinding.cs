@@ -66,7 +66,7 @@ namespace Opc.Ua.Server
         bool TryBindSource(
             long sourceRevision,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             out long boundRevision,
             MonitoredItemAdoption? adoption = null);
 

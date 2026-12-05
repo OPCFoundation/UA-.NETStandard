@@ -188,8 +188,8 @@ namespace Opc.Ua.Server.Tests
                 var mock = new Mock<IAsyncNodeManager>();
                 mock.SetupGet(m => m.NamespaceUris).Returns([namespaceUri]);
                 mock.Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
-                    .Returns((NodeId nodeId, CancellationToken ct) => new ValueTask<object?>(
-                        nodeId.NamespaceIndex == NamespaceIndex ? nodeId : null));
+                    .Returns((NodeId nodeId, CancellationToken ct) => new ValueTask<NodeHandle?>(
+                        nodeId.NamespaceIndex == NamespaceIndex ? new NodeHandle { NodeId = nodeId } : null));
                 mock.Setup(m => m.ReadAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),

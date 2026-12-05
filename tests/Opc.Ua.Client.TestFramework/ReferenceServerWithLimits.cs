@@ -261,7 +261,7 @@ namespace Opc.Ua.Client.TestFramework
 
             if (view != null && !view.ViewId.IsNull)
             {
-                (object? viewHandle, IAsyncNodeManager? viewManager) =
+                (NodeHandle? viewHandle, IAsyncNodeManager? viewManager) =
                     await GetManagerHandleAsync(context, view.ViewId, cancellationToken)
                     .ConfigureAwait(false);
 

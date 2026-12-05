@@ -23,13 +23,18 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="requests">The request items, indexed by request order.</param>
         /// <param name="handles">The resolved handles, or <c>null</c> when the service has none.</param>
+        /// <param name="nodes">
+        /// The in-memory nodes the routing resolved without a handle, or <c>null</c> when the
+        /// service has none.
+        /// </param>
         /// <param name="results">The results, or <c>null</c> when the service has none.</param>
         /// <param name="errors">The operation results.</param>
         /// <param name="filterResults">The monitoring filter results, or <c>null</c>.</param>
         /// <param name="monitoredItems">The monitored items, or <c>null</c>.</param>
         public OperationBatch(
             ArrayOf<TRequest> requests,
-            object?[]? handles,
+            NodeHandle?[]? handles,
+            NodeState?[]? nodes,
             TResult[]? results,
             ServiceResult[] errors,
             MonitoringFilterResult[]? filterResults = null,
@@ -37,6 +42,7 @@ namespace Opc.Ua.Server
         {
             Requests = requests;
             Handles = handles;
+            Nodes = nodes;
             Results = results;
             Errors = errors;
             FilterResults = filterResults;
@@ -49,9 +55,40 @@ namespace Opc.Ua.Server
         public ArrayOf<TRequest> Requests { get; }
 
         /// <summary>
-        /// The handles the routing resolved, by request index.
+        /// The handles the owners returned for the routed nodes, by request index; a
+        /// <c>null</c> entry where the routing resolved the in-memory node instead.
         /// </summary>
-        public object?[]? Handles { get; }
+        public NodeHandle?[]? Handles { get; }
+
+        /// <summary>
+        /// The in-memory nodes the routing resolved without a handle, by request index.
+        /// </summary>
+        public NodeState?[]? Nodes { get; }
+
+        /// <summary>
+        /// Gets the handle of an operation.
+        /// </summary>
+        /// <param name="index">The index of the operation in the request.</param>
+        public NodeHandle? GetHandle(int index)
+        {
+            return Handles?[index];
+        }
+
+        /// <summary>
+        /// Gets the node of an operation: the in-memory node the routing resolved, or the
+        /// node of a validated handle; <c>null</c> when the handle still has to be validated.
+        /// </summary>
+        /// <param name="index">The index of the operation in the request.</param>
+        public NodeState? GetNode(int index)
+        {
+            NodeState? node = Nodes?[index];
+            if (node != null)
+            {
+                return node;
+            }
+            NodeHandle? handle = Handles?[index];
+            return handle is { Validated: true } ? handle.Node : null;
+        }
 
         /// <summary>
         /// The results, by request index.

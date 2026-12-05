@@ -356,7 +356,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
 
             var nodeManager = new Mock<IAsyncNodeManager>().Object;
-            var handle = new object();
+            var handle = new NodeHandle();
             var item = (MonitoredItem)manager.RestoreMonitoredItem(
                 nodeManager,
                 handle,

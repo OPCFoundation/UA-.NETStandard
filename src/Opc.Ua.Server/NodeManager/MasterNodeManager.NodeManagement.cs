@@ -28,7 +28,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             // find source node.
-            (object? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
+            (NodeHandle? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
                 .ConfigureAwait(false);
             if (sourceHandle == null)
             {
@@ -50,7 +50,7 @@ namespace Opc.Ua.Server
                 var sourceId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
 
                 // find source node.
-                (object? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
+                (NodeHandle? sourceHandle, IAsyncNodeManager? nodeManager) = await LookupManagerHandleAsync(sourceId, cancellationToken)
                 .ConfigureAwait(false);
 
                 if (sourceHandle == null)
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server
                 LocalReference reference = referencesToRemove[ii];
 
                 // find source node.
-                (object? sourceHandle, IAsyncNodeManager? nodeManager) = await m_serviceDispatch.GetManagerHandleAsync(
+                (NodeHandle? sourceHandle, IAsyncNodeManager? nodeManager) = await m_serviceDispatch.GetManagerHandleAsync(
                         context,
                         reference.SourceId,
                         cancellationToken)
@@ -634,7 +634,7 @@ namespace Opc.Ua.Server
                 targetNamespaceIndex = item.BrowseName.NamespaceIndex;
             }
 
-            (object? parentHandle, IAsyncNodeManager? parentOwner) =
+            (NodeHandle? parentHandle, IAsyncNodeManager? parentOwner) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, parentNodeId, cancellationToken)
                     .ConfigureAwait(false);
             if (parentHandle == null || parentOwner == null)
@@ -758,7 +758,7 @@ namespace Opc.Ua.Server
                 return (new ServiceResult(StatusCodes.BadNodeIdInvalid), false);
             }
 
-            (object? handle, IAsyncNodeManager? owner) =
+            (NodeHandle? handle, IAsyncNodeManager? owner) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, item.NodeId, cancellationToken)
                     .ConfigureAwait(false);
             if (handle == null || owner == null)
@@ -784,12 +784,7 @@ namespace Opc.Ua.Server
                 return (permissionResult, false);
             }
 
-            NodeState? node = handle switch
-            {
-                NodeHandle nodeHandle => nodeHandle.Node,
-                NodeState state => state,
-                _ => null
-            };
+            NodeState? node = handle.Node;
             ServiceResult result;
             try
             {
@@ -933,7 +928,7 @@ namespace Opc.Ua.Server
                 return new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
             }
 
-            (object? sourceHandle, IAsyncNodeManager? sourceOwner) =
+            (NodeHandle? sourceHandle, IAsyncNodeManager? sourceOwner) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, item.SourceNodeId, cancellationToken)
                     .ConfigureAwait(false);
             if (sourceHandle == null || sourceOwner == null)
@@ -963,7 +958,7 @@ namespace Opc.Ua.Server
 
             IAsyncNodeManager? targetOwner = null;
             NodeMetadata? targetMetadata = null;
-            object? targetHandle = null;
+            NodeHandle? targetHandle = null;
 
             if (TryGetExplicitLocalTargetNodeId(
                 item.TargetServerUri,
@@ -1048,10 +1043,10 @@ namespace Opc.Ua.Server
             OperationContext context,
             AddReferencesItem item,
             IAsyncNodeManager sourceOwner,
-            object sourceHandle,
+            NodeHandle sourceHandle,
             NodeMetadata? sourceMetadata,
             IAsyncNodeManager? targetOwner,
-            object? targetHandle,
+            NodeHandle? targetHandle,
             NodeMetadata? targetMetadata,
             NodeId targetNodeId,
             CancellationToken cancellationToken)
@@ -1175,7 +1170,7 @@ namespace Opc.Ua.Server
                 return new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
             }
 
-            (object? sourceHandle, IAsyncNodeManager? sourceOwner) =
+            (NodeHandle? sourceHandle, IAsyncNodeManager? sourceOwner) =
                 await m_serviceDispatch.GetManagerHandleAsync(context, item.SourceNodeId, cancellationToken)
                     .ConfigureAwait(false);
             if (sourceHandle == null || sourceOwner == null)
@@ -1214,7 +1209,7 @@ namespace Opc.Ua.Server
                     out targetNodeId);
             if (explicitlyLocalTarget)
             {
-                object? targetHandle;
+                NodeHandle? targetHandle;
                 (targetHandle, targetOwner) = await m_serviceDispatch.GetManagerHandleAsync(
                     context,
                     targetNodeId,
@@ -1485,7 +1480,7 @@ namespace Opc.Ua.Server
                     return StatusCodes.Good;
                 }
 
-                var metadata = new NodeMetadata(ConfigurationNodeManager, new NodeId(0u, namespaceIndex))
+                var metadata = new NodeMetadata(null, new NodeId(0u, namespaceIndex))
                 {
                     DefaultAccessRestrictions = defaults.DefaultAccessRestrictions,
                     DefaultRolePermissions = defaults.DefaultRolePermissions,
@@ -1732,9 +1727,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Returns the in-memory node behind a NodeManager handle, if any.
         /// </summary>
-        private static NodeState? GetNodeState(object? handle)
+        private static NodeState? GetNodeState(NodeHandle? handle)
         {
-            return handle is NodeHandle { Node: { } node } ? node : null;
+            return handle is { Node: { } node } ? node : null;
         }
 
         /// <summary>

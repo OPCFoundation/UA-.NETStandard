@@ -50,7 +50,7 @@ namespace Opc.Ua.Server.Tests
             using var item = new MonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                new NodeHandle(),
                 stored);
 
             Assert.That(item.Id, Is.EqualTo(stored.Id));
@@ -78,7 +78,7 @@ namespace Opc.Ua.Server.Tests
             using var item = new MonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                new NodeHandle(),
                 stored);
 
             storeMock.Verify(
@@ -133,7 +133,7 @@ namespace Opc.Ua.Server.Tests
             using var item = new MonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                new NodeHandle(),
                 stored);
             item.QueueValue(
                 new DataValue(Variant.From(42), StatusCodes.Good),
@@ -188,7 +188,7 @@ namespace Opc.Ua.Server.Tests
             using var item = new MonitoredItem(
                 server.Object,
                 Mock.Of<IAsyncNodeManager>(),
-                new object(),
+                new NodeHandle(),
                 stored);
 
             item.QueueValue(new DataValue(Variant.From(42)), ServiceResult.Good);
@@ -279,7 +279,7 @@ namespace Opc.Ua.Server.Tests
                 item = new MonitoredItem(
                     server.Object,
                     Mock.Of<IAsyncNodeManager>(),
-                    new object(),
+                    new NodeHandle(),
                     stored);
             }
             using MonitoredItem restoredItem = item;
@@ -329,7 +329,7 @@ namespace Opc.Ua.Server.Tests
             using var item = new MonitoredItem(
                 server.Object,
                 Mock.Of<IAsyncNodeManager>(),
-                new object(),
+                new NodeHandle(),
                 stored);
 
             item.QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
@@ -348,7 +348,7 @@ namespace Opc.Ua.Server.Tests
             using var original = new MonitoredItem(
                 server,
                 Mock.Of<IAsyncNodeManager>(),
-                new object(),
+                new NodeHandle(),
                 initialState);
             ((IInitialValueMonitoredItem)original).QueueInitialValue(
                 failure,

@@ -1305,12 +1305,13 @@ namespace Opc.Ua.Server.Tests
             node.AddReference(ReferenceTypeIds.HasCause, false, foreignTarget.NodeId);
             foreignTarget.AddReference(ReferenceTypeIds.HasCause, true, id);
             var foreignManager = new Mock<IAsyncNodeManager>();
+            var foreignTargetHandle = new NodeHandle(foreignTarget.NodeId, foreignTarget);
             foreignManager.Setup(value => value.NamespaceUris).Returns([ForeignNamespaceUri]);
             foreignManager.Setup(value => value.GetManagerHandleAsync(
                     foreignTarget.NodeId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(foreignTarget));
+                .Returns(new ValueTask<NodeHandle?>(foreignTargetHandle));
             foreignManager.Setup(value => value.DeleteReferenceAsync(
-                    foreignTarget, ReferenceTypeIds.HasCause, true, id, false, It.IsAny<CancellationToken>()))
+                    foreignTargetHandle, ReferenceTypeIds.HasCause, true, id, false, It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
                     if (StatusCode.IsGood(cleanupStatus))
@@ -1348,7 +1349,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(foreignTarget.ReferenceExists(ReferenceTypeIds.HasCause, true, id),
                 Is.EqualTo(!cleanupSucceeded));
             foreignManager.Verify(value => value.DeleteReferenceAsync(
-                foreignTarget, ReferenceTypeIds.HasCause, true, id, false, It.IsAny<CancellationToken>()),
+                foreignTargetHandle, ReferenceTypeIds.HasCause, true, id, false, It.IsAny<CancellationToken>()),
                 Times.Once());
             ArrayOf<ModelChangeStructureDataType> changes = GetReportedDeletionChanges();
             Assert.That(changes.Count, Is.EqualTo(cleanupSucceeded ? 2 : 1));
@@ -2140,16 +2141,16 @@ namespace Opc.Ua.Server.Tests
             NodeId nodeID = await manager.AddNodeAsync(context, default, baseObject).ConfigureAwait(false);
 
             // Act
-            object handle = (await manager.GetManagerHandleAsync(baseObject.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(baseObject.NodeId).ConfigureAwait(false))!;
 
             // Assert
             Assert.That(nodeID, Is.Not.EqualTo(NodeId.Null));
             Assert.That(handle, Is.InstanceOf<NodeHandle>());
-            var nodeHandle = handle as NodeHandle;
+            NodeHandle? nodeHandle = handle;
             Assert.That(nodeHandle!.NodeId, Is.EqualTo(baseObject.NodeId));
             Assert.That(nodeHandle.Node, Is.SameAs(baseObject));
             Assert.That(nodeHandle.Validated, Is.True);
-            object? invalidHandle = await manager.GetManagerHandleAsync(ObjectIds.Server).ConfigureAwait(false);
+            NodeHandle? invalidHandle = await manager.GetManagerHandleAsync(ObjectIds.Server).ConfigureAwait(false);
             Assert.That(invalidHandle, Is.Null);
         }
 
@@ -2177,7 +2178,7 @@ namespace Opc.Ua.Server.Tests
 
             await manager.AddNodeAsync(context, default, variable).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(variable.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(variable.NodeId).ConfigureAwait(false))!;
 
             NodeMetadata metadata = (await manager.GetNodeMetadataAsync(
                 new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None),
@@ -2370,7 +2371,7 @@ namespace Opc.Ua.Server.Tests
             child.BrowseName = new QualifiedName("TranslateChild", nsIdx);
             await manager.AddNodeAsync(context, parent.NodeId, child).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var targetIds = new List<ExpandedNodeId>();
             var unresolved = new List<NodeId>();
 
@@ -2414,7 +2415,7 @@ namespace Opc.Ua.Server.Tests
             child.BrowseName = new QualifiedName("Child", nsIdx);
             await manager.AddNodeAsync(context, parent.NodeId, child).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var continuationPoint = new ContinuationPoint
             {
                 NodeToBrowse = handle,
@@ -2460,7 +2461,7 @@ namespace Opc.Ua.Server.Tests
             parent.BrowseName = new QualifiedName("ViewParamParent", nsIdx);
             await manager.AddNodeAsync(context, default, parent).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var continuationPoint = new ContinuationPoint
             {
                 NodeToBrowse = handle,
@@ -2515,7 +2516,7 @@ namespace Opc.Ua.Server.Tests
                 children,
                 created => browser = created).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var continuationPoint = new ContinuationPoint
             {
                 NodeToBrowse = handle,
@@ -2581,7 +2582,7 @@ namespace Opc.Ua.Server.Tests
                 children,
                 created => browser = created).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var targetIds = new List<ExpandedNodeId>();
             var unresolved = new List<NodeId>();
             var relativePath = new RelativePathElement
@@ -2835,7 +2836,7 @@ namespace Opc.Ua.Server.Tests
                 new QualifiedName("RuntimeChild", ns),
                 child).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(parent.NodeId).ConfigureAwait(false))!;
             var continuationPoint = new ContinuationPoint
             {
                 NodeToBrowse = handle,
@@ -4002,7 +4003,7 @@ namespace Opc.Ua.Server.Tests
             source.AddReference(ReferenceTypeIds.Organizes, false, target.NodeId);
             target.AddReference(ReferenceTypeIds.Organizes, true, source.NodeId);
 
-            object handle = (await manager.GetManagerHandleAsync(source.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(source.NodeId).ConfigureAwait(false))!;
 
             ServiceResult result = await manager.DeleteReferenceAsync(
                 handle,
@@ -6379,7 +6380,7 @@ namespace Opc.Ua.Server.Tests
             var monitoredItem = new TestEventMonitoredItem { NodeId = ObjectIds.Server };
             var context = new OperationContext(new RequestHeader(), null, RequestType.CreateSubscription, RequestLifetime.None);
 
-            ServiceResult result = await manager.SubscribeToEventsAsync(context, new object(), 1, monitoredItem, false).ConfigureAwait(false);
+            ServiceResult result = await manager.SubscribeToEventsAsync(context, new NodeHandle(), 1, monitoredItem, false).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
         }
@@ -6506,7 +6507,7 @@ namespace Opc.Ua.Server.Tests
             using ITestNodeManager manager = CreateManager();
             var context = new OperationContext(new RequestHeader(), null, RequestType.Browse, RequestLifetime.None);
 
-            bool result = await manager.IsNodeInViewAsync(context, ObjectIds.Server, new object()).ConfigureAwait(false);
+            bool result = await manager.IsNodeInViewAsync(context, ObjectIds.Server, new NodeHandle()).ConfigureAwait(false);
             Assert.That(result, Is.False);
         }
 
@@ -6604,7 +6605,7 @@ namespace Opc.Ua.Server.Tests
 
             await manager.AddNodeAsync(context, default, node).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(node.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(node.NodeId).ConfigureAwait(false))!;
             var cache = new Dictionary<NodeId, Variant[]>
             {
                 [node.NodeId] = []
@@ -6993,7 +6994,7 @@ namespace Opc.Ua.Server.Tests
             eventSource.EventNotifier = EventNotifiers.SubscribeToEvents;
             await manager.AddNodeAsync(context, default, eventSource).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem
             {
                 NodeId = eventSource.NodeId,
@@ -7034,7 +7035,7 @@ namespace Opc.Ua.Server.Tests
             eventSource.EventNotifier = EventNotifiers.SubscribeToEvents;
             await manager.AddNodeAsync(context, default, eventSource).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem
             {
                 NodeId = eventSource.NodeId,
@@ -7074,7 +7075,7 @@ namespace Opc.Ua.Server.Tests
             nonEventSource.EventNotifier = EventNotifiers.None; // no subscribe flag
             await manager.AddNodeAsync(context, default, nonEventSource).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(nonEventSource.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(nonEventSource.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem { NodeId = nonEventSource.NodeId, Id = 77 };
 
             ServiceResult result = await manager.SubscribeToEventsAsync(
@@ -7105,7 +7106,7 @@ namespace Opc.Ua.Server.Tests
             await manager.AddNodeAsync(context, default, notifier).ConfigureAwait(false);
             await manager.AddRootNotifierPublicAsync(notifier).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(notifier.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(notifier.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem
             {
                 NodeId = notifier.NodeId,
@@ -7142,7 +7143,7 @@ namespace Opc.Ua.Server.Tests
             eventSource.EventNotifier = EventNotifiers.SubscribeToEvents;
             await manager.AddNodeAsync(context, default, eventSource).ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(eventSource.NodeId).ConfigureAwait(false))!;
             var monitoredItem = new TestEventMonitoredItem
             {
                 NodeId = eventSource.NodeId,
@@ -7814,14 +7815,14 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that handle validation returns null for an object that is not a node handle.
+        /// Verifies that handle validation returns null for a missing handle.
         /// </summary>
         [Test]
-        public void IsHandleInNamespaceReturnsNullForNonHandleObject()
+        public void IsHandleInNamespaceReturnsNullForNullHandle()
         {
             using ITestNodeManager manager = CreateManager();
 
-            Assert.That(manager.IsHandleInNamespacePublic("not-a-handle"), Is.Null);
+            Assert.That(manager.IsHandleInNamespacePublic(null), Is.Null);
         }
 
         /// <summary>
@@ -10248,7 +10249,7 @@ namespace Opc.Ua.Server.Tests
                                 break;
                             }
                             case 2: // Browse folder for children
-                                object browseHandle = (await manager.GetManagerHandleAsync(folder.NodeId).ConfigureAwait(false))!;
+                                NodeHandle browseHandle = (await manager.GetManagerHandleAsync(folder.NodeId).ConfigureAwait(false))!;
                                 if (browseHandle != null)
                                 {
                                     var cp = new ContinuationPoint
@@ -10815,11 +10816,11 @@ namespace Opc.Ua.Server.Tests
                     NodeState? nodeState = manager.Find(nodeId);
                     if (nodeState == null)
                     {
-                        return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((null, null));
+                        return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((null, null));
                     }
 
                     var handle = new NodeHandle(nodeId, nodeState);
-                    return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
+                    return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
                 });
         }
 
@@ -11244,7 +11245,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Returns the supplied node handle when it belongs to a managed namespace.
         /// </summary>
-        public NodeHandle IsHandleInNamespacePublic(object? managerHandle)
+        public NodeHandle IsHandleInNamespacePublic(NodeHandle? managerHandle)
         {
             return IsHandleInNamespace(managerHandle!)!;
         }
@@ -11502,7 +11503,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Gets or sets the node-manager handle assigned to the event monitored item.
         /// </summary>
-        public object ManagerHandle { get; set; } = null!;
+        public NodeHandle ManagerHandle { get; set; } = null!;
 
         /// <summary>
         /// Gets or sets the monitored-item type flags used by the scenario.
@@ -11948,7 +11949,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <param name="managerHandle">The handle to inspect.</param>
         /// <returns>The owned node handle, or null when it is not recognized.</returns>
-        NodeHandle? IsHandleInNamespacePublic(object? managerHandle);
+        NodeHandle? IsHandleInNamespacePublic(NodeHandle? managerHandle);
 
         /// <summary>
         /// Adds a node to the component cache.

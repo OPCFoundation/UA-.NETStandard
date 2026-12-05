@@ -23,6 +23,7 @@ implements `IAsyncNodeManager` directly, must move to the new signatures.
 - [Removed synchronous API](#removed-synchronous-api)
 - [New service method signatures](#new-service-method-signatures)
 - [Removed claim protocol](#removed-claim-protocol)
+- [Handles are typed](#handles-are-typed)
 - [Porting an override](#porting-an-override)
 - [AsyncCustomNodeManager hooks](#asynccustomnodemanager-hooks)
 - [Behaviour changes](#behaviour-changes)
@@ -61,10 +62,11 @@ instances.
 | `DeleteMonitoredItemsAsync`, `SetMonitoringModeAsync`, `TransferMonitoredItemsAsync` with `IList<IMonitoredItem>`, `IList<bool> processedItems`, `IList<ServiceResult>` | The same methods with `ReadOnlyMemory<MonitoredItemOperation> operations` |
 
 Each operation struct exposes `Index` (the position in the request),
-`Request` (or `MonitoredItem`), `Handle` (what routing resolved, where
-applicable), the current outcome, and `SetResult` / `SetError` /
+`Request` (or `MonitoredItem`), `Handle` and `Node` (what routing resolved,
+where applicable; see [Handles are typed](#handles-are-typed)), the current outcome, and `SetResult` / `SetError` /
 `SetFilterResult`. Browse, TranslateBrowsePaths, ConditionRefresh, event
-subscriptions, `RestoreMonitoredItemsAsync` and node management are unchanged.
+subscriptions, `RestoreMonitoredItemsAsync` and node management keep their
+signatures apart from the handle types (see [Handles are typed](#handles-are-typed)).
 See the [implementer contract](../../NodeManagers.md#implementer-contract).
 
 ## Removed claim protocol
@@ -82,6 +84,30 @@ See the [implementer contract](../../NodeManagers.md#implementer-contract).
 - An operation a manager does not set stays `Bad_NodeIdUnknown`
   (`Bad_MonitoredItemIdInvalid` for monitored-item operations), as an
   unclaimed item did before.
+
+## Handles are typed
+
+Node manager handles were `object` in 2.0; in 2.1 they are `NodeHandle`.
+
+| 2.0 | 2.1 |
+| --- | --- |
+| `ValueTask<object?> GetManagerHandleAsync(NodeId, ct)` | `ValueTask<NodeHandle?> GetManagerHandleAsync(NodeId, ct)` |
+| `IMasterNodeManager.GetManagerHandleAsync` returns `(object? handle, IAsyncNodeManager? nodeManager)` | returns `(NodeHandle? handle, IAsyncNodeManager? nodeManager)` |
+| `object` handle parameter of `TranslateBrowsePathAsync`, `GetNodeMetadataAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync`, `SubscribeToEventsAsync` | `NodeHandle` |
+| `NodeMetadata(object handle, NodeId nodeId)`, `NodeMetadata.Handle` | `NodeMetadata(NodeHandle? handle, NodeId nodeId)`; `Handle` is `null` when the metadata describes an in-memory node resolved without a handle |
+| `ContinuationPoint.NodeToBrowse` | `NodeHandle` |
+| `IMonitoredItem.ManagerHandle`, the `managerHandle` of the `MonitoredItem` constructors and of `SamplingGroupManager.RestoreMonitoredItem` | `NodeHandle` |
+| `AsyncCustomNodeManager.IsHandleInNamespace(object?)` | `IsHandleInNamespace(NodeHandle?)` |
+| `operation.Handle` (`object?`, a `NodeHandle` or an in-memory `NodeState`) | `operation.Handle` (`NodeHandle?`) and `operation.Node` (`NodeState?`) |
+
+A manager that returned its own handle type derives it from `NodeHandle`
+(or keeps its data in `NodeHandle.ParsedNodeId`) and returns that. A handle
+passed to a manager can come from another manager, so check it with
+`IsHandleInNamespace` before casting it to a derived type. Code that matched
+`operation.Handle` against `NodeState` reads `operation.Node` instead: for an
+in-memory node of an `AsyncCustomNodeManager` the routing sets `Node` and
+leaves `Handle` `null`, so no `NodeHandle` is allocated per operation.
+`QueuedEvent.Handle` stays `object`; it is the event, not a node handle.
 
 ## Porting an override
 

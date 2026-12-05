@@ -1692,7 +1692,7 @@ namespace Opc.Ua.Server.Tests
             using var monitoredItem = new MonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 10,
                 new ReadValueId
@@ -1854,7 +1854,7 @@ namespace Opc.Ua.Server.Tests
             using var monitoredItem = new MonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 11,
                 new ReadValueId
@@ -2024,7 +2024,7 @@ namespace Opc.Ua.Server.Tests
             using var monitoredItem = new MonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 12,
                 new ReadValueId
@@ -2046,7 +2046,7 @@ namespace Opc.Ua.Server.Tests
             using var linkedItem = new MonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 14,
                 new ReadValueId

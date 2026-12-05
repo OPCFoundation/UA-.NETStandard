@@ -375,7 +375,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     item.SetupGet(m => m.MonitoringMode).Returns(MonitoringMode.Reporting);
                     item.SetupGet(m => m.SamplingInterval).Returns(interval);
                     item.SetupGet(m => m.Session).Returns(session.Object);
-                    item.SetupGet(m => m.ManagerHandle).Returns(new ItemHandle(index));
+                    item.SetupGet(m => m.ManagerHandle).Returns(new NodeHandle { NodeId = new NodeId((uint)index, 1), Index = index });
                     item.Setup(m => m.GetReadValueId()).Returns(() => new ReadValueId
                     {
                         NodeId = new NodeId((uint)index, 1),
@@ -467,7 +467,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 for (int ii = 0; ii < operations.Length; ii++)
                 {
                     ReadOperation operation = operations.Span[ii];
-                    int index = ((ItemHandle)operation.Handle!).Index;
+                    int index = operation.Handle!.Index;
                     operation.SetResult(new DataValue(new Variant(Interlocked.Increment(ref m_readCounters[index]))));
                 }
             }
@@ -486,10 +486,5 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly Lock m_readSizesLock = new();
             private readonly Lock m_queuedLock = new();
         }
-
-        /// <summary>
-        /// The manager handle of a test item, which the sampling loop passes to the Read.
-        /// </summary>
-        private sealed record ItemHandle(int Index);
     }
 }

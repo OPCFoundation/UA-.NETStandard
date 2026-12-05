@@ -5057,7 +5057,7 @@ namespace Opc.Ua.PackML.Tests
 
             /// <inheritdoc/>
             public override async ValueTask<ServiceResult> DeleteReferenceAsync(
-                object sourceHandle,
+                NodeHandle sourceHandle,
                 NodeId referenceTypeId,
                 bool isInverse,
                 ExpandedNodeId targetId,

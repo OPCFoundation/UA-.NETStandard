@@ -1655,10 +1655,10 @@ namespace Opc.Ua.Server.Tests.Fluent
                     NodeState? nodeState = manager.Find(nodeId);
                     if (nodeState == null)
                     {
-                        return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((null, null));
+                        return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((null, null));
                     }
                     var handle = new NodeHandle(nodeId, nodeState);
-                    return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
+                    return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((handle, manager));
                 });
         }
 

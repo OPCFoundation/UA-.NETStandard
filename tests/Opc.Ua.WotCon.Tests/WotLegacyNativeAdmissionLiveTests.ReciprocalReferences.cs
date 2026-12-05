@@ -646,7 +646,7 @@ namespace Opc.Ua.WotCon.Tests
 
             /// <inheritdoc/>
             public override ValueTask<ServiceResult> DeleteReferenceAsync(
-                object sourceHandle, NodeId referenceTypeId, bool isInverse, ExpandedNodeId targetId,
+                NodeHandle sourceHandle, NodeId referenceTypeId, bool isInverse, ExpandedNodeId targetId,
                 bool deleteBidirectional, CancellationToken cancellationToken = default)
             {
                 return m_checkpoint is null

@@ -99,7 +99,7 @@ namespace Opc.Ua.Server
                                 "A reporting item does not support final-value publication.");
                         }
                         items.Add((dataItem, session));
-                        if (item.ManagerHandle is NodeHandle { MonitoredNode: not null } handle)
+                        if (item.ManagerHandle is { MonitoredNode: not null } handle)
                         {
                             monitoredNodes.Add(handle.MonitoredNode);
                         }
@@ -163,10 +163,10 @@ namespace Opc.Ua.Server
                 };
                 DataValue[] values = [default];
                 ServiceResult[] errors = [ServiceResult.Good];
-                object? handle = await GetManagerHandleAsync(item.NodeId, ct).ConfigureAwait(false);
+                NodeHandle? handle = await GetManagerHandleAsync(item.NodeId, ct).ConfigureAwait(false);
                 if (handle != null)
                 {
-                    var batch = new OperationBatch<ReadValueId, DataValue>([read], [handle], values, errors);
+                    var batch = new OperationBatch<ReadValueId, DataValue>([read], [handle], null, values, errors);
                     await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, ct).ConfigureAwait(false);
                 }
                 ct.ThrowIfCancellationRequested();

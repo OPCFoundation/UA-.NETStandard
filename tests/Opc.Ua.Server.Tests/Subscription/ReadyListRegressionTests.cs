@@ -373,7 +373,7 @@ namespace Opc.Ua.Server.Tests
                     var item = new MonitoredItem(
                         m_server.Object,
                         owner.Object,
-                        new object(),
+                        new NodeHandle(),
                         Subscription.Id,
                         id,
                         new ReadValueId { NodeId = new NodeId(id, 2), AttributeId = Attributes.Value },

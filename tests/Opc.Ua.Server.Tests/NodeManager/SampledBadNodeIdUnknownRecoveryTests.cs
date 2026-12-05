@@ -132,7 +132,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             return new MonitoredItem(
                 server,
                 nodeManager,
-                new object(),
+                new NodeHandle(),
                 subscriptionId: 1,
                 id: 2,
                 itemToMonitor: new ReadValueId

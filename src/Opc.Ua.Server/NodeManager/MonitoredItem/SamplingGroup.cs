@@ -705,7 +705,7 @@ namespace Opc.Ua.Server
 #pragma warning restore CA2000
             int count = items.Count;
             var itemsToRead = new ReadValueId[count];
-            object?[] handles = new object?[count];
+            var handles = new NodeHandle?[count];
             var values = new DataValue[count];
             var errors = new ServiceResult[count];
 
@@ -716,7 +716,7 @@ namespace Opc.Ua.Server
                 handles[ii] = items[ii].ManagerHandle;
             }
 
-            var batch = new OperationBatch<ReadValueId, DataValue>(itemsToRead, handles, values, errors);
+            var batch = new OperationBatch<ReadValueId, DataValue>(itemsToRead, handles, null, values, errors);
             var operations = new ReadOperation[count];
             for (int ii = 0; ii < count; ii++)
             {
@@ -772,12 +772,9 @@ namespace Opc.Ua.Server
         /// </summary>
         private NodeState? ResolveSampledNode(ISampledDataChangeMonitoredItem item)
         {
-            return item.ManagerHandle switch
-            {
-                NodeHandle handle => handle.Node,
-                NodeState state => state,
-                _ => (m_nodeManager as AsyncCustomNodeManager)?.Find(item.NodeId)
-            };
+            return item.ManagerHandle is { } handle
+                ? handle.Node
+                : (m_nodeManager as AsyncCustomNodeManager)?.Find(item.NodeId);
         }
 
         /// <summary>
@@ -1329,8 +1326,8 @@ namespace Opc.Ua.Server
                 m_readValueIds = readValueIds;
                 m_values = new DataValue[items.Length];
                 m_errors = new ServiceResult[items.Length];
-                m_handles = new object?[items.Length];
-                m_batch = new OperationBatch<ReadValueId, DataValue>(m_readValueIds, m_handles, m_values, m_errors);
+                m_handles = new NodeHandle?[items.Length];
+                m_batch = new OperationBatch<ReadValueId, DataValue>(m_readValueIds, m_handles, null, m_values, m_errors);
                 m_operations = new ReadOperation[items.Length];
                 m_enabled = new bool[items.Length];
                 m_verdicts = verdicts ?? new PermissionVerdict[items.Length];
@@ -1650,7 +1647,7 @@ namespace Opc.Ua.Server
             private readonly ReadValueId[] m_readValueIds;
             private readonly DataValue[] m_values;
             private readonly ServiceResult[] m_errors;
-            private readonly object?[] m_handles;
+            private readonly NodeHandle?[] m_handles;
             private readonly OperationBatch<ReadValueId, DataValue> m_batch;
             private readonly ReadOperation[] m_operations;
             private readonly bool[] m_enabled;
@@ -1677,7 +1674,7 @@ namespace Opc.Ua.Server
             long Epoch,
             ISession? Session,
             IUserIdentity? Identity,
-            object? Handle,
+            NodeHandle? Handle,
             long IdentityGeneration,
             OperationContext Context,
             long NodeVersion,

@@ -55,7 +55,7 @@ namespace Opc.Ua.Server.Tests.Historian
             manager.Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(missingOwner ? null! : new NodeHandle { NodeId = nodeId });
             manager.Setup(value => value.GetNodeMetadataAsync(
-                It.IsAny<OperationContext>(), It.IsAny<object>(), It.IsAny<BrowseResultMask>(),
+                It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<BrowseResultMask>(),
                 It.IsAny<CancellationToken>()))
                 .ReturnsAsync(missingNode ? null! : new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId));
             await using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(

@@ -366,7 +366,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             item.SetupGet(m => m.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
             item.SetupGet(m => m.MonitoringMode).Returns(MonitoringMode.Reporting);
             item.SetupGet(m => m.SamplingInterval).Returns(kInterval);
-            item.SetupGet(m => m.ManagerHandle).Returns(new object());
+            item.SetupGet(m => m.ManagerHandle).Returns(new NodeHandle());
             item.SetupGet(m => m.Session).Returns(session);
             item.Setup(m => m.GetReadValueId()).Returns(() => new ReadValueId
             {
@@ -534,7 +534,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly ISession m_session;
             private readonly Mock<IAsyncNodeManager> m_nodeManager = new();
             private readonly Mock<ISampledDataChangeMonitoredItem> m_item = new();
-            private readonly object m_handle = new();
+            private readonly NodeHandle m_handle = new();
             private readonly List<Record> m_records = [];
             private readonly Lock m_recordsLock = new();
             private readonly Dictionary<int, Action> m_onRead = [];

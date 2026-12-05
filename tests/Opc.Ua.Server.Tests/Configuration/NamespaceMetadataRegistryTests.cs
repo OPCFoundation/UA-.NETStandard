@@ -1189,7 +1189,7 @@ namespace Opc.Ua.Server.Tests
             await owner.AddNodeAsync(owner.SystemContext, NodeId.Null, node).ConfigureAwait(false);
             Mock.Get(server.NodeManager)
                 .Setup(value => value.GetManagerHandleAsync(node.NodeId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
+                .Returns(new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
                     (new NodeHandle(node.NodeId, node), owner)));
             var values = new ConcurrentQueue<DataValue>();
             await using var monitored = new MonitoredNode2(owner, server, node);
@@ -1340,7 +1340,7 @@ namespace Opc.Ua.Server.Tests
             await owner.AddNodeAsync(owner.SystemContext, NodeId.Null, node).ConfigureAwait(false);
             Mock.Get(server.NodeManager)
                 .Setup(value => value.GetManagerHandleAsync(node.NodeId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
+                .Returns(new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
                     (new NodeHandle(node.NodeId, node), owner)));
             var weakValues = new ConcurrentQueue<DataValue>();
             var encryptedValues = new ConcurrentQueue<DataValue>();

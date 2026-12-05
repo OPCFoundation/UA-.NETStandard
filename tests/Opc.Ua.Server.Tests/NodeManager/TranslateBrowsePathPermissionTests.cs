@@ -83,47 +83,47 @@ namespace Opc.Ua.Server.Tests
                 manager
                     .Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns((NodeId nodeId, CancellationToken _) =>
-                        new ValueTask<object?>(metadata.ContainsKey(nodeId) ? nodeId : null!));
+                        new ValueTask<NodeHandle?>(metadata.ContainsKey(nodeId) ? new NodeHandle { NodeId = nodeId } : null!));
                 manager
                     .Setup(m => m.GetPermissionMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<Dictionary<NodeId, Variant[]>>(),
                         It.IsAny<bool>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((
                         OperationContext _,
-                        object handle,
+                        NodeHandle handle,
                         BrowseResultMask _,
                         Dictionary<NodeId, Variant[]> _,
                         bool _,
-                        CancellationToken _) => new ValueTask<NodeMetadata?>(metadata[(NodeId)handle]));
+                        CancellationToken _) => new ValueTask<NodeMetadata?>(metadata[handle.NodeId]));
                 manager
                     .Setup(m => m.GetNodeMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, object handle, BrowseResultMask _, CancellationToken _) =>
-                        new ValueTask<NodeMetadata?>(metadata[(NodeId)handle]));
+                    .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, CancellationToken _) =>
+                        new ValueTask<NodeMetadata?>(metadata[handle.NodeId]));
                 manager
                     .Setup(m => m.TranslateBrowsePathAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<RelativePathElement>(),
                         It.IsAny<IList<ExpandedNodeId>>(),
                         It.IsAny<IList<NodeId>>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((
                         OperationContext _,
-                        object handle,
+                        NodeHandle handle,
                         RelativePathElement element,
                         IList<ExpandedNodeId> targetIds,
                         IList<NodeId> _,
                         CancellationToken _) =>
                     {
-                        if (children.TryGetValue((NodeId)handle, out (string Name, NodeId Child) child) &&
+                        if (children.TryGetValue(handle.NodeId, out (string Name, NodeId Child) child) &&
                             element.TargetName.Name == child.Name)
                         {
                             targetIds.Add(child.Child);
@@ -218,7 +218,7 @@ namespace Opc.Ua.Server.Tests
 
             private static NodeMetadata CreateMetadata(NodeId nodeId, PermissionType permissions)
             {
-                return new NodeMetadata(nodeId, nodeId)
+                return new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
                     NodeClass = NodeClass.Object,
                     RolePermissions =

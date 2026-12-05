@@ -547,12 +547,12 @@ namespace Opc.Ua.AI.Tests
             }
         }
 
-        private static async ValueTask<(object? Handle, IAsyncNodeManager? Manager)> ResolveHandleAsync(
+        private static async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)> ResolveHandleAsync(
             AINodeManager nm,
             NodeId nodeId,
             CancellationToken ct)
         {
-            object? handle = await nm.GetManagerHandleAsync(nodeId, ct).ConfigureAwait(false);
+            NodeHandle? handle = await nm.GetManagerHandleAsync(nodeId, ct).ConfigureAwait(false);
             return (handle, handle is null ? null : nm);
         }
 

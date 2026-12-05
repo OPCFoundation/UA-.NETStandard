@@ -14,6 +14,7 @@ warnings ([`../2.0.3/`](../2.0.3/README.md)), then follow these documents.
 | `CustomNodeManager2`, `INodeManager`, `INodeManagerFactory`, `AddSyncNodeManager`, `SyncNodeManager` not found | [`node-managers.md`](node-managers.md#removed-synchronous-api) |
 | `CS0115` on an override of `ReadAsync`, `WriteAsync`, `CallAsync`, `HistoryReadAsync`, `HistoryUpdateAsync` or a monitored-item method of a node manager | [`node-managers.md`](node-managers.md#new-service-method-signatures) |
 | `Processed` not found on `ReadValueId`, `WriteValue`, `CallMethodRequest`, `HistoryReadValueId`, `HistoryUpdateDetails`, `MonitoredItemCreateRequest`, `MonitoredItemModifyRequest`; `ReadValueId.Handle` not found | [`node-managers.md`](node-managers.md#removed-claim-protocol) |
+| `CS0508` or `CS1503` on `object` vs `NodeHandle`: an override of `GetManagerHandleAsync`, `GetNodeMetadataAsync`, `IsHandleInNamespace` or another method that takes a node manager handle | [`node-managers.md`](node-managers.md#handles-are-typed) |
 
 ## All sub-documents
 

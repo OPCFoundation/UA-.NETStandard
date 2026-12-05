@@ -769,7 +769,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Mock.Get(Server.Object.NodeManager)
                     .Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns<NodeId, CancellationToken>((id, _) =>
-                        new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
+                        new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
                             id == Node.NodeId ? (new NodeHandle(id, Node), Owner) : (null, null)));
                 m_monitored = new MonitoredNode2(Owner, Server.Object, Node);
             }
@@ -850,7 +850,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Mock.Get(Server.Object.NodeManager)
                     .Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns<NodeId, CancellationToken>((id, _) =>
-                        new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
+                        new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
                             visible != null && id == visible.NodeId
                                 ? (new NodeHandle(id, visible), Owner) : (null, null)));
             }

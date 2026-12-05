@@ -239,7 +239,7 @@ namespace Opc.Ua.Server.Tests
                 {
                     NodeManagerGeneration replacement = master.Generations.CreateReplacement(
                         generation, new Mock<IAsyncNodeManager>().Object);
-                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
+                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
                 }
             };
             monitored.Add((IEventMonitoredItem)item);

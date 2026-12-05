@@ -44,12 +44,19 @@ namespace Opc.Ua.Server
         public HistoryUpdateDetails Request => m_batch.Requests[m_index];
 
         /// <summary>
-        /// The handle the routing resolved for the node of the operation: the value the
-        /// node manager returned from <see cref="IAsyncNodeManager.GetManagerHandleAsync"/>.
-        /// For an <see cref="AsyncCustomNodeManager"/> it may also be the in-memory
-        /// <see cref="NodeState"/> of the node, resolved without a handle.
+        /// The handle the owning node manager returned from
+        /// <see cref="IAsyncNodeManager.GetManagerHandleAsync"/> for the node of the operation;
+        /// <c>null</c> when the routing resolved the in-memory node directly (see <see cref="Node"/>).
         /// </summary>
-        public object? Handle => m_batch.Handles![m_index];
+        public NodeHandle? Handle => m_batch.GetHandle(m_index);
+
+        /// <summary>
+        /// The in-memory node of the operation when the routing resolved it without a handle,
+        /// or the node of an already validated <see cref="Handle"/>; <c>null</c> when the
+        /// handle still has to be validated. At least one of <see cref="Handle"/> and
+        /// <see cref="Node"/> is set.
+        /// </summary>
+        public NodeState? Node => m_batch.GetNode(m_index);
 
         /// <summary>
         /// The result of the update, or <c>null</c> until it is set.

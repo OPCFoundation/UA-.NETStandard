@@ -2540,7 +2540,7 @@ namespace Opc.Ua.Server.Historian
             bool useLiveRouting = false)
         {
             IMasterNodeManager master = systemContext.Server.NodeManager;
-            (object? handle, IAsyncNodeManager? nodeManager) = useLiveRouting
+            (NodeHandle? handle, IAsyncNodeManager? nodeManager) = useLiveRouting
                 ? await master.GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false)
                 : await master.ResolveManagerHandleAsync(operationContext, nodeId, cancellationToken)
                     .ConfigureAwait(false);

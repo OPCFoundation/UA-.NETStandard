@@ -260,7 +260,7 @@ namespace Opc.Ua.Server
         /// <exception cref="ArgumentNullException">Thrown if the sourceHandle, relativePath or targetIds parameters are null.</exception>
         ValueTask TranslateBrowsePathAsync(
             OperationContext context,
-            object sourceHandle,
+            NodeHandle sourceHandle,
             RelativePathElement relativePath,
             IList<ExpandedNodeId> targetIds,
             IList<NodeId> unresolvedTargetIds,
@@ -681,7 +681,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         ValueTask<NodeMetadata?> GetNodeMetadataAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             BrowseResultMask resultMask,
             CancellationToken cancellationToken = default);
 
@@ -691,15 +691,19 @@ namespace Opc.Ua.Server
         ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Returns an opaque handle identifying to the node to the node manager.
+        /// Returns the handle that identifies the node to the node manager.
         /// </summary>
         /// <returns>A node handle, null if the node manager does not recognize the node id.</returns>
         /// <remarks>
         /// The method must not block by querying an underlying system. If the node manager wraps an
         /// underlying system then it must check to see if it recognizes the syntax of the node id.
-        /// The handle in this case may simply be a partially parsed version of the node id.
+        /// The handle in this case may be unvalidated and carry a partially parsed version of the
+        /// node id (<see cref="NodeHandle.ParsedNodeId"/>); a node manager that needs more state per
+        /// handle derives from <see cref="NodeHandle"/>. The runtime passes the handle back to the
+        /// node manager that returned it, in the operations of the services and in the other
+        /// members that take a handle.
         /// </remarks>
-        ValueTask<object?> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default);
+        ValueTask<NodeHandle?> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Adds references to the node manager.
@@ -715,7 +719,7 @@ namespace Opc.Ua.Server
         /// Deletes a reference.
         /// </summary>
         ValueTask<ServiceResult> DeleteReferenceAsync(
-            object sourceHandle,
+            NodeHandle sourceHandle,
             NodeId referenceTypeId,
             bool isInverse,
             ExpandedNodeId targetId,
@@ -747,7 +751,7 @@ namespace Opc.Ua.Server
         ValueTask<bool> IsNodeInViewAsync(
             OperationContext context,
             NodeId viewId,
-            object nodeHandle,
+            NodeHandle nodeHandle,
             CancellationToken cancellationToken = default);
 
         /// <summary>
@@ -760,7 +764,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         ValueTask<NodeMetadata?> GetPermissionMetadataAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             BrowseResultMask resultMask,
             Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributesCache,
             bool permissionsOnly,
@@ -775,7 +779,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         ValueTask<ServiceResult> SubscribeToEventsAsync(
             OperationContext context,
-            object sourceId,
+            NodeHandle sourceId,
             uint subscriptionId,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,
@@ -823,16 +827,22 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Initializes the object with its handle and NodeId.
         /// </summary>
-        public NodeMetadata(object handle, NodeId nodeId)
+        /// <param name="handle">
+        /// The handle of the node, or <c>null</c> when the metadata describes an in-memory
+        /// node that was resolved without a handle.
+        /// </param>
+        /// <param name="nodeId">The canonical NodeId of the node.</param>
+        public NodeMetadata(NodeHandle? handle, NodeId nodeId)
         {
             Handle = handle;
             NodeId = nodeId;
         }
 
         /// <summary>
-        /// The handle assigned by the NodeManager that owns the Node.
+        /// The handle assigned by the NodeManager that owns the Node; <c>null</c> when the
+        /// metadata describes an in-memory node that was resolved without a handle.
         /// </summary>
-        public object Handle { get; }
+        public NodeHandle? Handle { get; }
 
         /// <summary>
         /// The canonical NodeId for the Node.

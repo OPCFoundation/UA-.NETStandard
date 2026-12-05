@@ -819,7 +819,7 @@ namespace Opc.Ua.Server
             }
             if (stagingServer?.IsStaging != true)
             {
-                (object? sourceHandle, IAsyncNodeManager? sourceManager) =
+                (NodeHandle? sourceHandle, IAsyncNodeManager? sourceManager) =
                     await Server.NodeManager.GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false);
                 if (sourceHandle is null || sourceManager is null)
                 {
@@ -1091,7 +1091,7 @@ namespace Opc.Ua.Server
                 cancellationToken).ConfigureAwait(false);
             if (changed && ServiceResult.IsGood(result) &&
                 monitoredItem is ISampledDataChangeMonitoredItem sampled &&
-                sampled.ManagerHandle is NodeHandle handle)
+                sampled.ManagerHandle is { } handle)
             {
                 ServerSystemContext context =
                     SystemContext.Copy(new OperationContext(monitoredItem));
@@ -1815,16 +1815,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Returns the node if the handle refers to a node managed by this manager.
+        /// Returns the handle if it refers to a node of this node manager: an ownership check
+        /// of a handle that can come from another node manager (browse continuation points,
+        /// metadata, permission and event subscription calls).
         /// </summary>
         /// <remarks>
         /// It is thread safe to call this method outside the node manager lock.
         /// </remarks>
         /// <param name="managerHandle">The handle to check.</param>
         /// <returns>Non-null if the handle belongs to the node manager.</returns>
-        protected virtual NodeHandle? IsHandleInNamespace(object? managerHandle)
+        protected virtual NodeHandle? IsHandleInNamespace(NodeHandle? managerHandle)
         {
-            if (managerHandle is not NodeHandle source)
+            if (managerHandle is not { } source)
             {
                 return null;
             }
@@ -3667,7 +3669,7 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    (object? handle, IAsyncNodeManager? owner) = await Server.NodeManager.ResolveManagerHandleAsync(
+                    (NodeHandle? handle, IAsyncNodeManager? owner) = await Server.NodeManager.ResolveManagerHandleAsync(
                         context, variable.TypeDefinitionId, cancellationToken).ConfigureAwait(false);
                     NodeMetadata? metadata = handle == null || owner == null
                         ? null
@@ -4973,7 +4975,7 @@ namespace Opc.Ua.Server
         /// NodeManager it should return a handle that does not require the NodeId to be validated again when
         /// the handle is passed into other methods such as 'Read' or 'Write'.
         /// </remarks>
-        public virtual async ValueTask<object?> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default)
+        public virtual async ValueTask<NodeHandle?> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default)
         {
             if (UsesDefaultHandleLookup())
             {
@@ -5055,7 +5057,7 @@ namespace Opc.Ua.Server
         /// This method is used to delete bi-directional references to nodes from other node managers.
         /// </summary>
         public virtual async ValueTask<ServiceResult> DeleteReferenceAsync(
-            object sourceHandle,
+            NodeHandle sourceHandle,
             NodeId referenceTypeId,
             bool isInverse,
             ExpandedNodeId targetId,
@@ -5121,7 +5123,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         public async ValueTask<NodeMetadata?> GetNodeMetadataAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             BrowseResultMask resultMask,
             CancellationToken cancellationToken = default)
         {
@@ -5159,7 +5161,7 @@ namespace Opc.Ua.Server
                 permissionDefaults);
 
             // construct the meta-data object.
-            var metadata = new NodeMetadata(target, target.NodeId)
+            var metadata = new NodeMetadata(handle, target.NodeId)
             {
                 NodeClass = target.NodeClass,
                 BrowseName = target.BrowseName,
@@ -5693,7 +5695,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         public virtual async ValueTask TranslateBrowsePathAsync(
             OperationContext context,
-            object sourceHandle,
+            NodeHandle sourceHandle,
             RelativePathElement relativePath,
             IList<ExpandedNodeId> targetIds,
             IList<NodeId> unresolvedTargetIds,
@@ -5870,7 +5872,7 @@ namespace Opc.Ua.Server
                 var value = new DataValue();
                 ServiceResult? error;
 
-                NodeState? node = GetOperationNode(operation.Handle);
+                NodeState? node = operation.Node;
                 if (node != null)
                 {
                     // Capture the read time before dispatching to the node so a
@@ -5914,7 +5916,7 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    if (operation.Handle is not NodeHandle handle)
+                    if (operation.Handle is not { } handle)
                     {
                         continue;
                     }
@@ -5968,29 +5970,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Returns the node of an operation handle the dispatcher routed to this node
-        /// manager: the in-memory node of the default handle lookup (see
-        /// <see cref="FindNodeWithDefaultLookup"/>), or the node of a handle that is
-        /// resolved already. <c>null</c> when the handle still has to be validated.
-        /// </summary>
-        private static NodeState? GetOperationNode(object? handle)
-        {
-            return handle as NodeState ?? (handle as NodeHandle)?.Node;
-        }
-
-        /// <summary>
         /// Returns the handle of an operation handle the dispatcher routed to this node
         /// manager: the handle itself, or a validated handle of an in-memory node routed
-        /// by the default handle lookup. <c>null</c> for a handle of another type.
+        /// by the default handle lookup. Creates the handle only for an operation that
+        /// needs one (a monitored item or a history hook keeps it).
         /// </summary>
-        private static NodeHandle? GetOperationHandle(object? handle)
+        private static NodeHandle? GetOperationHandle(NodeHandle? handle, NodeState? node)
         {
-            return handle switch
-            {
-                NodeHandle nodeHandle => nodeHandle,
-                NodeState node => new NodeHandle(node.NodeId, node),
-                _ => null
-            };
+            return handle ?? (node != null ? new NodeHandle(node.NodeId, node) : null);
         }
 
         /// <summary>
@@ -6026,14 +6013,14 @@ namespace Opc.Ua.Server
             if (state == 0)
             {
                 // the delegates bind to the overrides of the type.
-                state = IsDefaultLookupMember(new Func<NodeId, CancellationToken, ValueTask<object?>>(
+                state = IsDefaultLookupMember(new Func<NodeId, CancellationToken, ValueTask<NodeHandle?>>(
                         GetManagerHandleAsync).Method) &&
-                    IsDefaultLookupMember(new Func<NodeId, CancellationToken, ValueTask<object?>>(
+                    IsDefaultLookupMember(new Func<NodeId, CancellationToken, ValueTask<NodeHandle?>>(
                         ((IAsyncNodeManager)this).GetManagerHandleAsync).Method) &&
                     IsDefaultLookupMember(new Func<ServerSystemContext, NodeId, IDictionary<NodeId, NodeState>, CancellationToken, ValueTask<NodeHandle>>(
                         GetManagerHandleAsync).Method) &&
                     IsDefaultLookupMember(new Func<NodeId, bool>(IsNodeIdInNamespace).Method) &&
-                    IsDefaultLookupMember(new Func<object?, NodeHandle?>(IsHandleInNamespace).Method) &&
+                    IsDefaultLookupMember(new Func<NodeHandle?, NodeHandle?>(IsHandleInNamespace).Method) &&
                     IsDefaultLookupMember(new Func<ServerSystemContext, NodeHandle, IDictionary<NodeId, NodeState>, CancellationToken, ValueTask<NodeState>>(
                         ValidateNodeAsync).Method) &&
                     IsDefaultLookupMember(new Func<ServerSystemContext, NodeHandle, IDictionary<NodeId, NodeState>, CancellationToken, ValueTask<NodeState>>(
@@ -6197,7 +6184,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    NodeState? node = GetOperationNode(operation.Handle);
+                    NodeState? node = operation.Node;
                     if (node != null)
                     {
                         operation.SetError(await WriteNodeAsync(systemContext, nodeToWrite, node, cancellationToken)
@@ -6205,7 +6192,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    if (operation.Handle is not NodeHandle handle)
+                    if (operation.Handle is not { } handle)
                     {
                         continue;
                     }
@@ -6491,7 +6478,7 @@ namespace Opc.Ua.Server
                 }
 
                 // Try to get the node from the handle
-                if (monitoredItem.ManagerHandle is not NodeHandle handle || handle.Node == null)
+                if (monitoredItem.ManagerHandle is not { } handle || handle.Node == null)
                 {
                     continue;
                 }
@@ -6842,8 +6829,9 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 HistoryReadOperation operation = operations.Span[ii];
-                NodeHandle? handle = GetOperationHandle(operation.Handle);
-                if (handle == null)
+                NodeHandle? handle = operation.Handle;
+                NodeState? node = operation.Node;
+                if (handle == null && node == null)
                 {
                     continue;
                 }
@@ -6857,13 +6845,13 @@ namespace Opc.Ua.Server
                 };
 
                 // check if the node is a area in memory.
-                if (handle.Node == null)
+                if (node == null)
                 {
                     operation.SetResult(result, StatusCodes.BadNodeIdUnknown);
 
                     // must validate node in a separate operation
-                    nodesToProcess.Add((operation, handle));
-                    (deferred ??= []).Add((operation, handle));
+                    nodesToProcess.Add((operation, handle!));
+                    (deferred ??= []).Add((operation, handle!));
 
                     continue;
                 }
@@ -6872,7 +6860,7 @@ namespace Opc.Ua.Server
 
                 // check for data history variable.
 
-                if (handle.Node is BaseVariableState variable &&
+                if (node is BaseVariableState variable &&
                     (variable.AccessLevel & AccessLevels.HistoryRead) != 0)
                 {
                     // enforce the effective user access level for the current
@@ -6890,16 +6878,16 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    nodesToProcess.Add((operation, handle));
+                    nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
                     continue;
                 }
 
                 // check for event history object.
 
-                if (handle.Node is BaseObjectState notifier &&
+                if (node is BaseObjectState notifier &&
                     (notifier.EventNotifier & EventNotifiers.HistoryRead) != 0)
                 {
-                    nodesToProcess.Add((operation, handle));
+                    nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
                 }
             }
 
@@ -7863,8 +7851,9 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    NodeHandle? handle = GetOperationHandle(operation.Handle);
-                    if (handle == null)
+                    NodeHandle? handle = operation.Handle;
+                    NodeState? node = operation.Node;
+                    if (handle == null && node == null)
                     {
                         continue;
                     }
@@ -7873,13 +7862,13 @@ namespace Opc.Ua.Server
                     var result = new HistoryUpdateResult { StatusCode = StatusCodes.Good };
 
                     // check if the node is a area in memory.
-                    if (handle.Node == null)
+                    if (node == null)
                     {
                         operation.SetResult(result, StatusCodes.BadNodeIdUnknown);
 
                         // must validate node in a separate operation
-                        nodesToProcess.Add((operation, handle));
-                        (deferred ??= []).Add((operation, handle));
+                        nodesToProcess.Add((operation, handle!));
+                        (deferred ??= []).Add((operation, handle!));
                         continue;
                     }
 
@@ -7887,7 +7876,7 @@ namespace Opc.Ua.Server
 
                     // check for data history variable.
 
-                    if (handle.Node is BaseVariableState variable &&
+                    if (node is BaseVariableState variable &&
                         (variable.AccessLevel & AccessLevels.HistoryWrite) != 0)
                     {
                         ServiceResult access = await ValidateHistoryVariableAccessAsync(
@@ -7902,16 +7891,16 @@ namespace Opc.Ua.Server
                             continue;
                         }
 
-                        nodesToProcess.Add((operation, handle));
+                        nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
                         continue;
                     }
 
                     // check for event history object.
 
-                    if (handle.Node is BaseObjectState notifier &&
+                    if (node is BaseObjectState notifier &&
                         (notifier.EventNotifier & EventNotifiers.HistoryWrite) != 0)
                     {
-                        nodesToProcess.Add((operation, handle));
+                        nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
                     }
                 }
 
@@ -8387,7 +8376,7 @@ namespace Opc.Ua.Server
 
                 CallOperation operation = operations.Span[ii];
                 CallMethodRequest methodToCall = operation.Request;
-                NodeHandle? handle = GetOperationHandle(operation.Handle);
+                NodeHandle? handle = GetOperationHandle(operation.Handle, operation.Node);
                 if (handle == null)
                 {
                     continue;
@@ -8506,7 +8495,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         public virtual async ValueTask<ServiceResult> SubscribeToEventsAsync(
             OperationContext context,
-            object sourceId,
+            NodeHandle sourceId,
             uint subscriptionId,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,
@@ -9183,7 +9172,7 @@ namespace Opc.Ua.Server
                         }
 
                         // get the refresh events.
-                        if (monitoredItem.ManagerHandle is NodeHandle handle)
+                        if (monitoredItem.ManagerHandle is { } handle)
                         {
                             nodesToRefresh.Add(handle.Node);
                         }
@@ -9443,7 +9432,7 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 MonitoredItemCreateOperation operation = operations.Span[ii];
-                NodeHandle? handle = GetOperationHandle(operation.Handle);
+                NodeHandle? handle = GetOperationHandle(operation.Handle, operation.Node);
                 if (handle == null)
                 {
                     continue;
@@ -10261,7 +10250,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.Good;
             }
 
-            (object? nodeHandle, IAsyncNodeManager? nodeManager) = await Server.NodeManager
+            (NodeHandle? nodeHandle, IAsyncNodeManager? nodeManager) = await Server.NodeManager
                 .ResolveManagerHandleAsync(operationContext, nodeId, cancellationToken).ConfigureAwait(false);
 
             if (nodeHandle == null || nodeManager == null)
@@ -11226,10 +11215,10 @@ namespace Opc.Ua.Server
         public virtual ValueTask<bool> IsNodeInViewAsync(
             OperationContext context,
             NodeId viewId,
-            object nodeHandle,
+            NodeHandle nodeHandle,
             CancellationToken cancellationToken = default)
         {
-            if (nodeHandle is not NodeHandle handle)
+            if (nodeHandle is not { } handle)
             {
                 return new ValueTask<bool>(false);
             }
@@ -11252,7 +11241,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         public async ValueTask<NodeMetadata?> GetPermissionMetadataAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             BrowseResultMask resultMask,
             Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributesCache,
             bool permissionsOnly,
@@ -11282,7 +11271,7 @@ namespace Opc.Ua.Server
                 : null;
 
             // construct the meta-data object.
-            var metadata = new NodeMetadata(target, target.NodeId)
+            var metadata = new NodeMetadata(handle, target.NodeId)
             {
                 IsPartOfTypeHierarchy = target.IsPartOfTypeHierarchy
             };
@@ -11939,7 +11928,7 @@ namespace Opc.Ua.Server
         /// </returns>
         internal ValueTask<(bool Handled, ServiceResult? Result)> TryValidatePermissionsAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             PermissionType requestedPermission,
             Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributesCache,
             bool permissionsOnly,
@@ -11955,7 +11944,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Validates the role permissions and access restrictions of a node that
         /// <see cref="FindNodeWithDefaultLookup"/> returned, like
-        /// <see cref="TryValidatePermissionsAsync(OperationContext, object, PermissionType, Dictionary{NodeId, Variant[]}?, bool, ILogger?, bool, CancellationToken)"/>
+        /// <see cref="TryValidatePermissionsAsync(OperationContext, NodeHandle, PermissionType, Dictionary{NodeId, Variant[]}?, bool, ILogger?, bool, CancellationToken)"/>
         /// with the handle the lookup would have returned for it. A
         /// <see cref="ServiceResultException"/> becomes the result, as in the dispatcher's
         /// validation of a handle.
@@ -11989,7 +11978,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async ValueTask<(bool Handled, ServiceResult? Result)> TryValidatePermissionsCoreAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             PermissionType requestedPermission,
             Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributesCache,
             bool permissionsOnly,

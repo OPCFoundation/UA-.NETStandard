@@ -364,7 +364,7 @@ namespace Opc.Ua.Server.Programs
                 return new ServiceResult(defaults.Status);
             }
 
-            var metadata = new NodeMetadata(m_root, new NodeId(0u, NamespaceIndex))
+            var metadata = new NodeMetadata(null, new NodeId(0u, NamespaceIndex))
             {
                 DefaultRolePermissions = defaults.DefaultRolePermissions,
                 DefaultUserRolePermissions = defaults.DefaultUserRolePermissions,

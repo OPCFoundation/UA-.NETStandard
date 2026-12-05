@@ -245,7 +245,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var original = new Mock<IAsyncNodeManager>();
                 original.SetupGet(value => value.NamespaceUris).Returns([DeterministicServerMock.TestNamespaceUri]);
                 StoredMonitoredItem stored = CreateStored(queues);
-                using var item = new MonitoredItem(server.Object, original.Object, new object(), stored);
+                using var item = new MonitoredItem(server.Object, original.Object, new NodeHandle(), stored);
                 ISubscription owner = Claim(item);
                 NodeManagerSlot slot =
                     NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(original.Object).Slot;

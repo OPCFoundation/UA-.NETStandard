@@ -1527,7 +1527,7 @@ namespace Opc.Ua.Server.Tests
             public TestableMonitoredItem(
                 IServerInternal server,
                 IAsyncNodeManager nodeManager,
-                object managerHandle,
+                NodeHandle managerHandle,
                 uint subscriptionId,
                 uint id,
                 ReadValueId itemToMonitor,
@@ -1566,7 +1566,7 @@ namespace Opc.Ua.Server.Tests
             public TestableMonitoredItem(
                 IServerInternal server,
                 IAsyncNodeManager nodeManager,
-                object managerHandle,
+                NodeHandle managerHandle,
                 IStoredMonitoredItem storedMonitoredItem)
                 : base(server, nodeManager, managerHandle, storedMonitoredItem)
             {

@@ -217,7 +217,7 @@ namespace Opc.Ua.Server.Tests
             MasterNodeManager manager = CreateMasterNodeManager();
             await manager.DisposeAsync().ConfigureAwait(false);
             var nodeId = new NodeId(1, ns);
-            (object? handle, IAsyncNodeManager? owner) = await ((IMasterNodeManager)manager)
+            (NodeHandle? handle, IAsyncNodeManager? owner) = await ((IMasterNodeManager)manager)
                 .GetManagerHandleAsync(nodeId).ConfigureAwait(false);
             Assert.That(handle, Is.Null);
             Assert.That(owner, Is.Null);
@@ -2007,17 +2007,17 @@ namespace Opc.Ua.Server.Tests
 
         private MonitoredItem CreateDetachedMonitoredItem(
             MonitoringMode monitoringMode = MonitoringMode.Reporting,
-            object? managerHandle = null)
+            NodeHandle? managerHandle = null)
         {
             var monitoredItem = new MonitoredItem(
                 m_server.CurrentInstance,
                 new Mock<IAsyncNodeManager>().Object,
-                managerHandle ?? new object(),
+                managerHandle ?? new NodeHandle(),
                 subscriptionId: 1,
                 id: 2,
                 itemToMonitor: new ReadValueId
                 {
-                    NodeId = (managerHandle as NodeHandle)?.NodeId ?? new NodeId("Detached", 2),
+                    NodeId = managerHandle?.NodeId ?? new NodeId("Detached", 2),
                     AttributeId = Attributes.Value
                 },
                 diagnosticsMasks: DiagnosticsMasks.None,
@@ -2045,7 +2045,7 @@ namespace Opc.Ua.Server.Tests
             var monitoredItem = new MonitoredItem(
                 m_server.CurrentInstance,
                 nodeManager,
-                new object(),
+                new NodeHandle(),
                 subscriptionId: 1,
                 id: id,
                 itemToMonitor: new ReadValueId

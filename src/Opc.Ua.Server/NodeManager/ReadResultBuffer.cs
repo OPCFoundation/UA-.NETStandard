@@ -33,7 +33,8 @@ namespace Opc.Ua.Server
         {
             Values = new DataValue[capacity];
             Errors = new ServiceResult[capacity];
-            Handles = new object?[capacity];
+            Handles = new NodeHandle?[capacity];
+            Nodes = new NodeState?[capacity];
             AttributeCache = new Dictionary<NodeId, Variant[]>(1);
         }
 
@@ -50,7 +51,12 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The handles the routing resolved in <c>[0, Count)</c>.
         /// </summary>
-        public object?[] Handles { get; }
+        public NodeHandle?[] Handles { get; }
+
+        /// <summary>
+        /// The in-memory nodes the routing resolved without a handle in <c>[0, Count)</c>.
+        /// </summary>
+        public NodeState?[] Nodes { get; }
 
         /// <summary>
         /// The permission attribute cache of the validation, empty when rented.
@@ -75,7 +81,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The array bytes of one entry.
         /// </summary>
-        internal static int EntryBytes => Unsafe.SizeOf<DataValue>() + (2 * IntPtr.Size);
+        internal static int EntryBytes => Unsafe.SizeOf<DataValue>() + (3 * IntPtr.Size);
 
         /// <summary>
         /// Rents a buffer for <paramref name="count"/> operations.
@@ -106,6 +112,7 @@ namespace Opc.Ua.Server
         {
             Array.Clear(Errors, 0, Count);
             Array.Clear(Handles, 0, Count);
+            Array.Clear(Nodes, 0, Count);
             AttributeCache.Clear();
         }
 
@@ -116,6 +123,7 @@ namespace Opc.Ua.Server
             Array.Clear(Values, 0, count);
             Array.Clear(Errors, 0, count);
             Array.Clear(Handles, 0, count);
+            Array.Clear(Nodes, 0, count);
             AttributeCache.Clear();
         }
 

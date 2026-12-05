@@ -27,13 +27,13 @@ namespace Opc.Ua.Server.TestFramework
         /// </summary>
         public static ReadOperation[] CreateRead(
             ArrayOf<ReadValueId> requests,
-            object?[] handles,
+            NodeHandle?[] handles,
             out DataValue[] values,
             out ServiceResult[] errors)
         {
             values = new DataValue[requests.Count];
             errors = CreateErrors(requests.Count, StatusCodes.BadNodeIdUnknown);
-            var batch = new OperationBatch<ReadValueId, DataValue>(requests, handles, values, errors);
+            var batch = new OperationBatch<ReadValueId, DataValue>(requests, handles, null, values, errors);
             var operations = new ReadOperation[requests.Count];
             for (int ii = 0; ii < operations.Length; ii++)
             {
@@ -47,11 +47,11 @@ namespace Opc.Ua.Server.TestFramework
         /// </summary>
         public static WriteOperation[] CreateWrite(
             ArrayOf<WriteValue> requests,
-            object?[] handles,
+            NodeHandle?[] handles,
             out ServiceResult[] errors)
         {
             errors = CreateErrors(requests.Count, StatusCodes.BadNodeIdUnknown);
-            var batch = new OperationBatch<WriteValue, bool>(requests, handles, null, errors);
+            var batch = new OperationBatch<WriteValue, bool>(requests, handles, null, null, errors);
             var operations = new WriteOperation[requests.Count];
             for (int ii = 0; ii < operations.Length; ii++)
             {
@@ -65,13 +65,13 @@ namespace Opc.Ua.Server.TestFramework
         /// </summary>
         public static CallOperation[] CreateCall(
             ArrayOf<CallMethodRequest> requests,
-            object?[] handles,
+            NodeHandle?[] handles,
             out CallMethodResult[] results,
             out ServiceResult[] errors)
         {
             results = new CallMethodResult[requests.Count];
             errors = CreateErrors(requests.Count, StatusCodes.BadNodeIdUnknown);
-            var batch = new OperationBatch<CallMethodRequest, CallMethodResult>(requests, handles, results, errors);
+            var batch = new OperationBatch<CallMethodRequest, CallMethodResult>(requests, handles, null, results, errors);
             var operations = new CallOperation[requests.Count];
             for (int ii = 0; ii < operations.Length; ii++)
             {
@@ -85,13 +85,13 @@ namespace Opc.Ua.Server.TestFramework
         /// </summary>
         public static HistoryReadOperation[] CreateHistoryRead(
             ArrayOf<HistoryReadValueId> requests,
-            object?[] handles,
+            NodeHandle?[] handles,
             out HistoryReadResult[] results,
             out ServiceResult[] errors)
         {
             results = new HistoryReadResult[requests.Count];
             errors = CreateErrors(requests.Count, StatusCodes.BadNodeIdUnknown);
-            var batch = new OperationBatch<HistoryReadValueId, HistoryReadResult>(requests, handles, results, errors);
+            var batch = new OperationBatch<HistoryReadValueId, HistoryReadResult>(requests, handles, null, results, errors);
             var operations = new HistoryReadOperation[requests.Count];
             for (int ii = 0; ii < operations.Length; ii++)
             {
@@ -105,13 +105,13 @@ namespace Opc.Ua.Server.TestFramework
         /// </summary>
         public static HistoryUpdateOperation[] CreateHistoryUpdate(
             ArrayOf<HistoryUpdateDetails> requests,
-            object?[] handles,
+            NodeHandle?[] handles,
             out HistoryUpdateResult[] results,
             out ServiceResult[] errors)
         {
             results = new HistoryUpdateResult[requests.Count];
             errors = CreateErrors(requests.Count, StatusCodes.BadNodeIdUnknown);
-            var batch = new OperationBatch<HistoryUpdateDetails, HistoryUpdateResult>(requests, handles, results, errors);
+            var batch = new OperationBatch<HistoryUpdateDetails, HistoryUpdateResult>(requests, handles, null, results, errors);
             var operations = new HistoryUpdateOperation[requests.Count];
             for (int ii = 0; ii < operations.Length; ii++)
             {
@@ -125,7 +125,7 @@ namespace Opc.Ua.Server.TestFramework
         /// </summary>
         public static MonitoredItemCreateOperation[] CreateMonitoredItemCreate(
             ArrayOf<MonitoredItemCreateRequest> requests,
-            object?[] handles,
+            NodeHandle?[] handles,
             out IMonitoredItem?[] monitoredItems,
             out MonitoringFilterResult?[] filterResults,
             out ServiceResult[] errors)
@@ -136,6 +136,7 @@ namespace Opc.Ua.Server.TestFramework
             var batch = new OperationBatch<MonitoredItemCreateRequest, bool>(
                 requests,
                 handles,
+                null,
                 null,
                 errors,
                 filterResults!,
@@ -163,6 +164,7 @@ namespace Opc.Ua.Server.TestFramework
                 requests,
                 null,
                 null,
+                null,
                 errors,
                 filterResults!,
                 monitoredItems);
@@ -188,6 +190,7 @@ namespace Opc.Ua.Server.TestFramework
                 items.ToArrayOf(),
                 null,
                 null,
+                null,
                 errors,
                 null,
                 items);
@@ -202,12 +205,12 @@ namespace Opc.Ua.Server.TestFramework
         /// <summary>
         /// Resolves the handles of nodes with the node manager.
         /// </summary>
-        public static async ValueTask<object?[]> ResolveHandlesAsync(
+        public static async ValueTask<NodeHandle?[]> ResolveHandlesAsync(
             IAsyncNodeManager manager,
             IReadOnlyList<NodeId> nodeIds,
             CancellationToken cancellationToken = default)
         {
-            var handles = new object?[nodeIds.Count];
+            var handles = new NodeHandle?[nodeIds.Count];
             for (int ii = 0; ii < handles.Length; ii++)
             {
                 handles[ii] = await manager.GetManagerHandleAsync(nodeIds[ii], cancellationToken)
@@ -226,7 +229,7 @@ namespace Opc.Ua.Server.TestFramework
             ArrayOf<ReadValueId> nodesToRead,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveHandlesAsync(
+            NodeHandle?[] handles = await ResolveHandlesAsync(
                 manager, Map(nodesToRead, r => r.NodeId), cancellationToken).ConfigureAwait(false);
             ReadOperation[] operations = CreateRead(nodesToRead, handles, out DataValue[] values, out ServiceResult[] errors);
             await manager.ReadAsync(context, maxAge, operations, cancellationToken).ConfigureAwait(false);
@@ -242,7 +245,7 @@ namespace Opc.Ua.Server.TestFramework
             ArrayOf<WriteValue> nodesToWrite,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveHandlesAsync(
+            NodeHandle?[] handles = await ResolveHandlesAsync(
                 manager, Map(nodesToWrite, r => r.NodeId), cancellationToken).ConfigureAwait(false);
             WriteOperation[] operations = CreateWrite(nodesToWrite, handles, out ServiceResult[] errors);
             await manager.WriteAsync(context, operations, cancellationToken).ConfigureAwait(false);
@@ -258,7 +261,7 @@ namespace Opc.Ua.Server.TestFramework
             ArrayOf<CallMethodRequest> methodsToCall,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveHandlesAsync(
+            NodeHandle?[] handles = await ResolveHandlesAsync(
                 manager, Map(methodsToCall, r => r.ObjectId), cancellationToken).ConfigureAwait(false);
             CallOperation[] operations = CreateCall(
                 methodsToCall, handles, out CallMethodResult[] results, out ServiceResult[] errors);
@@ -278,7 +281,7 @@ namespace Opc.Ua.Server.TestFramework
             ArrayOf<HistoryReadValueId> nodesToRead,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveHandlesAsync(
+            NodeHandle?[] handles = await ResolveHandlesAsync(
                 manager, Map(nodesToRead, r => r.NodeId), cancellationToken).ConfigureAwait(false);
             HistoryReadOperation[] operations = CreateHistoryRead(
                 nodesToRead, handles, out HistoryReadResult[] results, out ServiceResult[] errors);
@@ -302,7 +305,7 @@ namespace Opc.Ua.Server.TestFramework
             ArrayOf<HistoryUpdateDetails> nodesToUpdate,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveHandlesAsync(
+            NodeHandle?[] handles = await ResolveHandlesAsync(
                 manager, Map(nodesToUpdate, r => r.NodeId), cancellationToken).ConfigureAwait(false);
             HistoryUpdateOperation[] operations = CreateHistoryUpdate(
                 nodesToUpdate, handles, out HistoryUpdateResult[] results, out ServiceResult[] errors);
@@ -328,7 +331,7 @@ namespace Opc.Ua.Server.TestFramework
             MonitoredItemIdFactory monitoredItemIdFactory,
             CancellationToken cancellationToken = default)
         {
-            object?[] handles = await ResolveHandlesAsync(
+            NodeHandle?[] handles = await ResolveHandlesAsync(
                 manager, Map(itemsToCreate, r => r.ItemToMonitor.NodeId), cancellationToken).ConfigureAwait(false);
             MonitoredItemCreateOperation[] operations = CreateMonitoredItemCreate(
                 itemsToCreate,

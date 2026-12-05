@@ -630,26 +630,26 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 WriteResult = writeResult;
                 m_mock.SetupGet(m => m.NamespaceUris).Returns([namespaceUri]);
                 m_mock.Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
-                    .Returns((NodeId nodeId, CancellationToken _) => new ValueTask<object?>(
+                    .Returns((NodeId nodeId, CancellationToken _) => new ValueTask<NodeHandle?>(
                         nodeId.NamespaceIndex == NamespaceIndex && !Name(nodeId).Equals(Harness.Unknown, StringComparison.Ordinal)
-                            ? nodeId
+                            ? new NodeHandle { NodeId = nodeId }
                             : null));
                 m_mock.Setup(m => m.GetPermissionMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<Dictionary<NodeId, Variant[]>>(),
                         It.IsAny<bool>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, object handle, BrowseResultMask _, Dictionary<NodeId, Variant[]> _,
-                        bool _, CancellationToken _) => new ValueTask<NodeMetadata?>(Metadata((NodeId)handle)));
+                    .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, Dictionary<NodeId, Variant[]> _,
+                        bool _, CancellationToken _) => new ValueTask<NodeMetadata?>(Metadata(handle.NodeId)));
                 m_mock.Setup(m => m.GetNodeMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, object handle, BrowseResultMask _, CancellationToken _) =>
-                        new ValueTask<NodeMetadata?>(Metadata((NodeId)handle)));
+                    .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, CancellationToken _) =>
+                        new ValueTask<NodeMetadata?>(Metadata(handle.NodeId)));
                 m_mock.Setup(m => m.ReadAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
@@ -735,7 +735,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ? PermissionType.Browse
                     : PermissionType.Browse | PermissionType.Read | PermissionType.Write |
                         PermissionType.ReadHistory | PermissionType.Call;
-                return new NodeMetadata(nodeId, nodeId)
+                return new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
                     NodeClass = NodeClass.Variable,
                     AccessLevel = (byte)(AccessLevels.CurrentReadOrWrite | AccessLevels.HistoryRead),

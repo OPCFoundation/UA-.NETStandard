@@ -336,7 +336,7 @@ namespace Opc.Ua.Server
             {
                 return defaults.Status;
             }
-            var metadata = new NodeMetadata(notifier, notifier.NodeId)
+            var metadata = new NodeMetadata(null, notifier.NodeId)
             {
                 AccessRestrictions = notifier.AccessRestrictions ?? AccessRestrictionType.None,
                 DefaultAccessRestrictions = notifier.AccessRestrictions.HasValue
@@ -618,12 +618,12 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             }
 
-            var metadata = new NodeMetadata(node, node.NodeId)
+            var metadata = new NodeMetadata(null, node.NodeId)
             {
                 IsPartOfTypeHierarchy = node.IsPartOfTypeHierarchy,
                 AccessRestrictions = node.AccessRestrictions ?? AccessRestrictionType.None
             };
-            object? handle = await manager.GetManagerHandleAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
+            NodeHandle? handle = await manager.GetManagerHandleAsync(node.NodeId, cancellationToken).ConfigureAwait(false);
             if (handle != null)
             {
                 metadata = await manager.GetNodeMetadataAsync(
