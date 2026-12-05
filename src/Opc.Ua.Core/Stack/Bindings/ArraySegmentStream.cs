@@ -555,6 +555,160 @@ namespace Opc.Ua.Bindings
             }
         }
 
+        /// <summary>
+        /// A buffer writer over the buffers of a writable stream: an encoder writes
+        /// into the buffers without going through the stream for every value.
+        /// </summary>
+        internal IBufferWriter<byte> BufferWriter => m_bufferWriter ??= new SegmentBufferWriter(this);
+
+        /// <summary>
+        /// Gets a span to write to through the buffer writer.
+        /// </summary>
+        /// <remarks>
+        /// Returns the rest of the current buffer, after taking a new buffer when the
+        /// current one is full. A size larger than the rest of a buffer that is not
+        /// full gets a scratch buffer, which <see cref="Advance(int)"/> writes across
+        /// the buffers.
+        /// </remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private Span<byte> GetSpan(int sizeHint)
+        {
+            // the common case: the value fits the rest of the current buffer.
+            int bytesLeft = m_currentBuffer.Count - m_currentPosition;
+            if (!m_scratchPending && bytesLeft > 0 && (uint)sizeHint <= (uint)bytesLeft)
+            {
+                return m_currentBuffer.AsSpan(m_currentPosition, bytesLeft);
+            }
+
+            bytesLeft = PrepareBufferWrite(sizeHint);
+            if (bytesLeft > 0)
+            {
+                return m_currentBuffer.AsSpan(m_currentPosition, bytesLeft);
+            }
+            return m_scratchBuffer.AsSpan(0, sizeHint);
+        }
+
+        private Memory<byte> GetMemory(int sizeHint)
+        {
+            int bytesLeft = PrepareBufferWrite(sizeHint);
+            if (bytesLeft > 0)
+            {
+                return m_currentBuffer.AsMemory(m_currentPosition, bytesLeft);
+            }
+            return m_scratchBuffer.AsMemory(0, sizeHint);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void Advance(int count)
+        {
+            if (!m_scratchPending && (uint)count <= (uint)(m_currentBuffer.Count - m_currentPosition))
+            {
+                UpdateCurrentPosition(count);
+                return;
+            }
+
+            AdvanceSlow(count);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void AdvanceSlow(int count)
+        {
+            if (count < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(count));
+            }
+
+            if (m_scratchPending)
+            {
+                m_scratchPending = false;
+                if (count > m_scratchBuffer!.Length)
+                {
+                    throw new InvalidOperationException("Cannot advance past the end of the buffer.");
+                }
+                Write(m_scratchBuffer, 0, count);
+                return;
+            }
+
+            // Advance took any count that fits in the current buffer.
+            throw new InvalidOperationException("Cannot advance past the end of the buffer.");
+        }
+
+        private void Patch(int distance, ReadOnlySpan<byte> bytes)
+        {
+            if (distance < bytes.Length)
+            {
+                throw new ArgumentOutOfRangeException(nameof(distance));
+            }
+
+            // find the buffer the bytes start in, walking back from the current one.
+            int index = m_currentBuffer.Array == null ? m_buffers.Count : m_bufferIndex;
+            int offset = index < m_buffers.Count ? m_currentPosition : 0;
+            int remaining = distance;
+            while (remaining > offset)
+            {
+                remaining -= offset;
+                index--;
+                if (index < 0)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(distance));
+                }
+                offset = GetBufferCount(index);
+            }
+            offset -= remaining;
+
+            // the bytes may continue in the following buffers.
+            while (!bytes.IsEmpty)
+            {
+                ArraySegment<byte> buffer = m_buffers[index];
+                int count = Math.Min(bytes.Length, GetBufferCount(index) - offset);
+                bytes[..count].CopyTo(buffer.AsSpan(offset, count));
+                bytes = bytes[count..];
+                index++;
+                offset = 0;
+            }
+        }
+
+        /// <summary>
+        /// Makes room for a write of <paramref name="sizeHint"/> bytes through the
+        /// buffer writer.
+        /// </summary>
+        /// <returns>The bytes left in the current buffer, or zero when the write
+        /// goes to the scratch buffer.</returns>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private int PrepareBufferWrite(int sizeHint)
+        {
+            if (sizeHint < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(sizeHint));
+            }
+
+            m_scratchPending = false;
+
+            // take a new buffer at the end of the stream, or move on to the next
+            // buffer at the end of a full one, as a write does.
+            CheckEndOfStream();
+            int bytesLeft = m_currentBuffer.Count - m_currentPosition;
+            if (bytesLeft == 0)
+            {
+                SetCurrentBuffer(m_bufferIndex + 1);
+                CheckEndOfStream();
+                bytesLeft = m_currentBuffer.Count - m_currentPosition;
+            }
+
+            if (bytesLeft >= sizeHint && bytesLeft > 0)
+            {
+                return bytesLeft;
+            }
+
+            // the write does not fit the rest of the buffer.
+            if (m_scratchBuffer == null || m_scratchBuffer.Length < sizeHint)
+            {
+                m_scratchBuffer = new byte[Math.Max(sizeHint, kMinScratchBufferSize)];
+            }
+            m_scratchPending = true;
+            return 0;
+        }
+
         /// <inheritdoc/>
         public override byte[] ToArray()
         {
@@ -724,6 +878,7 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private void ClearBuffers()
         {
+            m_scratchPending = false;
             m_buffers.Clear();
             m_bufferIndex = 0;
             m_endOfLastBuffer = 0;
@@ -740,5 +895,44 @@ namespace Opc.Ua.Bindings
         private int m_count;
         private int m_bufferSize;
         private int m_endOfLastBuffer;
+        private byte[]? m_scratchBuffer;
+        private bool m_scratchPending;
+        private SegmentBufferWriter? m_bufferWriter;
+        private const int kMinScratchBufferSize = 64;
+
+        /// <summary>
+        /// The buffer writer over the buffers of a stream. The stream is not a buffer
+        /// writer itself, so a call that takes either a stream or a buffer writer is not
+        /// ambiguous for it.
+        /// </summary>
+        private sealed class SegmentBufferWriter : IPatchableBufferWriter
+        {
+            public SegmentBufferWriter(ArraySegmentStream stream)
+            {
+                m_stream = stream;
+            }
+
+            public void Advance(int count)
+            {
+                m_stream.Advance(count);
+            }
+
+            public Memory<byte> GetMemory(int sizeHint = 0)
+            {
+                return m_stream.GetMemory(sizeHint);
+            }
+
+            public Span<byte> GetSpan(int sizeHint = 0)
+            {
+                return m_stream.GetSpan(sizeHint);
+            }
+
+            public void Patch(int distance, ReadOnlySpan<byte> bytes)
+            {
+                m_stream.Patch(distance, bytes);
+            }
+
+            private readonly ArraySegmentStream m_stream;
+        }
     }
 }
