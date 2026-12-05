@@ -20,7 +20,7 @@ namespace Opc.Ua.Server
         /// The consumer releases it exactly once after processing; batching transfers ownership
         /// for each dequeued snapshot to the batch processor.
         /// </summary>
-        MasterNodeManager.SourceEmissionAdmission? SourceEmission { get; }
+        NodeManagerEventSources.SourceEmissionAdmission? SourceEmission { get; }
     }
 
     /// <summary>
@@ -34,7 +34,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets the source emission for <c>DataChangeSnapshot</c>.
         /// </summary>
-        public MasterNodeManager.SourceEmissionAdmission? SourceEmission { get; set; }
+        public NodeManagerEventSources.SourceEmissionAdmission? SourceEmission { get; set; }
 
         /// <summary>
         /// Gets or sets the identifier of the node whose changes were captured.
@@ -128,7 +128,7 @@ namespace Opc.Ua.Server
         public ISystemContext Context { get; }
 
         /// <inheritdoc/>
-        public MasterNodeManager.SourceEmissionAdmission? SourceEmission => null;
+        public NodeManagerEventSources.SourceEmissionAdmission? SourceEmission => null;
 
         /// <summary>
         /// Gets the exact source node that was admitted.
@@ -159,7 +159,7 @@ namespace Opc.Ua.Server
         public ISystemContext Context { get; }
 
         /// <inheritdoc/>
-        public MasterNodeManager.SourceEmissionAdmission? SourceEmission => null;
+        public NodeManagerEventSources.SourceEmissionAdmission? SourceEmission => null;
     }
 
     /// <summary>
@@ -173,7 +173,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets the source emission for <c>EventSnapshot</c>.
         /// </summary>
-        public MasterNodeManager.SourceEmissionAdmission? SourceEmission { get; set; }
+        public NodeManagerEventSources.SourceEmissionAdmission? SourceEmission { get; set; }
 
         /// <summary>
         /// Gets or sets the captured event fields used when evaluating event filters.

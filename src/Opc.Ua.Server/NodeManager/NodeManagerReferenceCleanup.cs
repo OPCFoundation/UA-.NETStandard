@@ -9,8 +9,97 @@ using System.Threading.Tasks;
 
 namespace Opc.Ua.Server
 {
-    public partial class MasterNodeManager
+    /// <summary>
+    /// Removes the external references a destroyed node manager contributed to other node managers.
+    /// </summary>
+    /// <remarks>
+    /// Cleanup is prepared against one serving image under a routing reservation, without invoking
+    /// observers, and completed after the owner is withdrawn. A cleanup that could not complete is retained
+    /// until its retired manager is reclaimed, so a retry replays exactly the same edits. The collaborator
+    /// resolves handles through service dispatch and waits on the master's address-space mutation semaphore,
+    /// but holds no other lifecycle state.
+    /// </remarks>
+    internal sealed class NodeManagerReferenceCleanup
     {
+        /// <summary>
+        /// Creates the cleanup collaborator.
+        /// </summary>
+        /// <param name="server">The hosting server.</param>
+        /// <param name="nodeManagers">The routing table owned by the master.</param>
+        /// <param name="serviceDispatch">The dispatcher that resolves node handles.</param>
+        /// <param name="dynamicMutationSemaphore">The master's address-space mutation semaphore.</param>
+        public NodeManagerReferenceCleanup(
+            IServerInternal server,
+            NodeManagerRoutingTable nodeManagers,
+            NodeManagerServiceDispatcher serviceDispatch,
+            SemaphoreSlim dynamicMutationSemaphore)
+        {
+            m_server = server ?? throw new ArgumentNullException(nameof(server));
+            m_nodeManagers = nodeManagers ?? throw new ArgumentNullException(nameof(nodeManagers));
+            m_serviceDispatch = serviceDispatch ?? throw new ArgumentNullException(nameof(serviceDispatch));
+            m_dynamicMutationSemaphore = dynamicMutationSemaphore ??
+                throw new ArgumentNullException(nameof(dynamicMutationSemaphore));
+        }
+
+        /// <summary>
+        /// Removes the external references of a destroyed, detached node manager.
+        /// </summary>
+        /// <param name="nodeManager">The destroyed node manager.</param>
+        /// <param name="ct">The cancellation token.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="nodeManager"/> is <c>null</c>.</exception>
+        public async ValueTask RemoveDestroyedExternalReferencesAsync(
+            IAsyncNodeManager nodeManager,
+            CancellationToken ct)
+        {
+            if (nodeManager is null)
+            {
+                throw new ArgumentNullException(nameof(nodeManager));
+            }
+
+            // Reclamation exclusively owns this detached manager's removed-reference list.
+            // Reference callbacks may publish dependencies, so no publication semaphore may be held.
+            IAsyncNodeManager resourceOwner = MasterNodeManager.GetReferenceOwnerIdentity(nodeManager);
+            List<LocalReference> referencesToRemove = resourceOwner switch
+            {
+                AsyncCustomNodeManager asyncCustomNodeManager =>
+                    asyncCustomNodeManager.GetRemovedExternalReferences(),
+                _ => []
+            };
+            if (!m_destroyedReferenceCleanup.TryGetValue(nodeManager, out DestroyedReferenceCleanupPlan? cleanup))
+            {
+                if (m_inheritedReferenceCleanup.TryGetValue(
+                    nodeManager, out Dictionary<(NodeId, NodeId, bool, NodeId), LocalReference>? inherited))
+                {
+                    foreach (LocalReference reference in referencesToRemove)
+                    {
+                        inherited[(reference.SourceId, reference.ReferenceTypeId,
+                            reference.IsInverse, reference.TargetId)] = reference;
+                    }
+                    referencesToRemove = [.. inherited.Values];
+                }
+                // Publication already reconciled these exact contributions. Replaying their removal could erase a
+                // replacement's same-identifier reference or invalidate an independent transaction's preparation.
+                ChangePreparer.GetServer(nodeManager)?.ExcludePreparedReferences(referencesToRemove);
+                if (referencesToRemove.Count > 0)
+                {
+                    cleanup = await PrepareDestroyedReferenceCleanupAsync(referencesToRemove, ct).ConfigureAwait(false);
+                    m_destroyedReferenceCleanup.Add(nodeManager, cleanup);
+                }
+            }
+            if (cleanup is not null)
+            {
+                await cleanup.CompleteAsync(ct).ConfigureAwait(false);
+                m_destroyedReferenceCleanup.Remove(nodeManager);
+                cleanup.Dispose();
+            }
+            m_inheritedReferenceCleanup.Remove(nodeManager);
+            if (resourceOwner is AsyncCustomNodeManager asyncManagerToClear)
+            {
+                asyncManagerToClear.ClearRemovedExternalReferences();
+            }
+            ChangePreparer.GetServer(nodeManager)?.ReleaseCapturedReferences();
+        }
+
         /// <summary>
         /// Prepares reciprocal destruction edits against one serving image without invoking observers.
         /// </summary>
@@ -160,7 +249,7 @@ namespace Opc.Ua.Server
                     }
                     mutationHeld = true;
                     using NodeManagerRoutingTable.PreparedRoutes reservation = m_nodeManagers.PrepareBatch(
-                        [], [], static _ => [], Server.TypeTree, view.Factory);
+                        [], [], static _ => [], m_server.TypeTree, view.Factory);
                     if (!reservation.TryReserve(out Task ready))
                     {
                         return (null, ready);
@@ -307,5 +396,10 @@ namespace Opc.Ua.Server
         private readonly ConditionalWeakTable<
             IAsyncNodeManager,
             Dictionary<(NodeId, NodeId, bool, NodeId), LocalReference>> m_inheritedReferenceCleanup = new();
+
+        private readonly IServerInternal m_server;
+        private readonly NodeManagerRoutingTable m_nodeManagers;
+        private readonly NodeManagerServiceDispatcher m_serviceDispatch;
+        private readonly SemaphoreSlim m_dynamicMutationSemaphore;
     }
 }

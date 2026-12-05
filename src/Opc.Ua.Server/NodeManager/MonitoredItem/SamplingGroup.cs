@@ -655,7 +655,7 @@ namespace Opc.Ua.Server
                 // read values for all enabled items.
                 if (items != null && items.Count > 0)
                 {
-                    bool admitted = MasterNodeManager.TryCaptureItemEmission(
+                    bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
                         m_server, m_nodeManager, null, out var emission);
                     using var emissionLease = emission;
                     if (!admitted)
@@ -694,7 +694,7 @@ namespace Opc.Ua.Server
         private async ValueTask SampleItemsAsync(
             List<ISampledDataChangeMonitoredItem> items,
             CancellationTokenSource? loopCts,
-            MasterNodeManager.SourceEmissionAdmission? sourceEmission,
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission,
             CancellationToken cancellationToken)
         {
             _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, items[0].Session);
@@ -892,7 +892,7 @@ namespace Opc.Ua.Server
             DataValue value,
             ServiceResult error,
             ServiceResult permissionResult,
-            MasterNodeManager.SourceEmissionAdmission? sourceEmission)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission)
         {
             if (ServiceResult.IsBad(permissionResult))
             {
@@ -1466,7 +1466,7 @@ namespace Opc.Ua.Server
                     Interlocked.CompareExchange(ref m_group.m_session, first.Session, null);
                 }
 
-                bool admitted = MasterNodeManager.TryCaptureItemEmission(
+                bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
                     m_group.m_server, m_group.m_nodeManager, null, out var emission);
                 using var emissionLease = emission;
                 if (!admitted)
@@ -1602,7 +1602,7 @@ namespace Opc.Ua.Server
                 long epoch,
                 int slice,
                 long identityGeneration,
-                MasterNodeManager.SourceEmissionAdmission? emission,
+                NodeManagerEventSources.SourceEmissionAdmission? emission,
                 CancellationToken cancellationToken)
             {
                 ref readonly PermissionVerdict verdict = ref m_verdicts[index];

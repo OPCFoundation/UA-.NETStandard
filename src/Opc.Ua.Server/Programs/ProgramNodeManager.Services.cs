@@ -370,14 +370,14 @@ namespace Opc.Ua.Server.Programs
                 DefaultUserRolePermissions = defaults.DefaultUserRolePermissions,
                 DefaultAccessRestrictions = defaults.DefaultAccessRestrictions
             };
-            ServiceResult permission = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult permission = NodeManagerRequestValidation.ValidateRolePermissions(
                 Server, context.OperationContext, metadata, PermissionType.AddNode);
             if (ServiceResult.IsBad(permission))
             {
                 return permission;
             }
 
-            permission = MasterNodeManager.ValidateAccessRestrictions(
+            permission = NodeManagerRequestValidation.ValidateAccessRestrictions(
                 context.OperationContext, metadata, PermissionType.AddNode);
             if (ServiceResult.IsBad(permission))
             {

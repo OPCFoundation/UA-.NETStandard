@@ -3755,7 +3755,7 @@ namespace Opc.Ua.Server.Tests
                     manager.Object, CancellationToken.None).ConfigureAwait(false);
                 NodeManagerGeneration generation = master.Generations.GetOrCreate(manager.Object);
                 Assert.That(generation.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
-                Assert.That(MasterNodeManager.TryCaptureItemEmission(
+                Assert.That(NodeManagerEventSources.TryCaptureItemEmission(
                     server.Object, manager.Object, generation.Reference, out var rejected), Is.False);
                 Assert.That(rejected, Is.Null);
                 node.Value = 777;

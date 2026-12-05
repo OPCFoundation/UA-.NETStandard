@@ -788,7 +788,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
-        private sealed class ExternalBrowseMaster : MasterNodeManager
+        private sealed class ExternalBrowseMaster : MasterNodeManager, INodeManagerHandleLookup
         {
             public ExternalBrowseMaster(IServerInternal server, IAsyncNodeManager proxy, NodeHandle handle)
                 : base(server,
@@ -796,10 +796,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 m_proxy = proxy;
                 m_handle = handle;
+                SetHandleLookup(this);
             }
 
-            public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
-                OperationContext? context, NodeId nodeId, CancellationToken cancellationToken = default)
+            ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> INodeManagerHandleLookup.GetManagerHandleAsync(
+                OperationContext? context, NodeId nodeId, CancellationToken cancellationToken)
             {
                 return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((m_handle, m_proxy));
             }
