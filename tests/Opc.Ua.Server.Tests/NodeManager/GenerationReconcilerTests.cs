@@ -1366,5 +1366,63 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(generation.Gate.ActiveCount, Is.Zero);
             }
         }
+
+        /// <summary>
+        /// A replacement session that equals the original by its own equality is still tracked as a distinct
+        /// activation, both when the activation is in progress at observation time and when it starts later.
+        /// </summary>
+        [Test]
+        public void EqualReplacementSessionsAreTrackedAsDistinctActivations()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                ISession original = CreateEqualSession();
+                ISession replacement = CreateEqualSession();
+                Assert.That(original, Is.EqualTo(replacement), "Precondition: the sessions compare equal.");
+                Assert.That(original, Is.Not.SameAs(replacement));
+                Assert.That(original.GetHashCode(), Is.EqualTo(replacement.GetHashCode()));
+
+                var reconciler = new GenerationReconciler(server.Object);
+
+                // Both activations in progress before the commit starts observing.
+                using (reconciler.BeginActivation(original))
+                using (reconciler.BeginActivation(replacement))
+                using (GenerationReconciler.ActivationObserver observer = reconciler.ObserveActivations())
+                {
+                    Assert.That(observer.Sessions, Has.Count.EqualTo(2));
+                    Assert.That(observer.Sessions, Has.Some.SameAs(original));
+                    Assert.That(observer.Sessions, Has.Some.SameAs(replacement));
+                }
+
+                // Both activations start while the commit observes.
+                using (GenerationReconciler.ActivationObserver observer = reconciler.ObserveActivations())
+                using (reconciler.BeginActivation(original))
+                using (reconciler.BeginActivation(replacement))
+                {
+                    Assert.That(observer.Sessions, Has.Count.EqualTo(2));
+                    Assert.That(observer.Sessions, Has.Some.SameAs(original));
+                    Assert.That(observer.Sessions, Has.Some.SameAs(replacement));
+                }
+
+                // Ending the original activation leaves the replacement in progress.
+                using (reconciler.BeginActivation(replacement))
+                {
+                    reconciler.BeginActivation(original).Dispose();
+                    using GenerationReconciler.ActivationObserver observer = reconciler.ObserveActivations();
+                    Assert.That(observer.Sessions, Has.Count.EqualTo(1));
+                    Assert.That(observer.Sessions[0], Is.SameAs(replacement));
+                }
+            }
+
+            static ISession CreateEqualSession()
+            {
+                var session = new Mock<ISession>();
+                session.Setup(value => value.Equals(It.IsAny<object>()))
+                    .Returns<object>(other => other is ISession);
+                session.Setup(value => value.GetHashCode()).Returns(42);
+                return session.Object;
+            }
+        }
     }
 }

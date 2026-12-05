@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -1055,7 +1056,9 @@ namespace Opc.Ua.Server
             internal ActivationObserver(GenerationReconciler owner, IEnumerable<ISession> activating)
             {
                 m_owner = owner;
-                m_sessions = [.. activating];
+                // Sessions are tracked by reference: a replacement session that equals the original must still be
+                // recorded, because the registration checks that consume these sessions compare by reference.
+                m_sessions = new HashSet<ISession>(activating, SessionReferenceComparer.Instance);
             }
 
             /// <summary>
@@ -1091,8 +1094,31 @@ namespace Opc.Ua.Server
             private readonly HashSet<ISession> m_sessions;
         }
 
+        /// <summary>
+        /// Compares sessions by reference identity, independent of any equality a session type defines.
+        /// </summary>
+        private sealed class SessionReferenceComparer : IEqualityComparer<ISession>
+        {
+            /// <summary>
+            /// Gets the shared comparer.
+            /// </summary>
+            internal static SessionReferenceComparer Instance { get; } = new();
+
+            /// <inheritdoc/>
+            public bool Equals(ISession? x, ISession? y)
+            {
+                return ReferenceEquals(x, y);
+            }
+
+            /// <inheritdoc/>
+            public int GetHashCode(ISession obj)
+            {
+                return RuntimeHelpers.GetHashCode(obj);
+            }
+        }
+
         private readonly Lock m_activationLock = new();
-        private readonly Dictionary<ISession, int> m_activating = [];
+        private readonly Dictionary<ISession, int> m_activating = new(SessionReferenceComparer.Instance);
         private readonly List<ActivationObserver> m_activationObservers = [];
         private readonly IServerInternal m_server;
     }
