@@ -1674,8 +1674,6 @@ a newer incarnation. Failed provider cleanup remains on the source generation fo
 the original callback failure is preserved, with cleanup failures aggregated after it.
 An idempotent adoption that leaves its native registration unchanged does not repeat
 the provider callback or acquire compensation rights over the existing source.
-Legacy synchronous managers also invoke event-provider adoption and compensation outside
-their native mutation gate; source ownership is revalidated after the provider returns.
 Event providers reconcile against the monitored node's current membership, not paired callback
 counts. Unsubscribe must be idempotent: when release overlaps a pending subscribe callback,
 cleanup may unsubscribe again after that old callback finishes. Cleanup retries follow the
@@ -2001,7 +1999,7 @@ The following interfaces carry its publication and ownership guarantees:
 | `ILifecycleCapture` and `ILifecycleWriter` | Preserve captured revisions across sequential prepared units. | Capture before reading application inputs or checking an exact slot generation. A stale writer rejects preparation before factory effects. |
 | `IPreparedChanges` | Owns unpublished candidates until commit or disposal. | Commit once or dispose; terminal completion releases the preparation payload. |
 | `LifecycleResult` | Reports the committed revision, the changed slots, reconciliation issues and independent retirement. | Handle `CleanupFailure` without replaying the durable decision. Join `Retired` only outside callbacks whose admissions must drain. |
-| `INodeManagerReadinessNotification` | Completes readiness for native and adapted classic managers through one awaited callback. | Classic managers can perform synchronous initialization and return a completed `ValueTask`; see [Awaited readiness](#awaited-readiness). |
+| `INodeManagerReadinessNotification` | Completes readiness for node managers through one awaited callback. | Managers can perform synchronous initialization and return a completed `ValueTask`; see [Awaited readiness](#awaited-readiness). |
 
 Use `LifecycleChange` with `RuntimeNodeSetNodeManagerFactory` to publish runtime
 NodeSets; see

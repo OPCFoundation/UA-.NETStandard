@@ -423,10 +423,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A legacy owner outside the managed routes keeps its exact existing generation admission.
+        /// An owner outside the managed routes keeps its exact existing generation admission.
         /// </summary>
         [Test]
-        public void LegacyExternalOwnerRetainsBoundEmissionAdmission()
+        public void ExternalOwnerRetainsBoundEmissionAdmission()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
@@ -454,10 +454,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A legacy monitored node can use its already established external owner.
+        /// A monitored node of an unrouted manager can use its already established external owner.
         /// </summary>
         [Test]
-        public void LegacyMonitoredNodeUsesExistingExternalGeneration()
+        public void UnroutedMonitoredNodeUsesExistingExternalGeneration()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
@@ -474,6 +474,175 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     monitored.Generation), Is.True);
                 admission?.Dispose();
             }
+        }
+
+        /// <summary>
+        /// A data item keeps the staged owner's identity while emissions wait for publication.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DataItemBindsStagedOwnerBeforePublication(bool registerHidden)
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var routing = new NodeManagerRoutingTable();
+                var factory = new Mock<IMainNodeManagerFactory>();
+                factory.Setup(value => value.CreateConfigurationNodeManager())
+                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
+                    .Returns(server.Object.CoreNodeManager);
+                server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
+                using var master = new MasterNodeManager(
+                    server.Object, new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
+                    routing);
+                server.SetupGet(value => value.NodeManager).Returns(master);
+                var owner = new Mock<IAsyncNodeManager>();
+                NodeManagerGeneration generation = routing.Generations.CreateAddition(owner.Object);
+                if (registerHidden)
+                {
+                    routing.Add(owner.Object, [1], visible: false);
+                }
+                using MonitoredItem item = CreateDataItem(server.Object, owner.Object, generation);
+
+                Assert.That(item.Generation, Is.SameAs(generation.Reference));
+                item.QueueValue(new DataValue(new Variant(41)), ServiceResult.Good);
+                Assert.That(item.ItemsInQueue, Is.Zero);
+
+                if (registerHidden)
+                {
+                    routing.SetVisible(owner.Object, visible: true);
+                }
+                else
+                {
+                    routing.Add(owner.Object, [1]);
+                }
+                item.QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
+                Assert.That(item.ItemsInQueue, Is.EqualTo(1));
+
+                routing.Remove(owner.Object);
+                Assert.That(item.Generation, Is.SameAs(generation.Reference));
+                item.QueueValue(new DataValue(new Variant(43)), ServiceResult.Good);
+                Assert.That(item.ItemsInQueue, Is.EqualTo(1));
+            }
+        }
+
+        /// <summary>
+        /// A data item created while the retired owner's request view is pinned retains its generation.
+        /// </summary>
+        [Test]
+        public void DataItemRetainsRetiredOwnerGeneration()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var routing = new NodeManagerRoutingTable();
+                var factory = new Mock<IMainNodeManagerFactory>();
+                factory.Setup(value => value.CreateConfigurationNodeManager())
+                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
+                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
+                    .Returns(server.Object.CoreNodeManager);
+                server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
+                using var master = new MasterNodeManager(
+                    server.Object, new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
+                    routing);
+                server.SetupGet(value => value.NodeManager).Returns(master);
+                var owner = new Mock<IAsyncNodeManager>();
+                routing.Add(owner.Object, [1]);
+                NodeManagerGeneration generation = routing.Revision.GetGeneration(owner.Object);
+                using var context = new OperationContext(
+                    new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
+                using OperationContext.RoutingScope pinned = context.CaptureRouting(routing);
+                routing.Remove(owner.Object);
+
+                Assert.That(context.RoutingSnapshot!.TryGetSourceGeneration(
+                    owner.Object, out NodeManagerGeneration? pinnedGeneration), Is.True);
+                Assert.That(pinnedGeneration, Is.SameAs(generation));
+                using var manager = new MonitoredNodeMonitoredItemManager(owner.Object, server.Object);
+                var node = new BaseDataVariableState(null) { NodeId = new NodeId("pinned-value", 1) };
+                var handle = new NodeHandle(node.NodeId, node);
+                var request = new MonitoredItemCreateRequest
+                {
+                    ItemToMonitor = new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value },
+                    MonitoringMode = MonitoringMode.Reporting,
+                    RequestedParameters = new MonitoringParameters { QueueSize = 10 }
+                };
+                var item = (MonitoredItem)manager.CreateMonitoredItem(
+                    server.Object,
+                    owner.Object,
+                    new ServerSystemContext(server.Object, context),
+                    handle,
+                    subscriptionId: 1,
+                    publishingInterval: 1000,
+                    diagnosticsMasks: DiagnosticsMasks.None,
+                    timestampsToReturn: TimestampsToReturn.Both,
+                    itemToCreate: request,
+                    euRange: null!,
+                    filterToUse: null!,
+                    samplingInterval: 1000,
+                    revisedQueueSize: 10,
+                    createDurable: false,
+                    monitoredItemIdFactory: new MonitoredItemIdFactory(),
+                    addNodeToComponentCache: static (_, _, cached) => cached);
+                Assert.That(item.Generation, Is.SameAs(generation.Reference));
+                item.QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
+                Assert.That(item.ItemsInQueue, Is.Zero);
+            }
+        }
+
+        /// <summary>
+        /// A data item created by a registered manager belongs to the published generation.
+        /// </summary>
+        [Test]
+        public void RegisteredOwnerDataItemUsesPublishedGeneration()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                var owner = new Mock<IAsyncNodeManager>();
+                using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
+                    server, [owner.Object]);
+                NodeManagerGeneration generation = master.Generations.GetOrCreate(owner.Object);
+                using MonitoredItem item = CreateDataItem(server.Object, owner.Object);
+                Assert.That(item.Generation, Is.SameAs(generation.Reference));
+
+                item.QueueValue(new DataValue(new Variant(42)), ServiceResult.Good);
+                Assert.That(item.ItemsInQueue, Is.EqualTo(1));
+                generation.Gate.Retire();
+                item.QueueValue(new DataValue(new Variant(43)), ServiceResult.Good);
+                Assert.That(item.ItemsInQueue, Is.EqualTo(1));
+            }
+        }
+
+        /// <summary>
+        /// Creates a data item bound to the specified source.
+        /// </summary>
+        private static MonitoredItem CreateDataItem(
+            IServerInternal server,
+            IAsyncNodeManager nodeManager,
+            NodeManagerGeneration? sourceGeneration = null)
+        {
+            return new MonitoredItem(
+                server,
+                nodeManager,
+                new NodeHandle(),
+                subscriptionId: 1,
+                id: 2,
+                itemToMonitor: new ReadValueId { NodeId = new NodeId("value", 1), AttributeId = Attributes.Value },
+                diagnosticsMasks: DiagnosticsMasks.None,
+                timestampsToReturn: TimestampsToReturn.Both,
+                monitoringMode: MonitoringMode.Reporting,
+                clientHandle: 3,
+                originalFilter: null,
+                filterToUse: null,
+                range: null,
+                samplingInterval: 1000,
+                queueSize: 10,
+                discardOldest: true,
+                sourceSamplingInterval: 1000,
+                createDurable: false,
+                timeProvider: null,
+                sourceGeneration: sourceGeneration);
         }
 
         /// <summary>

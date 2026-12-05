@@ -5856,8 +5856,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(results[0].OutputArguments.Count, Is.EqualTo(1));
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(42));
-
-            // Also verify the sync path works
         }
 
         /// <summary>
@@ -6184,6 +6182,7 @@ namespace Opc.Ua.Server.Tests
                 MethodState method = await manager.FindMethodStateAsync(operationContext, request).ConfigureAwait(false);
                 Assert.That(method, Is.Not.Null);
                 Assert.That(method.NodeId, Is.EqualTo(baseMethod.NodeId));
+
             }
             finally
             {
@@ -6283,8 +6282,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(results[0].OutputArguments.Count, Is.EqualTo(1));
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(99));
-
-            // Verify the sync path too
         }
 
         /// <summary>
@@ -6565,7 +6562,20 @@ namespace Opc.Ua.Server.Tests
                 .ConfigureAwait(false);
             Assert.That(placeholderResult, Is.False);
 
-            // The sync entry point answers from the same logic.
+
+            // Sub-classes customize view membership by overriding the protected virtual.
+            NodeState? nodeSeenByOverride = null;
+            manager.IsNodeInViewOverride = (overrideContext, overrideViewId, overrideNode) =>
+            {
+                Assert.That(overrideContext, Is.Not.Null);
+                Assert.That(overrideViewId, Is.EqualTo(view.NodeId));
+                nodeSeenByOverride = overrideNode;
+                return false;
+            };
+
+            bool overridden = await manager.IsNodeInViewAsync(context, view.NodeId, handle).ConfigureAwait(false);
+            Assert.That(overridden, Is.False);
+            Assert.That(nodeSeenByOverride, Is.SameAs(node));
         }
 
         /// <summary>
@@ -11805,8 +11815,7 @@ namespace Opc.Ua.Server.Tests
     }
 
     /// <summary>
-    /// Unified interface for both <see cref="TestableAsyncCustomNodeManager"/> and
-    /// <see cref="TestableCustomNodeManager2Adapter"/> so that tests can run against either.
+    /// Test surface of <see cref="TestableAsyncCustomNodeManager"/> shared by the fixture.
     /// </summary>
     internal interface ITestNodeManager : IAsyncNodeManager, IAllEventsSubscriptionAsyncNodeManager, IDisposable
     {

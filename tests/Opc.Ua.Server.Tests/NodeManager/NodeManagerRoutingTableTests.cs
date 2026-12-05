@@ -28,7 +28,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private static readonly int[] BatchNamespaceIndexes = [2];
 
         /// <summary>
-        /// A failed routing publication preserves the serving source epoch and legacy source admission.
+        /// A failed routing publication preserves the serving source epoch and an unrelated source's admission.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
@@ -129,13 +129,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 if (prepared)
                 {
-                    var facade = new Mock<IAsyncNodeManager>();
-                    facade.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
-                    NodeManagerGeneration facadeGeneration =
-                        table.Generations.CreateAddition(facade.Object);
-                    var preparedFacade = new PreparedNodeManager(facade.Object, [], facadeGeneration);
+                    var addition = new Mock<IAsyncNodeManager>();
+                    addition.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
+                    NodeManagerGeneration additionGeneration =
+                        table.Generations.CreateAddition(addition.Object);
+                    var preparedAddition = new PreparedNodeManager(addition.Object, [], additionGeneration);
                     routes = table.PrepareBatch(
-                        [preparedFacade], [candidate], _ => BatchNamespaceIndexes,
+                        [preparedAddition], [candidate], _ => BatchNamespaceIndexes,
                         new TypeTable(new NamespaceTable()), encodeableFactory);
                     routes.Reserve();
                 }
@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     Assert.That(afterFailure, Is.SameAs(beforeFailure));
                     Assert.That(admittedAfterFailure, Is.True,
-                        "A failed facade publication must not disable the serving legacy source.");
+                        "A failed batch publication must not disable an unrelated serving source.");
                 });
 
                 beforeFailure!.Exit(beforeSlot);
@@ -1005,6 +1005,36 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(namespaceRouteSnapshot[3], Is.SameAs(namespaceThreeSnapshot));
             AssertSingleManagerRoute(namespaceRouteSnapshot, 2, lifecycleManager);
             AssertSingleManagerRoute(namespaceRouteSnapshot, 3, lifecycleManager);
+        }
+
+        /// <summary>
+        /// Distinct managers keep independent namespace and registration owners.
+        /// </summary>
+        [Test]
+        public void DistinctManagersKeepIndependentNamespaceAndRegistrationOwners()
+        {
+            NodeManagerRoutingTable table = CreateTable(out _, out _);
+            IAsyncNodeManager registered = CreateManager();
+            IAsyncNodeManager other = CreateManager();
+            table.Add(registered, BatchNamespaceIndexes);
+            table.Add(other, BatchNamespaceIndexes);
+            NodeManagerGeneration registeredGeneration = table.GetGeneration(registered);
+            NodeManagerGeneration otherGeneration = table.GetGeneration(other);
+            table.RegisterNamespace(3, other);
+            AssertSingleManagerRoute(table.NamespaceManagers, 3, other);
+
+            table.RemoveNamespaceManager(other);
+            AssertSingleManagerRoute(table.NamespaceManagers, 2, registered);
+            Assert.That(table.NamespaceManagers.ContainsKey(3), Is.False);
+            Assert.That(table.Contains(other), Is.True);
+            Assert.That(otherGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
+
+            table.Remove(other);
+            Assert.That(table.Contains(other), Is.False);
+            Assert.That(table.Contains(registered), Is.True);
+            AssertSingleManagerRoute(table.NamespaceManagers, 2, registered);
+            Assert.That(registeredGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
+            Assert.That(otherGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Retiring));
         }
 
         /// <summary>
