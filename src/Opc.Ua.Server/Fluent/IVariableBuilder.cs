@@ -27,7 +27,7 @@ namespace Opc.Ua.Server.Fluent
     /// The simple convenience overloads do not surface index range, data
     /// encoding, or per-call status code information; use the underlying
     /// <see cref="INodeBuilder"/> overloads (e.g.
-    /// <see cref="INodeBuilder.OnRead(NodeValueEventHandlerAsync)"/>) when
+    /// <see cref="INodeBuilder.OnRead(ValueReadCallback)"/>) when
     /// that level of control is needed.
     /// </para>
     /// </remarks>
@@ -49,9 +49,9 @@ namespace Opc.Ua.Server.Fluent
 
         /// <summary>
         /// Wires a synchronous typed getter that receives the calling
-        /// <see cref="ISystemContext"/>.
+        /// <see cref="NodeCallbackContext"/>.
         /// </summary>
-        IVariableBuilder<TValue> OnRead(Func<ISystemContext, TValue> getter);
+        IVariableBuilder<TValue> OnRead(Func<NodeCallbackContext, TValue> getter);
 
         /// <summary>
         /// Wires an asynchronous typed getter. The handler runs without
@@ -63,24 +63,24 @@ namespace Opc.Ua.Server.Fluent
 
         /// <summary>
         /// Wires an asynchronous typed getter that receives the calling
-        /// <see cref="ISystemContext"/> and a <see cref="CancellationToken"/>.
+        /// <see cref="NodeCallbackContext"/> and a <see cref="CancellationToken"/>.
         /// </summary>
         IVariableBuilder<TValue> OnRead(
-            Func<ISystemContext, CancellationToken, ValueTask<TValue>> getter);
+            Func<NodeCallbackContext, CancellationToken, ValueTask<TValue>> getter);
 
         /// <summary>
         /// Wires a synchronous typed setter. Index-range writes are not
         /// supported through this overload (use the
-        /// <see cref="NodeValueEventHandler"/> overload on
-        /// <see cref="INodeBuilder.OnWrite(NodeValueEventHandler)"/>).
+        /// <see cref="ValueWriteCallback"/> overload on
+        /// <see cref="INodeBuilder.OnWrite(ValueWriteCallback)"/>).
         /// </summary>
         IVariableBuilder<TValue> OnWrite(Action<TValue> setter);
 
         /// <summary>
         /// Wires a synchronous typed setter that receives the calling
-        /// <see cref="ISystemContext"/>.
+        /// <see cref="NodeCallbackContext"/>.
         /// </summary>
-        IVariableBuilder<TValue> OnWrite(Action<ISystemContext, TValue> setter);
+        IVariableBuilder<TValue> OnWrite(Action<NodeCallbackContext, TValue> setter);
 
         /// <summary>
         /// Wires an asynchronous typed setter. Runs without holding
@@ -91,10 +91,10 @@ namespace Opc.Ua.Server.Fluent
 
         /// <summary>
         /// Wires an asynchronous typed setter that receives the calling
-        /// <see cref="ISystemContext"/>.
+        /// <see cref="NodeCallbackContext"/>.
         /// </summary>
         IVariableBuilder<TValue> OnWrite(
-            Func<ISystemContext, TValue, CancellationToken, ValueTask> setter);
+            Func<NodeCallbackContext, TValue, CancellationToken, ValueTask> setter);
     }
 
     /// <summary>
