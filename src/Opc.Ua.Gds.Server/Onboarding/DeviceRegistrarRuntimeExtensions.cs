@@ -36,34 +36,24 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
             }
 
-            // Generated typed callbacks take precedence over MethodState's raw asynchronous callback.
-            registrar.UpdateSoftwareStatus.OnCall = null;
-            registrar.UpdateSoftwareStatus.OnCallAsync = null;
-            registrar.RegisterDeviceEndpoint.OnCall = null;
-            registrar.RegisterDeviceEndpoint.OnCallAsync = null;
-            registrar.GetManagers.OnCall = null;
-            registrar.GetManagers.OnCallAsync = null;
-            registrar.RegisterManagedApplication.OnCall = null;
-            registrar.RegisterManagedApplication.OnCallAsync = null;
-            registrar.ProvideIdentities.OnCall = null;
-            registrar.ProvideIdentities.OnCallAsync = null;
-            registrar.ProvideIdentities.OnCallMethod2Async = (context, _, _, inputs, outputs, ct) =>
-                ProvideIdentitiesAsync(runtime, context, inputs, outputs, ct);
-            registrar.UpdateSoftwareStatus.OnCallMethod2Async = (context, _, _, inputs, _, ct) =>
-                UpdateSoftwareStatusAsync(runtime, context, inputs, ct);
-            registrar.RegisterDeviceEndpoint.OnCallMethod2Async = (context, _, _, inputs, _, ct) =>
-                RegisterDeviceEndpointAsync(runtime, context, inputs, ct);
-            registrar.GetManagers.OnCallMethod2Async = (context, _, _, inputs, outputs, ct) =>
-                GetManagersAsync(runtime, context, inputs, outputs, ct);
-            registrar.RegisterManagedApplication.OnCallMethod2Async = (context, _, _, inputs, outputs, ct) =>
-                RegisterManagedApplicationAsync(runtime, context, inputs, outputs, ct);
+            // The raw handlers replace the generated typed bindings (a method has one OnCall slot).
+            ((MethodState)registrar.ProvideIdentities).OnCall = (context, call) => ProvideIdentitiesAsync(
+                runtime, context.SystemContext, call.InputArguments, call.OutputArguments, context.CancellationToken);
+            ((MethodState)registrar.UpdateSoftwareStatus).OnCall = (context, call) =>
+                UpdateSoftwareStatusAsync(runtime, context.SystemContext, call.InputArguments, context.CancellationToken);
+            ((MethodState)registrar.RegisterDeviceEndpoint).OnCall = (context, call) =>
+                RegisterDeviceEndpointAsync(runtime, context.SystemContext, call.InputArguments, context.CancellationToken);
+            ((MethodState)registrar.GetManagers).OnCall = (context, call) => GetManagersAsync(
+                runtime, context.SystemContext, call.InputArguments, call.OutputArguments, context.CancellationToken);
+            ((MethodState)registrar.RegisterManagedApplication).OnCall = (context, call) => RegisterManagedApplicationAsync(
+                runtime, context.SystemContext, call.InputArguments, call.OutputArguments, context.CancellationToken);
         }
 
         private static async ValueTask<ServiceResult> ProvideIdentitiesAsync(
             IDeviceRegistrarRuntime runtime,
             ISystemContext context,
             ArrayOf<Variant> inputs,
-            List<Variant> outputs,
+            Variant[] outputs,
             CancellationToken cancellationToken)
         {
             ServiceResult count = CheckCount(inputs.Count, 3);
@@ -82,7 +72,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 return StatusCodes.BadTypeMismatch;
             }
-            if (outputs.Count < 4)
+            if (outputs.Length < 4)
             {
                 return StatusCodes.BadInternalError;
             }
@@ -141,7 +131,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             IDeviceRegistrarRuntime runtime,
             ISystemContext context,
             ArrayOf<Variant> inputs,
-            List<Variant> outputs,
+            Variant[] outputs,
             CancellationToken cancellationToken)
         {
             ServiceResult count = CheckCount(inputs.Count, 0);
@@ -149,7 +139,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 return count;
             }
-            if (outputs.Count < 1)
+            if (outputs.Length < 1)
             {
                 return StatusCodes.BadInternalError;
             }
@@ -163,7 +153,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             IDeviceRegistrarRuntime runtime,
             ISystemContext context,
             ArrayOf<Variant> inputs,
-            List<Variant> outputs,
+            Variant[] outputs,
             CancellationToken cancellationToken)
         {
             ServiceResult count = CheckCount(inputs.Count, 2);
@@ -177,7 +167,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 return StatusCodes.BadTypeMismatch;
             }
-            if (outputs.Count < 1)
+            if (outputs.Length < 1)
             {
                 return StatusCodes.BadInternalError;
             }

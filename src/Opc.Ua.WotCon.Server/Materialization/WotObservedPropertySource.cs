@@ -654,8 +654,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             item.QueueValue(queued, status, false);
         }
 
-        private ValueTask<AttributeReadResult> ReadAsync(
-            ISystemContext context, NodeState node, NumericRange range, QualifiedName encoding, CancellationToken token)
+        private ValueTask<ValueReadResult> ReadAsync(
+            NodeCallbackContext context, BaseVariableState node, ValueReadRequest request)
         {
             DataValue value;
             lock (m_sync)
@@ -665,9 +665,13 @@ namespace Opc.Ua.WotCon.Server.Materialization
             Variant payload = value.WrappedValue;
             ServiceResult status = StatusCode.IsBad(value.StatusCode)
                 ? new ServiceResult(value.StatusCode)
-                : BaseVariableState.ApplyIndexRangeAndDataEncoding(context, range, encoding, ref payload);
-            return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                status, payload, value.StatusCode, value.SourceTimestamp));
+                : BaseVariableState.ApplyIndexRangeAndDataEncoding(
+                    context.SystemContext, request.IndexRange, request.DataEncoding, ref payload);
+            return new ValueTask<ValueReadResult>(new ValueReadResult(payload, value.StatusCode, value.SourceTimestamp)
+            {
+                Result = status,
+                IndexRangeApplied = true
+            });
         }
 
         private readonly Func<Action<WotNotification>, CancellationToken, ValueTask<IAsyncDisposable>> m_observe;

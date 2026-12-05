@@ -44,36 +44,36 @@ namespace Opc.Ua.WotCon.Server
         {
             registry.RefreshGeneration!.AccessLevel = AccessLevels.CurrentRead;
             registry.RefreshGeneration.UserAccessLevel = AccessLevels.CurrentRead;
-            registry.RefreshGeneration.OnSimpleReadValueAsync = (context, _, ct) =>
+            registry.RefreshGeneration.ValueSource = new CallbackValueSource((context, _, _) =>
             {
-                ct.ThrowIfCancellationRequested();
-                uint generation = GetCapturedReadImage(context)?.RefreshGeneration ??
+                context.CancellationToken.ThrowIfCancellationRequested();
+                uint generation = GetCapturedReadImage(context.SystemContext)?.RefreshGeneration ??
                     m_registry.Current.RefreshGeneration;
-                return new ValueTask<AttributeSimpleReadResult>(
-                    new AttributeSimpleReadResult(StatusCodes.Good, Variant.From(generation)));
-            };
+                return new ValueTask<ValueReadResult>(
+                    new ValueReadResult(Variant.From(generation)));
+            });
             registry.LastRefreshTime!.AccessLevel = AccessLevels.CurrentRead;
             registry.LastRefreshTime.UserAccessLevel = AccessLevels.CurrentRead;
             registry.LastRefreshTime.StatusCode = StatusCodes.BadWaitingForInitialData;
-            registry.LastRefreshTime.OnSimpleReadValueAsync = (_, _, ct) =>
+            registry.LastRefreshTime.ValueSource = new CallbackValueSource((valueContext, _, _) =>
             {
-                ct.ThrowIfCancellationRequested();
+                valueContext.CancellationToken.ThrowIfCancellationRequested();
                 WoTRefreshSummaryDataType? summary = m_manager.Coordinator.LastRefreshSummary;
-                return new ValueTask<AttributeSimpleReadResult>(summary is null
-                    ? new AttributeSimpleReadResult(StatusCodes.BadWaitingForInitialData, Variant.Null)
-                    : new AttributeSimpleReadResult(StatusCodes.Good, Variant.From(summary.EndTime)));
-            };
+                return new ValueTask<ValueReadResult>(summary is null
+                    ? new ValueReadResult(Variant.Null) { Result = StatusCodes.BadWaitingForInitialData }
+                    : new ValueReadResult(Variant.From(summary.EndTime)));
+            });
             registry.LastRefreshSummary!.AccessLevel = AccessLevels.CurrentRead;
             registry.LastRefreshSummary.UserAccessLevel = AccessLevels.CurrentRead;
             registry.LastRefreshSummary.StatusCode = StatusCodes.BadWaitingForInitialData;
-            registry.LastRefreshSummary.OnSimpleReadValueAsync = (_, _, ct) =>
+            registry.LastRefreshSummary.ValueSource = new CallbackValueSource((valueContext, _, _) =>
             {
-                ct.ThrowIfCancellationRequested();
+                valueContext.CancellationToken.ThrowIfCancellationRequested();
                 WoTRefreshSummaryDataType? summary = m_manager.Coordinator.LastRefreshSummary;
-                return new ValueTask<AttributeSimpleReadResult>(summary is null
-                    ? new AttributeSimpleReadResult(StatusCodes.BadWaitingForInitialData, Variant.Null)
-                    : new AttributeSimpleReadResult(StatusCodes.Good, Variant.FromStructure(summary)));
-            };
+                return new ValueTask<ValueReadResult>(summary is null
+                    ? new ValueReadResult(Variant.Null) { Result = StatusCodes.BadWaitingForInitialData }
+                    : new ValueReadResult(Variant.FromStructure(summary)));
+            });
         }
 
         private void BindPublishedResourceProperties(
@@ -81,40 +81,40 @@ namespace Opc.Ua.WotCon.Server
         {
             (string, string) identity = (resource.GroupId, resource.ResourceId);
             ResourceReadImage initial = ResourceReadImage.Capture(resource);
-            document.ActiveVersionId!.OnSimpleReadValueAsync = (context, _, ct) =>
-                ReadPublishedResourcePropertyAsync(context, identity, initial,
-                    static image => Variant.From(image.ActiveVersionId ?? string.Empty), ct);
-            document.MaterializedNodeCount!.OnSimpleReadValueAsync = (context, _, ct) =>
-                ReadPublishedResourcePropertyAsync(context, identity, initial,
-                    static image => Variant.From(image.MaterializedNodeCount), ct);
-            document.RootNodeId!.OnSimpleReadValueAsync = (context, _, ct) =>
-                ReadPublishedResourcePropertyAsync(context, identity, initial,
-                    static image => Variant.From(image.RootNodeId), ct);
-            document.RefreshGeneration!.OnSimpleReadValueAsync = (context, _, ct) =>
-                ReadPublishedResourcePropertyAsync(context, identity, initial,
-                    static image => Variant.From(image.RefreshGeneration), ct);
-            document.LastRefreshTime!.OnSimpleReadValueAsync = (context, _, ct) =>
-                ReadPublishedResourcePropertyAsync(context, identity, initial,
-                    static image => Variant.From(image.LastRefreshTime), ct);
+            document.ActiveVersionId!.ValueSource = new CallbackValueSource((context, _, _) =>
+                ReadPublishedResourcePropertyAsync(context.SystemContext, identity, initial,
+                    static image => Variant.From(image.ActiveVersionId ?? string.Empty), context.CancellationToken));
+            document.MaterializedNodeCount!.ValueSource = new CallbackValueSource((context, _, _) =>
+                ReadPublishedResourcePropertyAsync(context.SystemContext, identity, initial,
+                    static image => Variant.From(image.MaterializedNodeCount), context.CancellationToken));
+            document.RootNodeId!.ValueSource = new CallbackValueSource((context, _, _) =>
+                ReadPublishedResourcePropertyAsync(context.SystemContext, identity, initial,
+                    static image => Variant.From(image.RootNodeId), context.CancellationToken));
+            document.RefreshGeneration!.ValueSource = new CallbackValueSource((context, _, _) =>
+                ReadPublishedResourcePropertyAsync(context.SystemContext, identity, initial,
+                    static image => Variant.From(image.RefreshGeneration), context.CancellationToken));
+            document.LastRefreshTime!.ValueSource = new CallbackValueSource((context, _, _) =>
+                ReadPublishedResourcePropertyAsync(context.SystemContext, identity, initial,
+                    static image => Variant.From(image.LastRefreshTime), context.CancellationToken));
             if (document.LoadState is { } loadState)
             {
-                loadState.OnSimpleReadValueAsync = (context, _, ct) =>
+                loadState.ValueSource = new CallbackValueSource((context, _, _) =>
                 {
-                    ct.ThrowIfCancellationRequested();
+                    context.CancellationToken.ThrowIfCancellationRequested();
                     if (!string.IsNullOrEmpty(versionId) &&
                         m_registry.Current.FindResource(resource.GroupId, resource.ResourceId)?
                             .FindVersion(versionId)?.HasValidationFailure == true)
                     {
-                        return new ValueTask<AttributeSimpleReadResult>(new AttributeSimpleReadResult(
-                            StatusCodes.Good, Variant.From((int)WoTLoadStateEnum.Failed)));
+                        return new ValueTask<ValueReadResult>(
+                            new ValueReadResult(Variant.From((int)WoTLoadStateEnum.Failed)));
                     }
-                    return ReadPublishedResourcePropertyAsync(context, identity, initial,
-                        static image => Variant.From((int)image.LoadState), ct);
-                };
+                    return ReadPublishedResourcePropertyAsync(context.SystemContext, identity, initial,
+                        static image => Variant.From((int)image.LoadState), context.CancellationToken);
+                });
             }
         }
 
-        private ValueTask<AttributeSimpleReadResult> ReadPublishedResourcePropertyAsync(
+        private ValueTask<ValueReadResult> ReadPublishedResourcePropertyAsync(
             ISystemContext context,
             (string GroupId, string ResourceId) identity,
             ResourceReadImage initial,
@@ -139,13 +139,13 @@ namespace Opc.Ua.WotCon.Server
             {
                 if (initial.ActiveVersionId is not null)
                 {
-                    return new ValueTask<AttributeSimpleReadResult>(new AttributeSimpleReadResult(
-                        StatusCodes.BadWaitingForInitialData, Variant.Null));
+                    return new ValueTask<ValueReadResult>(
+                        new ValueReadResult(Variant.Null) { Result = StatusCodes.BadWaitingForInitialData });
                 }
                 resource = initial;
             }
-            return new ValueTask<AttributeSimpleReadResult>(
-                new AttributeSimpleReadResult(ServiceResult.Good, select(resource)));
+            return new ValueTask<ValueReadResult>(
+                new ValueReadResult(select(resource)));
         }
 
         private RegistryReadImage? GetCapturedReadImage(ISystemContext context)

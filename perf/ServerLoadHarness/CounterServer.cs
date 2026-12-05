@@ -49,14 +49,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     StatusCode = StatusCodes.Good,
                     Timestamp = DateTimeUtc.Now
                 };
-                node.OnReadValue = (ISystemContext context, NodeState state, NumericRange range,
-                    QualifiedName encoding, ref Variant value, ref StatusCode status, ref DateTimeUtc timestamp) =>
-                {
-                    value = new Variant(Increment(index));
-                    status = StatusCodes.Good;
-                    timestamp = DateTimeUtc.Now;
-                    return ServiceResult.Good;
-                };
+                node.ValueSource = new CallbackValueSource((context, state, request) =>
+                    new ValueTask<ValueReadResult>(new ValueReadResult(
+                        new Variant(Increment(index)),
+                        StatusCodes.Good,
+                        DateTimeUtc.Now)));
                 node.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
                 yield return node;
             }

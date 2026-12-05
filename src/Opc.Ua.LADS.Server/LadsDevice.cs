@@ -147,7 +147,7 @@ namespace Opc.Ua.LADS.Server
             Counters.OperationCycleCounter!.Value = Variant.From(0u);
             Counters.OperationDuration!.Value = 0;
             Counters.PowerOnDuration!.Value = 0;
-            Counters.PowerOnDuration.OnSimpleReadValue = ReadPowerOnDuration;
+            Counters.PowerOnDuration.ValueSource = VariableValueSource.Callback(ReadPowerOnDuration);
 
             if (Node.Identification != null)
             {
@@ -1951,7 +1951,7 @@ namespace Opc.Ua.LADS.Server
         /// <summary>
         /// Computes the power on duration when a client reads it.
         /// </summary>
-        private ServiceResult ReadPowerOnDuration(ISystemContext context, NodeState node, ref Variant value)
+        private ServiceResult ReadPowerOnDuration(NodeCallbackContext context, BaseVariableState node, ref Variant value)
         {
             value = Variant.From(PowerOnDuration.TotalMilliseconds);
             return ServiceResult.Good;

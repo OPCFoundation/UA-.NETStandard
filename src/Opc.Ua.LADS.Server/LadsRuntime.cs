@@ -557,19 +557,19 @@ namespace Opc.Ua.LADS.Server
             }
             variable.AccessLevel |= AccessLevels.CurrentWrite;
             variable.UserAccessLevel |= AccessLevels.CurrentWrite;
-            variable.OnWriteValueAsync = null;
-            variable.OnSimpleWriteValueAsync = async (_, _, value, ct) =>
+            ValueReadCallback? read = (variable.ValueSource as CallbackValueSource)?.Read;
+            variable.ValueSource = new CallbackValueSource(read, async (context, _, request) =>
             {
                 try
                 {
-                    await handler(value, ct).ConfigureAwait(false);
+                    await handler(request.Value, context.CancellationToken).ConfigureAwait(false);
                     return new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true };
                 }
                 catch (ServiceResultException exception)
                 {
                     return new AttributeWriteResult(exception.Result);
                 }
-            };
+            });
         }
 
         /// <summary>
@@ -585,29 +585,24 @@ namespace Opc.Ua.LADS.Server
             }
             method.Executable = true;
             method.UserExecutable = true;
-            method.OnCallMethod2Async = async (context, m, objectId, inputs, outputs, ct) =>
+            method.OnCall = async (context, call) =>
             {
-                // The method state pre-populates the outputs with default values; handlers append results.
+                // The call pre-sizes the outputs to the declared arguments; handlers append results.
                 var results = new List<Variant>();
                 ServiceResult result;
                 try
                 {
-                    result = await handler(inputs, results, ct).ConfigureAwait(false);
+                    result = await handler(call.InputArguments, results, context.CancellationToken)
+                        .ConfigureAwait(false);
                 }
                 catch (ServiceResultException ex)
                 {
                     return new ServiceResult(ex);
                 }
-                for (int ii = 0; ii < results.Count; ii++)
+                Variant[] outputs = call.OutputArguments;
+                for (int ii = 0; ii < results.Count && ii < outputs.Length; ii++)
                 {
-                    if (ii < outputs.Count)
-                    {
-                        outputs[ii] = results[ii];
-                    }
-                    else
-                    {
-                        outputs.Add(results[ii]);
-                    }
+                    outputs[ii] = results[ii];
                 }
                 return result;
             };

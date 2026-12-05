@@ -175,7 +175,7 @@ namespace Alarms
                     startMethodNodeName,
                     startMethodName);
                 AlarmHelpers.AddStartInputParameters(startMethod, NamespaceIndex);
-                startMethod.OnCallMethod = new GenericMethodCalledEventHandler(OnStart);
+                startMethod.OnCall = MethodCall.FromSync(OnStart);
 
                 const string startBranchMethodName = "StartBranch";
                 const string startBranchMethodNodeName = alarmsNodeName +
@@ -187,8 +187,8 @@ namespace Alarms
                     startBranchMethodNodeName,
                     startBranchMethodName);
                 AlarmHelpers.AddStartInputParameters(startBranchMethod, NamespaceIndex);
-                startBranchMethod.OnCallMethod
-                    = new GenericMethodCalledEventHandler(OnStartBranch);
+                startBranchMethod.OnCall
+                    = MethodCall.FromSync(OnStartBranch);
 
                 const string endMethodName = "End";
                 const string endMethodNodeName = alarmsNodeName + "." + endMethodName;
@@ -197,7 +197,7 @@ namespace Alarms
                     NamespaceIndex,
                     endMethodNodeName,
                     endMethodName);
-                endMethod.OnCallMethod = new GenericMethodCalledEventHandler(OnEnd);
+                endMethod.OnCall = MethodCall.FromSync(OnEnd);
 
                 const string analogTriggerName = "AnalogSource";
                 const string analogTriggerNodeName = alarmsNodeName + "." + analogTriggerName;
@@ -206,7 +206,7 @@ namespace Alarms
                     NamespaceIndex,
                     analogTriggerNodeName,
                     analogTriggerName);
-                analogTrigger.OnWriteValue = OnWriteAlarmTrigger;
+                analogTrigger.ValueSource = VariableValueSource.Callback(null, OnWriteAlarmTrigger);
                 var analogAlarmController = (AlarmController)
                     Activator.CreateInstance(
                         alarmControllerType,
@@ -227,7 +227,7 @@ namespace Alarms
                     booleanTriggerNodeName,
                     booleanTriggerName,
                     boolValue: true);
-                booleanTrigger.OnWriteValue = OnWriteAlarmTrigger;
+                booleanTrigger.ValueSource = VariableValueSource.Callback(null, OnWriteAlarmTrigger);
                 var booleanAlarmController = (AlarmController)
                     Activator.CreateInstance(
                         alarmControllerType,
@@ -457,7 +457,7 @@ namespace Alarms
                     alarmsNodeName + ".MaintenanceMode",
                     "MaintenanceMode",
                     boolValue: false);
-                m_maintenanceMode.OnWriteValue = OnMaintenanceModeWritten;
+                m_maintenanceMode.ValueSource = VariableValueSource.Callback(null, OnMaintenanceModeWritten);
 
                 m_suppressionEngine = new AlarmSuppressionEngine();
                 m_suppressionEngine.RegisterSuppressionGroup(
@@ -574,13 +574,9 @@ namespace Alarms
         /// alarm in the analog group when MaintenanceMode is true.
         /// </summary>
         private ServiceResult OnMaintenanceModeWritten(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            QualifiedName dataEncoding,
-            ref Variant value,
-            ref StatusCode statusCode,
-            ref DateTimeUtc timestamp)
+            NodeCallbackContext callContext,
+            BaseVariableState node,
+            ref Variant value)
         {
             if (node is BaseDataVariableState variable)
             {
@@ -658,12 +654,11 @@ namespace Alarms
             }
         }
 
-        public ServiceResult OnStart(
-            ISystemContext context,
-            NodeState node,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        public ServiceResult OnStart(NodeCallbackContext callContext, MethodCall call)
         {
+            NodeState node = call.Method;
+            ArrayOf<Variant> inputArguments = call.InputArguments;
+
             // all arguments must be provided.
             uint seconds;
             if (inputArguments.Count < 1)
@@ -713,12 +708,11 @@ namespace Alarms
             return ServiceResult.Good;
         }
 
-        public ServiceResult OnStartBranch(
-            ISystemContext context,
-            NodeState node,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        public ServiceResult OnStartBranch(NodeCallbackContext callContext, MethodCall call)
         {
+            NodeState node = call.Method;
+            ArrayOf<Variant> inputArguments = call.InputArguments;
+
             // all arguments must be provided.
             uint seconds;
             if (inputArguments.Count < 1)
@@ -768,12 +762,10 @@ namespace Alarms
             return ServiceResult.Good;
         }
 
-        public ServiceResult OnEnd(
-            ISystemContext context,
-            NodeState node,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        public ServiceResult OnEnd(NodeCallbackContext callContext, MethodCall call)
         {
+            NodeState node = call.Method;
+
             Dictionary<string, SourceController> sourceControllers = GetUnitAlarms(node);
             if (m_logger.IsEnabled(LogLevel.Information))
             {
@@ -807,13 +799,9 @@ namespace Alarms
         }
 
         public ServiceResult OnWriteAlarmTrigger(
-            ISystemContext context,
-            NodeState node,
-            NumericRange indexRange,
-            QualifiedName dataEncoding,
-            ref Variant value,
-            ref StatusCode statusCode,
-            ref DateTimeUtc timestamp)
+            NodeCallbackContext callContext,
+            BaseVariableState node,
+            ref Variant value)
         {
             Dictionary<string, SourceController> sourceControllers = GetUnitAlarms(node);
             SourceController? sourceController = GetSourceControllerFromNodeState(

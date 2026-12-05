@@ -153,8 +153,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 new LocalizedText(declaration.Name), assignNodeIds: false);
             // The factory owns these freshly installed Core transitions; a proxy
             // must invoke its selected source instead of changing only local state.
-            condition.Enable?.OnCallMethod = null;
-            condition.Disable?.OnCallMethod = null;
+            condition.Enable?.OnCall = null;
+            condition.Disable?.OnCall = null;
             if (condition is AcknowledgeableConditionState acknowledgeable)
             {
                 acknowledgeable.ConfirmedState ??= new TwoStateVariableState(condition);

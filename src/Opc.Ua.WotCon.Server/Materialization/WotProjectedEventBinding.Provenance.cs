@@ -77,8 +77,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             m_context.AssignInstanceChildNodeIds(descriptor);
             folder.AddChild(descriptor);
             await manager.AddPredefinedNodeAsync(descriptor, cancellationToken).ConfigureAwait(false);
-            builder.Node(method.NodeId).OnCallWithResult((_, _, _, arguments, token) =>
-                new ValueTask<MethodInvocationResult>(GetProvenance(arguments, token)));
+            builder.Node(method.NodeId).OnCall((context, call) =>
+                new ValueTask<ServiceResult>(call.Complete(GetProvenance(call.InputArguments, context.CancellationToken))));
             m_descriptor = descriptor;
             ArrayOf<WotProjectedEventBinding> retained = m_routeRegistry.GetDescriptorBindings(Notifier.NodeId);
             if (!retained.IsEmpty)
@@ -188,8 +188,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             folder.AddChild(alias);
             await manager.AddPredefinedNodeAsync(alias, cancellationToken).ConfigureAwait(false);
-            builder.Node(alias.GetEventProvenance!.NodeId).OnCallWithResult((_, _, _, arguments, token) =>
-                new ValueTask<MethodInvocationResult>(GetProvenance(arguments, token)));
+            builder.Node(alias.GetEventProvenance!.NodeId).OnCall((context, call) =>
+                new ValueTask<ServiceResult>(call.Complete(GetProvenance(call.InputArguments, context.CancellationToken))));
         }
 
         private static void CopyProperty<T>(PropertyState<T> target, PropertyState<T> source)

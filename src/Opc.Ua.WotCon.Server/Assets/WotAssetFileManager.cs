@@ -69,13 +69,34 @@ namespace Opc.Ua.WotCon.Server.Assets
             file.MaxByteStringLength?.Value = (uint)maxThingDescriptionSize;
             file.LastModifiedTime?.Value = DateTime.UtcNow;
 
-            file.Open?.OnCall = new OpenMethodStateMethodCallHandler(OnOpen);
-            file.Close?.OnCall = new CloseMethodStateMethodCallHandler(OnClose);
-            file.Read?.OnCall = new ReadMethodStateMethodCallHandler(OnRead);
-            file.Write?.OnCall = new WriteMethodStateMethodCallHandler(OnWrite);
-            file.GetPosition?.OnCall = new GetPositionMethodStateMethodCallHandler(OnGetPosition);
-            file.SetPosition?.OnCall = new SetPositionMethodStateMethodCallHandler(OnSetPosition);
-            file.CloseAndUpdate?.OnCallAsync = OnCloseAndUpdateAsync;
+            file.Open?.OnCall = (c, m, o, mode) =>
+            {
+                uint fileHandle = 0;
+                ServiceResult result = OnOpen(c.SystemContext, m, o, mode, ref fileHandle);
+                return new ValueTask<OpenMethodStateResult>(
+                    new OpenMethodStateResult { ServiceResult = result, FileHandle = fileHandle });
+            };
+            file.Close?.OnCall = (c, m, o, fileHandle) =>
+                new ValueTask<CloseMethodStateResult>(OnClose(c.SystemContext, m, o, fileHandle));
+            file.Read?.OnCall = (c, m, o, fileHandle, length) =>
+            {
+                ByteString data = default;
+                ServiceResult result = OnRead(c.SystemContext, m, o, fileHandle, length, ref data);
+                return new ValueTask<ReadMethodStateResult>(new ReadMethodStateResult { ServiceResult = result, Data = data });
+            };
+            file.Write?.OnCall = (c, m, o, fileHandle, data) =>
+                new ValueTask<WriteMethodStateResult>(OnWrite(c.SystemContext, m, o, fileHandle, data));
+            file.GetPosition?.OnCall = (c, m, o, fileHandle) =>
+            {
+                ulong position = 0;
+                ServiceResult result = OnGetPosition(c.SystemContext, m, o, fileHandle, ref position);
+                return new ValueTask<GetPositionMethodStateResult>(
+                    new GetPositionMethodStateResult { ServiceResult = result, Position = position });
+            };
+            file.SetPosition?.OnCall = (c, m, o, fileHandle, position) =>
+                new ValueTask<SetPositionMethodStateResult>(OnSetPosition(c.SystemContext, m, o, fileHandle, position));
+            file.CloseAndUpdate?.OnCall = (c, m, o, fileHandle) =>
+                OnCloseAndUpdateAsync(c.SystemContext, m, o, fileHandle, c.CancellationToken);
         }
 
         /// <summary>

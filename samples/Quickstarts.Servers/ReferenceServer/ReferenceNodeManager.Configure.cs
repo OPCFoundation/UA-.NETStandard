@@ -19,7 +19,7 @@ namespace Quickstarts.ReferenceServer
     /// <c>MethodDeclarationId</c>. The source generator therefore emits a
     /// typed <c>OnCall</c> overload for every method, so the call handlers
     /// can be expressed as plain lambdas instead of hand-written
-    /// <c>GenericMethodCalledEventHandler</c> callbacks that unpack and
+    /// <c>MethodCallHandler</c> callbacks that unpack and
     /// repack <c>Variant</c> arguments by index.
     /// </remarks>
     public partial class ReferenceNodeManager
@@ -80,20 +80,18 @@ namespace Quickstarts.ReferenceServer
 
             // The two event-trigger variables raise a simple event when written.
             builder.CTT.NodeIds.NodeIds_Events.NodeIds_Events_TriggerNode01
-                .OnWrite(RaiseTriggerEventAsync);
+                .OnWrite((ValueWriteCallback)RaiseTriggerEventAsync);
             builder.CTT.NodeIds.NodeIds_Events.NodeIds_Events_TriggerNode02
-                .OnWrite(RaiseTriggerEventAsync);
+                .OnWrite((ValueWriteCallback)RaiseTriggerEventAsync);
 
             async ValueTask<AttributeWriteResult> RaiseTriggerEventAsync(
-                ISystemContext context,
-                NodeState node,
-                Variant value,
-                CancellationToken cancellationToken)
+                NodeCallbackContext context,
+                BaseVariableState node,
+                ValueWriteRequest request)
             {
-                _ = value;
                 var e = new BaseEventState(null);
                 e.Initialize(
-                    context,
+                    context.SystemContext,
                     node,
                     EventSeverity.Medium,
                     new LocalizedText($"Trigger event from '{node.DisplayName.Text}'"));
@@ -102,9 +100,9 @@ namespace Quickstarts.ReferenceServer
                         StatusCodes.BadConfigurationError,
                         "The historical CTT event notifier is not configured.");
                 await notifier.ReportEventAsync(
-                    context,
+                    context.SystemContext,
                     e,
-                    cancellationToken).ConfigureAwait(false);
+                    context.CancellationToken).ConfigureAwait(false);
                 return new AttributeWriteResult(ServiceResult.Good);
             }
 
