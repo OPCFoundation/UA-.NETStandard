@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Fluent
     ///
     /// builder.Node("ns=2;Methods/Increment")
     ///        .As&lt;MethodState&gt;()
-    ///        .OnCallAsync(MyIncrementAsync);
+    ///        .OnCall(MyIncrementAsync);
     /// </code>
     /// </example>
     /// </remarks>
