@@ -353,12 +353,11 @@ namespace Opc.Ua.Server
 
                 if (handle?.Node is NodeState node)
                 {
-                    ReadValueId read = monitoredItem.GetReadValueId();
                     (ServiceResult error, DataValue value) = await node.ReadAttributeAsync(
                         context,
                         monitoredItem.AttributeId,
-                        read.ParsedIndexRange,
-                        read.DataEncoding,
+                        monitoredItem.IndexRange,
+                        monitoredItem.DataEncoding,
                         initialValue,
                         cancellationToken).ConfigureAwait(false);
                     initialValue = value;

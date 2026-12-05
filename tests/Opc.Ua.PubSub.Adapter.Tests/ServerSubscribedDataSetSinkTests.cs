@@ -90,8 +90,8 @@ namespace Opc.Ua.PubSub.Adapter.Tests
             await sink.WriteAsync(fields).ConfigureAwait(false);
 
             Assert.That(captured, Is.Not.Null);
-            Assert.That(captured!.NodeId, Is.EqualTo(nodeId));
-            Assert.That(captured.Value.WrappedValue, Is.EqualTo(new Variant(3.14)));
+            Assert.That(captured!.Value.NodeId, Is.EqualTo(nodeId));
+            Assert.That(captured!.Value.Value.WrappedValue, Is.EqualTo(new Variant(3.14)));
         }
     }
 }

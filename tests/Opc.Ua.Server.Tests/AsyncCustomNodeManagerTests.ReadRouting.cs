@@ -15,7 +15,7 @@ namespace Opc.Ua.Server.Tests
     {
         /// <summary>
         /// A single-node read through the dispatcher returns the value a multi-node read
-        /// returns, without a handle for a node manager with the default handle lookup.
+        /// returns.
         /// </summary>
         [Test]
         public async Task SingleNodeReadMatchesAMultiNodeReadAsync()
@@ -44,12 +44,6 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(many[1].StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(diagnostics.IsNull, Is.True);
             });
-            if (m_managerType != AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-            {
-                // the default handle lookup finds the node again without a handle; a node
-                // manager that overrides it gets the handle routed (see WriteRouting).
-                Assert.That(single.Handle, Is.Null);
-            }
         }
 
         /// <summary>
@@ -79,7 +73,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(manager.PredefinedNodes.TryRemove(second, manager.PredefinedNodes[second]), Is.True);
             value = await ReadAsync(dispatcher, null, readValueId).ConfigureAwait(false);
             Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
-            Assert.That(readValueId.Handle, Is.Null);
         }
 
         /// <summary>

@@ -274,7 +274,7 @@ namespace Opc.Ua.Client.Subscriptions
                     {
                         targets.Add(state.Target);
                         candidates.Add(new Candidate(item, item.ClientHandle, state.ServerId,
-                            item.OptionsRevision, state.Target, state.Revision));
+                            item.OptionsRevision, state, state.Revision));
                     }
                 }
                 nodes = targets.ToArrayOf();
@@ -293,7 +293,7 @@ namespace Opc.Ua.Client.Subscriptions
                     !m_items.TryGetValue(item, out ItemState? state) ||
                     !IsReporting(item, candidate.ServerId) || item.ClientHandle != candidate.ClientHandle ||
                     !ReferenceEquals(item.OptionsRevision, candidate.Options) ||
-                    !ReferenceEquals(state.Target, candidate.Target) || state.Revision != candidate.Revision)
+                    !ReferenceEquals(state, candidate.Binding) || state.Revision != candidate.Revision)
                 {
                     return false;
                 }
@@ -325,7 +325,7 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         internal readonly record struct Candidate(
             ManagedMonitoredItem Item, uint ClientHandle, uint ServerId, ManagedMonitoredItemOptions? Options,
-            ReadValueId Target, long Revision);
+            object Binding, long Revision);
 
         private sealed class ItemState(ReadValueId target, uint serverId)
         {

@@ -467,10 +467,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var values = new List<DataValue> { new() };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
-            h.Manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, values, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToRead);
+            h.Manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, states, values, errors);
 
-            Assert.That(nodesToRead[0].Processed, Is.True);
-            Assert.That(nodesToRead[1].Processed, Is.False);
+            Assert.That(states[0].Processed, Is.True);
+            Assert.That(states[1].Processed, Is.False);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That((int)values[0].WrappedValue, Is.EqualTo(42));
             Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -496,7 +497,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
             DateTimeUtc beforeRead = DateTimeUtc.Now;
-            h.Manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, values, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToRead);
+            h.Manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, states, values, errors);
 
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
 
@@ -523,7 +525,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var values = new List<DataValue> { new() };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
-            h.Manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, values, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToRead);
+            h.Manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, states, values, errors);
 
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -546,9 +549,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var values = new List<DataValue> { new() };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
-            h.Manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, values, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToRead);
+            h.Manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, states, values, errors);
 
-            Assert.That(nodesToRead[0].Processed, Is.True);
+            Assert.That(states[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadAttributeIdInvalid));
         }
 
@@ -565,9 +569,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var values = new List<DataValue> { new() };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
-            manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, values, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToRead);
+            manager.Read(h.NewContext(RequestType.Read), 0, nodesToRead, states, values, errors);
 
-            Assert.That(nodesToRead[0].Processed, Is.True);
+            Assert.That(states[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
         }
 
@@ -593,10 +598,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
-            h.Manager.Write(h.NewContext(RequestType.Write), nodesToWrite, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToWrite);
+            h.Manager.Write(h.NewContext(RequestType.Write), nodesToWrite, states, errors);
 
-            Assert.That(nodesToWrite[0].Processed, Is.True);
-            Assert.That(nodesToWrite[1].Processed, Is.False);
+            Assert.That(states[0].Processed, Is.True);
+            Assert.That(states[1].Processed, Is.False);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(variable.Value, Is.EqualTo(99));
         }
@@ -618,7 +624,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
-            h.Manager.Write(h.NewContext(RequestType.Write), nodesToWrite, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToWrite);
+            h.Manager.Write(h.NewContext(RequestType.Write), nodesToWrite, states, errors);
 
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNotWritable));
         }
@@ -641,9 +648,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
-            h.Manager.Write(h.NewContext(RequestType.Write), nodesToWrite, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToWrite);
+            h.Manager.Write(h.NewContext(RequestType.Write), nodesToWrite, states, errors);
 
-            Assert.That(nodesToWrite[0].Processed, Is.True);
+            Assert.That(states[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadWriteNotSupported));
         }
 
@@ -664,7 +672,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
-            h.Manager.Write(h.NewContext(RequestType.Write), nodesToWrite, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToWrite);
+            h.Manager.Write(h.NewContext(RequestType.Write), nodesToWrite, states, errors);
 
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadTypeMismatch));
         }
@@ -685,9 +694,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
-            manager.Write(h.NewContext(RequestType.Write), nodesToWrite, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToWrite);
+            manager.Write(h.NewContext(RequestType.Write), nodesToWrite, states, errors);
 
-            Assert.That(nodesToWrite[0].Processed, Is.True);
+            Assert.That(states[0].Processed, Is.True);
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
         }
 
@@ -722,7 +732,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Write, RequestLifetime.None,
                 new Mock<IUserIdentity>().Object);
-            manager.Write(context, nodesToWrite, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToWrite);
+            manager.Write(context, nodesToWrite, states, errors);
 
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(variable.Value, Is.EqualTo(42));
@@ -758,7 +769,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Write, RequestLifetime.None,
                 new Mock<IUserIdentity>().Object);
-            manager.Write(context, nodesToWrite, errors);
+            NodeOperationState[] states = NodeOperationState.Create(nodesToWrite);
+            manager.Write(context, nodesToWrite, states, errors);
 
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
             AuditWriteUpdateEventState audit = audits.OfType<AuditWriteUpdateEventState>().Single();

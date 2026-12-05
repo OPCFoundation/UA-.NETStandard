@@ -9370,6 +9370,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 OperationContext context,
                 double maxAge,
                 ArrayOf<ReadValueId> nodesToRead,
+                NodeOperationState[] states,
                 IList<DataValue> values,
                 IList<ServiceResult> errors,
                 CancellationToken cancellationToken = default)
@@ -9384,6 +9385,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         context,
                         maxAge,
                         nodesToRead,
+                        states,
                         values,
                         errors,
                         cancellationToken)

@@ -5900,6 +5900,7 @@ namespace Opc.Ua.Server
             OperationContext context,
             double maxAge,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             IList<DataValue> values,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
@@ -5923,7 +5924,7 @@ namespace Opc.Ua.Server
                 ReadValueId nodeToRead = nodesToRead[ii];
 
                 // skip items that have already been processed.
-                if (nodeToRead.Processed)
+                if (states[ii].Processed)
                 {
                     continue;
                 }
@@ -5931,7 +5932,7 @@ namespace Opc.Ua.Server
                 (NodeState? node, NodeHandle? handle, operationCache) = await FindOperationNodeAsync(
                     systemContext,
                     nodeToRead.NodeId,
-                    nodeToRead.Handle,
+                    states[ii].Handle,
                     operationCache,
                     cancellationToken).ConfigureAwait(false);
 
@@ -5941,7 +5942,7 @@ namespace Opc.Ua.Server
                 }
 
                 // owned by this node manager.
-                nodeToRead.Processed = true;
+                states[ii].Processed = true;
 
                 // create an initial value (default ctor already sets
                 // WrappedValue = Variant.Null, ServerTimestamp /
@@ -5972,7 +5973,7 @@ namespace Opc.Ua.Server
                     node,
                     systemContext,
                     nodeToRead.AttributeId,
-                    nodeToRead.ParsedIndexRange,
+                    states[ii].ParsedIndexRange,
                     nodeToRead.DataEncoding,
                     value,
                     cancellationToken).ConfigureAwait(false);
@@ -6047,6 +6048,7 @@ namespace Opc.Ua.Server
             await ReadAsync(
                 systemContext,
                 nodesToRead,
+                states,
                 values,
                 errors,
                 nodesToValidate,
@@ -6304,6 +6306,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The context.</param>
         /// <param name="nodesToRead">The nodes to read.</param>
+        /// <param name="states">The processing state of the nodes to read.</param>
         /// <param name="values">The values.</param>
         /// <param name="errors">The errors.</param>
         /// <param name="nodesToValidate">The nodes to validate.</param>
@@ -6317,6 +6320,7 @@ namespace Opc.Ua.Server
         protected virtual async ValueTask ReadAsync(
             ServerSystemContext context,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             IList<DataValue> values,
             IList<ServiceResult> errors,
             List<NodeHandle> nodesToValidate,
@@ -6354,7 +6358,7 @@ namespace Opc.Ua.Server
                     source,
                     context,
                     nodeToRead.AttributeId,
-                    nodeToRead.ParsedIndexRange,
+                    states[handle.Index].ParsedIndexRange,
                     nodeToRead.DataEncoding,
                     value,
                     cancellationToken).ConfigureAwait(false);
@@ -6382,6 +6386,7 @@ namespace Opc.Ua.Server
         public virtual async ValueTask WriteAsync(
             OperationContext context,
             ArrayOf<WriteValue> nodesToWrite,
+            NodeOperationState[] states,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
@@ -6400,7 +6405,7 @@ namespace Opc.Ua.Server
                     WriteValue nodeToWrite = nodesToWrite[ii];
 
                     // skip items that have already been processed.
-                    if (nodeToWrite.Processed)
+                    if (states[ii].Processed)
                     {
                         continue;
                     }
@@ -6418,7 +6423,7 @@ namespace Opc.Ua.Server
                     }
 
                     // owned by this node manager.
-                    nodeToWrite.Processed = true;
+                    states[ii].Processed = true;
 
                     // index range is not supported.
                     if (nodeToWrite.AttributeId != Attributes.Value &&
@@ -6493,7 +6498,7 @@ namespace Opc.Ua.Server
                         ServiceResult? optionSetResult = OptionSetWriteMerge.Apply(
                             systemContext,
                             variableToWrite,
-                            nodeToWrite.ParsedIndexRange,
+                            states[ii].ParsedIndexRange,
                             ref valueToWrite);
 
                         if (optionSetResult != null)
@@ -6518,7 +6523,7 @@ namespace Opc.Ua.Server
                         (_, oldDataValue) = await node.ReadAttributeAsync(
                             systemContext,
                             nodeToWrite.AttributeId,
-                            nodeToWrite.ParsedIndexRange,
+                            states[ii].ParsedIndexRange,
                             QualifiedName.Null,
                             oldDataValue,
                             cancellationToken).ConfigureAwait(false);
@@ -6529,7 +6534,7 @@ namespace Opc.Ua.Server
                     errors[ii] = await node.WriteAttributeAsync(
                         systemContext,
                         nodeToWrite.AttributeId,
-                        nodeToWrite.ParsedIndexRange,
+                        states[ii].ParsedIndexRange,
                         valueToWrite,
                         cancellationToken).ConfigureAwait(false);
 
@@ -6577,6 +6582,7 @@ namespace Opc.Ua.Server
             await WriteAsync(
                 systemContext,
                 nodesToWrite,
+                states,
                 errors,
                 nodesToValidate,
                 operationCache ?? new Dictionary<NodeId, NodeState>(),
@@ -7042,6 +7048,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The context.</param>
         /// <param name="nodesToWrite">The nodes to write.</param>
+        /// <param name="states">The processing state of the nodes to write.</param>
         /// <param name="errors">The errors.</param>
         /// <param name="nodesToValidate">The nodes to validate.</param>
         /// <param name="cache">The cache.</param>
@@ -7049,6 +7056,7 @@ namespace Opc.Ua.Server
         protected virtual async ValueTask WriteAsync(
             ServerSystemContext context,
             ArrayOf<WriteValue> nodesToWrite,
+            NodeOperationState[] states,
             IList<ServiceResult> errors,
             List<NodeHandle> nodesToValidate,
             IDictionary<NodeId, NodeState> cache,
@@ -7077,7 +7085,7 @@ namespace Opc.Ua.Server
                     errors[handle.Index] = await source.WriteAttributeAsync(
                         context,
                         nodeToWrite.AttributeId,
-                        nodeToWrite.ParsedIndexRange,
+                        states[handle.Index].ParsedIndexRange,
                         nodeToWrite.Value,
                         cancellationToken).ConfigureAwait(false);
 

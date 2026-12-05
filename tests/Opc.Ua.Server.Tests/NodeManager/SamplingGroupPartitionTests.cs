@@ -345,12 +345,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
+                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
+                        IList<DataValue>,
                         IList<ServiceResult>, CancellationToken>(
-                        (_, _, nodesToRead, values, _, _) => new ValueTask(ReadAsync(nodesToRead, values)));
+                        (_, _, nodesToRead, states, values, _, _) =>
+                            new ValueTask(ReadAsync(nodesToRead, states, values)));
                 nodeManager.Setup(m => m.ValidateRolePermissionsAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<NodeId>(),
@@ -457,7 +460,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_queueFactory.Dispose();
             }
 
-            private async Task ReadAsync(ArrayOf<ReadValueId> nodesToRead, IList<DataValue> values)
+            private async Task ReadAsync(
+                ArrayOf<ReadValueId> nodesToRead,
+                NodeOperationState[] states,
+                IList<DataValue> values)
             {
                 lock (m_readSizesLock)
                 {
@@ -468,12 +474,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 for (int ii = 0; ii < nodesToRead.Count; ii++)
                 {
-                    if (nodesToRead[ii].Processed)
+                    if (states[ii].Processed)
                     {
                         continue;
                     }
-                    nodesToRead[ii].Processed = true;
-                    int index = ((ItemHandle)nodesToRead[ii].Handle!).Index;
+                    states[ii].Processed = true;
+                    int index = ((ItemHandle)states[ii].Handle!).Index;
                     values[ii] = new DataValue(new Variant(Interlocked.Increment(ref m_readCounters[index])));
                 }
             }

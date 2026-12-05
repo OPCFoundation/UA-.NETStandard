@@ -85,6 +85,7 @@ namespace Opc.Ua.Di.Server
             OperationContext context,
             double maxAge,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             IList<DataValue> values,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
@@ -93,15 +94,15 @@ namespace Opc.Ua.Di.Server
             try
             {
                 ServerSystemContext systemContext = SystemContext.Copy(context);
-                foreach (ReadValueId request in nodesToRead)
+                for (int ii = 0; ii < nodesToRead.Count; ii++)
                 {
-                    if (!request.Processed && FindPredefinedNode<NodeState>(request.NodeId) is { } node)
+                    if (!states[ii].Processed && FindPredefinedNode<NodeState>(nodesToRead[ii].NodeId) is { } node)
                     {
                         EnterLockActivities(node, systemContext, activities,
                             exemptLockMethods: false, modifying: false);
                     }
                 }
-                await base.ReadAsync(context, maxAge, nodesToRead, values, errors, cancellationToken)
+                await base.ReadAsync(context, maxAge, nodesToRead, states, values, errors, cancellationToken)
                     .ConfigureAwait(false);
             }
             finally
@@ -114,6 +115,7 @@ namespace Opc.Ua.Di.Server
         public override async ValueTask WriteAsync(
             OperationContext context,
             ArrayOf<WriteValue> nodesToWrite,
+            NodeOperationState[] states,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
@@ -123,12 +125,11 @@ namespace Opc.Ua.Di.Server
                 ServerSystemContext systemContext = SystemContext.Copy(context);
                 for (int ii = 0; ii < nodesToWrite.Count; ii++)
                 {
-                    WriteValue request = nodesToWrite[ii];
-                    if (request.Processed)
+                    if (states[ii].Processed)
                     {
                         continue;
                     }
-                    NodeState? node = FindPredefinedNode<NodeState>(request.NodeId);
+                    NodeState? node = FindPredefinedNode<NodeState>(nodesToWrite[ii].NodeId);
                     if (node == null)
                     {
                         continue;
@@ -139,11 +140,11 @@ namespace Opc.Ua.Di.Server
                     }
                     catch (ServiceResultException failure)
                     {
-                        request.Processed = true;
+                        states[ii].Processed = true;
                         errors[ii] = failure.Result;
                     }
                 }
-                await base.WriteAsync(context, nodesToWrite, errors, cancellationToken).ConfigureAwait(false);
+                await base.WriteAsync(context, nodesToWrite, states, errors, cancellationToken).ConfigureAwait(false);
             }
             finally
             {

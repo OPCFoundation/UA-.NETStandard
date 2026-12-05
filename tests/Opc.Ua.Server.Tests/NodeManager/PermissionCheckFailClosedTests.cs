@@ -157,6 +157,7 @@ namespace Opc.Ua.Server.Tests
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
@@ -164,18 +165,19 @@ namespace Opc.Ua.Server.Tests
                         OperationContext _,
                         double _,
                         ArrayOf<ReadValueId> nodesToRead,
+                        NodeOperationState[] states,
                         IList<DataValue> values,
                         IList<ServiceResult> errors,
                         CancellationToken _) =>
                     {
                         for (int ii = 0; ii < nodesToRead.Count; ii++)
                         {
-                            if (nodesToRead[ii].Processed ||
+                            if (states[ii].Processed ||
                                 !metadata.ContainsKey(nodesToRead[ii].NodeId))
                             {
                                 continue;
                             }
-                            nodesToRead[ii].Processed = true;
+                            states[ii].Processed = true;
                             Interlocked.Increment(ref m_readDispatchCount);
                             values[ii] = new DataValue(new Variant(42));
                             errors[ii] = ServiceResult.Good;

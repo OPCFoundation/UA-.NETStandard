@@ -56,7 +56,6 @@ namespace Opc.Ua.Mcp
             {
                 WriteValue request = requests[index];
                 ct.ThrowIfCancellationRequested();
-                ArgumentNullException.ThrowIfNull(request);
                 if (request.AttributeId is Attributes.RolePermissions or Attributes.UserRolePermissions or
                     Attributes.AccessRestrictions or Attributes.UserAccessLevel or Attributes.UserExecutable or
                     Attributes.UserWriteMask or Attributes.WriteMask or Attributes.AccessLevel or

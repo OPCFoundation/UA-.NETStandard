@@ -19,6 +19,7 @@ migrations, is
 - [General principles](#general-principles)
 - [Migrating from 2.0 to 2.1](#migrating-from-20-to-21)
   - [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
+  - [Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21)
 - [Per-version migration index](#per-version-migration-index)
 - [2.0 topics on release/2.0](#20-topics-on-release20)
 - [Support](#support)
@@ -75,6 +76,10 @@ ready for them:
 
 2.1 also makes most NodeManager lifecycle types internal; see
 [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21).
+
+`ReadValueId` and `WriteValue` become value types, and node managers take
+their processing state in a separate array; see
+[Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21).
 
 When a change on `master` needs action from 2.0 users, add a section here
 (or a sub-doc under `migrate/2.1/` once there are several) that names the
@@ -187,6 +192,58 @@ failed to dispose. Restart the server process to clear it.
 | `INodeManagerReloadParticipant` | NodeManager extension interface for reload. |
 | `NodeManagerSlot`, `NodeManagerSlotSnapshot` | The stable handle and its live generation (outside `Lifecycle/`). |
 | `PredefinedNodeRegistration`, `IAllEventsSubscriptionAsyncNodeManager`, `AllEventsBinding`, `AsyncCustomNodeManager.AllEventsRootChange` (protected) | Parameters of overridable `AsyncCustomNodeManager` members and of the all-events NodeManager interface. |
+
+## Value-type ReadValueId and WriteValue in 2.1
+
+`ReadValueId` and `WriteValue` are generated as `struct`s, like
+`MonitoredItemNotification` and `EventFieldList` before them, so that
+decoding a Read or Write request no longer allocates one object per
+operation. The encodings on the wire are unchanged.
+
+**Client code** that builds requests with object initializers
+(`new ReadValueId { NodeId = ..., AttributeId = ... }`) keeps compiling.
+Change code that relied on reference semantics:
+
+- An element cannot be `null`. A `default` element has a null
+  `NodeId` and fails validation with `Bad_NodeIdInvalid` (it was
+  `Bad_StructureMissing` for a `null` element).
+- Elements are copied. `request.ItemToMonitor.NodeId = id` no longer
+  compiles: assign a new `ReadValueId`. `var item = list[i]; item.X = y;`
+  changes only the copy: write it back, or build the element completely
+  before adding it.
+- A captured `ReadValueId?` needs `.Value` to reach the members. On a
+  `WriteValue?` that is `captured.Value.Value` for the `DataValue`.
+
+**Server code**: the hand-written `Handle`, `Processed` and
+`ParsedIndexRange` members are gone from both types. The server keeps
+that state in a parallel `NodeOperationState[]` (one element per
+operation, same index) and passes it to the node managers:
+
+| Before | After |
+| --- | --- |
+| `ReadAsync(context, maxAge, nodesToRead, values, errors, ct)` | `ReadAsync(context, maxAge, nodesToRead, states, values, errors, ct)` |
+| `WriteAsync(context, nodesToWrite, errors, ct)` | `WriteAsync(context, nodesToWrite, states, errors, ct)` |
+| `if (nodeToRead.Processed) continue;` | `if (states[ii].Processed) continue;` |
+| `nodeToRead.Processed = true;` | `states[ii].Processed = true;` |
+| `nodeToRead.Handle` | `states[ii].Handle` |
+| `nodeToWrite.ParsedIndexRange` | `states[ii].ParsedIndexRange` |
+| `ReadValueId.Validate(valueId)` setting `ParsedIndexRange` | `ReadValueId.Validate(valueId, out NumericRange range)` (same for `WriteValue`) |
+
+The same parameter is added to the synchronous `INodeManager.Read` and
+`Write`, to `CustomNodeManager2` and `AsyncCustomNodeManager`
+(including the protected overloads that validate the nodes, where the state
+of a node is `states[handle.Index]`) and to the node manager adapters.
+Update the element through the array (`states[ii].Processed = true`); a
+copy of the element does not update it.
+
+Code that calls a node manager directly, outside a request, can use the
+`NodeOperationStateExtensions.ReadAsync` and `WriteAsync` overloads
+without the state array: they create it with
+`NodeOperationState.Create(nodes)`, which parses the index ranges, and
+return it. Monitored items take the parsed range from
+`IDataChangeMonitoredItem2.IndexRange` and the handle from
+`IMonitoredItem.ManagerHandle`; `GetReadValueId()` returns only the wire
+fields.
 
 ## Per-version migration index
 
