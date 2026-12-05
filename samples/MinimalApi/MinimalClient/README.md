@@ -28,25 +28,25 @@ The minimal console client demonstrates the fluent OPC UA API and dependency inj
 To connect to the default MinimalBoilerServer:
 
 ```bash
-dotnet run
+dotnet run --framework net10.0
 ```
 
 The server certificate must already be trusted. For local development only, explicitly opt into automatic trust:
 
 ```bash
-dotnet run -- --auto-accept
+dotnet run --framework net10.0 -- --auto-accept
 ```
 
 To explicitly select an endpoint without message security:
 
 ```bash
-dotnet run -- --insecure
+dotnet run --framework net10.0 -- --insecure
 ```
 
 To connect to a different server:
 
 ```bash
-dotnet run -- "opc.tcp://localhost:62542/MinimalCalcServer"
+dotnet run --framework net10.0 -- "opc.tcp://localhost:62542/MinimalCalcServer"
 ```
 
 ## Example Usage

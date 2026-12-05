@@ -12,8 +12,10 @@ paths that match your application, or use the contents list to find a feature.
 - **New to the SDK?** Start with [Getting started](GettingStarted.md), read
   [OPC UA concepts](Concepts.md), then build
   [your first information model](FirstModel.md).
-- **Upgrading from 1.5.x?** Read [What's New in 2.0](WhatsNewIn2.0.md), then
-  follow the [Migration Guide](MigrationGuide.md).
+- **Upgrading from 2.0?** Follow the [Migration Guide](MigrationGuide.md).
+  Coming from 1.5.x, migrate to 2.0 first with the
+  [2.0 migration guides](migrate/2.0.x/README.md) and
+  [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md).
 - **Contributing to this repository?** See
   [Contributing and maintaining the SDK](#contributing-and-maintaining-the-sdk).
 
@@ -441,10 +443,11 @@ for their models first:
 
 ## Reference and upgrade
 
-- [What's New in 2.0](WhatsNewIn2.0.md) — a summary of new capabilities.
-- [Migration Guide](MigrationGuide.md) — upgrade from 1.5.378, with
-  [topic-specific 2.0 guides](migrate/2.0.x/README.md) and
-  [PubSub migration](migrate/2.0.x/pubsub.md).
+- [Migration Guide](MigrationGuide.md) — upgrade from 2.0 to 2.1, and the
+  per-version index.
+- [Upgrading from 1.5.378](migrate/2.0.x/README.md) — topic-specific 2.0
+  guides, including [PubSub migration](migrate/2.0.x/pubsub.md), and
+  [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md) on `release/2.0`.
 - [Reference client](../samples/Reference/ConsoleReferenceClient/README.md) —
   command-line configuration and transport profiles.
 - [Reference server](../samples/README.md) — hosting and compliance-test setup.

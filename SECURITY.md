@@ -2,9 +2,10 @@
 
 ## Supported Versions
 
-Security fixes are provided for maintained release lines. The 1.x line on
-`master378` continues to receive security and critical-bug fixes alongside
-2.0 development on `master`. Use the latest available release in a maintained
+Security fixes are provided for maintained release lines. The 2.0 line is
+serviced on `master20` and released from `release/2.0`; the 1.x line on
+`master378` continues to receive security and critical-bug fixes. New
+development (2.1) happens on `master`. Use the latest available release in a maintained
 line; older patch versions are not maintained separately.
 
 ## Reporting a Vulnerability
