@@ -402,12 +402,15 @@ namespace Opc.Ua.Sessions.Tests
                         session.MinPublishRequestCount = 1;
                         session.MaxPublishRequestCount = 1;
 
-                        var subscription = new Subscription(session.DefaultSubscription)
+                        var subscription = new Subscription(session.MessageContext.Telemetry)
                         {
                             PublishingEnabled = true,
                             PublishingInterval = scenario.PublishingIntervalMs,
                             SequentialPublishing = true,
-                            DisableMonitoredItemCache = true
+                            DisableMonitoredItemCache = true,
+                            KeepAliveCount = 10,
+                            LifetimeCount = 1000,
+                            Priority = 255
                         };
 
                         foreach (KeyValuePair<NodeId, Type> monitoredNode in monitoredNodes)
@@ -428,16 +431,16 @@ namespace Opc.Ua.Sessions.Tests
                             scenario.SlowConsumerEveryNthSession > 0 &&
                             localSessionIndex % scenario.SlowConsumerEveryNthSession == 0;
 
-                        subscription.FastDataChangeCallback = (_, notification, _) =>
+                        subscription.NotificationMessageHandler = new NotificationMessageCallback(notification =>
                         {
                             onCallback();
-                            onNotification(notification.MonitoredItems.Count);
+                            onNotification(NotificationMessageCallback.DataChangeCount(notification));
 
                             if (isSlowConsumer)
                             {
                                 Thread.Sleep(scenario.SlowConsumerDelayMs);
                             }
-                        };
+                        });
 
                         session.AddSubscription(subscription);
                         await subscription.CreateAsync().ConfigureAwait(false);

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Part 14 PubSub
 
 > **OPC UA Part 14 PubSub.** This document
@@ -2024,8 +2029,8 @@ builder.Services.AddOpcUa()
             options.MethodMap.Add(
                 dataSetWriterId: 1001,
                 actionTargetId: 1,
-                objectId: new NodeId("ns=2;s=Machine1"),
-                methodId: new NodeId("ns=2;s=Machine1.Reset"),
+                objectId: NodeId.Parse("ns=2;s=Machine1"),
+                methodId: NodeId.Parse("ns=2;s=Machine1.Reset"),
                 outputFieldNames: new[] { "Accepted" }.ToArrayOf());
             options.AllowUnsecured = false;
         }));

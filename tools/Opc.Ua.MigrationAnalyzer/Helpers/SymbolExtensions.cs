@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 
 namespace Opc.Ua.MigrationAnalyzer.Helpers
@@ -25,49 +24,6 @@ namespace Opc.Ua.MigrationAnalyzer.Helpers
             {
                 INamedTypeSymbol cls = attr.AttributeClass;
                 if (cls != null && cls.ToDisplayString() == "System.ObsoleteAttribute")
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// True iff <paramref name="symbol"/> carries
-        /// <c>[Opc.Ua.OpcUaShimAttribute(ruleId)]</c> for the given
-        /// <paramref name="ruleId"/>. For extension methods reduced from a
-        /// static declaration, also inspects <see cref="IMethodSymbol.ReducedFrom"/>
-        /// since the attribute lives on the original declaration.
-        /// </summary>
-        public static bool IsOpcUaShim(this ISymbol symbol, string ruleId)
-        {
-            if (symbol is null)
-            {
-                return false;
-            }
-            if (HasShimAttribute(symbol, ruleId))
-            {
-                return true;
-            }
-            if (symbol is IMethodSymbol method && method.ReducedFrom != null)
-            {
-                return HasShimAttribute(method.ReducedFrom, ruleId);
-            }
-            return false;
-        }
-
-        private static bool HasShimAttribute(ISymbol symbol, string ruleId)
-        {
-            foreach (AttributeData attr in symbol.GetAttributes())
-            {
-                INamedTypeSymbol cls = attr.AttributeClass;
-                if (cls is null || cls.ToDisplayString() != "Opc.Ua.OpcUaShimAttribute")
-                {
-                    continue;
-                }
-                if (attr.ConstructorArguments.Length == 1 &&
-                    attr.ConstructorArguments[0].Value is string id &&
-                    id == ruleId)
                 {
                     return true;
                 }
@@ -118,67 +74,6 @@ namespace Opc.Ua.MigrationAnalyzer.Helpers
             {
                 if (eq.Equals(iface, target))
                 {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Closed list of removed <c>{Type}Collection</c> wrappers that 2.0 dropped
-        /// in favour of <c>List&lt;T&gt;</c> / <c>ArrayOf&lt;T&gt;</c>. The element
-        /// type name is the second tuple item.
-        /// </summary>
-        public static IReadOnlyList<(string CollectionName, string ElementName)> RemovedCollectionTypes { get; } =
-            [
-                ("Opc.Ua.BooleanCollection", "bool"),
-                ("Opc.Ua.SByteCollection", "sbyte"),
-                ("Opc.Ua.ByteCollection", "byte"),
-                ("Opc.Ua.Int16Collection", "short"),
-                ("Opc.Ua.UInt16Collection", "ushort"),
-                ("Opc.Ua.Int32Collection", "int"),
-                ("Opc.Ua.UInt32Collection", "uint"),
-                ("Opc.Ua.Int64Collection", "long"),
-                ("Opc.Ua.UInt64Collection", "ulong"),
-                ("Opc.Ua.FloatCollection", "float"),
-                ("Opc.Ua.DoubleCollection", "double"),
-                ("Opc.Ua.StringCollection", "string"),
-                ("Opc.Ua.DateTimeCollection", "Opc.Ua.DateTimeUtc"),
-                ("Opc.Ua.GuidCollection", "Opc.Ua.Uuid"),
-                ("Opc.Ua.ByteStringCollection", "Opc.Ua.ByteString"),
-                ("Opc.Ua.XmlElementCollection", "System.Xml.XmlElement"),
-                ("Opc.Ua.NodeIdCollection", "Opc.Ua.NodeId"),
-                ("Opc.Ua.ExpandedNodeIdCollection", "Opc.Ua.ExpandedNodeId"),
-                ("Opc.Ua.QualifiedNameCollection", "Opc.Ua.QualifiedName"),
-                ("Opc.Ua.LocalizedTextCollection", "Opc.Ua.LocalizedText"),
-                ("Opc.Ua.StatusCodeCollection", "Opc.Ua.StatusCode"),
-                ("Opc.Ua.VariantCollection", "Opc.Ua.Variant"),
-                ("Opc.Ua.DiagnosticInfoCollection", "Opc.Ua.DiagnosticInfo"),
-                ("Opc.Ua.DataValueCollection", "Opc.Ua.DataValue"),
-                ("Opc.Ua.ExtensionObjectCollection", "Opc.Ua.ExtensionObject"),
-                ("Opc.Ua.ArgumentCollection", "Opc.Ua.Argument"),
-                ("Opc.Ua.ServerSecurityPolicyCollection", "Opc.Ua.ServerSecurityPolicy"),
-                ("Opc.Ua.TransportConfigurationCollection", "Opc.Ua.TransportConfiguration"),
-                ("Opc.Ua.ReverseConnectClientCollection", "Opc.Ua.ReverseConnectClient")
-            ];
-
-        /// <summary>
-        /// Convenience: returns the element type metadata name if
-        /// <paramref name="type"/> is one of the removed collection wrappers.
-        /// </summary>
-        public static bool TryGetRemovedCollectionElement(this ITypeSymbol type, out string elementName)
-        {
-            elementName = null;
-            if (type is null)
-            {
-                return false;
-            }
-            string typeFullName = type.ToDisplayString();
-            foreach ((string collection, string element) in RemovedCollectionTypes)
-            {
-                if (collection == typeFullName)
-                {
-                    elementName = element;
                     return true;
                 }
             }

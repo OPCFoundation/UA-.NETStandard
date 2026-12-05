@@ -144,18 +144,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void GetStatusThrowsWhenNotStarted()
-        {
-            using TestableStandardServer server = CreateServer();
-
-#pragma warning disable CS0618 // GetStatus is obsolete but still exercised for coverage.
-            ServiceResultException ex = Assert.Throws<ServiceResultException>(
-                () => server.GetStatus());
-#pragma warning restore CS0618
-            Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadServerHalted));
-        }
-
-        [Test]
         public void ValidateRequestThrowsWhenNotStarted()
         {
             using TestableStandardServer server = CreateServer();

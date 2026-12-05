@@ -13,115 +13,8 @@ namespace Opc.Ua
     /// <summary>
     /// An object used by clients to access a UA discovery service.
     /// </summary>
-#pragma warning disable CA2000 // Factory methods transfer ownership to the caller
     public partial class DiscoveryClient
     {
-        /// <summary>
-        /// Creates a binding for to use for discovering servers.
-        /// </summary>
-        /// <param name="discoveryUrl">The discovery URL.</param>
-        [Obsolete("Use CreateAsync with telemetry parameter instead.")]
-        public static DiscoveryClient Create(
-            Uri discoveryUrl)
-        {
-            return CreateAsync(
-                discoveryUrl,
-                null,
-                (ITelemetryContext?)null).GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Creates a binding for to use for discovering servers.
-        /// </summary>
-        /// <param name="discoveryUrl">The discovery URL.</param>
-        /// <param name="configuration">The configuration.</param>
-        [Obsolete("Use CreateAsync with telemetry parameter instead.")]
-        public static DiscoveryClient Create(
-            Uri discoveryUrl,
-            EndpointConfiguration configuration)
-        {
-            return CreateAsync(
-                discoveryUrl,
-                configuration,
-                (ITelemetryContext?)null).GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Creates a binding for to use for discovering servers.
-        /// </summary>
-        [Obsolete("Use CreateAsync with telemetry parameter instead.")]
-        public static DiscoveryClient Create(
-            ITransportWaitingConnection connection,
-            EndpointConfiguration configuration)
-        {
-            return CreateAsync(
-                connection,
-                configuration,
-                null).GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Creates a binding for to use for discovering servers.
-        /// </summary>
-        [Obsolete("Use CreateAsync instead.")]
-        public static DiscoveryClient Create(
-            ApplicationConfiguration application,
-            Uri discoveryUrl)
-        {
-            return CreateAsync(
-                application,
-                discoveryUrl).GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Creates a binding for to use for discovering servers.
-        /// </summary>
-        [Obsolete("Use CreateAsync instead.")]
-        public static DiscoveryClient Create(
-            ApplicationConfiguration application,
-            Uri discoveryUrl,
-            EndpointConfiguration configuration)
-        {
-            return CreateAsync(
-                application,
-                discoveryUrl,
-                configuration).GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Creates a binding for to use for discovering servers.
-        /// </summary>
-        [Obsolete("Use CreateAsync instead.")]
-        public static DiscoveryClient Create(
-            ApplicationConfiguration application,
-            ITransportWaitingConnection connection,
-            EndpointConfiguration configuration)
-        {
-            return CreateAsync(
-                application,
-                connection,
-                configuration).GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Creates a binding to use for discovering servers.
-        /// </summary>
-        /// <param name="discoveryUrl">The discovery URL.</param>
-        /// <param name="endpointConfiguration">The endpoint configuration.</param>
-        /// <param name="applicationConfiguration">The application configuration.</param>
-        [Obsolete("Use CreateAsync instead.")]
-        public static DiscoveryClient Create(
-            Uri discoveryUrl,
-            EndpointConfiguration? endpointConfiguration,
-            ApplicationConfiguration applicationConfiguration)
-        {
-            return CreateAsync(
-                discoveryUrl,
-                endpointConfiguration,
-                applicationConfiguration).GetAwaiter().GetResult();
-        }
-#pragma warning restore CA2000
-
         /// <summary>
         /// Creates a binding for to use for discovering servers.
         /// </summary>
@@ -484,23 +377,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Invokes the GetEndpoints service.
-        /// </summary>
-        /// <param name="profileUris">The collection of profile URIs.</param>
-        [Obsolete("Use GetEndpointsAsync instead.")]
-        public virtual ArrayOf<EndpointDescription> GetEndpoints(ArrayOf<string> profileUris)
-        {
-            GetEndpoints(
-                null,
-                Endpoint.EndpointUrl,
-                default,
-                profileUris,
-                out ArrayOf<EndpointDescription> endpoints);
-
-            return PatchEndpointUrls(endpoints);
-        }
-
-        /// <summary>
         /// Invokes the GetEndpoints service async.
         /// </summary>
         /// <param name="profileUris">The collection of profile URIs.</param>
@@ -520,23 +396,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Invokes the FindServers service.
-        /// </summary>
-        /// <param name="serverUris">The collection of server URIs.</param>
-        [Obsolete("Use FindServersAsync instead.")]
-        public virtual ArrayOf<ApplicationDescription> FindServers(ArrayOf<string> serverUris)
-        {
-            FindServers(
-                null,
-                Endpoint.EndpointUrl,
-                default,
-                serverUris,
-                out ArrayOf<ApplicationDescription> servers);
-
-            return servers;
-        }
-
-        /// <summary>
         /// Invokes the FindServers service async.
         /// </summary>
         /// <param name="serverUris">The collection of server URIs.</param>
@@ -553,27 +412,6 @@ namespace Opc.Ua
                 ct)
                 .ConfigureAwait(false);
             return response.Servers;
-        }
-
-        /// <summary>
-        /// Invokes the FindServersOnNetwork service.
-        /// </summary>
-        [Obsolete("Use FindServersOnNetworkAsync instead.")]
-        public virtual ArrayOf<ServerOnNetwork> FindServersOnNetwork(
-            uint startingRecordId,
-            uint maxRecordsToReturn,
-            ArrayOf<string> serverCapabilityFilter,
-            out DateTimeUtc lastCounterResetTime)
-        {
-            FindServersOnNetwork(
-                null,
-                startingRecordId,
-                maxRecordsToReturn,
-                serverCapabilityFilter,
-                out lastCounterResetTime,
-                out ArrayOf<ServerOnNetwork> servers);
-
-            return servers;
         }
 
         /// <summary>

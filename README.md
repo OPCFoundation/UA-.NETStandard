@@ -172,12 +172,14 @@ Coming from 1.5.378? Migrate to 2.0 first with the
 [per-area 2.0 migration documents](docs/migrate/2.0.x/README.md). Most of
 the mechanical work is automated:
 
-- **`OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` NuGet** —
-  install it in your project to get 26 analyzer rules through `UA0030`
-  (excluding `UA0013`, `UA0016`, `UA0017`, and the shim-only `UA0029`) plus
-  one-click code fixes for the patterns in the guide. Setup steps
-  are in the package's
-  [NugetREADME.md](tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md).
+- **`OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` NuGet, version
+  2.0.x** — install it in your project to get 26 analyzer rules through
+  `UA0030` (excluding `UA0013`, `UA0016`, `UA0017`, and the shim-only
+  `UA0029`) plus one-click code fixes for the patterns in the guide. Setup
+  steps are in the 2.0 package's
+  [NugetREADME.md](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md).
+  The 1.5.378 rules, code fixes, generator and shim are not part of the
+  2.1 package.
 - **Migration agent skill** — the
   [`opcua-v20-migration`](.agents/skills/opcua-v20-migration/SKILL.md)
   skill walks Copilot / Claude / any coding agent through installing

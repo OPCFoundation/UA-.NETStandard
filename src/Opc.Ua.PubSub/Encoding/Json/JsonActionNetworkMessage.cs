@@ -86,43 +86,6 @@ namespace Opc.Ua.PubSub.Encoding.Json
         /// </summary>
         public ArrayOf<ExtensionObject> Messages { get; init; } = [];
 
-        /// <summary>
-        /// Legacy non-spec Action URI.
-        /// </summary>
-        [System.Obsolete(
-            "Use NetworkMessage.Messages with Opc.Ua.JsonActionRequestMessage or " +
-            "Opc.Ua.JsonActionResponseMessage payloads.")]
-        public string Action { get; init; } = string.Empty;
-
-        /// <summary>
-        /// Legacy non-spec named Variant parameters.
-        /// </summary>
-        [System.Obsolete(
-            "Use the Payload field on Opc.Ua.JsonActionRequestMessage or " +
-            "Opc.Ua.JsonActionResponseMessage.")]
-        public System.Collections.Generic.IReadOnlyDictionary<string, Variant> Parameters { get; init; }
-            = new System.Collections.Generic.Dictionary<string, Variant>();
-
-        /// <summary>
-        /// Legacy non-spec request identifier.
-        /// </summary>
-        [System.Obsolete(
-            "Use Opc.Ua.JsonActionRequestMessage.RequestId or " +
-            "Opc.Ua.JsonActionResponseMessage.RequestId.")]
-        public string RequestId { get; init; } = string.Empty;
-
-        /// <summary>
-        /// Legacy non-spec response identifier.
-        /// </summary>
-        [System.Obsolete("Use NetworkMessage.CorrelationData for response correlation.")]
-        public string ResponseId { get; init; } = string.Empty;
-
-        /// <summary>
-        /// Indicates the legacy action carries a response.
-        /// </summary>
-        [System.Obsolete("Inspect NetworkMessage.Messages for Opc.Ua.JsonActionResponseMessage.")]
-        public bool IsResponse => !string.IsNullOrEmpty(ResponseId);
-
         /// <inheritdoc/>
         public override string TransportProfileUri
             => Profiles.PubSubMqttJsonTransport;

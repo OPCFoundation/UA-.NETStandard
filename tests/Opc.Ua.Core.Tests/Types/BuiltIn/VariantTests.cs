@@ -92,15 +92,8 @@ namespace Opc.Ua.Core.Tests.Types.BuiltIn
         {
             SetRepeatedRandomSeed();
             object randomData = GetRandom(builtInType);
-#pragma warning disable CS0618 // Type or member is obsolete
-            var variant1 = new Variant(randomData);
+            Assert.That(VariantHelper.TryCastFrom(randomData, out Variant variant1), Is.True);
             Assert.That(variant1.TypeInfo.BuiltInType, Is.EqualTo(builtInType));
-            var variant2 = new Variant(randomData, TypeInfo.Create(builtInType, ValueRanks.Scalar));
-            Assert.That(variant2.TypeInfo.BuiltInType, Is.EqualTo(builtInType));
-            var variant3 = new Variant(variant2);
-#pragma warning restore CS0618 // Type or member is obsolete
-            Assert.That(variant3.TypeInfo.BuiltInType, Is.EqualTo(builtInType));
-            // implicit
         }
 
         /// <summary>
@@ -116,12 +109,8 @@ namespace Opc.Ua.Core.Tests.Types.BuiltIn
                 useBoundaryValues,
                 100,
                 false);
-#pragma warning disable CS0618 // Type or member is obsolete
-            var variant1 = new Variant(randomData);
+            Assert.That(VariantHelper.TryCastFrom(randomData, out Variant variant1), Is.True);
             Assert.That(variant1.TypeInfo.BuiltInType, Is.EqualTo(builtInType));
-            var variant2 = new Variant(randomData, TypeInfo.Create(builtInType, ValueRanks.OneDimension));
-            Assert.That(variant2.TypeInfo.BuiltInType, Is.EqualTo(builtInType));
-#pragma warning restore CS0618 // Type or member is obsolete
         }
 
         /// <summary>

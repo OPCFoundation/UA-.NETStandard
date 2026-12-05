@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -1681,50 +1679,6 @@ namespace Opc.Ua.Server.Tests
             QueuedEvent publishResult2 = result2.LastOrDefault();
             Assert.That(publishResult2.Handle, Is.AssignableTo<AuditUrlMismatchEventState>());
         }
-
-#pragma warning disable CS0618 // Test coverage for the obsolete compatibility constructor.
-        /// <summary>
-        /// Verifies that the obsolete constructor preserves item settings through the asynchronous node-manager adapter.
-        /// </summary>
-        [Test]
-        public void ObsoleteConstructorDelegatesToAsyncConstructor()
-        {
-            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using var queueFactory = new MonitoredItemQueueFactory(telemetry);
-            Mock<IServerInternal> serverMock = CreateServerMock(telemetry, queueFactory);
-            var nodeManagerMock = new Mock<INodeManager>();
-
-            using var monitoredItem = new MonitoredItem(
-                serverMock.Object,
-                nodeManagerMock.Object,
-                managerHandle: null!,
-                subscriptionId: 1,
-                id: 2,
-                itemToMonitor: new ReadValueId
-                {
-                    NodeId = new NodeId("Compatibility", 2),
-                    AttributeId = Attributes.Value
-                },
-                diagnosticsMasks: DiagnosticsMasks.All,
-                timestampsToReturn: TimestampsToReturn.Server,
-                monitoringMode: MonitoringMode.Reporting,
-                clientHandle: 3,
-                originalFilter: new MonitoringFilter(),
-                filterToUse: new MonitoringFilter(),
-                range: new Range(10, 4),
-                samplingInterval: 1000,
-                queueSize: 10,
-                discardOldest: true,
-                sourceSamplingInterval: 1000);
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(monitoredItem.Id, Is.EqualTo(2u));
-                Assert.That(monitoredItem.NodeId, Is.EqualTo(new NodeId("Compatibility", 2)));
-                Assert.That(monitoredItem.QueueSize, Is.EqualTo(10u));
-            });
-        }
-#pragma warning restore CS0618
 
         /// <summary>
         /// Verifies that construction rejects a missing monitored-node request.

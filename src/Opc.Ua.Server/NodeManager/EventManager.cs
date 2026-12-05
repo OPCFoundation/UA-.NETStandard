@@ -98,28 +98,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reports an event to the supplied monitored items WITHOUT
-        /// validating <see cref="PermissionType.ReceiveEvents"/>. Use
-        /// <see cref="ReportEventAsync"/> instead so per-item permission
-        /// checks on the event's <c>EventTypeId</c> and <c>SourceNode</c>
-        /// are honored (Part 3 §8.55).
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="e"/> is <c>null</c>.</exception>
-        [Obsolete("Use ReportEventAsync so PermissionType.ReceiveEvents is validated on EventTypeId and SourceNode for each monitored item.")]
-        public static void ReportEvent(IFilterTarget e, IList<IEventMonitoredItem> monitoredItems)
-        {
-            if (e == null)
-            {
-                throw new ArgumentNullException(nameof(e));
-            }
-
-            foreach (IEventMonitoredItem monitoredItem in monitoredItems)
-            {
-                monitoredItem.QueueEvent(e);
-            }
-        }
-
-        /// <summary>
         /// Reports an event to the supplied monitored items, validating
         /// <see cref="PermissionType.ReceiveEvents"/> on both the
         /// <c>EventTypeId</c> and <c>SourceNode</c> of the event for each

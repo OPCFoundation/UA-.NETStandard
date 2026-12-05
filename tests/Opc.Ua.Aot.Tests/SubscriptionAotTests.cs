@@ -16,12 +16,14 @@ namespace Opc.Ua.Aot.Tests
         [Test]
         public async Task CreateAndDeleteSubscriptionAsync()
         {
-            using var subscription = new Subscription(fixture.Session.DefaultSubscription)
+            using var subscription = new Subscription(fixture.Session.MessageContext.Telemetry)
             {
                 DisplayName = "AotCreateDelete",
                 PublishingEnabled = true,
                 PublishingInterval = 1000,
-                KeepAliveCount = 5
+                KeepAliveCount = 5,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             fixture.Session.AddSubscription(subscription);
@@ -62,12 +64,14 @@ namespace Opc.Ua.Aot.Tests
         [Test]
         public async Task ModifySubscriptionAsync()
         {
-            using var subscription = new Subscription(fixture.Session.DefaultSubscription)
+            using var subscription = new Subscription(fixture.Session.MessageContext.Telemetry)
             {
                 DisplayName = "AotModify",
                 PublishingEnabled = true,
                 PublishingInterval = 1000,
-                KeepAliveCount = 5
+                KeepAliveCount = 5,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             fixture.Session.AddSubscription(subscription);
@@ -97,12 +101,14 @@ namespace Opc.Ua.Aot.Tests
             ISession sourceSession = await fixture.CreateSessionAsync("TransferSource")
                 .ConfigureAwait(false);
 
-            using var subscription = new Subscription(sourceSession.DefaultSubscription)
+            using var subscription = new Subscription(sourceSession.MessageContext.Telemetry)
             {
                 DisplayName = "AotTransfer",
                 PublishingEnabled = true,
                 PublishingInterval = 1000,
-                KeepAliveCount = 5
+                KeepAliveCount = 5,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             sourceSession.AddSubscription(subscription);
@@ -159,17 +165,24 @@ namespace Opc.Ua.Aot.Tests
         [Test]
         public async Task KeepAliveAsync()
         {
-            using var subscription = new Subscription(fixture.Session.DefaultSubscription)
+            using var subscription = new Subscription(fixture.Session.MessageContext.Telemetry)
             {
                 DisplayName = "AotKeepAlive",
                 PublishingEnabled = true,
                 PublishingInterval = 500,
-                KeepAliveCount = 1
+                KeepAliveCount = 1,
+                LifetimeCount = 1000,
+                Priority = 255
             };
 
             int keepAliveCount = 0;
-            subscription.FastKeepAliveCallback = (_, _) =>
-                Interlocked.Increment(ref keepAliveCount);
+            subscription.PublishStatusChanged += (_, e) =>
+            {
+                if ((e.Status & PublishStateChangedMask.KeepAlive) != 0)
+                {
+                    Interlocked.Increment(ref keepAliveCount);
+                }
+            };
 
             var item = new MonitoredItem(subscription.DefaultItem)
             {

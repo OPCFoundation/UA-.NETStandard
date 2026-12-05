@@ -91,9 +91,14 @@ namespace Opc.Ua.Subscriptions.Tests
                 .ConfigureAwait(false);
             try
             {
-                using var sub = new Subscription(session.DefaultSubscription)
+                using var sub = new Subscription(session.MessageContext.Telemetry)
                 {
-                    DisplayName = "BridgeGapProbe"
+                    DisplayName = "BridgeGapProbe",
+                    PublishingInterval = 1000,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255,
+                    PublishingEnabled = true
                 };
                 Assert.That(sub, Is.InstanceOf<Client.Subscriptions.Engine.ISubscriptionMessageSink>(),
                     "Classic Subscription must implement ISubscriptionMessageSink so " +
@@ -140,13 +145,14 @@ namespace Opc.Ua.Subscriptions.Tests
                     "Test precondition: session must be on the V2 engine.");
 
                 int notificationCount = 0;
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     DisplayName = "ClassicOnV2Probe",
                     PublishingInterval = 500,
                     KeepAliveCount = 10,
                     LifetimeCount = 100,
-                    PublishingEnabled = true
+                    PublishingEnabled = true,
+                    Priority = 255
                 };
                 bool added = session.AddSubscription(subscription);
                 Assert.That(added, Is.True);

@@ -16,9 +16,7 @@ namespace Opc.Ua.Identity
     {
         /// <summary>
         /// The authenticator does not handle the supplied token type /
-        /// profile and the registry should ask the next authenticator
-        /// (or fall back to the legacy
-        /// <c>SessionManager.ImpersonateUser</c> event).
+        /// profile and the registry should ask the next authenticator.
         /// </summary>
         NotHandled,
 

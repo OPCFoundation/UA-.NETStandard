@@ -12,7 +12,7 @@
   <PropertyGroup>
     <AssemblyName>$(AssemblyPrefix).MigrationAnalyzer.CodeFixer</AssemblyName>
     <RootNamespace>Opc.Ua.MigrationAnalyzer.CodeFixer</RootNamespace>
-    <Description>OPC UA .NET Standard migration code-fix providers (1.5.378 to 2.0). Companion to Opc.Ua.MigrationAnalyzer analyzers.</Description>
+    <Description>OPC UA .NET Standard migration code-fix providers (2.0 to 2.1). Companion to Opc.Ua.MigrationAnalyzer analyzers.</Description>
     <MigrationCodeFixerDirectory>$(MSBuildThisFileDirectory)</MigrationCodeFixerDirectory>
     <NoWarn>$(NoWarn);RS1007;RS1038;RS2008</NoWarn>
   </PropertyGroup>
@@ -39,8 +39,6 @@
              Link="Diagnostics\WellKnownProperties.cs" />
     <Compile Include="$(MigrationCodeFixerDirectory)..\Opc.Ua.MigrationAnalyzer\Helpers\SymbolExtensions.cs"
              Link="Helpers\SymbolExtensions.cs" />
-    <Compile Include="$(MigrationCodeFixerDirectory)..\Opc.Ua.MigrationAnalyzer\Helpers\UaSymbols.cs"
-             Link="Helpers\UaSymbols.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectDirectory)\' != '$(MigrationCodeFixerDirectory)'">
     <Compile Include="$(MigrationCodeFixerDirectory)**\*.cs"

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Diagnostics
 
 This document covers the diagnostics surface of the OPC UA .NET Standard
@@ -74,9 +79,7 @@ write failures report the actual path and error in Debug output.
 
 Ordinary `ILogger` event IDs, including source-generated class offsets, are
 identifiers rather than trace masks; their trace category comes from the log
-level. The obsolete `Utils.Trace(int traceMask, ...)` and
-`Utils.Log(int traceMask, ...)` APIs retain their explicit category, including
-combined masks, in `TraceEventArgs.TraceMask`. For direct `ILogger` compatibility
+level. Log through an `ITelemetryContext` logger. For direct `ILogger` compatibility
 calls, an `EventId` whose number **and name** match a `Utils.TraceMasks` constant
 (for example, `new EventId(Utils.TraceMasks.ServiceDetail, "ServiceDetail")`)
 also selects that legacy category. A matching number alone does not.
@@ -662,12 +665,10 @@ A handful of static utilities still exist and take the telemetry
 context as an additional argument. These are progressively being
 removed:
 
-- `CertificateFactory.Create / CreateCertificate / CreateCertificateWith{,PEM}PrivateKey`
-  are now `[Obsolete]` and forward to `Certificate.FromRawData(...)` /
-  `DefaultCertificateFactory.Instance.*` / `DefaultCertificateIssuer.Instance.*`.
-  Internal callers have migrated; new code should use the factory /
-  issuer interfaces (or their singletons) directly. See
-  [CertificateManager](CertificateManager.md).
+- Certificates are created and loaded through `Certificate.FromRawData(...)`,
+  the `ICertificateFactory` / `ICertificateIssuer` interfaces, or their
+  `DefaultCertificateFactory.Instance` / `DefaultCertificateIssuer.Instance`
+  singletons. See [CertificateManager](CertificateManager.md).
 - Any remaining public-static method that gained an `ITelemetryContext`
   parameter accepts it as the last optional argument with a default
   of `null` (or before `CancellationToken` for async methods).

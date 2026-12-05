@@ -572,9 +572,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
 
         private static ServiceMessageContext CreateContext()
         {
-#pragma warning disable CS0618 // Type or member is obsolete
-            return new ServiceMessageContext();
-#pragma warning restore CS0618
+            return ServiceMessageContext.CreateEmpty(null!);
         }
 
         private const string ParseLongFormKnownNamespace = "http://opcfoundation.org/UA/Test/";

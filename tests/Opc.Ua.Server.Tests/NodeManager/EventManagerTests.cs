@@ -540,33 +540,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(manager.GetMonitoredItems(), Is.Empty);
         }
 
-        [Test]
-        public void ReportEventWithNullEventThrows()
-        {
-#pragma warning disable CS0618 // testing the obsolete overload deliberately
-            Assert.That(
-                () => EventManager.ReportEvent(null!, []),
-                Throws.TypeOf<ArgumentNullException>());
-#pragma warning restore CS0618
-        }
-
-        [Test]
-        public void ReportEventQueuesEventToEachItem()
-        {
-            var filterTarget = new Mock<IFilterTarget>();
-            var item1 = new Mock<IEventMonitoredItem>();
-            var item2 = new Mock<IEventMonitoredItem>();
-
-#pragma warning disable CS0618 // testing the obsolete overload deliberately
-            EventManager.ReportEvent(
-                filterTarget.Object,
-                [item1.Object, item2.Object]);
-#pragma warning restore CS0618
-
-            item1.Verify(m => m.QueueEvent(filterTarget.Object), Times.Once);
-            item2.Verify(m => m.QueueEvent(filterTarget.Object), Times.Once);
-        }
-
         /// <summary>
         /// Defines the ordered event payloads expected after publishing a three-event burst.
         /// </summary>

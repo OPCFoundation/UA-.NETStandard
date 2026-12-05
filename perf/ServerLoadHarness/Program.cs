@@ -337,11 +337,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 ? new CounterServer(
                     telemetry,
                     counters,
-                    contract ? NativeWorkerBenchmark.ContractServerUri : CounterNodeManager.Namespace,
-                    ArgInt("counter-lock", 0) != 0,
-                    ArgInt("async-node-manager", contract ? 1 : 0) != 0)
+                    contract ? NativeWorkerBenchmark.ContractServerUri : AsyncCounterNodeManager.Namespace,
+                    ArgInt("counter-lock", 0) != 0)
                 : contract
-                ? new BenchmarkContractServer(telemetry, ArgInt("async-node-manager", 1) != 0)
+                ? new BenchmarkContractServer(telemetry)
                 : FaultInjection.Enabled
                 ? new FaultInjectingReferenceServer(telemetry)
                 : new ReferenceServer(telemetry);
@@ -546,7 +545,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     $"--counters {counterCount} --sampling {Arg("sampling", "10")} --queue {Arg("queue", "2000")} --isolation {Arg("isolation", "default")} ") +
                 FormattableString.Invariant($"--owner-share {Arg("owner-share", "1")} ") +
                 FormattableString.Invariant(
-                    $"--publish-requests {Math.Max(4, publishRequests)} --async-node-manager {Arg("async-node-manager", "0")} ") +
+                    $"--publish-requests {Math.Max(4, publishRequests)} ") +
                 FormattableString.Invariant(
                     $"--counter-lock {Arg("counter-lock", "0")} --connection-rate {Arg("connection-rate", "off")} ") +
                 FormattableString.Invariant(
@@ -1849,19 +1848,19 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 return;
             }
 #pragma warning disable CA2000 // ownership transfers to the session in AddSubscription; disposed below on failure before that
-#pragma warning disable CS0618 // the harness intentionally benchmarks the classic engine and its fast callbacks
-            var subscription = new Subscription(session.DefaultSubscription)
+            var subscription = new Subscription(session.MessageContext.Telemetry)
             {
                 PublishingInterval = m_publishingInterval,
                 KeepAliveCount = 10,
-                LifetimeCount = 100
+                LifetimeCount = 100,
+                PublishingEnabled = true,
+                Priority = 255
             };
 #pragma warning restore CA2000
             if (!m_itemCallback)
             {
-                subscription.FastDataChangeCallback = OnDataChange;
+                subscription.NotificationMessageHandler = new ClassicMessageHandler(OnDataChange, null);
             }
-#pragma warning restore CS0618
             try
             {
                 foreach (NodeId nodeId in m_nodeIds)
@@ -1892,11 +1891,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             await subscription.CreateAsync(ct).ConfigureAwait(false);
         }
 
-        private void OnDataChange(Subscription subscription, DataChangeNotification notification, ArrayOf<string> stringTable)
+        private void OnDataChange(ArrayOf<V2.DataValueChange> changes)
         {
             long now = Stopwatch.GetTimestamp();
             int count = 0;
-            foreach (MonitoredItemNotification item in notification.MonitoredItems)
+            foreach (V2.DataValueChange item in changes)
             {
                 RecordValue(now, item.Value);
                 count++;

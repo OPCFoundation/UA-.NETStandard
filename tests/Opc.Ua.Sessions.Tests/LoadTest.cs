@@ -12,6 +12,8 @@ using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+using DataValueChange = Opc.Ua.Client.Subscriptions.DataValueChange;
+using EventNotification = Opc.Ua.Client.Subscriptions.EventNotification;
 using Opc.Ua.Server;
 using Opc.Ua.Tests;
 using ISession = Opc.Ua.Client.ISession;
@@ -227,9 +229,13 @@ namespace Opc.Ua.Sessions.Tests
 
                             for (int j = 0; j < subscriptionsPerSession; j++)
                             {
-                                var subscription = new Subscription(session.DefaultSubscription)
+                                var subscription = new Subscription(session.MessageContext.Telemetry)
                                 {
-                                    PublishingInterval = publishingInterval
+                                    PublishingInterval = publishingInterval,
+                                    KeepAliveCount = 10,
+                                    LifetimeCount = 1000,
+                                    Priority = 255,
+                                    PublishingEnabled = true
                                 };
 
                                 try
@@ -250,13 +256,11 @@ namespace Opc.Ua.Sessions.Tests
                                         subscription.AddItem(item);
                                     }
 
-                                    subscription.FastDataChangeCallback = (sub, item, value) =>
+                                    subscription.NotificationMessageHandler = new NotificationMessageCallback(item =>
                                     {
-                                        for (int ii = 0; ii < item.MonitoredItems.Count; ii++)
+                                        foreach (DataValueChange change in NotificationMessageCallback.DataChanges(item))
                                         {
-                                            DiagnosticInfo? diagnosticInfo = ii < item.DiagnosticInfos.Count
-                                                ? item.DiagnosticInfos[ii]
-                                                : null;
+                                            DiagnosticInfo? diagnosticInfo = change.DiagnosticInfo;
                                             if (diagnosticInfo != null &&
                                                 !StatusCode.IsGood(diagnosticInfo.InnerStatusCode))
                                             {
@@ -266,10 +270,10 @@ namespace Opc.Ua.Sessions.Tests
                                                     diagnosticInfo.LocalizedText);
                                             }
 
-                                            valueChanges.Increment(item.MonitoredItems[ii].ClientHandle);
-                                            valueChanges.RecordValue(item.MonitoredItems[ii].Value, latency);
+                                            valueChanges.Increment(change.ClientHandle);
+                                            valueChanges.RecordValue(change.Value, latency);
                                         }
-                                    };
+                                    });
 
                                     session.AddSubscription(subscription);
                                     await subscription.CreateAsync().ConfigureAwait(false);
@@ -313,7 +317,7 @@ namespace Opc.Ua.Sessions.Tests
                                 NodeId = node.Key,
                                 AttributeId = Attributes.Value,
                                 Value = new DataValue(
-                                    new Variant(
+                                    VariantHelper.CastFrom(
                                         Convert.ChangeType(writeCount, node.Value, CultureInfo.InvariantCulture)
                                     )
                                 )
@@ -551,7 +555,7 @@ namespace Opc.Ua.Sessions.Tests
                                 NodeId = node.Key,
                                 AttributeId = Attributes.Value,
                                 Value = new DataValue(
-                                    new Variant(
+                                    VariantHelper.CastFrom(
                                         Convert.ChangeType(writeCount, node.Value, CultureInfo.InvariantCulture)
                                     )
                                 )
@@ -685,9 +689,13 @@ namespace Opc.Ua.Sessions.Tests
 
                         for (int j = 0; j < subscriptionsPerSession; j++)
                         {
-                            var subscription = new Subscription(session.DefaultSubscription)
+                            var subscription = new Subscription(session.MessageContext.Telemetry)
                             {
-                                PublishingInterval = publishingInterval
+                                PublishingInterval = publishingInterval,
+                                KeepAliveCount = 10,
+                                LifetimeCount = 1000,
+                                Priority = 255,
+                                PublishingEnabled = true
                             };
 
                             try
@@ -726,17 +734,17 @@ namespace Opc.Ua.Sessions.Tests
                                     QueueSize = 10000
                                 };
 
-                                subscription.FastEventCallback = (sub, notification, _) =>
+                                subscription.NotificationMessageHandler = new NotificationMessageCallback(notification =>
                                 {
-                                    Interlocked.Add(ref eventsReceived, notification.Events.Count);
-                                    foreach (EventFieldList fieldList in notification.Events)
+                                    Interlocked.Add(ref eventsReceived, NotificationMessageCallback.EventCount(notification));
+                                    foreach (EventNotification fieldList in NotificationMessageCallback.Events(notification))
                                     {
-                                        if (fieldList.EventFields.Count > 4 && fieldList.EventFields[4].TryGetValue(out DateTimeUtc eventTime))
+                                        if (fieldList.Fields.Count > 4 && fieldList.Fields[4].TryGetValue(out DateTimeUtc eventTime))
                                         {
                                             latency.RecordSince(eventTime);
                                         }
                                     }
-                                };
+                                });
 
                                 subscription.AddItem(monitoredItem);
                                 session.AddSubscription(subscription);
@@ -1087,7 +1095,7 @@ namespace Opc.Ua.Sessions.Tests
                                 NodeId = monitoredNodeId,
                                 AttributeId = Attributes.Value,
                                 Value = new DataValue(
-                                    new Variant(
+                                    VariantHelper.CastFrom(
                                         Convert.ChangeType(
                                             writeCount,
                                             monitoredNodeType,

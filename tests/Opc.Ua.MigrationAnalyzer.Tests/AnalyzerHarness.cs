@@ -23,8 +23,8 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
     /// useful bits of Microsoft.CodeAnalysis.Testing without taking the dependency.
     /// </para>
     /// <para>
-    /// Each test feeds a small C# source snippet (concatenated with
-    /// <see cref="OpcUaStubs.Source"/>) into the harness; the harness compiles
+    /// Each test feeds a small C# source snippet (optionally with a stub source
+    /// that models the API the rule targets) into the harness; the harness compiles
     /// the snippet, runs the given <see cref="DiagnosticAnalyzer"/>, asserts
     /// the diagnostics, optionally applies the matching <see cref="CodeFixProvider"/>,
     /// and verifies the fixed source matches an expected string.
@@ -51,15 +51,33 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
             // runtime directory for the BCL assemblies — that's where mscorlib /
             // System / System.Core etc. live at runtime, and they are sufficient
             // for our small test snippets (the analyzer doesn't need full .NET
-            // surface area to bind types from the OpcUaStubs source).
+            // surface area to bind types from the stub sources).
             string runtimeDir = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
             if (string.IsNullOrEmpty(runtimeDir) || !Directory.Exists(runtimeDir))
             {
                 return [];
             }
             return [.. Directory.EnumerateFiles(runtimeDir, "*.dll")
-                .Where(IsBclAssembly)
+                .Where(p => IsBclAssembly(p) && IsAssemblyFile(p))
                 .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))];
+        }
+
+        // The .NET Framework directory also holds native DLLs whose names start with
+        // System (System.EnterpriseServices.Wrapper / .Thunk); referencing them fails
+        // the compilation with CS0009 / CS1509.
+        private static bool IsAssemblyFile(string path)
+        {
+            try
+            {
+                using FileStream stream = File.OpenRead(path);
+                using var reader = new System.Reflection.PortableExecutable.PEReader(stream);
+                return reader.HasMetadata &&
+                    System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(reader).IsAssembly;
+            }
+            catch (BadImageFormatException)
+            {
+                return false;
+            }
         }
 
         private static bool IsBclAssembly(string path)
@@ -72,39 +90,23 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
         }
 
         /// <summary>
-        /// Compile <paramref name="userSource"/> together with the OPC UA stub surface
-        /// and return the resulting <see cref="Compilation"/>.
+        /// Compile <paramref name="userSource"/>, together with <paramref name="stubSource"/>
+        /// when given, and return the resulting <see cref="Compilation"/>.
         /// </summary>
-        public static CSharpCompilation Compile(string userSource, string assemblyName = "TestAssembly")
+        public static CSharpCompilation Compile(
+            string userSource,
+            string? stubSource = null,
+            string assemblyName = "TestAssembly")
         {
             var parseOptions = new CSharpParseOptions(LanguageVersion.CSharp13);
-            SyntaxTree[] trees =
-            [
-                CSharpSyntaxTree.ParseText(OpcUaStubs.Source, parseOptions, "OpcUaStubs.cs"),
+            var trees = new List<SyntaxTree>
+            {
                 CSharpSyntaxTree.ParseText(userSource, parseOptions, "Test.cs")
-            ];
-            var options = new CSharpCompilationOptions(
-                OutputKind.DynamicallyLinkedLibrary,
-                allowUnsafe: false,
-                nullableContextOptions: NullableContextOptions.Enable);
-            return CSharpCompilation.Create(assemblyName, trees, s_baseReferences, options);
-        }
-
-        /// <summary>
-        /// Compile <paramref name="userSource"/> WITHOUT the OPC UA stub surface, so
-        /// analyzers that branch on "is the legacy symbol present in the compilation?"
-        /// take their symbol-absent fallback. Used by tests that exercise UA0021's
-        /// syntactic-fallback path (when the consumer is on bare 2.0 and the legacy
-        /// <c>CertificateValidator</c>/<c>CertificateValidationEventArgs</c> types are
-        /// no longer defined anywhere).
-        /// </summary>
-        public static CSharpCompilation CompileWithoutStubs(string userSource, string assemblyName = "TestAssembly")
-        {
-            var parseOptions = new CSharpParseOptions(LanguageVersion.CSharp13);
-            SyntaxTree[] trees =
-            [
-                CSharpSyntaxTree.ParseText(userSource, parseOptions, "Test.cs")
-            ];
+            };
+            if (stubSource != null)
+            {
+                trees.Add(CSharpSyntaxTree.ParseText(stubSource, parseOptions, "Stubs.cs"));
+            }
             var options = new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
                 allowUnsafe: false,
@@ -118,21 +120,10 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
         /// </summary>
         public static Task<ImmutableArray<Diagnostic>> GetAnalyzerDiagnosticsAsync(
             DiagnosticAnalyzer analyzer,
-            string userSource)
+            string userSource,
+            string? stubSource = null)
         {
-            CSharpCompilation compilation = Compile(userSource);
-            return RunAsync(analyzer, compilation);
-        }
-
-        /// <summary>
-        /// Run <paramref name="analyzer"/> against <paramref name="userSource"/> compiled
-        /// WITHOUT the OPC UA stub surface. See <see cref="CompileWithoutStubs"/>.
-        /// </summary>
-        public static Task<ImmutableArray<Diagnostic>> GetAnalyzerDiagnosticsWithoutStubsAsync(
-            DiagnosticAnalyzer analyzer,
-            string userSource)
-        {
-            CSharpCompilation compilation = CompileWithoutStubs(userSource);
+            CSharpCompilation compilation = Compile(userSource, stubSource);
             return RunAsync(analyzer, compilation);
         }
 
@@ -159,9 +150,10 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
         public static async Task<string> ApplyFixAsync(
             DiagnosticAnalyzer analyzer,
             CodeFixProvider codeFix,
-            string userSource)
+            string userSource,
+            string? stubSource = null)
         {
-            CSharpCompilation compilation = Compile(userSource);
+            CSharpCompilation compilation = Compile(userSource, stubSource);
             CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers(
                 [analyzer],
                 new CompilationWithAnalyzersOptions(

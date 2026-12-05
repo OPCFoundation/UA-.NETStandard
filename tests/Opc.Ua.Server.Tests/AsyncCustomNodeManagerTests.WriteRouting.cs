@@ -325,7 +325,7 @@ namespace Opc.Ua.Server.Tests
             var variable = new BaseDataVariableState(null);
             variable.CreateAsPredefinedNode(SystemContext);
             variable.NodeId = nodeId;
-            variable.BrowseName = new QualifiedName((string)nodeId.Identifier, nodeId.NamespaceIndex);
+            variable.BrowseName = new QualifiedName(nodeId.IdentifierAsString, nodeId.NamespaceIndex);
             variable.DataType = DataTypeIds.Int32;
             variable.ValueRank = ValueRanks.Scalar;
             variable.AccessLevel = AccessLevels.CurrentReadOrWrite;

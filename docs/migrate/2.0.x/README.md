@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Migrating from 1.5.378 to 2.0.x
 
 Version **2.0** introduces a major architectural change from pre-generated
@@ -18,7 +23,10 @@ find the sub-doc that matches the symptom you are seeing.
 > [Migration Guide](../../MigrationGuide.md). `UA0029` is currently a
 > runtime-shim/manual marker surfaced through `CS0618`, not an analyzer. The type-safety
 > subset (`UA0002`–`UA0008`, `UA0014`, `UA0019`) maps to
-> [`types.md`](types.md).
+> [`types.md`](types.md). These rules, the code fixes, the
+> `<Type>Collection` generator and the 1.5.378 shim ship in the **2.0.x**
+> versions of the package only; migrate to 2.0 with them before moving
+> on to 2.1.
 
 > **Pro TIP.** Point your favorite coding agent at the
 > [`opcua-v20-migration`](../../../.agents/skills/opcua-v20-migration/SKILL.md)

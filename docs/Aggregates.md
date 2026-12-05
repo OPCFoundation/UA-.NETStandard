@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Aggregates (OPC UA Part 13)
 
 ## Overview
@@ -47,7 +52,7 @@ status-code rules, and special cases.
 ```mermaid
 flowchart TD
     request["HistoryRead<br/>(ReadProcessedDetails)"]
-    manager["AsyncCustomNodeManager / CustomNodeManager2"]
+    manager["AsyncCustomNodeManager"]
     dispatch["HistorianDispatcher.DispatchProcessedReadAsync"]
     native{"Provider implements<br/>IHistorianProcessedProvider?"}
     pushdown["Native push-down"]
@@ -128,7 +133,7 @@ await foreach (DataValue value in session.Historian().ReadProcessedAsync(
     endTime: end,
     processingInterval: 60_000 /* ms */))
 {
-    Console.WriteLine($"{value.SourceTimestamp:O}: {value.Value} ({value.StatusCode})");
+    Console.WriteLine($"{value.SourceTimestamp:O}: {value.WrappedValue} ({value.StatusCode})");
 }
 ```
 

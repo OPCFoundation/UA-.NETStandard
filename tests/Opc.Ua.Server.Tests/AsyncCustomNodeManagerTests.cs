@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 // CA2000: test code; many disposables are ownership-transferred to test fixtures or short-lived,
 // making CA2000 noisy without a real leak risk. Disabled file-level for the suite.
 #pragma warning disable CA2000
@@ -27,7 +25,6 @@ namespace Opc.Ua.Server.Tests
     /// </summary>
     [TestFixture(AsyncCustomNodeManagerType.MonitoredNodeMonitoredItemManager)]
     [TestFixture(AsyncCustomNodeManagerType.SamplingGroupMonitoredItemManager)]
-    [TestFixture(AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)]
     [Category("AsyncCustomNodeManager")]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
@@ -88,12 +85,7 @@ namespace Opc.Ua.Server.Tests
             /// <summary>
             /// Uses the asynchronous node manager with sampling-group monitored-item management.
             /// </summary>
-            SamplingGroupMonitoredItemManager,
-
-            /// <summary>
-            /// Uses the legacy custom node manager through its asynchronous adapter.
-            /// </summary>
-            CustomNodeManager2ViaAdapter
+            SamplingGroupMonitoredItemManager
         }
 
         /// <summary>
@@ -185,7 +177,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(manager.NamespaceIndexes, Has.Count.EqualTo(1));
             Assert.That(manager.NamespaceUris, Contains.Item(m_testNamespaceUri));
             Assert.That(acnm.Logger, Is.EqualTo(m_mockLogger.Object));
-            Assert.That(manager.SyncNodeManager, Is.Not.Null);
             Assert.That(acnm.SystemContext.NodeIdFactory, Is.SameAs(acnm));
         }
 
@@ -1783,18 +1774,11 @@ namespace Opc.Ua.Server.Tests
                     childRemoved = true;
                 }
             }
-            if (manager is TestableAsyncCustomNodeManager asynchronous)
+            ((TestableAsyncCustomNodeManager)manager).NodeRemovedCallback = (removed, _) =>
             {
-                asynchronous.NodeRemovedCallback = (removed, _) =>
-                {
-                    OnRemoved(removed);
-                    return default;
-                };
-            }
-            else
-            {
-                ((TestableCustomNodeManager2)manager.SyncNodeManager).NodeRemovedCallback = OnRemoved;
-            }
+                OnRemoved(removed);
+                return default;
+            };
 
             Assert.That(child, Is.EqualTo(replacement));
             Assert.That(await manager.DeleteNodeAsync(context, parent.NodeId).ConfigureAwait(false), Is.True);
@@ -3310,127 +3294,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The classic Write reports its audit events after releasing the node-manager lock.
-        /// The monitored items of the owner of a semantic Property must be marked before
-        /// that: a value of the owner published while the audit is reported (another Write,
-        /// a Publish) must carry the SemanticsChanged bit.
-        /// </summary>
-        [Test]
-        public async Task ClassicWriteMarksSemanticsChangedBeforeReportingAuditEventsAsync()
-        {
-            Assume.That(
-                m_managerType == AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter,
-                "Covers the classic CustomNodeManager2.Write");
-            using ITestNodeManager manager = CreateManager();
-            ServerSystemContext context = manager.SystemContext;
-            ushort nsIdx = manager.NamespaceIndexes[0];
-            var variable = new AnalogItemState(null);
-            variable.CreateAsPredefinedNode(context);
-            variable.NodeId = new NodeId("SemanticAuditVar", nsIdx);
-            variable.BrowseName = new QualifiedName("SemanticAuditVar", nsIdx);
-            variable.Value = 0;
-            variable.DataType = DataTypeIds.Int32;
-            variable.ValueRank = ValueRanks.Scalar;
-            variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
-            variable.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-
-            var euProperty = new PropertyState(null);
-            euProperty.CreateAsPredefinedNode(context);
-            euProperty.NodeId = new NodeId("SemanticAuditVar_EURange", nsIdx);
-            euProperty.BrowseName = QualifiedName.From(BrowseNames.EURange);
-            euProperty.Value = 0;
-            euProperty.DataType = DataTypeIds.Int32;
-            euProperty.ValueRank = ValueRanks.Scalar;
-            euProperty.ReferenceTypeId = ReferenceTypeIds.HasProperty;
-            euProperty.AccessLevel = AccessLevels.CurrentReadOrWrite;
-            euProperty.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-            variable.AddChild(euProperty);
-
-            await manager.AddNodeAsync(context, default, variable).ConfigureAwait(false);
-
-            var itemsToCreate = new List<MonitoredItemCreateRequest>
-            {
-                new()
-                {
-                    ItemToMonitor = new ReadValueId { NodeId = variable.NodeId, AttributeId = Attributes.Value },
-                    MonitoringMode = MonitoringMode.Reporting,
-                    RequestedParameters = new MonitoringParameters { ClientHandle = 1, SamplingInterval = 0, QueueSize = 10 }
-                }
-            };
-            var createErrors = new List<ServiceResult> { null! };
-            var filterErrors = new List<MonitoringFilterResult> { null! };
-            var monitoredItems = new List<IMonitoredItem> { null! };
-            await manager.CreateMonitoredItemsAsync(
-                CreateMonitoredItemsContext(),
-                1,
-                1000,
-                TimestampsToReturn.Both,
-                itemsToCreate,
-                createErrors,
-                filterErrors,
-                monitoredItems,
-                false,
-                new MonitoredItemIdFactory()).ConfigureAwait(false);
-            Assert.That(ServiceResult.IsGood(createErrors[0]), Is.True);
-            var monitoredItem = (IDataChangeMonitoredItem)monitoredItems[0];
-
-            // drain the initial value.
-            var notifications = new Queue<MonitoredItemNotification>();
-            var diagnostics = new Queue<DiagnosticInfo>();
-            var publishContext = new OperationContext(
-                new RequestHeader(), null, RequestType.Publish, RequestLifetime.None);
-            for (int retry = 0; retry < 50 && !monitoredItem.IsReadyToPublish; retry++)
-            {
-                await Task.Delay(20).ConfigureAwait(false);
-            }
-            monitoredItem.Publish(publishContext, notifications, diagnostics, 10, m_mockLogger.Object);
-            notifications.Clear();
-            diagnostics.Clear();
-
-            // while the audit event of the EURange write is reported, the owner publishes a new value.
-            bool? semanticsChangedDuringAudit = null;
-            Exception? callbackError = null;
-            m_mockServer.Setup(s => s.Auditing).Returns(true);
-            m_mockServer
-                .Setup(s => s.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
-                .Callback(() =>
-                {
-                    try
-                    {
-                        monitoredItem.QueueValue(new DataValue(new Variant(42)), null);
-                        var published = new Queue<MonitoredItemNotification>();
-                        monitoredItem.Publish(
-                            publishContext, published, new Queue<DiagnosticInfo>(), 10, m_mockLogger.Object);
-                        // The bit goes on the next published value only. The node's consumer
-                        // may already have queued the semantic resample value ahead of 42,
-                        // so only the first notification carries it.
-                        semanticsChangedDuringAudit = published.Count > 0 &&
-                            published.Peek().Value.StatusCode.SemanticsChanged;
-                    }
-                    catch (Exception ex)
-                    {
-                        callbackError = ex;
-                    }
-                });
-
-            var writeErrors = new List<ServiceResult> { null! };
-            using var writeContext = new OperationContext(
-                new RequestHeader(), null, RequestType.Write, RequestLifetime.None,
-                new UserIdentity(new AnonymousIdentityToken()));
-            await manager.WriteAsync(
-                writeContext,
-                [new WriteValue { NodeId = euProperty.NodeId, AttributeId = Attributes.Value, Value = new DataValue(new Variant(123)) }],
-                writeErrors).ConfigureAwait(false);
-
-            Assert.That(ServiceResult.IsGood(writeErrors[0]), Is.True);
-            Assert.That(callbackError, Is.Null);
-            Assert.That(euProperty.Value, Is.EqualTo(new Variant(123)), writeErrors[0]?.ToString());
-            Assert.That(semanticsChangedDuringAudit, Is.Not.Null, "the write reports an audit event");
-            Assert.That(semanticsChangedDuringAudit, Is.True,
-                "a value published after the semantic write carries the SemanticsChanged bit");
-        }
-
-        /// <summary>
         /// Verifies that a semantic property change raises exactly one SemanticChangeEvent,
         /// independent of the number of monitored items on the node (Part 3 5.6.2).
         /// </summary>
@@ -4275,17 +4138,9 @@ namespace Opc.Ua.Server.Tests
             Assert.That(monitoredItem, Is.Not.Null);
             Assert.That(monitoredItems[1], Is.Not.Null);
 
-            if (m_managerType == AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-            {
-                // The sync CustomNodeManager2 binds items through an adapter wrapping it directly.
-                Assert.That(monitoredItem.NodeManager?.SyncNodeManager, Is.SameAs(manager.SyncNodeManager));
-            }
-            else
-            {
-                // AsyncCustomNodeManager implements IAsyncNodeManager and must bind items to itself
-                // instead of re-wrapping its sync adapter into a second adapter (issue #4334).
-                Assert.That(monitoredItem.NodeManager, Is.SameAs(manager));
-            }
+            // AsyncCustomNodeManager implements IAsyncNodeManager and must bind items to itself
+            // instead of re-wrapping its sync adapter into a second adapter (issue #4334).
+            Assert.That(monitoredItem.NodeManager, Is.SameAs(manager));
 
             // All items created by one NodeManager must share the same NodeManager reference;
             // the sync manager once allocated a fresh adapter per created item.
@@ -5920,22 +5775,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(results[0].OutputArguments.Count, Is.EqualTo(1));
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(321));
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncRequests = new List<CallMethodRequest>
-            {
-                new() {
-                    ObjectId = parent.NodeId,
-                    MethodId = method.NodeId,
-                    InputArguments = []
-                }
-            };
-            var syncResults = new List<CallMethodResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-
-            syncManager.Call(operationContext, syncRequests, syncResults, syncErrors);
-
-            Assert.That(ServiceResult.IsGood(syncErrors[0]), Is.True);
         }
 
         /// <summary>
@@ -6019,17 +5858,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(42));
 
             // Also verify the sync path works
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncRequests = new List<CallMethodRequest>
-            {
-                new() { ObjectId = instance.NodeId, MethodId = typeMethod.NodeId, InputArguments = [] }
-            };
-            var syncResults = new List<CallMethodResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-            syncManager.Call(operationContext, syncRequests, syncResults, syncErrors);
-
-            Assert.That(ServiceResult.IsGood(syncErrors[0]), Is.True);
-            Assert.That(syncResults[0].OutputArguments[0].GetInt32(), Is.EqualTo(42));
         }
 
         /// <summary>
@@ -6041,8 +5869,6 @@ namespace Opc.Ua.Server.Tests
         [TestCase(true)]
         public async Task CallAsyncEnforcesCallPermissionOfTypeMethodAsync(bool grantCall)
         {
-            Assume.That(m_managerType, Is.Not.EqualTo(AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter),
-                "The legacy adapter resolves permission handles through the synchronous master node manager.");
             using ITestNodeManager manager = CreateManager();
             ServerSystemContext context = manager.SystemContext;
             ushort nsIdx = manager.NamespaceIndexes[0];
@@ -6092,8 +5918,6 @@ namespace Opc.Ua.Server.Tests
         [TestCase(true)]
         public async Task CallAsyncEnforcesCallPermissionOfObjectAsync(bool grantCall)
         {
-            Assume.That(m_managerType, Is.Not.EqualTo(AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter),
-                "The legacy adapter resolves permission handles through the synchronous master node manager.");
             using ITestNodeManager manager = CreateManager();
             ServerSystemContext context = manager.SystemContext;
             ushort nsIdx = manager.NamespaceIndexes[0];
@@ -6163,8 +5987,6 @@ namespace Opc.Ua.Server.Tests
         public async Task CallAsyncChecksRolePermissionsOfObjectMethodForTypeDeclarationMethodIdAsync(
             bool securityAdmin)
         {
-            Assume.That(m_managerType, Is.Not.EqualTo(AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter),
-                "The legacy adapter resolves permission handles through the synchronous master node manager.");
             using ITestNodeManager manager = CreateManager();
             ServerSystemContext context = manager.SystemContext;
             ushort nsIdx = manager.NamespaceIndexes[0];
@@ -6362,12 +6184,6 @@ namespace Opc.Ua.Server.Tests
                 MethodState method = await manager.FindMethodStateAsync(operationContext, request).ConfigureAwait(false);
                 Assert.That(method, Is.Not.Null);
                 Assert.That(method.NodeId, Is.EqualTo(baseMethod.NodeId));
-
-                var syncNodeManager = manager.SyncNodeManager as INodeManager3;
-                Assert.That(syncNodeManager, Is.Not.Null);
-                MethodState syncMethod = syncNodeManager.FindMethodState(operationContext, request);
-                Assert.That(syncMethod, Is.Not.Null);
-                Assert.That(syncMethod.NodeId, Is.EqualTo(baseMethod.NodeId));
             }
             finally
             {
@@ -6469,17 +6285,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(results[0].OutputArguments[0].GetInt32(), Is.EqualTo(99));
 
             // Verify the sync path too
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncRequests = new List<CallMethodRequest>
-            {
-                new() { ObjectId = instance.NodeId, MethodId = baseMethod.NodeId, InputArguments = [] }
-            };
-            var syncResults = new List<CallMethodResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-            syncManager.Call(operationContext, syncRequests, syncResults, syncErrors);
-
-            Assert.That(ServiceResult.IsGood(syncErrors[0]), Is.True);
-            Assert.That(syncResults[0].OutputArguments[0].GetInt32(), Is.EqualTo(99));
         }
 
         /// <summary>
@@ -6517,18 +6322,6 @@ namespace Opc.Ua.Server.Tests
             await manager.HistoryReadAsync(opContext, details, TimestampsToReturn.Source, false, nodesToRead, results, errors).ConfigureAwait(false);
 
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadHistoryOperationUnsupported));
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncNodesToRead = new List<HistoryReadValueId>
-            {
-                new() { NodeId = variable.NodeId }
-            };
-            var syncResults = new List<HistoryReadResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-
-            syncManager.HistoryRead(opContext, details, TimestampsToReturn.Source, false, syncNodesToRead, syncResults, syncErrors);
-
-            Assert.That(syncErrors[0].StatusCode, Is.EqualTo(StatusCodes.BadHistoryOperationUnsupported));
         }
 
         /// <summary>
@@ -6563,23 +6356,6 @@ namespace Opc.Ua.Server.Tests
             await manager.HistoryUpdateAsync(opContext, typeof(UpdateDataDetails), nodesToUpdate, results, errors).ConfigureAwait(false);
 
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadHistoryOperationUnsupported));
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var syncNodesToUpdate = new List<HistoryUpdateDetails>
-            {
-                new UpdateDataDetails
-                {
-                    NodeId = variable.NodeId,
-                    PerformInsertReplace = PerformUpdateType.Insert,
-                    UpdateValues = []
-                }
-            };
-            var syncResults = new List<HistoryUpdateResult> { null! };
-            var syncErrors = new List<ServiceResult> { null! };
-
-            syncManager.HistoryUpdate(opContext, typeof(UpdateDataDetails), syncNodesToUpdate, syncResults, syncErrors);
-
-            Assert.That(syncErrors[0].StatusCode, Is.EqualTo(StatusCodes.BadHistoryOperationUnsupported));
         }
 
         /// <summary>
@@ -6601,10 +6377,6 @@ namespace Opc.Ua.Server.Tests
             ServiceResult result = await manager.ConditionRefreshAsync(context, items).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            ServiceResult syncResult = syncManager.ConditionRefresh(context, items);
-            Assert.That(ServiceResult.IsGood(syncResult), Is.True);
         }
 
         /// <summary>
@@ -6620,10 +6392,6 @@ namespace Opc.Ua.Server.Tests
             ServiceResult result = await manager.SubscribeToEventsAsync(context, new object(), 1, monitoredItem, false).ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            ServiceResult syncResult = syncManager.SubscribeToEvents(context, new object(), 1, monitoredItem, false);
-            Assert.That(syncResult.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
         }
 
         /// <summary>
@@ -6636,13 +6404,9 @@ namespace Opc.Ua.Server.Tests
             var monitoredItem = new TestEventMonitoredItem { NodeId = ObjectIds.Server };
             var context = new OperationContext(new RequestHeader(), null, RequestType.CreateSubscription, RequestLifetime.None);
 
-            ServiceResult result = await manager.SubscribeToAllEventsAsync(context, 1, monitoredItem, false).ConfigureAwait(false);
+            ServiceResult result = await manager.SubscribeToAllEventsAsync(context, 1, monitoredItem, false, null).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            ServiceResult syncResult = syncManager.SubscribeToAllEvents(context, 1, monitoredItem, false);
-            Assert.That(ServiceResult.IsGood(syncResult), Is.True);
         }
 
         /// <summary>
@@ -6729,28 +6493,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(processed[0], Is.True);
             Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
             Assert.That(monitoredItem.ResendDataRequested, Is.True);
-
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            var secondItem = new TestEventMonitoredItem
-            {
-                NodeId = variable.NodeId,
-                ManagerHandle = new NodeHandle(variable.NodeId, variable),
-                Id = 2
-            };
-            var syncProcessed = new List<bool> { false };
-            var syncErrors = new List<ServiceResult> { null! };
-            var syncItems = new List<IMonitoredItem> { secondItem };
-
-            syncManager.TransferMonitoredItems(
-                operationContext,
-                true,
-                syncItems,
-                syncProcessed,
-                syncErrors,
-                new MonitoredItemTransferOptions());
-
-            Assert.That(syncProcessed[0], Is.True);
-            Assert.That(ServiceResult.IsGood(syncErrors[0]), Is.True);
         }
 
         /// <summary>
@@ -6763,9 +6505,6 @@ namespace Opc.Ua.Server.Tests
             var context = new OperationContext(new RequestHeader(), null, RequestType.CloseSession, RequestLifetime.None);
 
             await manager.SessionClosingAsync(context, new NodeId(10), true).ConfigureAwait(false);
-
-            var syncManager = (INodeManager2)manager.SyncNodeManager;
-            syncManager.SessionClosing(context, new NodeId(11), false);
         }
 
         /// <summary>
@@ -6779,10 +6518,6 @@ namespace Opc.Ua.Server.Tests
 
             bool result = await manager.IsNodeInViewAsync(context, ObjectIds.Server, new object()).ConfigureAwait(false);
             Assert.That(result, Is.False);
-
-            var syncManager = (INodeManager2)manager.SyncNodeManager;
-            bool syncResult = syncManager.IsNodeInView(context, ObjectIds.Server, new object());
-            Assert.That(syncResult, Is.False);
         }
 
         /// <summary>
@@ -6831,22 +6566,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(placeholderResult, Is.False);
 
             // The sync entry point answers from the same logic.
-            var syncManager = (INodeManager2)manager.SyncNodeManager;
-            Assert.That(syncManager.IsNodeInView(context, view.NodeId, handle), Is.True);
-
-            // Sub-classes customize view membership by overriding the protected virtual.
-            NodeState? nodeSeenByOverride = null;
-            manager.IsNodeInViewOverride = (overrideContext, overrideViewId, overrideNode) =>
-            {
-                Assert.That(overrideContext, Is.Not.Null);
-                Assert.That(overrideViewId, Is.EqualTo(view.NodeId));
-                nodeSeenByOverride = overrideNode;
-                return false;
-            };
-
-            bool overridden = await manager.IsNodeInViewAsync(context, view.NodeId, handle).ConfigureAwait(false);
-            Assert.That(overridden, Is.False);
-            Assert.That(nodeSeenByOverride, Is.SameAs(node));
         }
 
         /// <summary>
@@ -6895,13 +6614,6 @@ namespace Opc.Ua.Server.Tests
             Assert.That(metadata.AccessRestrictions, Is.EqualTo(AccessRestrictionType.SigningRequired));
             Assert.That(metadata.RolePermissions.IsNull, Is.False);
             Assert.That(metadata.UserRolePermissions.IsNull, Is.False);
-            var cache2 = new Dictionary<NodeId, Variant[]>
-            {
-                [node.NodeId] = []
-            };
-            var syncManager = (INodeManager3)manager.SyncNodeManager;
-            NodeMetadata syncMetadata = syncManager.GetPermissionMetadata(opContext, handle, BrowseResultMask.All, cache2, true)!;
-            Assert.That(syncMetadata, Is.Not.Null);
         }
 
         /// <summary>
@@ -7182,7 +6894,7 @@ namespace Opc.Ua.Server.Tests
                 new OperationContext(new RequestHeader(), null, RequestType.CreateSubscription, RequestLifetime.None),
                 1,
                 monitoredItem,
-                false).ConfigureAwait(false);
+                false, null).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(manager.MonitoredNodes.ContainsKey(notifier.NodeId), Is.True);
             Assert.That(notifier.AreEventsMonitored, Is.True);
@@ -7403,7 +7115,7 @@ namespace Opc.Ua.Server.Tests
                 new OperationContext(new RequestHeader(), null, RequestType.CreateSubscription, RequestLifetime.None),
                 1,
                 monitoredItem,
-                false).ConfigureAwait(false);
+                false, null).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(manager.MonitoredItems.ContainsKey(monitoredItem.Id), Is.True);
@@ -8002,7 +7714,6 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ConstructorWithMultipleNamespacesRegistersAllInServerTable()
         {
-            Assume.That(m_managerType != AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter, "Requires AsyncCustomNodeManager features");
             const string ns1 = "http://test.org/multi1/";
             const string ns2 = "http://test.org/multi2/";
             var manager = new TestableAsyncCustomNodeManager(
@@ -11009,9 +10720,8 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Creates the selected manager implementation, optionally enabling asynchronous legacy method dispatch.
+        /// Collects the model changes reported in GeneralModelChangeEvents.
         /// </summary>
-        /// <param name="asynchronousLegacyCall">Whether the legacy manager opts into asynchronous method calls.</param>
         private ArrayOf<ModelChangeStructureDataType> GetReportedDeletionChanges()
         {
             var changes = new List<ModelChangeStructureDataType>();
@@ -11037,18 +10747,11 @@ namespace Opc.Ua.Server.Tests
                     throw failure;
                 }
             }
-            if (manager is TestableAsyncCustomNodeManager asynchronous)
+            ((TestableAsyncCustomNodeManager)manager).NodeRemovedCallback = (removed, _) =>
             {
-                asynchronous.NodeRemovedCallback = (removed, _) =>
-                {
-                    OnRemoved(removed);
-                    return default;
-                };
-            }
-            else
-            {
-                ((TestableCustomNodeManager2)manager.SyncNodeManager).NodeRemovedCallback = OnRemoved;
-            }
+                OnRemoved(removed);
+                return default;
+            };
         }
 
         private static async ValueTask DeleteTestNodeAsync(
@@ -11083,23 +10786,11 @@ namespace Opc.Ua.Server.Tests
             return configuration;
         }
 
-        private ITestNodeManager CreateManager(bool asynchronousLegacyCall = false)
+        // CA1859: the tests use the manager through the ITestNodeManager test surface.
+#pragma warning disable CA1859
+        private ITestNodeManager CreateManager()
+#pragma warning restore CA1859
         {
-            if (m_managerType == AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-            {
-                TestableCustomNodeManager2 cnm2 = asynchronousLegacyCall
-                    ? new AsyncCallTestNodeManager(
-                        m_mockServer.Object, m_configuration, m_useSamplingGroups,
-                        m_mockLogger.Object, m_testNamespaceUri)
-                    : new TestableCustomNodeManager2(
-                        m_mockServer.Object, m_configuration, m_useSamplingGroups,
-                        m_mockLogger.Object, m_testNamespaceUri);
-                var adapter = new AsyncNodeManagerAdapter(cnm2);
-                var adapterWrapper = new TestableCustomNodeManager2Adapter(cnm2, adapter);
-                SetupMasterNodeManager(adapterWrapper);
-                return adapterWrapper;
-            }
-
             var manager = new TestableAsyncCustomNodeManager(
                 m_mockServer.Object,
                 m_configuration,
@@ -11657,7 +11348,7 @@ namespace Opc.Ua.Server.Tests
             NodeState node,
             CancellationToken cancellationToken = default)
         {
-            return AddPredefinedNodeAsync(context, node, cancellationToken);
+            return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel, cancellationToken);
         }
 
         /// <summary>
@@ -11675,7 +11366,7 @@ namespace Opc.Ua.Server.Tests
             NodeState node,
             CancellationToken ct)
         {
-            return AddPredefinedNodeAsync(context, node, ct);
+            return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel, ct);
         }
 
         T ITestNodeManager.FindPredefinedNode<T>(NodeId nodeId)
@@ -12117,7 +11808,7 @@ namespace Opc.Ua.Server.Tests
     /// Unified interface for both <see cref="TestableAsyncCustomNodeManager"/> and
     /// <see cref="TestableCustomNodeManager2Adapter"/> so that tests can run against either.
     /// </summary>
-    internal interface ITestNodeManager : IAsyncNodeManager, IDisposable
+    internal interface ITestNodeManager : IAsyncNodeManager, IAllEventsSubscriptionAsyncNodeManager, IDisposable
     {
         /// <summary>
         /// Gets the predefined nodes registered by the selected node-manager implementation.
@@ -12373,1037 +12064,5 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <param name="uris">The replacement namespace URI collection.</param>
         void SetNamespaceUrisPublic(IEnumerable<string>? uris);
-    }
-
-    /// <summary>
-    /// A testable subclass of <see cref="CustomNodeManager2"/> that exposes protected members.
-    /// </summary>
-    public class TestableCustomNodeManager2 : CustomNodeManager2
-    {
-        /// <summary>
-        /// Creates a testable legacy node manager with the requested sampling strategy and namespaces.
-        /// </summary>
-        public TestableCustomNodeManager2(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            bool useSamplingGroups,
-            ILogger logger,
-            params string[] namespaceUris)
-            : base(server, configuration, useSamplingGroups, logger, namespaceUris)
-        {
-        }
-
-        /// <summary>
-        /// Provide deterministic auto-assignment so tests can call
-        /// CreateNode without pre-setting a NodeId (mirrors the
-        /// behaviour of AsyncCustomNodeManager.New).
-        /// </summary>
-        /// <param name="context"></param>
-        /// <param name="node"></param>
-        /// <returns></returns>
-        public override NodeId New(ISystemContext context, NodeState node)
-        {
-            if (node.NodeId.IsNull)
-            {
-                uint id = Utils.IncrementIdentifier(ref m_lastUsedNodeId);
-                return new NodeId(id, NamespaceIndex);
-            }
-            return node.NodeId;
-        }
-
-        private uint m_lastUsedNodeId;
-
-        /// <summary>
-        /// Gets or sets the nodes supplied when the legacy address space is loaded.
-        /// </summary>
-        public NodeStateCollection? NodesToLoad { get; set; }
-
-        /// <summary>
-        /// Gets the legacy node manager's registered predefined nodes.
-        /// </summary>
-        public new PredefinedNodeDictionary PredefinedNodes => base.PredefinedNodes;
-
-        /// <summary>
-        /// Gets the legacy node manager's monitored nodes.
-        /// </summary>
-        public new NodeIdDictionary<MonitoredNode2> MonitoredNodes => base.MonitoredNodes;
-
-        /// <summary>
-        /// Gets the legacy node manager's monitored items.
-        /// </summary>
-        public new ConcurrentDictionary<uint, IMonitoredItem> MonitoredItems => base.MonitoredItems;
-
-        /// <summary>
-        /// Gets or sets the callback invoked when legacy event subscriptions change.
-        /// </summary>
-        public Action<bool> EventSubscriptionCallback { get; set; } = null!;
-
-        /// <summary>
-        /// Gets or sets the callback invoked when the legacy node manager removes a node.
-        /// </summary>
-        public Action<NodeState> NodeRemovedCallback { get; set; } = null!;
-
-        /// <summary>
-        /// Gets or sets the optional predicate overriding legacy node membership in a view.
-        /// </summary>
-        public Func<ServerSystemContext, NodeId, NodeState, bool>? IsNodeInViewOverride { get; set; }
-
-        /// <summary>
-        /// Gets or sets the callback supplying replacement behavior during legacy predefined-node registration.
-        /// </summary>
-        public Func<NodeState, NodeState>? AddBehaviourCallback { get; set; }
-
-        protected override bool IsNodeInView(ServerSystemContext context, NodeId viewId, NodeState node)
-        {
-            return IsNodeInViewOverride?.Invoke(context, viewId, node)
-                ?? base.IsNodeInView(context, viewId, node);
-        }
-
-        protected override NodeState AddBehaviourToPredefinedNode(
-            ISystemContext context,
-            NodeState predefinedNode)
-        {
-            return AddBehaviourCallback?.Invoke(predefinedNode)
-                ?? base.AddBehaviourToPredefinedNode(context, predefinedNode);
-        }
-
-        /// <summary>
-        /// Exposes synchronous predefined-node registration on the legacy node manager.
-        /// </summary>
-        public void AddPredefinedNodePublic(ISystemContext context, NodeState node)
-        {
-            AddPredefinedNode(context, node);
-        }
-
-        /// <summary>
-        /// Exposes the startup reference-wiring pass for the legacy node manager.
-        /// </summary>
-        public void AddReverseReferencesPublic(IDictionary<NodeId, IList<IReference>> references)
-        {
-            AddReverseReferences(references);
-        }
-
-        protected override void OnSubscribeToEvents(
-            ServerSystemContext context,
-            MonitoredNode2 monitoredNode,
-            bool unsubscribe)
-        {
-            EventSubscriptionCallback?.Invoke(unsubscribe);
-        }
-
-        protected override void OnNodeRemoved(NodeState node)
-        {
-            NodeRemovedCallback?.Invoke(node);
-        }
-
-        /// <summary>
-        /// Reports whether a node identifier belongs to a namespace managed by the legacy node manager.
-        /// </summary>
-        public bool IsNodeIdInNamespacePublic(NodeId nodeId)
-        {
-            return IsNodeIdInNamespace(nodeId);
-        }
-
-        /// <summary>
-        /// Returns a legacy node handle only when it belongs to a managed namespace.
-        /// </summary>
-        public NodeHandle? IsHandleInNamespacePublic(object? managerHandle)
-        {
-            return IsHandleInNamespace(managerHandle!);
-        }
-
-        /// <summary>
-        /// Adds a node to the legacy component cache and returns the cached node.
-        /// </summary>
-        public NodeState AddNodeToComponentCachePublic(ISystemContext context, NodeHandle handle, NodeState node)
-        {
-            return AddNodeToComponentCache(context, handle, node);
-        }
-
-        /// <summary>
-        /// Removes a reference to a node in the legacy component cache.
-        /// </summary>
-        public void RemoveNodeFromComponentCachePublic(ISystemContext context, NodeHandle? handle)
-        {
-            RemoveNodeFromComponentCache(context, handle!);
-        }
-
-        /// <summary>
-        /// Looks up a node in the legacy component cache.
-        /// </summary>
-        public NodeState? LookupNodeInComponentCachePublic(ISystemContext context, NodeHandle handle)
-        {
-            return LookupNodeInComponentCache(context, handle);
-        }
-
-        /// <summary>
-        /// Wraps legacy monitoring-filter validation in the asynchronous result shape used by the shared fixture.
-        /// </summary>
-        public ValueTask<AsyncCustomNodeManager.ValidateMonitoringFilterResult> ValidateMonitoringFilterPublicAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            uint attributeId,
-            double samplingInterval,
-            uint queueSize,
-            ExtensionObject filter,
-            CancellationToken cancellationToken = default)
-        {
-            StatusCode statusCode = ValidateMonitoringFilter(
-                context, handle, attributeId, samplingInterval, queueSize, filter,
-                out MonitoringFilter filterToUse, out Range range, out MonitoringFilterResult filterResult);
-            var result = new AsyncCustomNodeManager.ValidateMonitoringFilterResult
-            {
-                StatusCode = statusCode,
-                FilterToUse = filterToUse,
-                Range = range,
-                FilterResult = filterResult
-            };
-            return new ValueTask<AsyncCustomNodeManager.ValidateMonitoringFilterResult>(result);
-        }
-
-        protected override NodeStateCollection? LoadPredefinedNodes(ISystemContext context)
-        {
-            return NodesToLoad ?? base.LoadPredefinedNodes(context);
-        }
-
-        /// <summary>
-        /// Gets a node-identifier-keyed snapshot of the legacy root event notifiers.
-        /// </summary>
-        public NodeIdDictionary<NodeState> RootNotifiersDictionary
-        {
-            get
-            {
-                var dict = new NodeIdDictionary<NodeState>();
-                if (RootNotifiers != null)
-                {
-                    foreach (NodeState n in RootNotifiers)
-                    {
-                        dict[n.NodeId] = n;
-                    }
-                }
-                return dict;
-            }
-        }
-
-        /// <summary>
-        /// Exposes root-notifier registration on the legacy node manager.
-        /// </summary>
-        public void AddRootNotifierPublic(NodeState notifier)
-        {
-            AddRootNotifier(notifier);
-        }
-
-        /// <summary>
-        /// Exposes root-notifier removal on the legacy node manager.
-        /// </summary>
-        public void RemoveRootNotifierPublic(NodeState notifier)
-        {
-            RemoveRootNotifier(notifier);
-        }
-
-        /// <summary>
-        /// Replaces the namespace URIs managed by the legacy node manager.
-        /// </summary>
-        public void SetNamespacesPublic(params string[] namespaceUris)
-        {
-            SetNamespaces(namespaceUris);
-        }
-
-        /// <summary>
-        /// Replaces the namespace indexes managed by the legacy node manager.
-        /// </summary>
-        public void SetNamespaceIndexesPublic(ushort[] namespaceIndexes)
-        {
-            SetNamespaceIndexes(namespaceIndexes);
-        }
-
-        /// <summary>
-        /// Assigns the legacy namespace URI property for setter scenarios.
-        /// </summary>
-        public void SetNamespaceUrisPublic(IEnumerable<string>? uris)
-        {
-            NamespaceUris = uris!;
-        }
-
-        /// <summary>
-        /// Invokes the legacy node manager's event-reporting callback.
-        /// </summary>
-        public void InvokeOnReportEvent(ISystemContext context, NodeState node, IFilterTarget filterTarget)
-        {
-            OnReportEvent(context, node, filterTarget);
-        }
-    }
-
-    /// <summary>
-    /// Wraps a <see cref="TestableCustomNodeManager2"/> behind an <see cref="AsyncNodeManagerAdapter"/>
-    /// and implements <see cref="ITestNodeManager"/> so that the same tests can run against CNM2.
-    /// </summary>
-    internal sealed class TestableCustomNodeManager2Adapter : ITestNodeManager
-    {
-        private readonly TestableCustomNodeManager2 m_cnm2;
-        private readonly AsyncNodeManagerAdapter m_adapter;
-
-        /// <summary>
-        /// Combines a testable legacy node manager and its asynchronous adapter for the shared fixture.
-        /// </summary>
-        public TestableCustomNodeManager2Adapter(
-            TestableCustomNodeManager2 cnm2,
-            AsyncNodeManagerAdapter adapter)
-        {
-            m_cnm2 = cnm2;
-            m_adapter = adapter;
-        }
-
-        /// <summary>
-        /// ITestNodeManager state properties — delegate to m_cnm2
-        /// </summary>
-        public PredefinedNodeDictionary PredefinedNodes => m_cnm2.PredefinedNodes;
-
-        /// <summary>
-        /// Gets the monitored nodes from the wrapped legacy node manager.
-        /// </summary>
-        public NodeIdDictionary<MonitoredNode2> MonitoredNodes => m_cnm2.MonitoredNodes;
-
-        /// <summary>
-        /// Gets the monitored items from the wrapped legacy node manager.
-        /// </summary>
-        public ConcurrentDictionary<uint, IMonitoredItem> MonitoredItems => m_cnm2.MonitoredItems;
-
-        /// <summary>
-        /// Gets the system context from the wrapped legacy node manager.
-        /// </summary>
-        public ServerSystemContext SystemContext => m_cnm2.SystemContext;
-
-        /// <summary>
-        /// Gets the namespace indexes from the wrapped legacy node manager.
-        /// </summary>
-        public IReadOnlyList<ushort> NamespaceIndexes => m_cnm2.NamespaceIndexes;
-
-        /// <summary>
-        /// Gets the primary namespace index from the wrapped legacy node manager.
-        /// </summary>
-        public ushort NamespaceIndex => m_cnm2.NamespaceIndex;
-
-        /// <summary>
-        /// Finds the requested node through the wrapped legacy node manager.
-        /// </summary>
-        public NodeState Find(NodeId nodeId)
-        {
-            return m_cnm2.Find(nodeId)!;
-        }
-
-        /// <summary>
-        /// Registers a node through the wrapped legacy node manager.
-        /// </summary>
-        public void AddNode(NodeState node)
-        {
-            m_cnm2.AddPredefinedNodePublic(m_cnm2.SystemContext, node);
-        }
-
-        /// <summary>
-        /// Registers a root notifier through the wrapped legacy node manager.
-        /// </summary>
-        public void AddRootNotifier(NodeState notifier)
-        {
-            m_cnm2.AddRootNotifierPublic(notifier);
-        }
-
-        /// <summary>
-        /// Creates or resolves a node identifier through the wrapped legacy node manager.
-        /// </summary>
-        public NodeId New(ISystemContext context, NodeState node)
-        {
-            return m_cnm2.New(context, node);
-        }
-
-        /// <summary>
-        /// Finds a predefined node of the requested type through the wrapped legacy node manager.
-        /// </summary>
-        /// <typeparam name="T">The required node-state type.</typeparam>
-        public T FindPredefinedNode<T>(NodeId nodeId) where T : NodeState
-        {
-            return m_cnm2.FindPredefinedNode<T>(nodeId)!;
-        }
-
-        /// <summary>
-        /// Gets or sets the nodes supplied to the wrapped legacy address-space loader.
-        /// </summary>
-        public NodeStateCollection? NodesToLoad
-        {
-            get => m_cnm2.NodesToLoad;
-            set => m_cnm2.NodesToLoad = value;
-        }
-
-        /// <summary>
-        /// Gets or sets the wrapped legacy node manager's view-membership predicate.
-        /// </summary>
-        public Func<ServerSystemContext, NodeId, NodeState, bool>? IsNodeInViewOverride
-        {
-            get => m_cnm2.IsNodeInViewOverride;
-            set => m_cnm2.IsNodeInViewOverride = value;
-        }
-
-        /// <summary>
-        /// Gets or sets the wrapped legacy node manager's predefined-node behavior callback.
-        /// </summary>
-        public Func<NodeState, NodeState>? AddBehaviourCallback
-        {
-            get => m_cnm2.AddBehaviourCallback;
-            set => m_cnm2.AddBehaviourCallback = value;
-        }
-
-        /// <summary>
-        /// Checks node identifier namespace membership through the wrapped legacy node manager.
-        /// </summary>
-        public bool IsNodeIdInNamespacePublic(NodeId nodeId)
-        {
-            return m_cnm2.IsNodeIdInNamespacePublic(nodeId);
-        }
-
-        /// <summary>
-        /// Validates node-handle namespace membership through the wrapped legacy node manager.
-        /// </summary>
-        public NodeHandle? IsHandleInNamespacePublic(object? managerHandle)
-        {
-            return m_cnm2.IsHandleInNamespacePublic(managerHandle);
-        }
-
-        /// <summary>
-        /// Adds a component-cache reference through the wrapped legacy node manager.
-        /// </summary>
-        public NodeState AddNodeToComponentCachePublic(ISystemContext context, NodeHandle handle, NodeState node)
-        {
-            return m_cnm2.AddNodeToComponentCachePublic(context, handle, node);
-        }
-
-        /// <summary>
-        /// Removes a component-cache reference through the wrapped legacy node manager.
-        /// </summary>
-        public void RemoveNodeFromComponentCachePublic(ISystemContext context, NodeHandle? handle)
-        {
-            m_cnm2.RemoveNodeFromComponentCachePublic(context, handle);
-        }
-
-        /// <summary>
-        /// Looks up a component-cache entry through the wrapped legacy node manager.
-        /// </summary>
-        public NodeState? LookupNodeInComponentCachePublic(ISystemContext context, NodeHandle handle)
-        {
-            return m_cnm2.LookupNodeInComponentCachePublic(context, handle);
-        }
-
-        /// <summary>
-        /// Forwards monitoring-filter validation to the wrapped legacy node manager.
-        /// </summary>
-        public ValueTask<AsyncCustomNodeManager.ValidateMonitoringFilterResult> ValidateMonitoringFilterPublicAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            uint attributeId,
-            double samplingInterval,
-            uint queueSize,
-            ExtensionObject filter,
-            CancellationToken cancellationToken = default)
-        {
-            return m_cnm2.ValidateMonitoringFilterPublicAsync(
-                        context, handle, attributeId, samplingInterval, queueSize, filter, cancellationToken);
-        }
-
-        /// <summary>
-        /// Attaches the instance to an existing parent, registers it, and returns its node identifier.
-        /// </summary>
-        public ValueTask<NodeId> AddNodeAsync(
-            ServerSystemContext context,
-            NodeId parentId,
-            BaseInstanceState instance,
-            CancellationToken ct = default)
-        {
-            if (!parentId.IsNull && m_cnm2.PredefinedNodes.TryGetValue(parentId, out NodeState? parent))
-            {
-                parent.AddChild(instance);
-            }
-            m_cnm2.AddPredefinedNodePublic(context, instance);
-            return new ValueTask<NodeId>(instance.NodeId);
-        }
-
-        /// <summary>
-        /// Creates a legacy node and wraps the resulting identifier in a completed asynchronous result.
-        /// </summary>
-        public ValueTask<NodeId> CreateNodeAsync(
-            ServerSystemContext context,
-            NodeId parentId,
-            NodeId referenceTypeId,
-            QualifiedName browseName,
-            BaseInstanceState instance,
-            CancellationToken ct = default)
-        {
-            NodeId id = m_cnm2.CreateNode(context, parentId, referenceTypeId, browseName, instance);
-            return new ValueTask<NodeId>(id);
-        }
-
-        /// <summary>
-        /// Enables model-change tracking for a node through the wrapped legacy node manager.
-        /// </summary>
-        public PropertyState<string> EnableModelChangeTrackingFor(NodeState node, ushort? namespaceIndex = null)
-        {
-            return m_cnm2.EnableModelChangeTrackingFor(node, namespaceIndex);
-        }
-
-        /// <summary>
-        /// Gets or sets whether legacy model-change reporting requires a NodeVersion property.
-        /// </summary>
-        public bool RequireNodeVersionForModelChange
-        {
-            get => m_cnm2.RequireNodeVersionForModelChange;
-            set => m_cnm2.RequireNodeVersionForModelChange = value;
-        }
-
-        /// <summary>
-        /// Deletes a legacy node and wraps its deletion result in a completed asynchronous result.
-        /// </summary>
-        public ValueTask<bool> DeleteNodeAsync(
-            ServerSystemContext context,
-            NodeId nodeId,
-            CancellationToken ct = default)
-        {
-            return new(m_cnm2.DeleteNode(context, nodeId));
-        }
-
-        /// <summary>
-        /// Registers a predefined legacy node and returns a completed asynchronous operation.
-        /// </summary>
-        public ValueTask AddPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            CancellationToken ct = default)
-        {
-            m_cnm2.AddPredefinedNodePublic(context, node);
-            return default;
-        }
-
-        /// <summary>
-        /// IAsyncNodeManager — delegate to m_adapter
-        /// </summary>
-        public IEnumerable<string> NamespaceUris => m_adapter.NamespaceUris;
-
-        /// <summary>
-        /// Gets the synchronous node-manager view exposed by the asynchronous adapter.
-        /// </summary>
-        public INodeManager SyncNodeManager => m_adapter.SyncNodeManager;
-
-        /// <summary>
-        /// Forwards address-space creation and external-reference collection to the asynchronous adapter.
-        /// </summary>
-        public ValueTask CreateAddressSpaceAsync(IDictionary<NodeId, IList<IReference>> externalReferences, CancellationToken cancellationToken = default)
-        {
-            return m_adapter.CreateAddressSpaceAsync(externalReferences, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards address-space deletion to the asynchronous adapter.
-        /// </summary>
-        public ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
-        {
-            return m_adapter.DeleteAddressSpaceAsync(cancellationToken);
-        }
-
-        /// <summary>
-        /// Resolves a manager handle through the asynchronous adapter.
-        /// </summary>
-        public ValueTask<object?> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default)
-        {
-            return m_adapter.GetManagerHandleAsync(nodeId, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards external-reference addition to the asynchronous adapter.
-        /// </summary>
-        public ValueTask AddReferencesAsync(
-            IDictionary<NodeId, IList<IReference>> references,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.AddReferencesAsync(references, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards reference deletion and its bidirectional option to the asynchronous adapter.
-        /// </summary>
-        public ValueTask<ServiceResult> DeleteReferenceAsync(
-            object sourceHandle,
-            NodeId referenceTypeId,
-            bool isInverse,
-            ExpandedNodeId targetId,
-            bool deleteBidirectional,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.DeleteReferenceAsync(
-                        sourceHandle, referenceTypeId, isInverse, targetId, deleteBidirectional, cancellationToken);
-        }
-
-        /// <summary>
-        /// Retrieves node metadata through the asynchronous adapter.
-        /// </summary>
-        public ValueTask<NodeMetadata?> GetNodeMetadataAsync(
-            OperationContext context,
-            object targetHandle,
-            BrowseResultMask resultMask,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.GetNodeMetadataAsync(context, targetHandle, resultMask, cancellationToken);
-        }
-
-        /// <summary>
-        /// Retrieves access and role metadata through the asynchronous adapter.
-        /// </summary>
-        public ValueTask<NodeMetadata?> GetPermissionMetadataAsync(
-            OperationContext context,
-            object targetHandle,
-            BrowseResultMask resultMask,
-            Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributesCache,
-            bool permissionsOnly,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.GetPermissionMetadataAsync(
-                        context, targetHandle, resultMask, uniqueNodesServiceAttributesCache, permissionsOnly, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards browsing and continuation state to the asynchronous adapter.
-        /// </summary>
-        public ValueTask<ContinuationPoint?> BrowseAsync(
-            OperationContext context,
-            ContinuationPoint continuationPoint,
-            IList<ReferenceDescription> references,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.BrowseAsync(context, continuationPoint, references, cancellationToken);
-        }
-
-        /// <summary>
-        /// Checks view membership through the asynchronous adapter.
-        /// </summary>
-        public ValueTask<bool> IsNodeInViewAsync(
-            OperationContext context,
-            NodeId viewId,
-            object nodeHandle,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.IsNodeInViewAsync(context, viewId, nodeHandle, cancellationToken);
-        }
-
-        /// <summary>
-        /// Resolves a relative browse-path element through the asynchronous adapter.
-        /// </summary>
-        public ValueTask TranslateBrowsePathAsync(
-            OperationContext context,
-            object sourceHandle,
-            RelativePathElement relativePath,
-            IList<ExpandedNodeId> targetIds,
-            IList<NodeId> unresolvedTargetIds,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.TranslateBrowsePathAsync(
-                        context, sourceHandle, relativePath, targetIds, unresolvedTargetIds, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards node attribute reads to the asynchronous adapter.
-        /// </summary>
-        public ValueTask ReadAsync(
-            OperationContext context,
-            double maxAge,
-            ArrayOf<ReadValueId> nodesToRead,
-            IList<DataValue> values,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.ReadAsync(context, maxAge, nodesToRead, values, errors, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards node attribute writes to the asynchronous adapter.
-        /// </summary>
-        public ValueTask WriteAsync(
-            OperationContext context,
-            ArrayOf<WriteValue> nodesToWrite,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.WriteAsync(context, nodesToWrite, errors, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards history reads and continuation-point release requests to the asynchronous adapter.
-        /// </summary>
-        public ValueTask HistoryReadAsync(
-            OperationContext context,
-            HistoryReadDetails details,
-            TimestampsToReturn timestampsToReturn,
-            bool releaseContinuationPoints,
-            ArrayOf<HistoryReadValueId> nodesToRead,
-            IList<HistoryReadResult> results,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.HistoryReadAsync(
-                        context, details, timestampsToReturn, releaseContinuationPoints, nodesToRead, results, errors, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards history updates to the asynchronous adapter.
-        /// </summary>
-        public ValueTask HistoryUpdateAsync(
-            OperationContext context,
-            Type detailsType,
-            ArrayOf<HistoryUpdateDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.HistoryUpdateAsync(context, detailsType, nodesToUpdate, results, errors, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards method calls to the asynchronous adapter.
-        /// </summary>
-        public ValueTask CallAsync(
-            OperationContext context,
-            ArrayOf<CallMethodRequest> methodsToCall,
-            IList<CallMethodResult> results,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.CallAsync(context, methodsToCall, results, errors, cancellationToken);
-        }
-
-        /// <summary>
-        /// Resolves method state through the asynchronous adapter.
-        /// </summary>
-        public ValueTask<MethodState> FindMethodStateAsync(
-            OperationContext context,
-            CallMethodRequest methodToCall,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.FindMethodStateAsync(context, methodToCall, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards event subscription or unsubscription for one source to the asynchronous adapter.
-        /// </summary>
-        public ValueTask<ServiceResult> SubscribeToEventsAsync(
-            OperationContext context,
-            object sourceId,
-            uint subscriptionId,
-            IEventMonitoredItem monitoredItem,
-            bool unsubscribe,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.SubscribeToEventsAsync(
-                        context, sourceId, subscriptionId, monitoredItem, unsubscribe, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards subscription or unsubscription for all event sources to the asynchronous adapter.
-        /// </summary>
-        public ValueTask<ServiceResult> SubscribeToAllEventsAsync(
-            OperationContext context,
-            uint subscriptionId,
-            IEventMonitoredItem monitoredItem,
-            bool unsubscribe,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.SubscribeToAllEventsAsync(
-                        context, subscriptionId, monitoredItem, unsubscribe, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards condition refresh for monitored event items to the asynchronous adapter.
-        /// </summary>
-        public ValueTask<ServiceResult> ConditionRefreshAsync(
-            OperationContext context,
-            IList<IEventMonitoredItem> monitoredItems,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.ConditionRefreshAsync(context, monitoredItems, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards monitored-item creation and revised filter results to the asynchronous adapter.
-        /// </summary>
-        public ValueTask CreateMonitoredItemsAsync(
-            OperationContext context,
-            uint subscriptionId,
-            double publishingInterval,
-            TimestampsToReturn timestampsToReturn,
-            ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterErrors,
-            IList<IMonitoredItem> monitoredItems,
-            bool createDurable,
-            MonitoredItemIdFactory monitoredItemIdFactory,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.CreateMonitoredItemsAsync(
-                        context, subscriptionId, publishingInterval, timestampsToReturn, itemsToCreate,
-                        errors, filterErrors, monitoredItems, createDurable, monitoredItemIdFactory, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards monitored-item modification and revised filter results to the asynchronous adapter.
-        /// </summary>
-        public ValueTask ModifyMonitoredItemsAsync(
-            OperationContext context,
-            TimestampsToReturn timestampsToReturn,
-            IList<IMonitoredItem> monitoredItems,
-            ArrayOf<MonitoredItemModifyRequest> itemsToModify,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterErrors,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.ModifyMonitoredItemsAsync(
-                        context, timestampsToReturn, monitoredItems, itemsToModify, errors, filterErrors, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards monitored-item deletion and processed-item reporting to the asynchronous adapter.
-        /// </summary>
-        public ValueTask DeleteMonitoredItemsAsync(
-            OperationContext context,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.DeleteMonitoredItemsAsync(context, monitoredItems, processedItems, errors, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards monitoring-mode changes to the asynchronous adapter.
-        /// </summary>
-        public ValueTask SetMonitoringModeAsync(
-            OperationContext context,
-            MonitoringMode monitoringMode,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.SetMonitoringModeAsync(
-                        context, monitoringMode, monitoredItems, processedItems, errors, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards monitored-item transfer and resend options to the asynchronous adapter.
-        /// </summary>
-        public ValueTask TransferMonitoredItemsAsync(
-            OperationContext context,
-            bool sendInitialValues,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
-            MonitoredItemTransferOptions transferOptions,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.TransferMonitoredItemsAsync(
-                        context, sendInitialValues, monitoredItems, processedItems, errors, transferOptions, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards session-closing notification and subscription-deletion policy to the asynchronous adapter.
-        /// </summary>
-        public ValueTask SessionClosingAsync(
-            OperationContext context,
-            NodeId sessionId,
-            bool deleteSubscriptions,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.SessionClosingAsync(context, sessionId, deleteSubscriptions, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards session-activation notification to the asynchronous adapter.
-        /// </summary>
-        public ValueTask SessionActivatedAsync(
-            OperationContext context,
-            NodeId sessionId,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.SessionActivatedAsync(context, sessionId, cancellationToken);
-        }
-
-        /// <summary>
-        /// Restores stored monitored items through the asynchronous adapter.
-        /// </summary>
-        public ValueTask RestoreMonitoredItemsAsync(
-            IList<IStoredMonitoredItem> itemsToRestore,
-            IList<IMonitoredItem> monitoredItems,
-            IUserIdentity savedOwnerIdentity,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.RestoreMonitoredItemsAsync(
-                        itemsToRestore, monitoredItems, savedOwnerIdentity, cancellationToken);
-        }
-
-        /// <summary>
-        /// Validates event role permissions through the asynchronous adapter.
-        /// </summary>
-        public ValueTask<ServiceResult> ValidateEventRolePermissionsAsync(
-            IEventMonitoredItem monitoredItem,
-            IFilterTarget filterTarget,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.ValidateEventRolePermissionsAsync(monitoredItem, filterTarget, cancellationToken);
-        }
-
-        /// <summary>
-        /// Validates requested node permissions through the asynchronous adapter.
-        /// </summary>
-        public ValueTask<ServiceResult> ValidateRolePermissionsAsync(
-            OperationContext operationContext,
-            NodeId nodeId,
-            PermissionType requestedPermission,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.ValidateRolePermissionsAsync(operationContext, nodeId, requestedPermission, cancellationToken);
-        }
-
-        /// <summary>
-        /// Reports whether the adapter recognizes the node as supporting multiple event consumers.
-        /// </summary>
-        public bool IsMultipleEventConsumerNode(NodeId nodeId)
-        {
-            return m_adapter.IsMultipleEventConsumerNode(nodeId);
-        }
-
-        /// <summary>
-        /// Gets a snapshot of root event notifiers from the wrapped legacy node manager.
-        /// </summary>
-        public IDictionary<NodeId, NodeState> RootNotifiers => m_cnm2.RootNotifiersDictionary;
-
-        /// <summary>
-        /// Registers a legacy root notifier and returns a completed asynchronous operation.
-        /// </summary>
-        public ValueTask AddRootNotifierPublicAsync(NodeState notifier, CancellationToken cancellationToken = default)
-        {
-            m_cnm2.AddRootNotifierPublic(notifier);
-            return default;
-        }
-
-        /// <summary>
-        /// Removes a legacy root notifier and returns a completed asynchronous operation.
-        /// </summary>
-        public ValueTask RemoveRootNotifierPublicAsync(NodeState notifier, CancellationToken cancellationToken = default)
-        {
-            m_cnm2.RemoveRootNotifierPublic(notifier);
-            return default;
-        }
-
-        /// <summary>
-        /// Invokes event reporting on the wrapped legacy node manager.
-        /// </summary>
-        public void InvokeOnReportEvent(ISystemContext context, NodeState node, IFilterTarget filterTarget)
-        {
-            m_cnm2.InvokeOnReportEvent(context, node, filterTarget);
-        }
-
-        public bool ReportPropertyValueChanged(ISystemContext? context, PropertyState property, Variant previousValue)
-        {
-            return m_cnm2.ReportPropertyValueChanged(context, property, previousValue);
-        }
-
-        public void ReportSemanticChange(ISystemContext? context, PropertyState property)
-        {
-            m_cnm2.ReportSemanticChange(context, property);
-        }
-
-        /// <summary>
-        /// Runs adapted address-space creation to collect reverse references from the legacy node manager.
-        /// </summary>
-        public ValueTask AddReverseReferencesPublicAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.CreateAddressSpaceAsync(externalReferences, cancellationToken);
-        }
-
-        /// <summary>
-        /// Sets namespace URIs on the wrapped legacy node manager.
-        /// </summary>
-        public void SetNamespacesPublic(params string[] namespaceUris)
-        {
-            m_cnm2.SetNamespacesPublic(namespaceUris);
-        }
-
-        /// <summary>
-        /// Sets namespace indexes on the wrapped legacy node manager.
-        /// </summary>
-        public void SetNamespaceIndexesPublic(ushort[] namespaceIndexes)
-        {
-            m_cnm2.SetNamespaceIndexesPublic(namespaceIndexes);
-        }
-
-        /// <summary>
-        /// Assigns the namespace URI property on the wrapped legacy node manager.
-        /// </summary>
-        public void SetNamespaceUrisPublic(IEnumerable<string>? uris)
-        {
-            m_cnm2.SetNamespaceUrisPublic(uris);
-        }
-
-        /// <summary>
-        /// INodeManagementAsyncNodeManager — delegate to m_adapter (which delegates to the wrapped CNM2 if it implements the facet)
-        /// </summary>
-        public bool AllowNodeManagement => m_adapter.AllowNodeManagement;
-
-        /// <summary>
-        /// Forwards an AddNodes service item to the adapter's node-management facet.
-        /// </summary>
-        public ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
-            OperationContext context,
-            AddNodesItem item,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.AddNodeAsync(context, item, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards a DeleteNodes service item to the adapter's node-management facet.
-        /// </summary>
-        public ValueTask<ServiceResult> DeleteNodeAsync(
-            OperationContext context,
-            DeleteNodesItem item,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.DeleteNodeAsync(context, item, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards an AddReferences service item to the adapter's node-management facet.
-        /// </summary>
-        public ValueTask<ServiceResult> AddReferenceAsync(
-            OperationContext context,
-            AddReferencesItem item,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.AddReferenceAsync(context, item, cancellationToken);
-        }
-
-        /// <summary>
-        /// Forwards a DeleteReferences service item to the adapter's node-management facet.
-        /// </summary>
-        public ValueTask<ServiceResult> DeleteReferenceAsync(
-            OperationContext context,
-            DeleteReferencesItem item,
-            CancellationToken cancellationToken = default)
-        {
-            return m_adapter.DeleteReferenceAsync(context, item, cancellationToken);
-        }
-
-        /// <summary>
-        /// Disposes the asynchronous adapter and its wrapped node-manager resources.
-        /// </summary>
-        public void Dispose()
-        {
-            m_adapter.Dispose();
-        }
     }
 }

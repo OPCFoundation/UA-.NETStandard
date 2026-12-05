@@ -8,13 +8,11 @@ namespace Opc.Ua.Server.Hosting
     /// <summary>
     /// Wrapper carrying a node-manager factory registered under the
     /// "regular" OPC UA server feature
-    /// (<see cref="IOpcUaServerBuilder.AddNodeManager{TFactory}"/> /
-    /// <see cref="IOpcUaServerBuilder.AddSyncNodeManager{TFactory}"/>).
+    /// (<see cref="IOpcUaServerBuilder.AddNodeManager{TFactory}"/>).
     /// </summary>
     /// <remarks>
     /// The hosted service resolves <c>IEnumerable&lt;OpcUaServerNodeManagerRegistration&gt;</c>
-    /// — never the bare <see cref="IAsyncNodeManagerFactory"/> /
-    /// <see cref="INodeManagerFactory"/> services — so node managers
+    /// — never the bare <see cref="IAsyncNodeManagerFactory"/> services — so node managers
     /// registered under the regular server feature do not bleed into
     /// other server features (GDS, LDS, WotCon) hosted in the same
     /// container.
@@ -29,21 +27,6 @@ namespace Opc.Ua.Server.Hosting
             AsyncFactory = factory ?? throw new ArgumentNullException(nameof(factory));
         }
 
-        /// <summary>
-        /// Creates a registration carrying a synchronous factory.
-        /// </summary>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-        public OpcUaServerNodeManagerRegistration(INodeManagerFactory factory)
-        {
-            SyncFactory = factory ?? throw new ArgumentNullException(nameof(factory));
-        }
-
         internal OpcUaServerNodeManagerRegistration(
             Func<IServiceProvider, ApplicationConfiguration, ArrayOf<IAsyncNodeManagerFactory>> factories)
         {
@@ -51,21 +34,9 @@ namespace Opc.Ua.Server.Hosting
         }
 
         /// <summary>
-        /// The asynchronous factory instance, or <c>null</c> for a synchronous or deferred registration.
+        /// The asynchronous factory instance, or <c>null</c> for a deferred registration.
         /// </summary>
         public IAsyncNodeManagerFactory? AsyncFactory { get; }
-
-        /// <summary>
-        /// The synchronous factory instance, or <c>null</c> for an asynchronous or deferred registration.
-        /// </summary>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-        public INodeManagerFactory? SyncFactory { get; }
 
         internal ArrayOf<IAsyncNodeManagerFactory> ResolveAsyncFactories(
             IServiceProvider services,

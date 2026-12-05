@@ -521,14 +521,15 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             ArrayOf<WotResolvedEventSelectClause> captureRequirements = default)
         {
             int interval = NormalizeInterval(m_options.ObserveInterval);
-#pragma warning disable CS0618 // TODO: migrate to the managed subscription model
-            var subscription = new Subscription(m_session.DefaultSubscription)
+            var subscription = new Subscription(m_session.MessageContext.Telemetry)
             {
                 DisplayName = "wot-" + Form.AffordanceName,
                 PublishingEnabled = true,
-                PublishingInterval = interval
+                PublishingInterval = interval,
+                KeepAliveCount = 10,
+                LifetimeCount = 1000,
+                Priority = 255
             };
-#pragma warning restore CS0618
             m_session.AddSubscription(subscription);
             OpcUaMonitoredItemSubscription? lifetime = null;
             try

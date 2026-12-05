@@ -223,30 +223,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Candidate handle lookup runs before the decision, and a failing post-swap callback cannot prevent
+        /// Core publication starts only at publish, and a failing post-swap callback cannot prevent
         /// already-prepared reference additions from completing against the committed view.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public void PublisherCapturesCandidateHandlesBeforeDecisionAndCompletesCommittedReferences(bool callbackFails)
+        public void PublisherDefersCorePublicationAndCompletesCommittedReferences(bool callbackFails)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             {
                 var preparation = new ChangePreparer(server.Object);
                 NodeManagerRoutingTable table = CreateTable(out _, out _);
-                bool decisionReturned = false;
-                int candidateLookups = 0;
                 var manager = new Mock<IAsyncNodeManager>();
-                manager.SetupGet(value => value.SyncNodeManager).Returns(() =>
-                {
-                    candidateLookups++;
-                    if (decisionReturned)
-                    {
-                        throw new InvalidOperationException("Candidate lookup after the durable decision.");
-                    }
-                    return null!;
-                });
                 var prepared = new PreparedNodeManager(manager.Object, [],
                     table.Generations.CreateAddition(manager.Object));
                 using NodeManagerRoutingTable.PreparedRoutes routes = table.PrepareBatch(
@@ -293,10 +282,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         }
                     },
                     progress);
-                Assert.That(candidateLookups, Is.EqualTo(1));
                 Assert.That(progress.CorePublicationStarted, Is.False);
 
-                decisionReturned = true;
                 if (callbackFails)
                 {
                     Assert.That(publisher.Publish,
@@ -308,7 +295,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     publisher.Publish();
                 }
 
-                Assert.That(candidateLookups, Is.EqualTo(1));
                 Assert.That(progress.CorePublicationStarted, Is.True);
                 Assert.That(callbackObservedCommittedView, Is.True);
                 Assert.That(callbackObservedOrderedRemoval, Is.True);

@@ -422,12 +422,13 @@ namespace Opc.Ua.Interop.Tests
         [DependsOnTest(nameof(CallMethodWithBadArgumentsIsRejectedAsync), AllowFailure = true)]
         public async Task SubscribeToDataChangesAsync(CancellationToken ct)
         {
-            var subscription = new Subscription(m_session.DefaultSubscription)
+            var subscription = new Subscription(m_session.MessageContext.Telemetry)
             {
                 PublishingInterval = 100,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
-                PublishingEnabled = true
+                PublishingEnabled = true,
+                Priority = 255
             };
             Assert.That(m_session.AddSubscription(subscription), Is.True);
             try

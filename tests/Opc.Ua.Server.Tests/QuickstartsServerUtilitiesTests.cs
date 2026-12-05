@@ -43,11 +43,6 @@ namespace Opc.Ua.Server.Tests
                 s => s.AddNodeManager(It.Is<IAsyncNodeManagerFactory>(
                     factory => factory is global::Alarms.AlarmNodeManagerFactory)),
                 Times.Once);
-#pragma warning disable CS0618, UA0031 // Verifies that the deprecated synchronous registration is no longer used.
-            server.Verify(
-                s => s.AddNodeManager(It.IsAny<INodeManagerFactory>()),
-                Times.Never);
-#pragma warning restore CS0618, UA0031
         }
 
         /// <summary>

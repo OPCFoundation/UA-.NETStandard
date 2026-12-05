@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // The master still accepts, routes and unwraps legacy synchronous node managers.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -32,7 +30,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration,
             string? dynamicNamespaceUri)
-            : this(server, configuration, dynamicNamespaceUri, (null, null))
+            : this(server, configuration, dynamicNamespaceUri, (IEnumerable<IAsyncNodeManager>?)null, default, null)
         {
         }
 
@@ -48,60 +46,24 @@ namespace Opc.Ua.Server
             ApplicationConfiguration configuration,
             string? dynamicNamespaceUri,
             ArrayOf<IAsyncNodeManagerFactory> initialFactories)
-            : this(server, configuration, dynamicNamespaceUri, (null, null), initialFactories)
+            : this(server, configuration, dynamicNamespaceUri, (IEnumerable<IAsyncNodeManager>?)null, initialFactories, null)
         {
         }
 
         /// <summary>
-        /// Initializes the object with default values.
+        /// Creates a master with preconstructed managers for standalone dispatch only (tests).
+        /// Hosted managers are added through the initial factories.
         /// </summary>
         /// <param name="server">The server hosting the NodeManagers.</param>
         /// <param name="configuration">The application configuration.</param>
         /// <param name="dynamicNamespaceUri">The dynamic NodeManager namespace URI, or <c>null</c>.</param>
-        /// <param name="additionalManagers">The synchronous NodeManagers to add.</param>
-        [Obsolete("Preconstructed managers support standalone dispatch only. Use InitialFactories for hosted managers.")]
-        public MasterNodeManager(
+        /// <param name="additionalManagers">The NodeManagers to add, or <c>null</c>.</param>
+        internal MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
             string? dynamicNamespaceUri,
-            params INodeManager[] additionalManagers)
-            : this(server, configuration, dynamicNamespaceUri, (null, additionalManagers))
-        {
-        }
-
-        /// <summary>
-        /// Initializes the object with default values.
-        /// </summary>
-        /// <param name="server">The server hosting the NodeManagers.</param>
-        /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic NodeManager namespace URI, or <c>null</c>.</param>
-        /// <param name="additionalManagers">The asynchronous NodeManagers to add.</param>
-        [Obsolete("Preconstructed managers support standalone dispatch only. Use InitialFactories for hosted managers.")]
-        public MasterNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
-            params IAsyncNodeManager[] additionalManagers)
-            : this(server, configuration, dynamicNamespaceUri, (additionalManagers, null))
-        {
-        }
-
-        /// <summary>
-        /// Initializes the object with default values.
-        /// </summary>
-        /// <param name="server">The server hosting the NodeManagers.</param>
-        /// <param name="configuration">The application configuration.</param>
-        /// <param name="dynamicNamespaceUri">The dynamic NodeManager namespace URI, or <c>null</c>.</param>
-        /// <param name="additionalManagers">The asynchronous NodeManagers to add, or <c>null</c>.</param>
-        /// <param name="additionalSyncManagers">The synchronous NodeManagers to add, or <c>null</c>.</param>
-        [Obsolete("Preconstructed managers support standalone dispatch only. Use InitialFactories for hosted managers.")]
-        public MasterNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            string? dynamicNamespaceUri,
-            IEnumerable<IAsyncNodeManager>? additionalManagers,
-            IEnumerable<INodeManager>? additionalSyncManagers)
-            : this(server, configuration, dynamicNamespaceUri, (additionalManagers, additionalSyncManagers))
+            params IAsyncNodeManager[]? additionalManagers)
+            : this(server, configuration, dynamicNamespaceUri, additionalManagers, default, null)
         {
         }
 
@@ -115,7 +77,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration,
             NodeManagerRoutingTable routingTable)
-            : this(server, configuration, null, (null, null), default,
+            : this(server, configuration, null, null, default,
                 routingTable ?? throw new ArgumentNullException(nameof(routingTable)))
         {
         }
@@ -135,7 +97,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Initializes system routing and optional standalone compatibility managers.
+        /// Initializes system routing.
         /// </summary>
         /// <param name="server">The hosting server.</param>
         /// <param name="configuration">The server configuration.</param>
@@ -147,8 +109,8 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration,
             string? dynamicNamespaceUri,
-            (IEnumerable<IAsyncNodeManager>? Async, IEnumerable<INodeManager>? Sync) additionalManagers,
-            ArrayOf<IAsyncNodeManagerFactory> initialFactories = default,
+            IEnumerable<IAsyncNodeManager>? additionalManagers,
+            ArrayOf<IAsyncNodeManagerFactory> initialFactories,
             NodeManagerRoutingTable? routingTable = null)
         {
             if (configuration == null)
@@ -186,22 +148,9 @@ namespace Opc.Ua.Server
                 {
                     throw new ArgumentException("An initial factory cannot be null.", nameof(initialFactories));
                 }
-                if (initialFactory is LifecycleChangeExtensions.SyncFactoryAdapter)
+                foreach (string namespaceUri in initialFactory.NamespacesUris)
                 {
-                    foreach (string namespaceUri in initialFactory.NamespacesUris)
-                    {
-                        server.NamespaceUris.GetIndexOrAppend(namespaceUri);
-                    }
-                }
-            }
-            foreach (IAsyncNodeManagerFactory initialFactory in initialFactories)
-            {
-                if (initialFactory is not LifecycleChangeExtensions.SyncFactoryAdapter)
-                {
-                    foreach (string namespaceUri in initialFactory.NamespacesUris)
-                    {
-                        server.NamespaceUris.GetIndexOrAppend(namespaceUri);
-                    }
+                    server.NamespaceUris.GetIndexOrAppend(namespaceUri);
                 }
             }
 
@@ -237,23 +186,12 @@ namespace Opc.Ua.Server
             // register core node manager for built-in server namespace.
             namespaceManagers[1].Add(coreNodeManager);
 
-            // add the custom NodeManagers provided by the application.
-            if (additionalManagers.Async != null)
+            // add the preconstructed NodeManagers of a standalone master.
+            if (additionalManagers != null)
             {
-                foreach (IAsyncNodeManager nodeManager in additionalManagers.Async)
+                foreach (IAsyncNodeManager nodeManager in additionalManagers)
                 {
                     RegisterNodeManager(nodeManager, registeredManagers, namespaceManagers);
-                }
-            }
-            if (additionalManagers.Sync != null)
-            {
-                foreach (INodeManager nodeManager in additionalManagers.Sync)
-                {
-                    IAsyncNodeManager asyncNodeManager = nodeManager.ToAsyncNodeManager();
-                    RegisterNodeManager(
-                        asyncNodeManager,
-                        registeredManagers,
-                        namespaceManagers);
                 }
             }
 
@@ -959,9 +897,6 @@ namespace Opc.Ua.Server
             {
                 AsyncCustomNodeManager asyncCustomNodeManager =>
                     asyncCustomNodeManager.GetRemovedExternalReferences(),
-                _ when resourceOwner.SyncNodeManager is
-                    CustomNodeManager2 customNodeManager =>
-                    customNodeManager.GetRemovedExternalReferences(),
                 _ => []
             };
             if (!m_destroyedReferenceCleanup.TryGetValue(nodeManager, out DestroyedReferenceCleanupPlan? cleanup))
@@ -995,11 +930,6 @@ namespace Opc.Ua.Server
             if (resourceOwner is AsyncCustomNodeManager asyncManagerToClear)
             {
                 asyncManagerToClear.ClearRemovedExternalReferences();
-            }
-            else if (resourceOwner.SyncNodeManager is
-                CustomNodeManager2 syncManagerToClear)
-            {
-                syncManagerToClear.ClearRemovedExternalReferences();
             }
             ChangePreparer.GetServer(nodeManager)?.ReleaseCapturedReferences();
         }
@@ -2351,10 +2281,7 @@ namespace Opc.Ua.Server
         /// </summary>
         internal static IAsyncNodeManager GetReferenceOwnerIdentity(IAsyncNodeManager manager)
         {
-            IAsyncNodeManager identity = NodeManagerGenerationRegistry.GetIdentity(manager);
-            return identity.SyncNodeManager is SyncNodeManagerAdapter synchronous
-                ? NodeManagerGenerationRegistry.GetIdentity(synchronous.AsyncNodeManager)
-                : identity;
+            return NodeManagerGenerationRegistry.GetIdentity(manager);
         }
 
         async ValueTask IDynamicNodeManagerHost.AbortAsync(
@@ -2756,19 +2683,6 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        public void RegisterNamespaceManager(string namespaceUri, INodeManager nodeManager)
-        {
-            RegisterNamespaceManager(namespaceUri, nodeManager.ToAsyncNodeManager());
-        }
-
-        /// <inheritdoc/>
         public void RegisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager)
         {
             if (string.IsNullOrEmpty(namespaceUri))
@@ -2800,42 +2714,16 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        public bool UnregisterNamespaceManager(string namespaceUri, INodeManager nodeManager)
-        {
-            return UnregisterNamespaceManager(namespaceUri, null, nodeManager);
-        }
-
-        /// <inheritdoc/>
         public bool UnregisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager)
-        {
-            return UnregisterNamespaceManager(namespaceUri, nodeManager, null);
-        }
-
-        private bool UnregisterNamespaceManager(
-            string namespaceUri,
-            IAsyncNodeManager? asyncNodeManager,
-            INodeManager? nodeManager)
         {
             if (string.IsNullOrEmpty(namespaceUri))
             {
                 throw new ArgumentNullException(nameof(namespaceUri));
             }
 
-            if (nodeManager == null && asyncNodeManager == null)
-            {
-                throw new ArgumentNullException(nameof(nodeManager));
-            }
-
-            IAsyncNodeManager candidate = asyncNodeManager ?? nodeManager!.ToAsyncNodeManager();
+            IAsyncNodeManager candidate = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
             ChangePreparer.StagingServer? staging =
-                ChangePreparer.GetServer(GetPreparingNodeManager(candidate, nodeManager) ?? candidate);
+                ChangePreparer.GetServer(GetPreparingNodeManager(candidate) ?? candidate);
             if (staging is { IsStaging: true })
             {
                 return staging.UnstageNamespaceRegistration(namespaceUri);
@@ -2971,7 +2859,7 @@ namespace Opc.Ua.Server
             }
             else
             {
-                changed = m_nodeManagers.UnregisterNamespace(namespaceIndex, nodeManager, null);
+                changed = m_nodeManagers.UnregisterNamespace(namespaceIndex, nodeManager);
             }
             return true;
         }
@@ -2993,10 +2881,6 @@ namespace Opc.Ua.Server
             {
                 asyncCustomNodeManager.SuppressExistingEventSubscriptions = suppress;
             }
-            else if (resourceOwner.SyncNodeManager is CustomNodeManager2 customNodeManager)
-            {
-                customNodeManager.SuppressExistingEventSubscriptions = suppress;
-            }
         }
 
         /// <summary>
@@ -3007,35 +2891,13 @@ namespace Opc.Ua.Server
             return m_nodeManagers.Revision.NodeManagers.Any(candidate => ReferenceEquals(candidate, nodeManager));
         }
 
-        private IAsyncNodeManager? GetPreparingNodeManager(
-            IAsyncNodeManager nodeManager,
-            INodeManager? legacyNodeManager = null)
+        private IAsyncNodeManager? GetPreparingNodeManager(IAsyncNodeManager nodeManager)
         {
             lock (m_preparingNodeManagersLock)
             {
                 IAsyncNodeManager identity = NodeManagerGenerationRegistry.GetGenerationIdentity(nodeManager);
-                IAsyncNodeManager? exact = m_preparingNodeManagers.FirstOrDefault(candidate =>
+                return m_preparingNodeManagers.FirstOrDefault(candidate =>
                     ReferenceEquals(NodeManagerGenerationRegistry.GetGenerationIdentity(candidate), identity));
-                if (exact is not null || legacyNodeManager is null)
-                {
-                    return exact;
-                }
-
-                // Only an explicit legacy call may match a candidate through its synchronous view.
-                IAsyncNodeManager? legacyMatch = null;
-                foreach (IAsyncNodeManager candidate in m_preparingNodeManagers)
-                {
-                    if (!ReferenceEquals(candidate.SyncNodeManager, legacyNodeManager))
-                    {
-                        continue;
-                    }
-                    if (legacyMatch is not null)
-                    {
-                        return null;
-                    }
-                    legacyMatch = candidate;
-                }
-                return legacyMatch;
             }
         }
 
@@ -3101,17 +2963,6 @@ namespace Opc.Ua.Server
         /// </summary>
         internal int ShutdownCompletedNodeManagerCount =>
             Volatile.Read(ref m_shutdownCompletedNodeManagerCount);
-
-        /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        public IReadOnlyList<INodeManager> NodeManagers
-            => [.. m_nodeManagers.Select(manager => manager.SyncNodeManager)];
 
         /// <summary>
         /// The namespace managers being managed

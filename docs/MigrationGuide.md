@@ -37,7 +37,8 @@ Consult the [Security Policy](../SECURITY.md) for maintained release lines.
 > **Pro TIP.** Coming from 1.x? Point your favourite coding agent at the
 > [`opcua-v20-migration`](../.agents/skills/opcua-v20-migration/SKILL.md)
 > agent skill. It knows when to load which sub-doc and runs the
-> migration-analyzer codefixer end-to-end.
+> codefixer of the 2.0.x migration analyzer package end-to-end. Migrate to
+> 2.0 with it before moving on to 2.1.
 
 Copilot CLI discovers the skill automatically inside a clone. To install it
 for use in any repository:
@@ -49,10 +50,10 @@ copilot plugin install opcua-v20-migration@opcua-dotnet
 
 ## Migrating from 2.0 to 2.1
 
-Start from the latest 2.0.x release and fix its `[Obsolete]` warnings first.
-In particular, the APIs deprecated in 2.0.3 (diagnostic `UA0031`, see
-[`migrate/2.0.3/`](migrate/2.0.3/README.md)) are candidates for removal in a
-later version.
+Start from the latest 2.0.x release and fix its `[Obsolete]` warnings first,
+including the node manager deprecations of 2.0.3 (diagnostic `UA0031`, see
+[`migrate/2.0.3/`](migrate/2.0.3/README.md)). 2.1 removes that API; see
+[Removed obsolete API](#removed-obsolete-api).
 
 Custom node managers need these changes. They are described in
 [Changes in 2.1](migrate/2.0.3/node-managers.md#changes-in-21) and
@@ -75,6 +76,105 @@ ready for them:
 
 2.1 also makes most NodeManager lifecycle types internal; see
 [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21).
+The other breaking change on `master` so far is the removal of the obsolete
+API, below.
+
+### Removed obsolete API
+
+2.1 removes the API that 2.0.x marks `[Obsolete]`. Each row names the
+replacement; the link leads to the 2.0 note that describes the migration.
+Code that builds without obsolete warnings against the latest 2.0.x is not
+affected, apart from the [behaviour changes](#behaviour-changes-in-21)
+below.
+
+| Area | Removed | Replacement | Read |
+| --- | --- | --- | --- |
+| Built-in types | `NodeId(string)`, `ExpandedNodeId(string)`, the `object` constructors, `NodeId.Create(object, …)`, `SetNamespaceIndex`, `Identifier` | `Parse`, typed constructors, `WithNamespaceIndex`, `TryGetValue<T>` / `IdentifierAsString` | [types](migrate/2.0.x/types.md#nodeidexpandednodeid) |
+| Built-in types | `Variant(object)`, `Variant(object, TypeInfo)`, `Variant(Matrix)`, `Variant.Value`, public `Matrix` constructors, `TypeInfo.Construct(Variant)` | `Variant.From`, typed constructors, `MatrixOf<T>`, `TryGet…` / `AsBoxedObject`, `Variant.TypeInfo` | [types](migrate/2.0.x/types.md#variant-datavalue-and-extensionobject) |
+| Built-in types | `DataValue(StatusCode[, …])`, `DataValue.Value`, `GetValue(Type)`, `GetValueOrDefault<T>()` | `DataValue.FromStatusCode`, `WrappedValue` | [types](migrate/2.0.x/types.md#datavalue) |
+| Built-in types | `ExtensionObject(ExpandedNodeId, object)`, `ExtensionObject.Body` | Typed-body constructors, `TryGetAs…` | [types](migrate/2.0.x/types.md#obsoleted-apis-and-replacements) |
+| Built-in types | `StatusCode.LookupSymbolicId`, `ServiceResult.LookupSymbolicId`, `ServiceResult(uint, …)`, `DiagnosticInfo` constructors without `ILogger` | `SymbolicId`, `StatusCode` constructors, `ILogger` overloads | [types](migrate/2.0.x/types.md#obsoleted-apis-and-replacements) |
+| Encoders | `ServiceMessageContext()` constructors, `GlobalContext`, `ThreadContext`, `ApplicationConfiguration.CreateMessageContext(bool)`, `XmlDecoder.TreatWhitespaceOnlyStringsAsEmpty` | `ServiceMessageContext.Create(ITelemetryContext)`, `CreateEmpty()`, `CreateMessageContext()`, `XmlDecoderOptions` | [encoders](migrate/2.0.x/encoders.md#encoders-and-decoders), [XML codec options](#xml-codec-options) |
+| Encoders | `ComplexTypeSystem` constructors without telemetry, `Load`, `NodeSet.Read` / `Write`, static `RegisterType(NodeId, …)`, `CoreUtils.CreateDataContractSerializer` (now internal) | Telemetry constructors, `LoadAsync`, `UANodeSet`, `RegisterType<T>`, `IEncodeable` | [encoders](migrate/2.0.x/encoders.md#complex-types) |
+| Logging | `Utils.Trace*`, `Utils.Log*`, `TraceMask`, `Tracing`, `UseTraceEvent`, `SetLogLevel`, `SetLogger`, `SetTraceLog` / `SetTraceMask` / `SetTraceOutput`, `LoggerUtils.AsLogSafeString(X509Certificate2)` | `ITelemetryContext.CreateLogger` and `ILogger`, `Certificate.ToString()` | [telemetry](migrate/2.0.x/telemetry.md#replacing-the-static-logger-surface) |
+| Time | `HiResClock` | `TimeProvider`, `DateTime.UtcNow`, `Environment.TickCount64` | [time](migrate/2.0.x/timeprovider.md) |
+| Utilities | `Utils.ParseCertificateBlob` / `ParseCertificateChainBlob` without telemetry, `GetAbsoluteFilePath(…, throwOnError)`, `GetTimeZoneInfo`, `FindInstalledFile`, `GetFieldNames`, `GetDataMemberName`, `GetIdentifier`, `Attributes` / `DataTypes` / `ReferenceTypes.GetBrowseNames()` / `GetIdentifiers()` | Telemetry overloads, `TimeZoneDataType.Local`, `BrowseNames` / `Identifiers` | [telemetry](migrate/2.0.x/telemetry.md#removed-and-obsolete-utils-static-apis) |
+| Certificates | `CertificateFactory.Create(…, useCache)`, `Create(bytes)`, `Load`, `CreateCertificate`, `CreateCertificateWith(PEM)PrivateKey`, `CreateSigningRequest`, `RevokeCertificate` | `Certificate.FromRawData`, `ICertificateFactory`, `ICertificateIssuer.RevokeCertificates` | [certificates](migrate/2.0.x/certificates.md#obsoleted-certificate-apis) |
+| Certificates | `CertificateIdentifier.Find`, `CertificateStoreIdentifier.OpenStore()`, `CertificateTrustList.GetCertificates`, `X509Utils.GetApplicationUriFromCertificate`, `X509Utils.AddToStore`, `Nonce.SetMinNonceValue` | `FindAsync`, `OpenStore(ITelemetryContext)`, `GetCertificatesAsync`, `GetApplicationUrisFromCertificate`, `AddToStoreAsync`, `SecurityConfiguration.NonceLength` | [certificates](migrate/2.0.x/certificates.md#obsoleted-certificate-apis) |
+| Configuration | `ApplicationConfiguration.Load` (5 overloads), `Validate`, `CalculateSecurityLevel(mode, policyUri)`, `ApplicationInstance()` / `ApplicationInstance(ApplicationConfiguration)`, `ApplicationInstance.Stop`, `AddSecurityConfiguration(string subjectName, …)`, `SecurityConfigurationManager()`, `FilterContext` constructors without telemetry, `ReverseConnectClient.MaxSessionCount` | `LoadAsync`, `ValidateAsync`, the `ILogger` overload, telemetry constructors, `StopAsync`, `AddSecurityConfiguration(ArrayOf<CertificateIdentifier>, …)`; `MaxSessionCount` was already ignored | [configuration](migrate/2.0.x/configuration.md#configuration) |
+| Client | Sync `DiscoverServers` / `SelectEndpoint`, `DiscoveryClient.Create` and its sync service calls, `ConfiguredEndpoint.UpdateFromServer`, the generated sync and `Begin` / `End` service methods, `UaChannelBase.CreateUaBinaryChannel`, `IChannelBase`, `ISessionChannel` | `CoreClientUtils.*Async(ITelemetryContext, …)`, `DiscoveryClient.CreateAsync`, `UpdateFromServerAsync(ITelemetryContext, …)`, the generated `*Async` methods, `ClientChannelFactory.CreateChannelAsync` | [transport](migrate/2.0.x/transport-listener-async.md#what-changed) |
+| Client | `Session(ISessionChannel, …)`, `DefaultSessionFactory()` and `Instance`, `AttachChannel` / `DetachChannel`, `ClientBase.InnerChannel` / `CloseChannel()`, `ClientChannelManager.RebindParticipant`, `UaSCBinaryChannel.OfflineLoadTokens` | `DefaultSessionFactory(ITelemetryContext)`, `IClientChannelManager.GetAsync`, `CloseAsync`, `IDiagnosticsChannelMutation.LoadTokensForOfflineDecode` | [sessions](migrate/2.0.x/sessions-subscriptions.md#managedsession-and-automatic-reconnection) |
+| Client | `Browser(BrowserOptions)`, `Browser(Browser)`, `Browse`, `SessionReconnectHandler(bool, int)`, classic `Subscription()` / `MonitoredItem()`, `ReverseConnectManager()` and its sync members | Telemetry constructors, `BrowseAsync`, `StartServiceAsync`, `WaitForConnectionAsync` | [transport](migrate/2.0.x/transport-listener-async.md#reverseconnectmanagerregisterwaitingconnection) |
+| Client | `DefaultSubscription`, `FastDataChangeCallback`, `FastEventCallback`, `FastKeepAliveCallback` | `new Subscription(telemetry) { … }`, `NotificationMessageHandler`, `PublishStatusChanged` | [Fast callbacks and DefaultSubscription](#migrating-from-the-classic-subscription-fast-callbacks-and-defaultsubscription) |
+| Client | `PublishSequenceNumbersToAcknowledge` | `ManagedSessionOptions.AcknowledgementProvider` | [PublishSequenceNumbersToAcknowledge](#migrating-from-the-publishsequencenumberstoacknowledge-event) |
+| Client | `ManagedSessionOptions.Identity` setter | `IdentityProvider`, `WithUserIdentity` | [identity](migrate/2.0.x/identity.md#managedsessionoptionsidentity--identityprovider) |
+| Node managers | `CustomNodeManager2`, `INodeManager`, `INodeManager2`, `INodeManager3`, `IAsyncNodeManager.SyncNodeManager`, `SyncNodeManagerAdapter`, `ToSyncNodeManager`, `INodeManagerFactory`, `AsyncNodeManagerAdapter`, `ToAsyncNodeManager`, `AsAsync`, `AddSyncNodeManager`, `AddNodeManager(INodeManagerFactory)`, the sync factory members of `IStandardServer`, `FileSystemNodeManagerFactory.Create`, `ProgramNodeManagerFactory.Create` | `AsyncCustomNodeManager`, `IAsyncNodeManagerFactory`, `AddNodeManager(IAsyncNodeManagerFactory)`, `CreateAsync` | [node managers](migrate/2.0.3/node-managers.md#removed-in-21) |
+| Node managers | The obsolete `IMasterNodeManager` / `MasterNodeManager` members and constructors, the obsolete `AsyncCustomNodeManager` overloads, `EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` / `OnMonitoredNodeChanged`, the server `MonitoredItem` constructor | The asynchronous members, `AddPredefinedNodeAsync(PredefinedNodeRegistration)`, `SubscribeToEventsAsync(…, AllEventsRootChange)` | [Master node manager overloads](#master-node-manager-callback-and-lookup-overloads), [AddPredefinedNodeAsync](#addpredefinednodeasync-registration-overload), [event subscription](#event-subscription-overloads) |
+| Server | `ServerBase` sync hooks and `GetServiceContract`, `StandardServer.RegisterWithDiscoveryServer`, `Lock`, `ShutDownDelay`, `GetStatus`, sync `OnConfigurationChanged`, `ServerInternalData.Status`, `TransferListenerChannel` | The `*Async` hooks, `OnConfigurationChangedAsync`, `CurrentState`, `TransferListenerChannelAsync` | [startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks) |
+| Server | `ISessionManager.ImpersonateUser` and `ValidateSessionLessRequest` events and their argument types | `IUserTokenAuthenticator`, `AddSessionlessInvocation` | [identity](migrate/2.0.x/identity.md#sessionmanagerimpersonateuser--registry-authenticators), [session-less invocation](SessionlessInvocation.md) |
+| Server | `OperationContext.SetStatusCode`, `RequestManager.RequestCompleted`, `ServerUtils.CreateDiagnosticInfo` (3 arguments), `AggregateCalculator` / `Aggregators.CreateStandardCalculator` without telemetry, two `AuditEvents` history overloads | `RequestLifetime.TryCancel`, disposing the `OperationContext`, the telemetry and `ILogger` overloads | [sessions](migrate/2.0.x/sessions-subscriptions.md#request-completion-is-owned-by-operationcontext) |
+| Server | `ServerReverseConnectOptions.MaxSessionCount`, `ReverseConnectProperty(…, maxSessionCount, …)`, `AddReverseConnection(Uri, int, int, bool)` | `AddReverseConnection(Uri, int, bool)`; the configuration key is ignored | [transport](migrate/2.0.x/transport-listener-async.md#reverse-connect-configuration-providers) |
+| GDS | `CertificateGroup()`, `GlobalDiscoverySampleServer` without telemetry, `BindToTicketStore` (2 arguments), client `RequestAccessTokenAsync`, `OnboardingClient` `ByteString` ticket overloads | Telemetry constructors, the validator overload, `StartRequestTokenAsync` + `FinishRequestTokenAsync`, the `ArrayOf<string>` overloads | [GDS client](migrate/2.0.x/sessions-subscriptions.md#removal-of-obsolete-gds-apis), [onboarding tickets](#correcting-preview-onboarding-ticket-apis) |
+| PubSub | `IUaPubSubDataStore`, `DataStoreBackedPublishedDataSetSource`, `WithDataStore`, `JsonActionNetworkMessage` `Action` / `Parameters` / `RequestId` / `ResponseId` / `IsResponse` | `IPublishedDataSetSource`, `NetworkMessage.Messages` / `CorrelationData` | [PubSub](migrate/2.0.x/pubsub.md) |
+| AutoID, generator | `AddAutoIdToMachinery`, generated `…Endpoint()` constructors, generated companion `StandardFields` | `AddAutoIdModel`, the telemetry constructors, `GetStandardFields(NamespaceTable)` | [source generation](migrate/2.0.x/source-generation.md) |
+
+### Behaviour changes in 2.1
+
+These changes come with the removals above and can affect code that already
+uses the replacements:
+
+- **Server identity.** A user identity token that no registered
+  `IUserTokenAuthenticator` handles is rejected; only anonymous tokens are
+  accepted without one. There is no `ImpersonateUser` fallback.
+- **Session-less requests** are served only after
+  `AddSessionlessInvocation`; otherwise the server returns
+  `Bad_ServiceUnsupported` or `Bad_SessionIdInvalid`. See
+  [Session-less invocation](SessionlessInvocation.md).
+- **Classic subscriptions.** `PublishStatusChanged` is also raised for
+  publish responses that carry only a keep-alive. Code that copied
+  `DefaultSubscription` now sets its own values; the samples use a 1000 ms
+  publishing interval, keep-alive count 10, lifetime count 1000, 255 priority
+  and publishing enabled. Acknowledgements are no longer deferred by an event.
+- **Node managers.** An `IAsyncNodeManager` that does not implement
+  `IAllEventsSubscriptionAsyncNodeManager` receives no all-events
+  subscription (the call returns Good). Asynchronous factories reserve their
+  namespaces in registration order, as described in
+  [Changed factories](migrate/2.0.3/node-managers.md#changed-factories).
+  The runtime identifies a node manager by its instance. A custom
+  `IAsyncNodeManager` that wraps another manager no longer shares that
+  manager's generation, cleanup or monitored-item ownership through
+  `SyncNodeManager`; it is a separate manager.
+- **Nonce length.** The process-wide minimum nonce length is fixed at 32
+  bytes; set `SecurityConfiguration.NonceLength` per application instead.
+- **XML decoder.** `XmlDecoder.Options` is fixed at construction.
+- **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
+  carry a `[JsonConstructor]`: it was on the removed `object` constructors.
+  `System.Text.Json` could not round-trip these types before either (it threw
+  on deserialization or lost the value); it now returns default values. Use the
+  stack's `JsonEncoder` / `JsonDecoder`, or a custom converter.
+- **Malformed values.** A `Variant` whose payload does not match its
+  `TypeInfo`, and an `ExtensionObject` with a body but no type id, can no
+  longer be built through the public API.
+
+### Kept for now
+
+These members stay `[Obsolete]` in 2.1 because the runtime or a protocol
+still needs them:
+
+| Member | Why it stays |
+| --- | --- |
+| `ISessionContinuationPoints.SaveHistory` / `RestoreHistory` without a context (and `…Async`) | A custom store created through `SessionManager.CreateSession` has no other way to persist history continuation points yet. |
+| GDS server `RequestAccessTokenAsync` (`IAccessTokenProvider`, `AuthorizationServiceManager`, `InMemoryAccessTokenProvider`) | The GDS serves the Part 12 `RequestAccessToken` method through it. |
+| `CertificateStoreType.RegisterCertificateStoreType` | It fills the store-type registry that `CertificateStoreIdentifier.OpenStore` uses. |
+| `Lock.EnterScope` in the pre-.NET 5 `System.Threading.Lock` polyfill | It warns about thread aborts on .NET Framework; it has no replacement. |
+
+### Migration analyzer
+
+The 2.1 `OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` package no
+longer contains the 1.5.378 → 2.0 rules (`UA0001`–`UA0030`), their code
+fixes, the `<Type>Collection` generator or the 1.5.378 shim. Migrate 1.x code
+with a 2.0.x version of the package first. Rules for 2.0 → 2.1 start at
+`UA0032`; `UA0031` stays retired.
 
 Changes on `master` since 2.0.3:
 
@@ -290,11 +390,9 @@ For additional migration support:
 - Check unit tests for usage patterns.
 - Use the
   [`OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer`](https://www.nuget.org/packages/OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer)
-  package for 1.x code — 26 implemented analyzer rules through `UA0030` (excluding
-  `UA0013`, `UA0016`, `UA0017`, and the shim-only `UA0029`) map across the
-  [`migrate/2.0.x/`](migrate/2.0.x/README.md) guides and the
-  [2.0 topics](#20-topics-on-release20); 14 rules apply safe edits via a code-fixer. `UA0029`
-  is currently a runtime-shim/manual marker surfaced through `CS0618`, not an
-  analyzer diagnostic.
+  package in a **2.0.x** version for 1.x code. Its rules `UA0001`–`UA0030`
+  map across the [`migrate/2.0.x/`](migrate/2.0.x/README.md) guides and the
+  [2.0 topics](#20-topics-on-release20). The 2.1 versions of the package
+  contain no 1.x rules; see [Migration analyzer](#migration-analyzer).
 - Open an issue on
   [OPCFoundation/UA-.NETStandard](https://github.com/OPCFoundation/UA-.NETStandard/issues).

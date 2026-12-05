@@ -55,8 +55,8 @@
       "catches": "server bytes per written value incl. its data change fan-out to 20 monitored items and publish (#4757/#4834, A5); 790-877 per round with the reference server simulation off (590-1320 with it on)"
     },
     {
-      "scenario": "sub-classic", "metric": "netClientAllocB", "max": 135,
-      "catches": "classic subscription engine client bytes per notification; 108-114"
+      "scenario": "sub-classic", "metric": "netClientAllocB", "max": 230,
+      "catches": "classic subscription engine client bytes per notification, delivered through NotificationMessageHandler (its DataValueChange projection; 2.1 removed the fast callbacks, 108-114 B); 196"
     },
     {
       "scenario": "sub-managed", "metric": "netClientAllocB", "max": 220,
