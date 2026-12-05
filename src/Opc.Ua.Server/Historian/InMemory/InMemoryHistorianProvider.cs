@@ -39,7 +39,9 @@ namespace Opc.Ua.Server.Historian.InMemory
     /// value's source timestamp and <see cref="Annotation.AnnotationTime"/> (Part 11 §5.2.7).
     /// </para>
     /// <para>
-    /// Operations are serialized while an update or page snapshot is created.
+    /// Operations on one node are serialized while an update or page snapshot is
+    /// created. Operations on different nodes take different locks and do not wait
+    /// on each other, and node lookups, capability and historizing checks take no lock.
     /// Continuations do not retain resources between requests.
     /// </para>
     /// <para>
@@ -108,7 +110,10 @@ namespace Opc.Ua.Server.Historian.InMemory
         {
             lock (m_lock)
             {
-                m_archives.Clear();
+                foreach (NodeId nodeId in m_archives.Keys)
+                {
+                    _ = RemoveArchive(nodeId);
+                }
                 m_capabilities.Clear();
                 m_events.Clear();
                 m_keySelectors.Clear();
@@ -131,8 +136,10 @@ namespace Opc.Ua.Server.Historian.InMemory
 
             lock (m_lock)
             {
-                _ = GetOrCreateArchive(nodeId);
+                // Capabilities first: a lock-free reader that already sees the archive
+                // then also sees the registered capabilities.
                 m_capabilities[nodeId] = capabilities ?? m_options.DefaultCapabilities;
+                _ = GetOrCreateArchive(nodeId);
             }
         }
 
@@ -156,8 +163,8 @@ namespace Opc.Ua.Server.Historian.InMemory
                 {
                     return false;
                 }
-                _ = GetOrCreateArchive(nodeId);
                 m_capabilities[nodeId] = capabilities ?? m_options.DefaultCapabilities;
+                _ = GetOrCreateArchive(nodeId);
                 return true;
             }
         }
@@ -198,11 +205,11 @@ namespace Opc.Ua.Server.Historian.InMemory
 
             lock (m_lock)
             {
-                _ = GetOrCreateArchive(nodeId);
                 m_keySelectors[nodeId] = keySelector;
                 m_capabilities[nodeId] =
                     capabilities ??
                     HistorianNodeCapabilities.StructuredReadWrite;
+                _ = GetOrCreateArchive(nodeId);
             }
         }
 
@@ -239,35 +246,37 @@ namespace Opc.Ua.Server.Historian.InMemory
             {
                 m_capabilities.Remove(nodeId);
                 m_keySelectors.Remove(nodeId);
-                return m_archives.TryRemove(nodeId, out _);
+                return RemoveArchive(nodeId);
             }
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// The node maps are concurrent dictionaries, so the lookup takes no lock and
+        /// concurrent history reads do not serialize here.
+        /// </remarks>
         public override ValueTask<bool> IsHistorizingAsync(NodeId nodeId, CancellationToken ct)
         {
-            lock (m_lock)
-            {
-                return new ValueTask<bool>(m_archives.ContainsKey(nodeId) || m_capabilities.ContainsKey(nodeId));
-            }
+            return new ValueTask<bool>(m_archives.ContainsKey(nodeId) || m_capabilities.ContainsKey(nodeId));
         }
 
         /// <inheritdoc/>
         public override ValueTask<HistorianNodeCapabilities> GetCapabilitiesAsync(NodeId nodeId, CancellationToken ct)
         {
-            lock (m_lock)
+            if (nodeId.IsNull)
             {
-                if (nodeId.IsNull)
+                lock (m_lock)
                 {
                     return new ValueTask<HistorianNodeCapabilities>(GetAggregateCapabilities());
                 }
-
-                HistorianNodeCapabilities caps = m_capabilities.TryGetValue(
-                    nodeId, out HistorianNodeCapabilities? value)
-                    ? value
-                    : m_options.DefaultCapabilities;
-                return new ValueTask<HistorianNodeCapabilities>(caps);
             }
+
+            // Lock-free lookup: a per-node capability set is replaced as a whole.
+            HistorianNodeCapabilities caps = m_capabilities.TryGetValue(
+                nodeId, out HistorianNodeCapabilities? value)
+                ? value
+                : m_options.DefaultCapabilities;
+            return new ValueTask<HistorianNodeCapabilities>(caps);
         }
 
         /// <summary>
@@ -391,9 +400,13 @@ namespace Opc.Ua.Server.Historian.InMemory
                 throw new ArgumentNullException(nameof(request));
             }
 
-            lock (m_lock)
+            if (!m_archives.TryGetValue(request.NodeId, out NodeArchive? archive))
             {
-                if (!m_archives.TryGetValue(request.NodeId, out NodeArchive? archive))
+                return new ValueTask<HistorianPage<HistoricalDataValue>>(HistorianPage<HistoricalDataValue>.Empty);
+            }
+            lock (archive.Sync)
+            {
+                if (archive.IsRemoved)
                 {
                     return new ValueTask<HistorianPage<HistoricalDataValue>>(HistorianPage<HistoricalDataValue>.Empty);
                 }
@@ -428,10 +441,11 @@ namespace Opc.Ua.Server.Historian.InMemory
 
         /// <inheritdoc/>
         /// <remarks>
-        /// Bulk path used by the framework's auto-capture pipeline: acquires
-        /// <see cref="m_lock"/> once for the entire <paramref name="batch"/>
-        /// rather than once per <see cref="InsertAsync"/> call. Status
-        /// semantics match the per-node <see cref="InsertAsync"/> contract.
+        /// Bulk path used by the framework's auto-capture pipeline: takes the
+        /// lock of each node's archive once for that node's entry rather than
+        /// once per <see cref="InsertAsync"/> call, so a batch does not block
+        /// reads of other nodes. Status semantics match the per-node
+        /// <see cref="InsertAsync"/> contract.
         /// </remarks>
         public ValueTask<ArrayOf<HistorianUpdateOutcome<DataValue>>> InsertBatchAsync(
             HistorianOperationContext context,
@@ -448,56 +462,76 @@ namespace Opc.Ua.Server.Historian.InMemory
             }
 
             var result = new HistorianUpdateOutcome<DataValue>[batch.Count];
-            lock (m_lock)
+            DateTime cutoff = GetRawRetentionCutoff();
+            for (int batchIndex = 0; batchIndex < batch.Count; batchIndex++)
             {
-                DateTime cutoff = GetRawRetentionCutoff();
-                for (int batchIndex = 0; batchIndex < batch.Count; batchIndex++)
+                HistorianDataBatch entry = batch[batchIndex];
+                if (entry.Values.IsNull)
                 {
-                    HistorianDataBatch entry = batch[batchIndex];
-                    if (entry.Values.IsNull)
-                    {
-                        result[batchIndex] = CreateOutcome<DataValue>([]);
-                        continue;
-                    }
+                    result[batchIndex] = CreateOutcome<DataValue>([]);
+                    continue;
+                }
+                IHistorianStructuredDataKeySelector selector =
+                    GetKeySelector(entry.NodeId);
+                while (true)
+                {
                     NodeArchive archive = GetOrCreateArchive(entry.NodeId);
-                    EvictExpiredRaw(archive, cutoff);
-                    IHistorianStructuredDataKeySelector selector =
-                        GetKeySelector(entry.NodeId);
-                    var statuses = new StatusCode[entry.Values.Count];
-                    for (int i = 0; i < entry.Values.Count; i++)
+                    lock (archive.Sync)
                     {
-                        DataValue value = entry.Values[i];
-                        if (value.IsNull)
+                        if (archive.IsRemoved)
                         {
-                            statuses[i] = StatusCodes.BadInvalidArgument;
                             continue;
                         }
-
-                        if (!TryCreateKey(selector, in value, out HistoricalValueKey key))
-                        {
-                            statuses[i] = StatusCodes.BadTypeMismatch;
-                            continue;
-                        }
-                        if (archive.Raw.ContainsKey(key))
-                        {
-                            statuses[i] = StatusCodes.BadEntryExists;
-                            continue;
-                        }
-                        if (!CanStoreRaw(archive, key, cutoff))
-                        {
-                            statuses[i] = StatusCodes.BadOutOfRange;
-                            continue;
-                        }
-                        archive.Raw[key] = CloneValue(value);
-                        statuses[i] = StatusCodes.GoodEntryInserted;
-                        EvictRawIfNeeded(archive, key.SourceTimestamp.ToDateTime(), cutoff);
+                        result[batchIndex] = InsertBatchEntry(
+                            archive, selector, entry.Values, cutoff);
+                        break;
                     }
-                    result[batchIndex] =
-                        CreateOutcome<DataValue>(statuses);
                 }
             }
             return new ValueTask<ArrayOf<HistorianUpdateOutcome<DataValue>>>(
                 result);
+        }
+
+        /// <summary>
+        /// Inserts one node's values of a bulk insert. Callers hold the archive lock.
+        /// </summary>
+        private HistorianUpdateOutcome<DataValue> InsertBatchEntry(
+            NodeArchive archive,
+            IHistorianStructuredDataKeySelector selector,
+            ArrayOf<DataValue> values,
+            DateTime cutoff)
+        {
+            EvictExpiredRaw(archive, cutoff);
+            var statuses = new StatusCode[values.Count];
+            for (int i = 0; i < values.Count; i++)
+            {
+                DataValue value = values[i];
+                if (value.IsNull)
+                {
+                    statuses[i] = StatusCodes.BadInvalidArgument;
+                    continue;
+                }
+
+                if (!TryCreateKey(selector, in value, out HistoricalValueKey key))
+                {
+                    statuses[i] = StatusCodes.BadTypeMismatch;
+                    continue;
+                }
+                if (archive.Raw.ContainsKey(key))
+                {
+                    statuses[i] = StatusCodes.BadEntryExists;
+                    continue;
+                }
+                if (!CanStoreRaw(archive, key, cutoff))
+                {
+                    statuses[i] = StatusCodes.BadOutOfRange;
+                    continue;
+                }
+                archive.Raw[key] = CloneValue(value);
+                statuses[i] = StatusCodes.GoodEntryInserted;
+                EvictRawIfNeeded(archive, key.SourceTimestamp.ToDateTime(), cutoff);
+            }
+            return CreateOutcome<DataValue>(statuses);
         }
 
         /// <inheritdoc/>
@@ -560,10 +594,7 @@ namespace Opc.Ua.Server.Historian.InMemory
             NodeId nodeId,
             CancellationToken ct)
         {
-            lock (m_lock)
-            {
-                return new ValueTask<IHistorianStructuredDataKeySelector>(GetKeySelector(nodeId));
-            }
+            return new ValueTask<IHistorianStructuredDataKeySelector>(GetKeySelector(nodeId));
         }
 
         /// <inheritdoc/>
@@ -624,9 +655,14 @@ namespace Opc.Ua.Server.Historian.InMemory
                 throw new ArgumentNullException(nameof(context));
             }
 
-            lock (m_lock)
+            if (!m_archives.TryGetValue(nodeId, out NodeArchive? archive))
             {
-                if (!m_archives.TryGetValue(nodeId, out NodeArchive? archive))
+                return new ValueTask<HistorianUpdateOutcome<DataValue>>(
+                    CreateOutcome<DataValue>([StatusCodes.GoodNoData]));
+            }
+            lock (archive.Sync)
+            {
+                if (archive.IsRemoved)
                 {
                     return new ValueTask<HistorianUpdateOutcome<DataValue>>(
                         CreateOutcome<DataValue>([StatusCodes.GoodNoData]));
@@ -700,14 +736,17 @@ namespace Opc.Ua.Server.Historian.InMemory
 
             var statuses = new StatusCode[timestamps.Count];
             var oldValues = new List<DataValue>();
-            lock (m_lock)
+            if (!m_archives.TryGetValue(nodeId, out NodeArchive? archive))
             {
-                if (!m_archives.TryGetValue(nodeId, out NodeArchive? archive))
+                FillStatuses(statuses, StatusCodes.BadNoEntryExists);
+                return new ValueTask<HistorianUpdateOutcome<DataValue>>(
+                    CreateOutcome<DataValue>(statuses));
+            }
+            lock (archive.Sync)
+            {
+                if (archive.IsRemoved)
                 {
-                    for (int i = 0; i < statuses.Length; i++)
-                    {
-                        statuses[i] = StatusCodes.BadNoEntryExists;
-                    }
+                    FillStatuses(statuses, StatusCodes.BadNoEntryExists);
                     return new ValueTask<HistorianUpdateOutcome<DataValue>>(
                         CreateOutcome<DataValue>(statuses));
                 }
@@ -757,9 +796,13 @@ namespace Opc.Ua.Server.Historian.InMemory
                 throw new ArgumentNullException(nameof(request));
             }
 
-            lock (m_lock)
+            if (!m_archives.TryGetValue(request.NodeId, out NodeArchive? archive))
             {
-                if (!m_archives.TryGetValue(request.NodeId, out NodeArchive? archive))
+                return new ValueTask<HistorianPage<ModifiedDataValue>>(HistorianPage<ModifiedDataValue>.Empty);
+            }
+            lock (archive.Sync)
+            {
+                if (archive.IsRemoved)
                 {
                     return new ValueTask<HistorianPage<ModifiedDataValue>>(HistorianPage<ModifiedDataValue>.Empty);
                 }
@@ -793,9 +836,13 @@ namespace Opc.Ua.Server.Historian.InMemory
                 throw new ArgumentNullException(nameof(request));
             }
 
-            lock (m_lock)
+            if (!m_archives.TryGetValue(request.NodeId, out NodeArchive? archive))
             {
-                if (!m_archives.TryGetValue(request.NodeId, out NodeArchive? archive))
+                return new ValueTask<HistorianPage<Annotation>>(HistorianPage<Annotation>.Empty);
+            }
+            lock (archive.Sync)
+            {
+                if (archive.IsRemoved)
                 {
                     return new ValueTask<HistorianPage<Annotation>>(HistorianPage<Annotation>.Empty);
                 }
@@ -859,14 +906,17 @@ namespace Opc.Ua.Server.Historian.InMemory
 
             var statuses = new StatusCode[annotationTimes.Count];
             var oldValues = new List<Annotation>();
-            lock (m_lock)
+            if (!m_archives.TryGetValue(nodeId, out NodeArchive? archive))
             {
-                if (!m_archives.TryGetValue(nodeId, out NodeArchive? archive))
+                FillStatuses(statuses, StatusCodes.BadNoEntryExists);
+                return new ValueTask<HistorianUpdateOutcome<Annotation>>(
+                    CreateOutcome<Annotation>(statuses));
+            }
+            lock (archive.Sync)
+            {
+                if (archive.IsRemoved)
                 {
-                    for (int i = 0; i < statuses.Length; i++)
-                    {
-                        statuses[i] = StatusCodes.BadNoEntryExists;
-                    }
+                    FillStatuses(statuses, StatusCodes.BadNoEntryExists);
                     return new ValueTask<HistorianUpdateOutcome<Annotation>>(
                         CreateOutcome<Annotation>(statuses));
                 }
@@ -1329,10 +1379,7 @@ namespace Opc.Ua.Server.Historian.InMemory
             {
                 buffer[i] = values[i];
             }
-            lock (m_lock)
-            {
-                return ApplyUpdateCore(context, nodeId, buffer, updateType);
-            }
+            return ApplyUpdateLocked(context, nodeId, buffer, updateType);
         }
 
         private HistorianUpdateOutcome<DataValue> ApplyStructuredUpdate(
@@ -1350,22 +1397,42 @@ namespace Opc.Ua.Server.Historian.InMemory
                 throw new ArgumentNullException(nameof(values));
             }
 
-            lock (m_lock)
-            {
-                return ApplyUpdateCore(context, nodeId, values.Span, updateType);
-            }
+            return ApplyUpdateLocked(context, nodeId, values.Span, updateType);
         }
 
-        private HistorianUpdateOutcome<DataValue> ApplyUpdateCore(
+        /// <summary>
+        /// Applies an update under the lock of the node's archive, looking the archive up
+        /// again when it was removed between the lookup and the lock.
+        /// </summary>
+        private HistorianUpdateOutcome<DataValue> ApplyUpdateLocked(
             HistorianOperationContext context,
             NodeId nodeId,
             ReadOnlySpan<DataValue> values,
             HistoryUpdateType updateType)
         {
+            IHistorianStructuredDataKeySelector selector = GetKeySelector(nodeId);
+            while (true)
+            {
+                NodeArchive archive = GetOrCreateArchive(nodeId);
+                lock (archive.Sync)
+                {
+                    if (!archive.IsRemoved)
+                    {
+                        return ApplyUpdateCore(context, archive, selector, values, updateType);
+                    }
+                }
+            }
+        }
+
+        private HistorianUpdateOutcome<DataValue> ApplyUpdateCore(
+            HistorianOperationContext context,
+            NodeArchive archive,
+            IHistorianStructuredDataKeySelector selector,
+            ReadOnlySpan<DataValue> values,
+            HistoryUpdateType updateType)
+        {
             var statuses = new StatusCode[values.Length];
             var oldValues = new List<DataValue>();
-            NodeArchive archive = GetOrCreateArchive(nodeId);
-            IHistorianStructuredDataKeySelector selector = GetKeySelector(nodeId);
             DateTime cutoff = GetRawRetentionCutoff();
             EvictExpiredRaw(archive, cutoff);
 
@@ -1484,177 +1551,193 @@ namespace Opc.Ua.Server.Historian.InMemory
                 throw new ArgumentNullException(nameof(values));
             }
 
+            IHistorianStructuredDataKeySelector selector = GetKeySelector(nodeId);
+            while (true)
+            {
+                NodeArchive archive = GetOrCreateArchive(nodeId);
+                lock (archive.Sync)
+                {
+                    if (!archive.IsRemoved)
+                    {
+                        return ApplyTransactionalUpdateCore(context, archive, selector, values, updateType);
+                    }
+                }
+            }
+        }
+
+        private HistorianUpdateOutcome<DataValue> ApplyTransactionalUpdateCore(
+            HistorianOperationContext context,
+            NodeArchive archive,
+            IHistorianStructuredDataKeySelector selector,
+            ArrayOf<DataValue> values,
+            HistoryUpdateType updateType)
+        {
             var statuses = new StatusCode[values.Count];
             var virtualValues = new Dictionary<HistoricalValueKey, DataValue>(
                 HistoricalValueKeyComparer.Instance);
 
             // Per the IHistorianTransactionalProvider contract: pre-flight
             // every value and only commit if every value would succeed.
-            // Hold the lock for the entire pre-flight + commit pair so
+            // Callers hold the archive lock for the entire pre-flight + commit pair so
             // concurrent writers cannot squeeze in.
-            lock (m_lock)
+            DateTime cutoff = GetRawRetentionCutoff();
+            EvictExpiredRaw(archive, cutoff);
+            // Merge only the archive's evicted prefix with keys added by this batch.
+            int projectedCount = archive.Raw.Count;
+            SortedSet<HistoricalValueKey>? addedKeys = m_options.MaxSamplesPerNode > 0
+                ? new SortedSet<HistoricalValueKey>(HistoricalValueKeyComparer.Instance)
+                : null;
+            using IEnumerator<HistoricalValueKey>? archivedKeys =
+                addedKeys != null ? archive.Raw.Keys.GetEnumerator() : null;
+            bool hasArchivedKey = archivedKeys != null && archivedKeys.MoveNext();
+            HistoricalValueKey retainedBound = cutoff > DateTime.MinValue && archive.Raw.Count > 0
+                ? archive.Raw.FirstKey
+                : default;
+            bool hasRetainedBound = cutoff > DateTime.MinValue &&
+                archive.Raw.Count > 0 &&
+                retainedBound.SourceTimestamp.ToDateTime() < cutoff;
+
+            // Pre-flight pass
+            for (int i = 0; i < values.Count; i++)
             {
-                NodeArchive archive = GetOrCreateArchive(nodeId);
-                IHistorianStructuredDataKeySelector selector = GetKeySelector(nodeId);
-                DateTime cutoff = GetRawRetentionCutoff();
-                EvictExpiredRaw(archive, cutoff);
-                // Merge only the archive's evicted prefix with keys added by this batch.
-                int projectedCount = archive.Raw.Count;
-                SortedSet<HistoricalValueKey>? addedKeys = m_options.MaxSamplesPerNode > 0
-                    ? new SortedSet<HistoricalValueKey>(HistoricalValueKeyComparer.Instance)
-                    : null;
-                using IEnumerator<HistoricalValueKey>? archivedKeys =
-                    addedKeys != null ? archive.Raw.Keys.GetEnumerator() : null;
-                bool hasArchivedKey = archivedKeys != null && archivedKeys.MoveNext();
-                HistoricalValueKey retainedBound = cutoff > DateTime.MinValue && archive.Raw.Count > 0
-                    ? archive.Raw.FirstKey
-                    : default;
-                bool hasRetainedBound = cutoff > DateTime.MinValue &&
-                    archive.Raw.Count > 0 &&
-                    retainedBound.SourceTimestamp.ToDateTime() < cutoff;
-
-                // Pre-flight pass
-                for (int i = 0; i < values.Count; i++)
+                DataValue value = values[i];
+                if (value.IsNull)
                 {
-                    DataValue value = values[i];
-                    if (value.IsNull)
-                    {
-                        FillRollback(statuses, StatusCodes.BadTransactionFailed);
-                        statuses[i] = StatusCodes.BadInvalidArgument;
-                        return CreateOutcome<DataValue>(
-                            statuses,
-                            transactionRolledBack: true);
-                    }
+                    FillStatuses(statuses, StatusCodes.BadTransactionFailed);
+                    statuses[i] = StatusCodes.BadInvalidArgument;
+                    return CreateOutcome<DataValue>(
+                        statuses,
+                        transactionRolledBack: true);
+                }
 
-                    if (!TryCreateKey(selector, in value, out HistoricalValueKey key))
-                    {
-                        FillRollback(statuses, StatusCodes.BadTransactionFailed);
-                        statuses[i] = StatusCodes.BadTypeMismatch;
-                        return CreateOutcome<DataValue>(
-                            statuses,
-                            transactionRolledBack: true);
-                    }
+                if (!TryCreateKey(selector, in value, out HistoricalValueKey key))
+                {
+                    FillStatuses(statuses, StatusCodes.BadTransactionFailed);
+                    statuses[i] = StatusCodes.BadTypeMismatch;
+                    return CreateOutcome<DataValue>(
+                        statuses,
+                        transactionRolledBack: true);
+                }
 
-                    bool exists;
-                    if (virtualValues.TryGetValue(key, out DataValue staged))
-                    {
-                        exists = !staged.IsNull;
-                    }
-                    else
-                    {
-                        exists = archive.Raw.TryGetValue(key, out _);
-                    }
+                bool exists;
+                if (virtualValues.TryGetValue(key, out DataValue staged))
+                {
+                    exists = !staged.IsNull;
+                }
+                else
+                {
+                    exists = archive.Raw.TryGetValue(key, out _);
+                }
 
-                    StatusCode preflightResult = updateType switch
-                    {
-                        HistoryUpdateType.Insert => exists
-                            ? StatusCodes.BadEntryExists
-                            : StatusCodes.GoodEntryInserted,
-                        HistoryUpdateType.Replace => exists
-                            ? StatusCodes.GoodEntryReplaced
-                            : StatusCodes.BadNoEntryExists,
-                        HistoryUpdateType.Update => exists
-                            ? StatusCodes.GoodEntryReplaced
-                            : StatusCodes.GoodEntryInserted,
-                        _ => StatusCodes.BadInvalidArgument
-                    };
-                    HistoricalValueKey oldest = default;
-                    bool oldestIsArchived = false;
-                    if (!exists && addedKeys != null && projectedCount >= m_options.MaxSamplesPerNode)
-                    {
-                        oldestIsArchived = hasArchivedKey &&
-                            (addedKeys.Count == 0 || archivedKeys!.Current <= addedKeys.Min);
-                        oldest = oldestIsArchived ? archivedKeys!.Current : addedKeys.Min;
-                    }
-                    if (!exists &&
-                        (updateType == HistoryUpdateType.Insert ||
-                            updateType == HistoryUpdateType.Update) &&
-                        !CanStoreRaw(key, cutoff, projectedCount, oldest))
-                    {
-                        preflightResult = StatusCodes.BadOutOfRange;
-                    }
+                StatusCode preflightResult = updateType switch
+                {
+                    HistoryUpdateType.Insert => exists
+                        ? StatusCodes.BadEntryExists
+                        : StatusCodes.GoodEntryInserted,
+                    HistoryUpdateType.Replace => exists
+                        ? StatusCodes.GoodEntryReplaced
+                        : StatusCodes.BadNoEntryExists,
+                    HistoryUpdateType.Update => exists
+                        ? StatusCodes.GoodEntryReplaced
+                        : StatusCodes.GoodEntryInserted,
+                    _ => StatusCodes.BadInvalidArgument
+                };
+                HistoricalValueKey oldest = default;
+                bool oldestIsArchived = false;
+                if (!exists && addedKeys != null && projectedCount >= m_options.MaxSamplesPerNode)
+                {
+                    oldestIsArchived = hasArchivedKey &&
+                        (addedKeys.Count == 0 || archivedKeys!.Current <= addedKeys.Min);
+                    oldest = oldestIsArchived ? archivedKeys!.Current : addedKeys.Min;
+                }
+                if (!exists &&
+                    (updateType == HistoryUpdateType.Insert ||
+                        updateType == HistoryUpdateType.Update) &&
+                    !CanStoreRaw(key, cutoff, projectedCount, oldest))
+                {
+                    preflightResult = StatusCodes.BadOutOfRange;
+                }
 
-                    if (StatusCode.IsBad(preflightResult))
-                    {
-                        FillRollback(statuses, StatusCodes.BadTransactionFailed);
-                        statuses[i] = preflightResult;
-                        return CreateOutcome<DataValue>(
-                            statuses,
-                            transactionRolledBack: true);
-                    }
+                if (StatusCode.IsBad(preflightResult))
+                {
+                    FillStatuses(statuses, StatusCodes.BadTransactionFailed);
                     statuses[i] = preflightResult;
-                    virtualValues[key] = value;
-                    if (!exists)
-                    {
-                        projectedCount++;
-                        addedKeys?.Add(key);
-                        if (hasRetainedBound && key.SourceTimestamp.ToDateTime() == cutoff)
-                        {
-                            virtualValues[retainedBound] = DataValue.Null;
-                            projectedCount--;
-                            hasRetainedBound = false;
-                            if (addedKeys != null)
-                            {
-                                hasArchivedKey = archivedKeys!.MoveNext();
-                            }
-                        }
-                        if (addedKeys != null && projectedCount > m_options.MaxSamplesPerNode)
-                        {
-                            if (oldestIsArchived)
-                            {
-                                hasArchivedKey = archivedKeys!.MoveNext();
-                            }
-                            else
-                            {
-                                addedKeys.Remove(oldest);
-                            }
-                            virtualValues[oldest] = DataValue.Null;
-                            projectedCount--;
-                            if (hasRetainedBound && oldest == retainedBound)
-                            {
-                                hasRetainedBound = false;
-                            }
-                        }
-                    }
+                    return CreateOutcome<DataValue>(
+                        statuses,
+                        transactionRolledBack: true);
                 }
-
-                // Commit pass: at this point we know every value will succeed.
-                var oldValues = new List<DataValue>();
-                for (int i = 0; i < values.Count; i++)
+                statuses[i] = preflightResult;
+                virtualValues[key] = value;
+                if (!exists)
                 {
-                    DataValue value = values[i];
-                    if (!TryCreateKey(selector, in value, out HistoricalValueKey key))
+                    projectedCount++;
+                    addedKeys?.Add(key);
+                    if (hasRetainedBound && key.SourceTimestamp.ToDateTime() == cutoff)
                     {
-                        continue;
+                        virtualValues[retainedBound] = DataValue.Null;
+                        projectedCount--;
+                        hasRetainedBound = false;
+                        if (addedKeys != null)
+                        {
+                            hasArchivedKey = archivedKeys!.MoveNext();
+                        }
                     }
-                    var timestamp = key.SourceTimestamp.ToDateTime();
-                    if (archive.Raw.TryGetValue(key, out DataValue prior))
+                    if (addedKeys != null && projectedCount > m_options.MaxSamplesPerNode)
                     {
-                        oldValues.Add(CloneValue(prior));
-                        LogModification(
-                            archive,
-                            key,
-                            prior,
-                            updateType,
-                            context.DefaultModificationInfo);
-                    }
-                    archive.Raw[key] = CloneValue(value);
-                    if (statuses[i].Code == StatusCodes.GoodEntryInserted.Code)
-                    {
-                        EvictRawIfNeeded(archive, timestamp, cutoff);
-                        LogModification(
-                            archive,
-                            key,
-                            value,
-                            HistoryUpdateType.Insert,
-                            context.DefaultModificationInfo);
+                        if (oldestIsArchived)
+                        {
+                            hasArchivedKey = archivedKeys!.MoveNext();
+                        }
+                        else
+                        {
+                            addedKeys.Remove(oldest);
+                        }
+                        virtualValues[oldest] = DataValue.Null;
+                        projectedCount--;
+                        if (hasRetainedBound && oldest == retainedBound)
+                        {
+                            hasRetainedBound = false;
+                        }
                     }
                 }
-                return CreateOutcome(statuses, oldValues);
             }
+
+            // Commit pass: at this point we know every value will succeed.
+            var oldValues = new List<DataValue>();
+            for (int i = 0; i < values.Count; i++)
+            {
+                DataValue value = values[i];
+                if (!TryCreateKey(selector, in value, out HistoricalValueKey key))
+                {
+                    continue;
+                }
+                var timestamp = key.SourceTimestamp.ToDateTime();
+                if (archive.Raw.TryGetValue(key, out DataValue prior))
+                {
+                    oldValues.Add(CloneValue(prior));
+                    LogModification(
+                        archive,
+                        key,
+                        prior,
+                        updateType,
+                        context.DefaultModificationInfo);
+                }
+                archive.Raw[key] = CloneValue(value);
+                if (statuses[i].Code == StatusCodes.GoodEntryInserted.Code)
+                {
+                    EvictRawIfNeeded(archive, timestamp, cutoff);
+                    LogModification(
+                        archive,
+                        key,
+                        value,
+                        HistoryUpdateType.Insert,
+                        context.DefaultModificationInfo);
+                }
+            }
+            return CreateOutcome(statuses, oldValues);
         }
 
-        private static void FillRollback(StatusCode[] statuses, StatusCode code)
+        private static void FillStatuses(StatusCode[] statuses, StatusCode code)
         {
             for (int j = 0; j < statuses.Length; j++)
             {
@@ -1715,7 +1798,7 @@ namespace Opc.Ua.Server.Historian.InMemory
             {
                 cap = Math.Min(cap, remainingValues);
             }
-            var output = new List<HistoricalDataValue>((int)Math.Min(cap, kMaxValuesPerPage));
+            var output = new RawPageBuffer((int)Math.Min(cap, kMaxValuesPerPage));
             HistoricalValueKey lastEmitted = default;
 
             if (windowMin == windowMax)
@@ -1882,7 +1965,7 @@ namespace Opc.Ua.Server.Historian.InMemory
             }
             else if (request.ReturnBounds && isOpenEnded && output.Count > 0 && output.Count < cap)
             {
-                var previousTimestamp = output[^1].Value.SourceTimestamp.ToDateTime();
+                var previousTimestamp = output.Last.Value.SourceTimestamp.ToDateTime();
                 output.Add(CreateMissingBound(previousTimestamp.AddSeconds(request.IsForward ? 1 : -1)));
             }
 
@@ -1904,7 +1987,7 @@ namespace Opc.Ua.Server.Historian.InMemory
         }
 
         private static HistorianPage<HistoricalDataValue> CreateRawPage(
-            List<HistoricalDataValue> output,
+            RawPageBuffer output,
             HistoricalValueKey lastEmitted,
             uint remainingValues)
         {
@@ -2252,20 +2335,52 @@ namespace Opc.Ua.Server.Historian.InMemory
             return new HistorianPage<HistorianAnnotation>(output);
         }
 
+        /// <summary>
+        /// Returns the archive of the node, creating it under <see cref="m_lock"/> when it
+        /// does not exist yet. The lookup itself takes no lock. Callers must not hold the
+        /// archive lock of any node, because the provider lock is taken before an archive lock.
+        /// A caller that then locks the archive must check <see cref="NodeArchive.IsRemoved"/>
+        /// and look the archive up again when <see cref="Forget"/> removed it in between.
+        /// </summary>
         private NodeArchive GetOrCreateArchive(NodeId nodeId)
         {
-            if (!m_archives.TryGetValue(nodeId, out NodeArchive? archive))
+            if (m_archives.TryGetValue(nodeId, out NodeArchive? archive))
             {
-                archive = new NodeArchive();
-                m_archives[nodeId] = archive;
+                return archive;
             }
-            return archive;
+            lock (m_lock)
+            {
+                if (!m_archives.TryGetValue(nodeId, out archive))
+                {
+                    archive = new NodeArchive();
+                    m_archives[nodeId] = archive;
+                }
+                return archive;
+            }
+        }
+
+        /// <summary>
+        /// Removes the archive of the node and marks it removed under its own lock, so a
+        /// writer that looked it up before the removal retries against the new archive
+        /// instead of writing into the detached one. Callers hold <see cref="m_lock"/>.
+        /// </summary>
+        private bool RemoveArchive(NodeId nodeId)
+        {
+            if (!m_archives.TryRemove(nodeId, out NodeArchive? archive))
+            {
+                return false;
+            }
+            lock (archive.Sync)
+            {
+                archive.IsRemoved = true;
+            }
+            return true;
         }
 
         /// <summary>
         /// Returns the uniqueness-key selector registered for the node, or
         /// the timestamp-only default used by ordinary raw history.
-        /// Callers hold <see cref="m_lock"/>.
+        /// The lookup takes no lock.
         /// </summary>
         private IHistorianStructuredDataKeySelector GetKeySelector(NodeId nodeId)
         {
@@ -2498,9 +2613,13 @@ namespace Opc.Ua.Server.Historian.InMemory
                 throw new ArgumentNullException(nameof(request));
             }
             ct.ThrowIfCancellationRequested();
-            lock (m_lock)
+            if (!m_archives.TryGetValue(request.NodeId, out NodeArchive? archive))
             {
-                if (!m_archives.TryGetValue(request.NodeId, out NodeArchive? archive))
+                return new ValueTask<HistorianPage<HistorianAnnotation>>(HistorianPage<HistorianAnnotation>.Empty);
+            }
+            lock (archive.Sync)
+            {
+                if (archive.IsRemoved)
                 {
                     return new ValueTask<HistorianPage<HistorianAnnotation>>(HistorianPage<HistorianAnnotation>.Empty);
                 }
@@ -2562,61 +2681,78 @@ namespace Opc.Ua.Server.Historian.InMemory
             {
                 throw new ArgumentNullException(nameof(annotations));
             }
-            var statuses = new StatusCode[annotations.Count];
-            var oldValues = new List<HistorianAnnotation>();
-            lock (m_lock)
+            while (true)
             {
                 NodeArchive archive = GetOrCreateArchive(nodeId);
-                for (int i = 0; i < annotations.Count; i++)
+                lock (archive.Sync)
                 {
-                    HistorianAnnotation item = annotations[i];
-                    if (item.Annotation == null)
+                    if (!archive.IsRemoved)
                     {
-                        statuses[i] = StatusCodes.BadInvalidArgument;
-                        continue;
+                        return ApplyTimestampedCore(archive, annotations, type);
                     }
-                    var key = new AnnotationKey(
-                        item.SourceTimestamp.ToDateTime(),
-                        item.Annotation.AnnotationTime.ToDateTime());
-                    bool exists = archive.Annotations.TryGetValue(key, out HistorianAnnotation prior);
-                    if (type == HistoryUpdateType.Delete)
+                }
+            }
+        }
+
+        /// <summary>
+        /// Applies an annotation update. Callers hold the archive lock.
+        /// </summary>
+        private HistorianUpdateOutcome<HistorianAnnotation> ApplyTimestampedCore(
+            NodeArchive archive,
+            ArrayOf<HistorianAnnotation> annotations,
+            HistoryUpdateType type)
+        {
+            var statuses = new StatusCode[annotations.Count];
+            var oldValues = new List<HistorianAnnotation>();
+            for (int i = 0; i < annotations.Count; i++)
+            {
+                HistorianAnnotation item = annotations[i];
+                if (item.Annotation == null)
+                {
+                    statuses[i] = StatusCodes.BadInvalidArgument;
+                    continue;
+                }
+                var key = new AnnotationKey(
+                    item.SourceTimestamp.ToDateTime(),
+                    item.Annotation.AnnotationTime.ToDateTime());
+                bool exists = archive.Annotations.TryGetValue(key, out HistorianAnnotation prior);
+                if (type == HistoryUpdateType.Delete)
+                {
+                    if (!exists)
                     {
-                        if (!exists)
-                        {
-                            statuses[i] = StatusCodes.BadNoEntryExists;
-                        }
-                        else
-                        {
-                            RemoveAnnotation(archive, key);
-                            oldValues.Add(new HistorianAnnotation(
-                                prior.SourceTimestamp,
-                                CloneAnnotation(prior.Annotation)));
-                            statuses[i] = StatusCodes.Good;
-                        }
-                    }
-                    else if ((type == HistoryUpdateType.Insert && exists) ||
-                        (type == HistoryUpdateType.Replace && !exists))
-                    {
-                        statuses[i] = exists ? StatusCodes.BadEntryExists : StatusCodes.BadNoEntryExists;
+                        statuses[i] = StatusCodes.BadNoEntryExists;
                     }
                     else
                     {
-                        if (exists)
-                        {
-                            oldValues.Add(new HistorianAnnotation(
-                                prior.SourceTimestamp,
-                                CloneAnnotation(prior.Annotation)));
-                        }
-                        archive.Annotations[key] = new HistorianAnnotation(
-                            item.SourceTimestamp,
-                            CloneAnnotation(item.Annotation));
-                        statuses[i] = exists ? StatusCodes.GoodEntryReplaced : StatusCodes.GoodEntryInserted;
-                        if (!exists)
-                        {
-                            archive.AnnotationCounts.TryGetValue(key.SourceTimestamp, out int count);
-                            archive.AnnotationCounts[key.SourceTimestamp] = count + 1;
-                            EvictAnnotationsIfNeeded(archive);
-                        }
+                        RemoveAnnotation(archive, key);
+                        oldValues.Add(new HistorianAnnotation(
+                            prior.SourceTimestamp,
+                            CloneAnnotation(prior.Annotation)));
+                        statuses[i] = StatusCodes.Good;
+                    }
+                }
+                else if ((type == HistoryUpdateType.Insert && exists) ||
+                    (type == HistoryUpdateType.Replace && !exists))
+                {
+                    statuses[i] = exists ? StatusCodes.BadEntryExists : StatusCodes.BadNoEntryExists;
+                }
+                else
+                {
+                    if (exists)
+                    {
+                        oldValues.Add(new HistorianAnnotation(
+                            prior.SourceTimestamp,
+                            CloneAnnotation(prior.Annotation)));
+                    }
+                    archive.Annotations[key] = new HistorianAnnotation(
+                        item.SourceTimestamp,
+                        CloneAnnotation(item.Annotation));
+                    statuses[i] = exists ? StatusCodes.GoodEntryReplaced : StatusCodes.GoodEntryInserted;
+                    if (!exists)
+                    {
+                        archive.AnnotationCounts.TryGetValue(key.SourceTimestamp, out int count);
+                        archive.AnnotationCounts[key.SourceTimestamp] = count + 1;
+                        EvictAnnotationsIfNeeded(archive);
                     }
                 }
             }
@@ -2737,6 +2873,12 @@ namespace Opc.Ua.Server.Historian.InMemory
         private const int kModifiedCursorKeyLength =
             (2 * sizeof(int)) + sizeof(long);
 
+        /// <summary>
+        /// Serializes changes to the node maps (registration, capabilities, archive creation
+        /// and removal) and guards the event lists. The maps are concurrent dictionaries, so
+        /// lookups take no lock; the contents of an archive are guarded by its own
+        /// <see cref="NodeArchive.Sync"/>.
+        /// </summary>
         private readonly Lock m_lock = new();
         private readonly InMemoryHistorianOptions m_options;
         private readonly TimeProvider m_timeProvider;
@@ -3252,8 +3394,59 @@ namespace Opc.Ua.Server.Historian.InMemory
             }
         }
 
+        /// <summary>
+        /// Collects the values of a raw page in an array that the page then wraps, so the
+        /// values are not copied again into the page (a list would be copied by the
+        /// conversion to <see cref="ArrayOf{T}"/>).
+        /// </summary>
+        private sealed class RawPageBuffer
+        {
+            public RawPageBuffer(int capacity)
+            {
+                m_values = capacity > 0 ? new HistoricalDataValue[capacity] : [];
+            }
+
+            public int Count { get; private set; }
+
+            public HistoricalDataValue Last => m_values[Count - 1];
+
+            public void Add(HistoricalDataValue value)
+            {
+                if (Count == m_values.Length)
+                {
+                    Array.Resize(ref m_values, Math.Max(4, m_values.Length * 2));
+                }
+                m_values[Count++] = value;
+            }
+
+            public static implicit operator ArrayOf<HistoricalDataValue>(RawPageBuffer buffer)
+            {
+                return buffer.Count == 0
+                    ? []
+                    : new ArrayOf<HistoricalDataValue>(
+                        new ReadOnlyMemory<HistoricalDataValue>(buffer.m_values, 0, buffer.Count));
+            }
+
+            private HistoricalDataValue[] m_values;
+        }
+
+        /// <summary>
+        /// The history of one node. Every access to its contents holds <see cref="Sync"/>,
+        /// so operations on different nodes do not wait on each other.
+        /// </summary>
         private sealed class NodeArchive
         {
+            /// <summary>
+            /// Guards the archive's contents. Taken after <see cref="m_lock"/>, never before it.
+            /// </summary>
+            public Lock Sync { get; } = new();
+
+            /// <summary>
+            /// Set under <see cref="Sync"/> once the archive was removed from the provider.
+            /// Readers treat a removed archive as missing and writers look the node up again.
+            /// </summary>
+            public bool IsRemoved { get; set; }
+
             public RawArchive Raw { get; } = new();
 
             public LinkedList<ModificationEntry> ModifiedLog { get; } = [];
