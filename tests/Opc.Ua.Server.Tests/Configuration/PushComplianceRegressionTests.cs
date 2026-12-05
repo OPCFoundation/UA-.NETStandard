@@ -480,19 +480,17 @@ namespace Opc.Ua.Server.Tests
             ISystemContext writer = CreateContext(new NodeId(Guid.NewGuid(), 1));
             ISystemContext owner = CreateContext(new NodeId(Guid.NewGuid(), 1));
 
-            OpenMethodStateResult open = await node.Open!.OnCallAsync!(
-                writer,
+            OpenMethodStateResult open = await node.Open!.OnCall!(
+                new NodeCallbackContext(writer),
                 node.Open,
                 node.NodeId,
-                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting),
-                CancellationToken.None).ConfigureAwait(false);
+                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting)).ConfigureAwait(false);
             Assert.That(open.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-            CloseMethodStateResult closed = await node.Close!.OnCallAsync!(
-                writer,
+            CloseMethodStateResult closed = await node.Close!.OnCall!(
+                new NodeCallbackContext(writer),
                 node.Close,
                 node.NodeId,
-                open.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                open.FileHandle).ConfigureAwait(false);
             Assert.That(closed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
 
             // Staging is only allowed once the writer has closed the file.
@@ -501,12 +499,11 @@ namespace Opc.Ua.Server.Tests
                 CommitAsync = _ => Task.CompletedTask
             });
 
-            CloseAndUpdateMethodStateResult result = await node.CloseAndUpdate!.OnCallAsync!(
-                writer,
+            CloseAndUpdateMethodStateResult result = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(writer),
                 node.CloseAndUpdate,
                 node.NodeId,
-                open.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                open.FileHandle).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadTransactionPending));
             TrustListUpdatedAuditEventState updated = auditServer.Events
@@ -608,13 +605,12 @@ namespace Opc.Ua.Server.Tests
             ISystemContext context,
             byte[] certificate)
         {
-            return node.AddCertificate!.OnCallAsync!(
-                context,
+            return node.AddCertificate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.AddCertificate,
                 node.NodeId,
                 certificate.ToByteString(),
-                true,
-                CancellationToken.None);
+                true);
         }
 
         private static async Task<ServiceResult> CloseAndUpdateAsync(
@@ -622,25 +618,22 @@ namespace Opc.Ua.Server.Tests
             ISystemContext context,
             TrustListDataType trustList)
         {
-            OpenMethodStateResult open = await node.Open!.OnCallAsync!(
-                context,
+            OpenMethodStateResult open = await node.Open!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Open,
                 node.NodeId,
-                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting),
-                CancellationToken.None).ConfigureAwait(false);
-            await node.Write!.OnCallAsync!(
-                context,
+                (byte)((int)OpenFileMode.Write | (int)OpenFileMode.EraseExisting)).ConfigureAwait(false);
+            await node.Write!.OnCall!(
+                new NodeCallbackContext(context),
                 node.Write,
                 node.NodeId,
                 open.FileHandle,
-                EncodeTrustListPayload(context, trustList),
-                CancellationToken.None).ConfigureAwait(false);
-            CloseAndUpdateMethodStateResult result = await node.CloseAndUpdate!.OnCallAsync!(
-                context,
+                EncodeTrustListPayload(context, trustList)).ConfigureAwait(false);
+            CloseAndUpdateMethodStateResult result = await node.CloseAndUpdate!.OnCall!(
+                new NodeCallbackContext(context),
                 node.CloseAndUpdate,
                 node.NodeId,
-                open.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                open.FileHandle).ConfigureAwait(false);
             return result.ServiceResult;
         }
 

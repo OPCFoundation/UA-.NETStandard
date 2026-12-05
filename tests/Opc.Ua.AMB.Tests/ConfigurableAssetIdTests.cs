@@ -228,10 +228,12 @@ namespace Opc.Ua.AMB.Tests
                     device = builder.Device;
                     device.AddAssetId(builder.Context);
                     builder.Manager.AddNode(device.AssetId!);
-                    device.AssetId!.OnSimpleWriteValue = (ISystemContext _, NodeState _, ref Variant value) =>
-                        value.TryGetValue(out string text) && text == "forbidden"
-                            ? StatusCodes.BadUserAccessDenied
-                            : ServiceResult.Good;
+                    device.AssetId!.ValueSource = VariableValueSource.Callback(
+                        null,
+                        (NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                            value.TryGetValue(out string text) && text == "forbidden"
+                                ? StatusCodes.BadUserAccessDenied
+                                : ServiceResult.Good);
                     return builder.RegisterAsAssetAsync(assets, asset => asset.WithConfigurableAssetId());
                 }).ConfigureAwait(false);
             NodeId assetId = device!.AssetId!.NodeId;
@@ -286,11 +288,13 @@ namespace Opc.Ua.AMB.Tests
                     return builder.RegisterAsAssetAsync(assets, asset => asset.WithConfigurableAssetId());
                 },
                 h => handle = h).ConfigureAwait(false);
-            Assert.That(device!.AssetId!.OnSimpleWriteValueAsync, Is.Not.Null);
+            Assert.That(
+                device!.AssetId!.ValueSource,
+                Is.InstanceOf<CallbackValueSource>().With.Property(nameof(CallbackValueSource.Write)).Not.Null);
 
             await handle!.UnregisterAsync().ConfigureAwait(false);
 
-            Assert.That(device.AssetId.OnSimpleWriteValueAsync, Is.Null);
+            Assert.That(device.AssetId.ValueSource, Is.SameAs(VariableValueSource.Stored));
         }
 
         [Test]

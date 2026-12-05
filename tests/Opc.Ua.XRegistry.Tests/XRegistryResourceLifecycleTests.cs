@@ -156,12 +156,11 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
 
-            WriteMethodStateResult written = await resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, created.ResourceNodeId, created.FileHandle,
-                ByteString.From(document), CancellationToken.None).ConfigureAwait(false);
-            CloseMethodStateResult closed = await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, created.ResourceNodeId, created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            WriteMethodStateResult written = await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, created.ResourceNodeId, created.FileHandle,
+                ByteString.From(document)).ConfigureAwait(false);
+            CloseMethodStateResult closed = await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, created.ResourceNodeId, created.FileHandle).ConfigureAwait(false);
 
             // The fake provider makes the content id the document itself.
             var fastPathNodeId = new NodeId(ByteString.From(document), NamespaceIndex(nm));
@@ -234,12 +233,11 @@ namespace Opc.Ua.XRegistry.Tests
                 resource,
                 created,
                 new byte[5]).ConfigureAwait(false);
-            CloseMethodStateResult closed = await resource.Close!.OnCallAsync!(
-                nm.SystemContext,
+            CloseMethodStateResult closed = await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext),
                 resource.Close,
                 resource.NodeId,
-                created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                created.FileHandle).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -271,25 +269,22 @@ namespace Opc.Ua.XRegistry.Tests
             DateTimeUtc modifiedAt = resource.ModifiedAt!.Value;
             store.ResetCounts();
 
-            OpenMethodStateResult opened = await resource.Open!.OnCallAsync!(
-                nm.SystemContext,
+            OpenMethodStateResult opened = await resource.Open!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext),
                 resource.Open,
                 resource.NodeId,
-                kWriteMode | kEraseExistingMode,
-                CancellationToken.None).ConfigureAwait(false);
-            WriteMethodStateResult empty = await resource.Write!.OnCallAsync!(
-                nm.SystemContext,
+                kWriteMode | kEraseExistingMode).ConfigureAwait(false);
+            WriteMethodStateResult empty = await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext),
                 resource.Write,
                 resource.NodeId,
                 opened.FileHandle,
-                ByteString.Empty,
-                CancellationToken.None).ConfigureAwait(false);
-            CloseMethodStateResult closed = await resource.Close!.OnCallAsync!(
-                nm.SystemContext,
+                ByteString.Empty).ConfigureAwait(false);
+            CloseMethodStateResult closed = await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext),
                 resource.Close,
                 resource.NodeId,
-                opened.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                opened.FileHandle).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -319,25 +314,22 @@ namespace Opc.Ua.XRegistry.Tests
             DateTimeUtc modifiedAt = resource.ModifiedAt!.Value;
             store.ResetCounts();
 
-            OpenMethodStateResult opened = await resource.Open!.OnCallAsync!(
-                nm.SystemContext,
+            OpenMethodStateResult opened = await resource.Open!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext),
                 resource.Open,
                 resource.NodeId,
-                kWriteMode | kEraseExistingMode,
-                CancellationToken.None).ConfigureAwait(false);
-            await resource.Write!.OnCallAsync!(
-                nm.SystemContext,
+                kWriteMode | kEraseExistingMode).ConfigureAwait(false);
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext),
                 resource.Write,
                 resource.NodeId,
                 opened.FileHandle,
-                ByteString.From(s_document),
-                CancellationToken.None).ConfigureAwait(false);
-            CloseMethodStateResult closed = await resource.Close!.OnCallAsync!(
-                nm.SystemContext,
+                ByteString.From(s_document)).ConfigureAwait(false);
+            CloseMethodStateResult closed = await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext),
                 resource.Close,
                 resource.NodeId,
-                opened.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                opened.FileHandle).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -359,9 +351,9 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
 
-            WriteMethodStateResult result = await resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, created.ResourceNodeId, 4242u,
-                ByteString.From([1]), CancellationToken.None).ConfigureAwait(false);
+            WriteMethodStateResult result = await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, created.ResourceNodeId, 4242u,
+                ByteString.From([1])).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -379,19 +371,15 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
             await WriteAsync(nm, resource, created, document).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, created.ResourceNodeId, created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, created.ResourceNodeId, created.FileHandle).ConfigureAwait(false);
 
-            OpenMethodStateResult opened = await resource.Open!.OnCallAsync!(
-                nm.SystemContext, resource.Open, created.ResourceNodeId, 1,
-                CancellationToken.None).ConfigureAwait(false);
-            ReadMethodStateResult first = await resource.Read!.OnCallAsync!(
-                nm.SystemContext, resource.Read, created.ResourceNodeId, opened.FileHandle, 3,
-                CancellationToken.None).ConfigureAwait(false);
-            ReadMethodStateResult second = await resource.Read!.OnCallAsync!(
-                nm.SystemContext, resource.Read, created.ResourceNodeId, opened.FileHandle, 3,
-                CancellationToken.None).ConfigureAwait(false);
+            OpenMethodStateResult opened = await resource.Open!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Open, created.ResourceNodeId, 1).ConfigureAwait(false);
+            ReadMethodStateResult first = await resource.Read!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Read, created.ResourceNodeId, opened.FileHandle, 3).ConfigureAwait(false);
+            ReadMethodStateResult second = await resource.Read!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Read, created.ResourceNodeId, opened.FileHandle, 3).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -417,9 +405,8 @@ namespace Opc.Ua.XRegistry.Tests
             // Close only commits a handle that was written to, so write first to reach the
             // fingerprinting step that needs the provider.
             await WriteAsync(nm, resource, created, [1, 2]).ConfigureAwait(false);
-            CloseMethodStateResult closed = await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, created.ResourceNodeId, created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            CloseMethodStateResult closed = await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, created.ResourceNodeId, created.FileHandle).ConfigureAwait(false);
 
             Assert.That(closed.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotSupported));
         }
@@ -479,9 +466,8 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
 
-            OpenMethodStateResult opened = await resource.Open!.OnCallAsync!(
-                nm.SystemContext, resource.Open, created.ResourceNodeId, kWriteMode,
-                CancellationToken.None).ConfigureAwait(false);
+            OpenMethodStateResult opened = await resource.Open!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Open, created.ResourceNodeId, kWriteMode).ConfigureAwait(false);
 
             Assert.That(opened.ServiceResult.StatusCode.Code,
                 Is.EqualTo(StatusCodes.BadNotWritable));
@@ -495,9 +481,8 @@ namespace Opc.Ua.XRegistry.Tests
             (ResourceState resource, CreateResourceMethodStateResult created) =
                 await CreateOpenResourceAsync(nm).ConfigureAwait(false);
 
-            ReadMethodStateResult read = await resource.Read!.OnCallAsync!(
-                nm.SystemContext, resource.Read, created.ResourceNodeId, created.FileHandle + 999, 16,
-                CancellationToken.None).ConfigureAwait(false);
+            ReadMethodStateResult read = await resource.Read!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Read, created.ResourceNodeId, created.FileHandle + 999, 16).ConfigureAwait(false);
 
             Assert.That(read.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -510,9 +495,8 @@ namespace Opc.Ua.XRegistry.Tests
             (ResourceState resource, CreateResourceMethodStateResult created) =
                 await CreateOpenResourceAsync(nm).ConfigureAwait(false);
 
-            ReadMethodStateResult read = await resource.Read!.OnCallAsync!(
-                nm.SystemContext, resource.Read, created.ResourceNodeId, created.FileHandle, 16,
-                CancellationToken.None).ConfigureAwait(false);
+            ReadMethodStateResult read = await resource.Read!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Read, created.ResourceNodeId, created.FileHandle, 16).ConfigureAwait(false);
 
             Assert.That(read.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState),
                 "A handle opened for writing cannot be read from.");
@@ -550,9 +534,8 @@ namespace Opc.Ua.XRegistry.Tests
             (ResourceState resource, CreateResourceMethodStateResult created) =
                 await CreateOpenResourceAsync(nm).ConfigureAwait(false);
 
-            CloseMethodStateResult closed = await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, created.ResourceNodeId, created.FileHandle + 999,
-                CancellationToken.None).ConfigureAwait(false);
+            CloseMethodStateResult closed = await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, created.ResourceNodeId, created.FileHandle + 999).ConfigureAwait(false);
 
             Assert.That(closed.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
         }
@@ -565,8 +548,8 @@ namespace Opc.Ua.XRegistry.Tests
             (ResourceState resource, uint handle) =
                 await WriteAndReopenForReadAsync(nm, s_document).ConfigureAwait(false);
 
-            CloseMethodStateResult closed = await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, handle, CancellationToken.None)
+            CloseMethodStateResult closed = await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, handle)
                 .ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(closed.ServiceResult), Is.True,
@@ -603,9 +586,8 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
             await WriteAsync(nm, resource, created, document).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, created.ResourceNodeId, created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, created.ResourceNodeId, created.FileHandle).ConfigureAwait(false);
             return new NodeId(
                 new XRegistryServerTestHarness.FakeContentIdProvider()
                     .ComputeContentId("application/octet-stream", document),
@@ -618,9 +600,8 @@ namespace Opc.Ua.XRegistry.Tests
             uint handle,
             int length)
         {
-            return resource.Read!.OnCallAsync!(
-                nm.SystemContext, resource.Read, resource.NodeId, handle, length,
-                CancellationToken.None);
+            return resource.Read!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Read, resource.NodeId, handle, length);
         }
 
         /// <summary>
@@ -638,13 +619,11 @@ namespace Opc.Ua.XRegistry.Tests
 
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
             await WriteAsync(nm, resource, created, document).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, created.ResourceNodeId, created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, created.ResourceNodeId, created.FileHandle).ConfigureAwait(false);
 
-            OpenMethodStateResult opened = await resource.Open!.OnCallAsync!(
-                nm.SystemContext, resource.Open, created.ResourceNodeId, kReadMode,
-                CancellationToken.None).ConfigureAwait(false);
+            OpenMethodStateResult opened = await resource.Open!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Open, created.ResourceNodeId, kReadMode).ConfigureAwait(false);
             return (resource, opened.FileHandle);
         }
 
@@ -672,21 +651,19 @@ namespace Opc.Ua.XRegistry.Tests
 
             byte[] longDocument = [1, 2, 3, 4, 5, 6, 7, 8];
             await WriteAsync(nm, resource, created, longDocument).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, created.FileHandle).ConfigureAwait(false);
 
             byte[] shortDocument = [9, 9];
-            OpenMethodStateResult reopened = await resource.Open!.OnCallAsync!(
-                nm.SystemContext, resource.Open, resource.NodeId,
-                kWriteMode | kEraseExistingMode, CancellationToken.None)
+            OpenMethodStateResult reopened = await resource.Open!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Open, resource.NodeId,
+                kWriteMode | kEraseExistingMode)
                 .ConfigureAwait(false);
-            await resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, resource.NodeId, reopened.FileHandle,
-                ByteString.From(shortDocument), CancellationToken.None).ConfigureAwait(false);
-            await resource.Close.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, reopened.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, resource.NodeId, reopened.FileHandle,
+                ByteString.From(shortDocument)).ConfigureAwait(false);
+            await resource.Close.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, reopened.FileHandle).ConfigureAwait(false);
 
             string storeKey = created.ResourceNodeId.ToString()!;
             ByteString stored = await store.ReadAsync(storeKey, 0, int.MaxValue).ConfigureAwait(false);
@@ -737,9 +714,8 @@ namespace Opc.Ua.XRegistry.Tests
                 nm.SystemContext, null!, group, "urn:doc", "1", true, CancellationToken.None)
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(first.ResourceNodeId)!;
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, first.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, first.FileHandle).ConfigureAwait(false);
 
             GetOrCreateResourceMethodStateResult second = await nm.OnGetOrCreateResourceAsync(
                 nm.SystemContext, null!, group, "urn:doc", "1", true, CancellationToken.None)
@@ -768,12 +744,11 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(first.ResourceNodeId)!;
             byte[] document = [1, 2, 3, 4];
-            await resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, resource.NodeId, first.FileHandle,
-                ByteString.From(document), CancellationToken.None).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, first.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, resource.NodeId, first.FileHandle,
+                ByteString.From(document)).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, first.FileHandle).ConfigureAwait(false);
 
             string xidAfterRegister = resource.Xid!.Value;
             NodeId fastPath = new(ByteString.From(document), NamespaceIndex(nm));
@@ -784,9 +759,8 @@ namespace Opc.Ua.XRegistry.Tests
             GetOrCreateResourceMethodStateResult second = await nm.OnGetOrCreateResourceAsync(
                 nm.SystemContext, null!, group, "urn:doc", "1", true, CancellationToken.None)
                 .ConfigureAwait(false);
-            await resource.Close.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, second.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Close.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, second.FileHandle).ConfigureAwait(false);
 
             string storeKey = first.ResourceNodeId.ToString()!;
             ByteString stored = await store.ReadAsync(storeKey, 0, int.MaxValue).ConfigureAwait(false);
@@ -819,12 +793,11 @@ namespace Opc.Ua.XRegistry.Tests
             var resourceB = (ResourceState)nm.Find(b.ResourceNodeId)!;
 
             // Drive resource A's handle through resource B's Methods.
-            WriteMethodStateResult written = await resourceB.Write!.OnCallAsync!(
-                nm.SystemContext, resourceB.Write, resourceB.NodeId, a.FileHandle,
-                ByteString.From([9, 9]), CancellationToken.None).ConfigureAwait(false);
-            CloseMethodStateResult closed = await resourceB.Close!.OnCallAsync!(
-                nm.SystemContext, resourceB.Close, resourceB.NodeId, a.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            WriteMethodStateResult written = await resourceB.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resourceB.Write, resourceB.NodeId, a.FileHandle,
+                ByteString.From([9, 9])).ConfigureAwait(false);
+            CloseMethodStateResult closed = await resourceB.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resourceB.Close, resourceB.NodeId, a.FileHandle).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -865,9 +838,9 @@ namespace Opc.Ua.XRegistry.Tests
             CreateResourceMethodStateResult created,
             byte[] data)
         {
-            return resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, created.ResourceNodeId, created.FileHandle,
-                ByteString.From(data), CancellationToken.None);
+            return resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, created.ResourceNodeId, created.FileHandle,
+                ByteString.From(data));
         }
 
         private static async Task<ResourceState> RegisterVersionAsync(
@@ -887,12 +860,11 @@ namespace Opc.Ua.XRegistry.Tests
                 CancellationToken.None).ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
             await WriteAsync(nm, resource, created, data).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                nm.SystemContext,
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext),
                 resource.Close,
                 resource.NodeId,
-                created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                created.FileHandle).ConfigureAwait(false);
             return resource;
         }
 

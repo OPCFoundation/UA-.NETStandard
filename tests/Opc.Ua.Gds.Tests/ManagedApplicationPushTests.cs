@@ -282,22 +282,22 @@ namespace Opc.Ua.Gds.Tests
                 .ConfigureAwait(false);
             ApplicationConfigurationState node = manager.ApplicationNodes[target.Configuration.ApplicationUri!];
             NodeId group = node.CertificateGroups!.DefaultApplicationGroup!.NodeId;
-            CreateSelfSignedCertificateMethodStateResult created = await node.CreateSelfSignedCertificate!.OnCallAsync!(
-                manager.SystemContext, node.CreateSelfSignedCertificate, node.NodeId,
+            CreateSelfSignedCertificateMethodStateResult created = await node.CreateSelfSignedCertificate!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), node.CreateSelfSignedCertificate, node.NodeId,
                 group, CoreObjectTypeIds.RsaSha256ApplicationCertificateType, "CN=Managed Push Test",
-                ["localhost"], [], 365, 2048, CancellationToken.None).ConfigureAwait(false);
+                ["localhost"], [], 365, 2048).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(created.ServiceResult), Is.True);
 
-            ServiceResult applied = await node.ApplyChanges!.OnCallMethod2Async!(
-                manager.SystemContext, node.ApplyChanges, node.NodeId, [], [], CancellationToken.None)
+            ServiceResult applied = await node.ApplyChanges!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), new MethodCall(node.ApplyChanges, node.NodeId, [], []))
                 .ConfigureAwait(false);
             await manager.DrainPendingApplicationChangesAsync().ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(applied), Is.True);
             Assert.That(target.ActivatedGroups, Is.EqualTo(new[] { group }));
             Assert.That(target.PreviousCertificates, Is.Empty);
-            global::Opc.Ua.GetCertificatesMethodStateResult result = await node.GetCertificates!.OnCallAsync!(
-                manager.SystemContext, node.GetCertificates, node.NodeId, group, CancellationToken.None)
+            global::Opc.Ua.GetCertificatesMethodStateResult result = await node.GetCertificates!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), node.GetCertificates, node.NodeId, group)
                 .ConfigureAwait(false);
             Assert.That(result.Certificates, Has.Count.EqualTo(1));
         }
@@ -324,25 +324,24 @@ namespace Opc.Ua.Gds.Tests
                 .SetRSAKeySize(2048)
                 .CreateForRSA();
             UpdateCertificateMethodStateResult staged =
-                await firstNode.UpdateCertificate!.OnCallAsync!(
-                    manager.SystemContext, firstNode.UpdateCertificate, firstNode.NodeId,
+                await firstNode.UpdateCertificate!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext), firstNode.UpdateCertificate, firstNode.NodeId,
                     group, CoreObjectTypeIds.RsaSha256ApplicationCertificateType,
                     replacement.RawData.ToByteString(), [], "PFX",
-                    replacement.Export(X509ContentType.Pfx).ToByteString(),
-                    CancellationToken.None).ConfigureAwait(false);
+                    replacement.Export(X509ContentType.Pfx).ToByteString()).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(staged.ServiceResult), Is.True);
             Assert.That(first.CurrentThumbprint(), Is.EqualTo(previous));
             Assert.That(group.NamespaceIndex, Is.Not.Zero);
             Assert.That(group, Is.Not.EqualTo(secondNode.CertificateGroups!.DefaultApplicationGroup!.NodeId));
-            ServiceResult otherCancel = await secondNode.CancelChanges!.OnCallMethod2Async!(
-                manager.SystemContext, secondNode.CancelChanges, secondNode.NodeId, [], [],
-                CancellationToken.None).ConfigureAwait(false);
+            ServiceResult otherCancel = await secondNode.CancelChanges!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                new MethodCall(secondNode.CancelChanges, secondNode.NodeId, [], [])).ConfigureAwait(false);
             Assert.That(otherCancel.StatusCode, Is.EqualTo(StatusCodes.BadNothingToDo));
 
-            ServiceResult applied = await firstNode.ApplyChanges!.OnCallMethod2Async!(
-                manager.SystemContext, firstNode.ApplyChanges, firstNode.NodeId, [], [],
-                CancellationToken.None).ConfigureAwait(false);
+            ServiceResult applied = await firstNode.ApplyChanges!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                new MethodCall(firstNode.ApplyChanges, firstNode.NodeId, [], [])).ConfigureAwait(false);
             await manager.DrainPendingApplicationChangesAsync().ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(applied), Is.True);
@@ -353,9 +352,11 @@ namespace Opc.Ua.Gds.Tests
             using var retired = Certificate.FromRawData(first.PreviousCertificates[0].PreviousCertificate);
             Assert.That(retired.Thumbprint, Is.EqualTo(previous));
             Assert.That(second.ActivatedGroups, Is.Empty);
-            global::Opc.Ua.GetCertificatesMethodStateResult certificates = await firstNode.GetCertificates!.OnCallAsync!(
-                manager.SystemContext, firstNode.GetCertificates, firstNode.NodeId, NodeId.Null,
-                CancellationToken.None).ConfigureAwait(false);
+            global::Opc.Ua.GetCertificatesMethodStateResult certificates = await firstNode.GetCertificates!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
+                firstNode.GetCertificates,
+                firstNode.NodeId,
+                NodeId.Null).ConfigureAwait(false);
             Assert.That(certificates.CertificateTypeIds, Has.Count.EqualTo(1));
             Assert.That(certificates.CertificateTypeIds[0],
                 Is.EqualTo(CoreObjectTypeIds.RsaSha256ApplicationCertificateType));
@@ -377,14 +378,14 @@ namespace Opc.Ua.Gds.Tests
             TrustListState trustList = node.CertificateGroups!.DefaultApplicationGroup!.TrustList!;
             using CertificateEntry? peer = second.Configuration.CertificateManager!
                 .AcquireApplicationCertificateByType(CoreObjectTypeIds.RsaSha256ApplicationCertificateType);
-            AddCertificateMethodStateResult staged = await trustList.AddCertificate!.OnCallAsync!(
-                manager.SystemContext, trustList.AddCertificate, trustList.NodeId,
-                peer!.Certificate.RawData.ToByteString(), true, CancellationToken.None).ConfigureAwait(false);
+            AddCertificateMethodStateResult staged = await trustList.AddCertificate!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), trustList.AddCertificate, trustList.NodeId,
+                peer!.Certificate.RawData.ToByteString(), true).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(staged.ServiceResult), Is.True);
             Assert.That(first.TrustEffects, Is.Empty);
 
-            ServiceResult applied = await node.ApplyChanges!.OnCallMethod2Async!(
-                manager.SystemContext, node.ApplyChanges, node.NodeId, [], [], CancellationToken.None)
+            ServiceResult applied = await node.ApplyChanges!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext), new MethodCall(node.ApplyChanges, node.NodeId, [], []))
                 .ConfigureAwait(false);
             await manager.DrainPendingApplicationChangesAsync().ConfigureAwait(false);
 
@@ -414,18 +415,18 @@ namespace Opc.Ua.Gds.Tests
             using CertificateEntry? foreign = second.Configuration.CertificateManager!
                 .AcquireApplicationCertificateByType(CoreObjectTypeIds.RsaSha256ApplicationCertificateType);
             ServiceResultException? uriFailure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await node.UpdateCertificate!.OnCallAsync!(
-                    manager.SystemContext, node.UpdateCertificate, node.NodeId,
+                await node.UpdateCertificate!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext), node.UpdateCertificate, node.NodeId,
                     node.CertificateGroups!.DefaultApplicationGroup!.NodeId,
                     CoreObjectTypeIds.RsaSha256ApplicationCertificateType,
-                    foreign!.Certificate.RawData.ToByteString(), [], string.Empty, ByteString.Empty, CancellationToken.None)
+                    foreign!.Certificate.RawData.ToByteString(), [], string.Empty, ByteString.Empty)
                     .ConfigureAwait(false)).ConfigureAwait(false);
             Assert.That(uriFailure!.StatusCode, Is.EqualTo(StatusCodes.BadCertificateUriInvalid));
             ServiceResultException? groupFailure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await node.GetCertificates!.OnCallAsync!(
-                    manager.SystemContext, node.GetCertificates, node.NodeId,
-                    CoreObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup,
-                    CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+                await node.GetCertificates!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext), node.GetCertificates, node.NodeId,
+                    CoreObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
             Assert.That(groupFailure!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
             Assert.That(first.ActivatedGroups, Is.Empty);
         }
@@ -547,16 +548,20 @@ namespace Opc.Ua.Gds.Tests
                 {
                     var context = ((AsyncCustomNodeManager)old.NodeManager).SystemContext;
                     ApplicationConfigurationFileState originalFile = original.ConfigurationFile!;
-                    OpenMethodStateResult opened = await originalFile.Open!.OnCallAsync!(
-                        context, originalFile.Open, originalFile.NodeId, (byte)OpenFileMode.Read, cancellationToken)
+                    OpenMethodStateResult opened = await originalFile.Open!.OnCall!(
+                        new NodeCallbackContext(context, cancellationToken),
+                        originalFile.Open,
+                        originalFile.NodeId,
+                        (byte)OpenFileMode.Read)
                         .ConfigureAwait(false);
                     Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
 
                     object deviceHandle = (await old.NodeManager.GetManagerHandleAsync(new NodeId(29878u),
                         cancellationToken).ConfigureAwait(false))!;
                     var device = (ProvisionableDeviceState)((NodeHandle)deviceHandle).Node;
-                    Task<ServiceResult> tickets = device.RequestTickets!.OnCallMethod2Async!(
-                        context, device.RequestTickets, device.NodeId, [], [Variant.Null], cancellationToken)
+                    Task<ServiceResult> tickets = ((MethodState)device.RequestTickets!).OnCall!(
+                        new NodeCallbackContext(context, cancellationToken),
+                        new MethodCall(device.RequestTickets, device.NodeId, [], [Variant.Null]))
                         .AsTask();
                     try
                     {
@@ -574,8 +579,11 @@ namespace Opc.Ua.Gds.Tests
                     await WaitForCertificatesStatusAsync(context, original, StatusCodes.Good)
                         .ConfigureAwait(false);
                     Assert.That(lifecycle.Revision, Is.EqualTo(revision));
-                    CloseMethodStateResult closed = await originalFile.Close!.OnCallAsync!(
-                        context, originalFile.Close, originalFile.NodeId, opened.FileHandle, cancellationToken)
+                    CloseMethodStateResult closed = await originalFile.Close!.OnCall!(
+                        new NodeCallbackContext(context, cancellationToken),
+                        originalFile.Close,
+                        originalFile.NodeId,
+                        opened.FileHandle)
                         .ConfigureAwait(false);
                     Assert.That(closed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 }
@@ -603,9 +611,10 @@ namespace Opc.Ua.Gds.Tests
                 Assert.That(successor.NodeId, Is.EqualTo(original.NodeId));
                 Assert.That(successor.ConfigurationFile, Is.Not.SameAs(original.ConfigurationFile));
                 Assert.That(successor.ConfigurationFile!.CurrentVersion!.Value, Is.EqualTo(1u));
-                var certificates = await successor.GetCertificates!.OnCallAsync!(
-                    ((AsyncCustomNodeManager)current.NodeManager).SystemContext,
-                    successor.GetCertificates, successor.NodeId, NodeId.Null, cancellationToken)
+                var certificates = await successor.GetCertificates!.OnCall!(
+                    new NodeCallbackContext(((AsyncCustomNodeManager)current.NodeManager).SystemContext, cancellationToken),
+
+                    successor.GetCertificates, successor.NodeId, NodeId.Null)
                     .ConfigureAwait(false);
                 Assert.That(certificates.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(certificates.Certificates.Count, Is.EqualTo(1));
@@ -641,8 +650,11 @@ namespace Opc.Ua.Gds.Tests
                     StatusCode actual;
                     try
                     {
-                        var result = await node.GetCertificates!.OnCallAsync!(
-                            context, node.GetCertificates, node.NodeId, NodeId.Null, cancellationToken)
+                        var result = await node.GetCertificates!.OnCall!(
+                            new NodeCallbackContext(context, cancellationToken),
+                            node.GetCertificates,
+                            node.NodeId,
+                            NodeId.Null)
                             .ConfigureAwait(false);
                         actual = result.ServiceResult.StatusCode;
                     }
@@ -713,8 +725,8 @@ namespace Opc.Ua.Gds.Tests
             var context = new SessionSystemContext(operation, s_telemetry);
 
             ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await node.GetCertificates!.OnCallAsync!(
-                    context, node.GetCertificates, node.NodeId, NodeId.Null, CancellationToken.None)
+                await node.GetCertificates!.OnCall!(
+                    new NodeCallbackContext(context), node.GetCertificates, node.NodeId, NodeId.Null)
                     .ConfigureAwait(false)).ConfigureAwait(false);
 
             StatusCode expectedStatus = mode == MessageSecurityMode.None
@@ -771,11 +783,11 @@ namespace Opc.Ua.Gds.Tests
                     .ConfigureAwait(false);
                 ApplicationConfigurationState node = manager.ApplicationNodes[target.Configuration.ApplicationUri!];
                 Assert.That(node.Parent, Is.SameAs(device));
-                Assert.That(node.UpdateCertificate!.OnCallAsync, Is.Not.Null);
-                Assert.That(node.CertificateGroups!.DefaultApplicationGroup!.TrustList!.Open!.OnCallAsync, Is.Not.Null);
+                Assert.That(node.UpdateCertificate!.OnCall, Is.Not.Null);
+                Assert.That(node.CertificateGroups!.DefaultApplicationGroup!.TrustList!.Open!.OnCall, Is.Not.Null);
                 Assert.That(references[device.NodeId], Has.Count.EqualTo(1));
-                global::Opc.Ua.GetCertificatesMethodStateResult result = await node.GetCertificates!.OnCallAsync!(
-                    manager.SystemContext, node.GetCertificates, node.NodeId, NodeId.Null, CancellationToken.None)
+                global::Opc.Ua.GetCertificatesMethodStateResult result = await node.GetCertificates!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext), node.GetCertificates, node.NodeId, NodeId.Null)
                     .ConfigureAwait(false);
                 Assert.That(result.Certificates, Has.Count.EqualTo(1));
                 security.Verify(s => s.RequireInstalledRegistrarAsync(
@@ -806,16 +818,16 @@ namespace Opc.Ua.Gds.Tests
             TrustListState trust = node.CertificateGroups!.DefaultApplicationGroup!.TrustList!;
 
             ServiceResultException? certificates = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await node.GetCertificates!.OnCallAsync!(
-                    manager.SystemContext, node.GetCertificates, node.NodeId, NodeId.Null, CancellationToken.None)
+                await node.GetCertificates!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext), node.GetCertificates, node.NodeId, NodeId.Null)
                     .ConfigureAwait(false)).ConfigureAwait(false);
             ServiceResultException? rejected = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await node.GetRejectedList!.OnCallAsync!(
-                    manager.SystemContext, node.GetRejectedList, node.NodeId, CancellationToken.None)
+                await node.GetRejectedList!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext), node.GetRejectedList, node.NodeId)
                     .ConfigureAwait(false)).ConfigureAwait(false);
             ServiceResultException? opened = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await trust.Open!.OnCallAsync!(
-                    manager.SystemContext, trust.Open, trust.NodeId, (byte)OpenFileMode.Read, CancellationToken.None)
+                await trust.Open!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext), trust.Open, trust.NodeId, (byte)OpenFileMode.Read)
                     .ConfigureAwait(false)).ConfigureAwait(false);
 
             Assert.That(certificates!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -849,8 +861,8 @@ namespace Opc.Ua.Gds.Tests
                 await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                     .ConfigureAwait(false);
                 ApplicationConfigurationState node = manager.ApplicationNodes[target.Configuration.ApplicationUri!];
-                Task<global::Opc.Ua.GetCertificatesMethodStateResult> read = node.GetCertificates!.OnCallAsync!(
-                    manager.SystemContext, node.GetCertificates, node.NodeId, NodeId.Null, CancellationToken.None)
+                Task<global::Opc.Ua.GetCertificatesMethodStateResult> read = node.GetCertificates!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext), node.GetCertificates, node.NodeId, NodeId.Null)
                     .AsTask();
                 await entered.Task.ConfigureAwait(false);
                 Task disposal = manager.DisposeAsync().AsTask();
@@ -859,8 +871,8 @@ namespace Opc.Ua.Gds.Tests
                 await read.ConfigureAwait(false);
                 await disposal.ConfigureAwait(false);
                 ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                    await node.GetCertificates.OnCallAsync!(
-                        manager.SystemContext, node.GetCertificates, node.NodeId, NodeId.Null, CancellationToken.None)
+                    await node.GetCertificates.OnCall!(
+                        new NodeCallbackContext(manager.SystemContext), node.GetCertificates, node.NodeId, NodeId.Null)
                         .ConfigureAwait(false)).ConfigureAwait(false);
                 Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadShutdown));
             }
@@ -906,14 +918,15 @@ namespace Opc.Ua.Gds.Tests
                 ApplicationConfigurationState node = manager.ApplicationNodes[target.Configuration.ApplicationUri!];
                 NodeId group = node.CertificateGroups!.DefaultApplicationGroup!.NodeId;
                 CreateSelfSignedCertificateMethodStateResult created =
-                    await node.CreateSelfSignedCertificate!.OnCallAsync!(
-                        manager.SystemContext, node.CreateSelfSignedCertificate, node.NodeId,
+                    await node.CreateSelfSignedCertificate!.OnCall!(
+                        new NodeCallbackContext(manager.SystemContext), node.CreateSelfSignedCertificate, node.NodeId,
                         group, CoreObjectTypeIds.RsaSha256ApplicationCertificateType, "CN=Managed Push Test",
-                        ["localhost"], [], 365, 2048, CancellationToken.None).ConfigureAwait(false);
+                        ["localhost"], [], 365, 2048).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(created.ServiceResult), Is.True);
 
-                ServiceResult applied = await node.ApplyChanges!.OnCallMethod2Async!(
-                    manager.SystemContext, node.ApplyChanges, node.NodeId, [], [], CancellationToken.None)
+                ServiceResult applied = await node.ApplyChanges!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
+                    new MethodCall(node.ApplyChanges, node.NodeId, [], []))
                     .ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(applied), Is.True);
                 await manager.DisposeAsync().ConfigureAwait(false);
@@ -959,13 +972,14 @@ namespace Opc.Ua.Gds.Tests
             {
                 NodeId group = node.CertificateGroups!.DefaultApplicationGroup!.NodeId;
                 CreateSelfSignedCertificateMethodStateResult created =
-                    await node.CreateSelfSignedCertificate!.OnCallAsync!(
-                        manager.SystemContext, node.CreateSelfSignedCertificate, node.NodeId,
+                    await node.CreateSelfSignedCertificate!.OnCall!(
+                        new NodeCallbackContext(manager.SystemContext), node.CreateSelfSignedCertificate, node.NodeId,
                         group, CoreObjectTypeIds.RsaSha256ApplicationCertificateType, "CN=Managed Push Test",
-                        ["localhost"], [], 365, 2048, CancellationToken.None).ConfigureAwait(false);
+                        ["localhost"], [], 365, 2048).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(created.ServiceResult), Is.True);
-                ServiceResult applied = await node.ApplyChanges!.OnCallMethod2Async!(
-                    manager.SystemContext, node.ApplyChanges, node.NodeId, [], [], CancellationToken.None)
+                ServiceResult applied = await node.ApplyChanges!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
+                    new MethodCall(node.ApplyChanges, node.NodeId, [], []))
                     .ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(applied), Is.True);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -1375,9 +1389,12 @@ namespace Opc.Ua.Gds.Tests
                 fileProvider.Verify(provider => provider.RevertPendingUpdateAsync(
                     updateId, It.IsAny<CancellationToken>()), state == "expired" ? Times.Once() : Times.Never());
 
-                ConfigurationFileConfirmUpdateMethodStateResult confirmation = await file.ConfirmUpdate!.OnCallAsync!(
-                    ((AsyncCustomNodeManager)manager).SystemContext, file.ConfirmUpdate, file.NodeId,
-                    updateId, CancellationToken.None).ConfigureAwait(false);
+                ConfigurationFileConfirmUpdateMethodStateResult confirmation = await file.ConfirmUpdate!.OnCall!(
+                    new NodeCallbackContext(((AsyncCustomNodeManager)manager).SystemContext),
+                    file.ConfirmUpdate,
+                    file.NodeId,
+
+                    updateId).ConfigureAwait(false);
                 Assert.That(confirmation.ServiceResult.StatusCode,
                     Is.EqualTo(state == "expired" ? StatusCodes.BadInvalidArgument : StatusCodes.Good));
                 fileProvider.Verify(provider => provider.ConfirmPendingUpdateAsync(
@@ -1427,23 +1444,26 @@ namespace Opc.Ua.Gds.Tests
                 ApplicationConfigurationFileState file = application.ConfigurationFile!;
                 ServerSystemContext context = ((AsyncCustomNodeManager)manager).SystemContext;
                 ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                    await file.Open!.OnCallAsync!(context, file.Open, file.NodeId, (byte)OpenFileMode.Read,
-                        CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+                    await file.Open!.OnCall!(
+                        new NodeCallbackContext(context), file.Open, file.NodeId, (byte)OpenFileMode.Read)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
                 Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 fileProvider.Verify(provider => provider.ReadConfigurationAsync(
                     It.IsAny<CancellationToken>()), Times.Never);
                 security.Setup(value => value.RequireInstalledRegistrarAsync(
                     It.IsAny<ISystemContext>(), It.IsAny<CancellationToken>())).Returns(default(ValueTask));
-                OpenMethodStateResult opened = await file.Open!.OnCallAsync!(
-                    context, file.Open, file.NodeId, (byte)(OpenFileMode.Read | OpenFileMode.Write),
-                    CancellationToken.None).ConfigureAwait(false);
+                OpenMethodStateResult opened = await file.Open!.OnCall!(
+                    new NodeCallbackContext(context),
+                    file.Open,
+                    file.NodeId,
+                    (byte)(OpenFileMode.Read | OpenFileMode.Write)).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(opened.ServiceResult), Is.True);
                 operations.Revoked = true;
 
                 ServiceResultException? revoked = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                    await file.Write!.OnCallAsync!(
-                        context, file.Write, file.NodeId, opened.FileHandle,
-                        ByteString.From(new byte[] { 1 }), CancellationToken.None).ConfigureAwait(false))
+                    await file.Write!.OnCall!(
+                        new NodeCallbackContext(context), file.Write, file.NodeId, opened.FileHandle,
+                        ByteString.From(new byte[] { 1 })).ConfigureAwait(false))
                     .ConfigureAwait(false);
                 Assert.That(revoked!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
                 fileProvider.Verify(provider => provider.BeginUpdateAsync(

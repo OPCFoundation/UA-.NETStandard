@@ -33,8 +33,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             harness.Session.SetupGet(value => value.IsClosing).Returns(!expired);
             harness.Session.SetupGet(value => value.HasExpired).Returns(expired);
 
-            OpenMethodStateResult result = await harness.File.Open!.OnCallAsync!(
-                harness.Context, harness.File.Open, harness.File.NodeId, 1, CancellationToken.None)
+            OpenMethodStateResult result = await harness.File.Open!.OnCall!(
+                new NodeCallbackContext(harness.Context),
+                harness.File.Open, harness.File.NodeId, 1)
                 .ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadSessionClosed));
@@ -63,8 +64,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
                     entered.TrySetResult(true);
                     return new ValueTask<Stream>(release.Task);
                 });
-            Task<OpenMethodStateResult> pending = harness.File.Open!.OnCallAsync!(
-                harness.Context, harness.File.Open, harness.File.NodeId, 1, cancellation.Token).AsTask();
+            Task<OpenMethodStateResult> pending = harness.File.Open!.OnCall!(
+                new NodeCallbackContext(harness.Context, cancellation.Token),
+                harness.File.Open, harness.File.NodeId, 1).AsTask();
             using var stream = new MemoryStream([1, 2, 3], writable: false);
             try
             {
@@ -110,8 +112,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
                     .Returns(() => new ValueTask<Stream>(new MemoryStream([4, 5, 6], writable: false)));
                 uint handle = await FileReadRegressionTests.OpenAsync(harness.File, harness.Context)
                     .ConfigureAwait(false);
-                ReadMethodStateResult read = await harness.File.Read!.OnCallAsync!(
-                    harness.Context, harness.File.Read, harness.File.NodeId, handle, 3, CancellationToken.None)
+                ReadMethodStateResult read = await harness.File.Read!.OnCall!(
+                    new NodeCallbackContext(harness.Context),
+                    harness.File.Read, harness.File.NodeId, handle, 3)
                     .ConfigureAwait(false);
                 Assert.That(read.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(read.Data.ToArray(), Is.EqualTo(new byte[] { 4, 5, 6 }));
@@ -138,13 +141,15 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 harness.Session.Object, SessionEventReason.Closing);
 
             harness.Context.SessionId = harness.Session.Object.Id;
-            ReadMethodStateResult expired = await harness.File.Read!.OnCallAsync!(
-                harness.Context, harness.File.Read, harness.File.NodeId, expiredHandle, 1, CancellationToken.None)
+            ReadMethodStateResult expired = await harness.File.Read!.OnCall!(
+                new NodeCallbackContext(harness.Context),
+                harness.File.Read, harness.File.NodeId, expiredHandle, 1)
                 .ConfigureAwait(false);
             Assert.That(expired.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
             harness.Context.SessionId = harness.OtherSession.Object.Id;
-            ReadMethodStateResult surviving = await harness.File.Read!.OnCallAsync!(
-                harness.Context, harness.File.Read, harness.File.NodeId, survivingHandle, 3, CancellationToken.None)
+            ReadMethodStateResult surviving = await harness.File.Read!.OnCall!(
+                new NodeCallbackContext(harness.Context),
+                harness.File.Read, harness.File.NodeId, survivingHandle, 3)
                 .ConfigureAwait(false);
             Assert.That(surviving.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(surviving.Data.ToArray(), Is.EqualTo(new byte[] { 1, 2, 3 }));
@@ -164,8 +169,9 @@ namespace Opc.Ua.Server.Tests.FileSystem
             harness.Provider.Setup(value => value.OpenReadAsync("program", It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<Stream>(stream));
             uint id = await FileReadRegressionTests.OpenAsync(harness.File, harness.Context).ConfigureAwait(false);
-            Task<ReadMethodStateResult> read = harness.File.Read!.OnCallAsync!(
-                harness.Context, harness.File.Read, harness.File.NodeId, id, 1, CancellationToken.None).AsTask();
+            Task<ReadMethodStateResult> read = harness.File.Read!.OnCall!(
+                new NodeCallbackContext(harness.Context),
+                harness.File.Read, harness.File.NodeId, id, 1).AsTask();
             try
             {
                 await harness.Binding.DisposeAsync().ConfigureAwait(false);

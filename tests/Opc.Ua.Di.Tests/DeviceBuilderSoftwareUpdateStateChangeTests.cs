@@ -244,19 +244,12 @@ namespace Opc.Ua.Di.Tests
             NodeId objectId,
             ArrayOf<Variant> inputs)
         {
-            var outputs = new List<Variant>();
-            if (method.OnCallMethod2Async is not null)
+            if (method.OnCall is null)
             {
-                return await method.OnCallMethod2Async(
-                    null!, method, objectId, inputs, outputs,
-                    CancellationToken.None).ConfigureAwait(false);
+                return ServiceResult.Good;
             }
-            if (method.OnCallMethod2 is not null)
-            {
-                return method.OnCallMethod2(
-                    null!, method, objectId, inputs, outputs);
-            }
-            return ServiceResult.Good;
+            return await method.InvokeOnCallAsync(
+                Moq.Mock.Of<ISystemContext>(), objectId, inputs).ConfigureAwait(false);
         }
     }
 }

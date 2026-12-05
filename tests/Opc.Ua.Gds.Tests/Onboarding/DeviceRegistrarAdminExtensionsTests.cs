@@ -308,12 +308,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             }
             registrar.BindToTicketStore(store.Object, AcceptTickets());
             MethodState method = remove ? registrar.UnregisterTickets! : registrar.RegisterTickets!;
-            List<Variant> outputs = [Variant.Null];
+            Variant[] outputs = [Variant.Null];
             ArrayOf<string> tickets = ["before", "cancelled", "after"];
 
             OperationCanceledException? error = await Assert.ThrowsAsync<OperationCanceledException>(
-                async () => await method.OnCallMethod2Async!(
-                    context, method, registrar.NodeId, [Variant.From(tickets)], outputs, cancellation.Token)
+                async () => await method.OnCall!(
+                    new NodeCallbackContext(context, cancellation.Token),
+                    new MethodCall(method, registrar.NodeId, [Variant.From(tickets)], outputs))
                     .ConfigureAwait(false));
 
             Assert.That(error!.CancellationToken, Is.EqualTo(cancellation.Token));
@@ -353,11 +354,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var validator = new Mock<IOnboardingTicketValidator>(MockBehavior.Strict);
             registrar.BindToTicketStore(store.Object, validator.Object);
             MethodState method = remove ? registrar.UnregisterTickets! : registrar.RegisterTickets!;
-            List<Variant> outputs = [Variant.Null];
+            Variant[] outputs = [Variant.Null];
 
-            ServiceResult result = await method.OnCallMethod2Async!(
-                context, method, registrar.NodeId,
-                [Variant.From(ArrayOf<string>.Empty), Variant.Null], outputs, CancellationToken.None)
+            ServiceResult result = await method.OnCall!(
+                new NodeCallbackContext(context),
+                new MethodCall(method, registrar.NodeId, [Variant.From(ArrayOf<string>.Empty), Variant.Null], outputs))
                 .ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadTooManyArguments));
@@ -386,17 +387,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             registrar.BindToTicketStore(store.Object, AcceptTickets());
             using var cts = new CancellationTokenSource();
             cts.Cancel();
-            List<Variant> outputs = [Variant.Null];
+            Variant[] outputs = [Variant.Null];
             ArrayOf<string> tickets = ["ticket"];
 
             await Assert.ThrowsAsync<OperationCanceledException>(
-                async () => await registrar.RegisterTickets!.OnCallMethod2Async!(
-                    context,
-                    registrar.RegisterTickets,
-                    registrar.NodeId,
-                    [Variant.From(tickets)],
-                    outputs,
-                    cts.Token).ConfigureAwait(false));
+                async () => await ((MethodState)registrar.RegisterTickets!).OnCall!(
+                    new NodeCallbackContext(context, cts.Token),
+                    new MethodCall(registrar.RegisterTickets, registrar.NodeId, [Variant.From(tickets)], outputs))
+                    .ConfigureAwait(false));
         }
 
         [TestCase(false)]

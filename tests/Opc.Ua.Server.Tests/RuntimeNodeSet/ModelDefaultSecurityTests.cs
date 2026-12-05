@@ -90,13 +90,11 @@ namespace Opc.Ua.Server.Tests
             BaseVariableState variable = await ImportModelPolicyVariableAsync(manager, restriction)
                 .ConfigureAwait(false);
             int reads = 0;
-            variable.OnReadValue = (ISystemContext _, NodeState _, NumericRange _, QualifiedName _,
-                ref Variant value, ref StatusCode status, ref DateTimeUtc timestamp) =>
+            variable.ValueSource = new CallbackValueSource((_, _, _) =>
             {
                 reads++;
-                value = new Variant(42);
-                return ServiceResult.Good;
-            };
+                return new ValueTask<ValueReadResult>(new Variant(42));
+            });
 
             using OperationContext actor = ModelPolicyActor(ObjectIds.WellKnownRole_SecurityAdmin, mode);
             DataValue result = await ReadModelPolicyValueAsync(dispatcher, actor, variable.NodeId)

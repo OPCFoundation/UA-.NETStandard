@@ -117,11 +117,11 @@ namespace Opc.Ua.AutoID.Tests
                     vendor = new BaseDataVariableState(parent);
                     vendor.Create(context, NodeId.Null, m_fixture.Name("Power"), new LocalizedText("Power"), true);
                     vendor.AccessLevel = vendor.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-                    vendor.OnWriteValueAsync = (ctx, node, range, value, ct) =>
+                    vendor.ValueSource = new CallbackValueSource(null, (ctx, node, request) =>
                     {
                         writes++;
                         return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-                    };
+                    });
                     parent.AddChild(vendor);
                 })
                 .WithScanWritePermissions([new RolePermissionType
@@ -130,7 +130,7 @@ namespace Opc.Ua.AutoID.Tests
                     Permissions = (uint)(PermissionType.Browse | PermissionType.Read | PermissionType.Write)
                 }])
                 .BuildAsync().ConfigureAwait(false);
-            await vendor!.OnWriteValueAsync!(m_fixture.Context, vendor, default, Variant.From(10), default);
+            await vendor!.InvokeWriteAsync(m_fixture.Context, vendor!, default, Variant.From(10), default);
             Assert.Multiple(() =>
             {
                 Assert.That(vendor!.NodeId.IsNull, Is.False);
@@ -295,7 +295,7 @@ namespace Opc.Ua.AutoID.Tests
                     await WriteAsync(reader.Device.ScanActive!, Variant.From(false));
                     using var cancelled = new CancellationTokenSource();
                     cancelled.Cancel();
-                    await Assert.ThatAsync(async () => await Parameter(reader, "Cycles").OnWriteValueAsync!(
+                    await Assert.ThatAsync(async () => await Parameter(reader, "Cycles").InvokeWriteAsync(
                         m_fixture.Context, Parameter(reader, "Cycles"), default, Variant.From(9), cancelled.Token),
                         Throws.InstanceOf<OperationCanceledException>());
                     Assert.That(provider.Parameters.Cycles, Is.EqualTo(7));
@@ -381,8 +381,8 @@ namespace Opc.Ua.AutoID.Tests
         {
             (AutoIdReader reader, ParameterProvider provider) = await CreateAsync().ConfigureAwait(false);
             var owner = new TestSessionContext(m_fixture.Context, new NodeId(91));
-            ScanStartMethodStateResult started = await reader.Device.ScanStart!.OnCallAsync!(
-                owner, reader.Device.ScanStart, reader.NodeId, new ScanSettings(), default);
+            ScanStartMethodStateResult started = await reader.Device.ScanStart!.OnCall!(
+                new NodeCallbackContext(owner), reader.Device.ScanStart, reader.NodeId, new ScanSettings());
             Assert.That(ServiceResult.IsGood(started.ServiceResult), Is.True);
             await WriteAsync(reader.Device.ScanActive!, Variant.From(true));
             await reader.OnSessionClosingAsync(new NodeId(91), default);
@@ -393,11 +393,11 @@ namespace Opc.Ua.AutoID.Tests
                 Assert.That(reader.Device.ScanActive!.Value, Is.False);
             });
             await WriteAsync(reader.Device.ScanActive!, Variant.From(true));
-            ScanStartMethodStateResult competing = await reader.Device.ScanStart.OnCallAsync(
-                owner, reader.Device.ScanStart, reader.NodeId, new ScanSettings(), default);
+            ScanStartMethodStateResult competing = await reader.Device.ScanStart.OnCall!(
+                new NodeCallbackContext(owner), reader.Device.ScanStart, reader.NodeId, new ScanSettings());
             Assert.That(competing.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
-            await reader.Device.ScanStop!.OnCallMethod2Async!(
-                owner, reader.Device.ScanStop, reader.NodeId, default, [], default);
+            await reader.Device.ScanStop!.OnCall!(
+                new NodeCallbackContext(owner), new MethodCall(reader.Device.ScanStop, reader.NodeId, default, []));
             Assert.That(reader.Device.ScanActive!.Value, Is.False);
         }
 
@@ -460,7 +460,7 @@ namespace Opc.Ua.AutoID.Tests
             (AutoIdReader reader, ParameterProvider provider) = await CreateAsync().ConfigureAwait(false);
             BaseVariableState cycles = Parameter(reader, "Cycles");
             ServiceResult wrongType = await WriteAsync(cycles, Variant.From("wrong"));
-            AttributeWriteResult range = await cycles.OnWriteValueAsync!(
+            AttributeWriteResult range = await cycles.InvokeWriteAsync(
                 m_fixture.Context, cycles, new NumericRange(0), Variant.From(1), default);
             cycles.UserAccessLevel = AccessLevels.CurrentRead;
             ServiceResult denied = await cycles.WriteAttributeAsync(
@@ -505,7 +505,7 @@ namespace Opc.Ua.AutoID.Tests
         private async ValueTask<ServiceResult> WriteAsync(
             BaseVariableState variable, Variant value, ISystemContext? context = null)
         {
-            AttributeWriteResult result = await variable.OnWriteValueAsync!(
+            AttributeWriteResult result = await variable.InvokeWriteAsync(
                 context ?? m_fixture.Context, variable, default, value, default).ConfigureAwait(false);
             if (ServiceResult.IsGood(result.Result))
             {

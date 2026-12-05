@@ -74,12 +74,11 @@ namespace Opc.Ua.Robotics.Tests
                 "RequestControl",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.RequestControl!.OnCallAsync, Is.Not.Null);
-                    RequestControlMethodStateResult result = await controller.RequestControl.OnCallAsync!(
-                        context,
+                    Assert.That(controller.RequestControl!.OnCall, Is.Not.Null);
+                    RequestControlMethodStateResult result = await controller.RequestControl.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.RequestControl,
-                        controller.NodeId,
-                        CancellationToken.None).ConfigureAwait(false);
+                        controller.NodeId).ConfigureAwait(false);
                     return (result.ServiceResult, 2);
                 },
                 controller => controller.RequestControl!.OutputArguments!.Value.Count);
@@ -87,15 +86,13 @@ namespace Opc.Ua.Robotics.Tests
                 "ReleaseControl",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.ReleaseControl!.OnCallMethod2Async, Is.Not.Null);
+                    Assert.That(controller.ReleaseControl!.OnCall, Is.Not.Null);
                     var outputs = new List<Variant>();
-                    ServiceResult result = await controller.ReleaseControl.OnCallMethod2Async!(
+                    ServiceResult result = await controller.ReleaseControl.InvokeOnCallAsync(
                         context,
-                        controller.ReleaseControl,
                         controller.NodeId,
                         [],
-                        outputs,
-                        CancellationToken.None).ConfigureAwait(false);
+                        outputs).ConfigureAwait(false);
                     return (result, outputs.Count);
                 },
                 controller => controller.ReleaseControl!.OutputArguments!.Value.Count);
@@ -103,13 +100,12 @@ namespace Opc.Ua.Robotics.Tests
                 "SubmitIntent",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.SubmitIntent!.OnCallAsync, Is.Not.Null);
-                    SubmitIntentMethodStateResult result = await controller.SubmitIntent.OnCallAsync!(
-                        context,
+                    Assert.That(controller.SubmitIntent!.OnCall, Is.Not.Null);
+                    SubmitIntentMethodStateResult result = await controller.SubmitIntent.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.SubmitIntent,
                         controller.NodeId,
-                        Move(),
-                        CancellationToken.None).ConfigureAwait(false);
+                        Move()).ConfigureAwait(false);
                     return (result.ServiceResult, 5);
                 },
                 controller => controller.SubmitIntent!.OutputArguments!.Value.Count);
@@ -117,14 +113,13 @@ namespace Opc.Ua.Robotics.Tests
                 "CancelIntent",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.CancelIntent!.OnCallAsync, Is.Not.Null);
-                    CancelIntentMethodStateResult result = await controller.CancelIntent.OnCallAsync!(
-                        context,
+                    Assert.That(controller.CancelIntent!.OnCall, Is.Not.Null);
+                    CancelIntentMethodStateResult result = await controller.CancelIntent.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.CancelIntent,
                         controller.NodeId,
                         "missing",
-                        StopModeEnum.OnPath,
-                        CancellationToken.None).ConfigureAwait(false);
+                        StopModeEnum.OnPath).ConfigureAwait(false);
                     return (result.ServiceResult, 1);
                 },
                 controller => controller.CancelIntent!.OutputArguments!.Value.Count);
@@ -132,13 +127,12 @@ namespace Opc.Ua.Robotics.Tests
                 "CancelAll",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.CancelAll!.OnCallAsync, Is.Not.Null);
-                    CancelAllMethodStateResult result = await controller.CancelAll.OnCallAsync!(
-                        context,
+                    Assert.That(controller.CancelAll!.OnCall, Is.Not.Null);
+                    CancelAllMethodStateResult result = await controller.CancelAll.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.CancelAll,
                         controller.NodeId,
-                        StopModeEnum.OnPath,
-                        CancellationToken.None).ConfigureAwait(false);
+                        StopModeEnum.OnPath).ConfigureAwait(false);
                     return (result.ServiceResult, 1);
                 },
                 controller => controller.CancelAll!.OutputArguments!.Value.Count);
@@ -146,12 +140,11 @@ namespace Opc.Ua.Robotics.Tests
                 "Pause",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.Pause!.OnCallAsync, Is.Not.Null);
-                    PauseMethodStateResult result = await controller.Pause.OnCallAsync!(
-                        context,
+                    Assert.That(controller.Pause!.OnCall, Is.Not.Null);
+                    PauseMethodStateResult result = await controller.Pause.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.Pause,
-                        controller.NodeId,
-                        CancellationToken.None).ConfigureAwait(false);
+                        controller.NodeId).ConfigureAwait(false);
                     return (result.ServiceResult, 1);
                 },
                 controller => controller.Pause!.OutputArguments!.Value.Count);
@@ -159,12 +152,11 @@ namespace Opc.Ua.Robotics.Tests
                 "Resume",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.Resume!.OnCallAsync, Is.Not.Null);
-                    ResumeMethodStateResult result = await controller.Resume.OnCallAsync!(
-                        context,
+                    Assert.That(controller.Resume!.OnCall, Is.Not.Null);
+                    ResumeMethodStateResult result = await controller.Resume.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.Resume,
-                        controller.NodeId,
-                        CancellationToken.None).ConfigureAwait(false);
+                        controller.NodeId).ConfigureAwait(false);
                     return (result.ServiceResult, 1);
                 },
                 controller => controller.Resume!.OutputArguments!.Value.Count);
@@ -172,13 +164,12 @@ namespace Opc.Ua.Robotics.Tests
                 "Retry",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.Retry!.OnCallAsync, Is.Not.Null);
-                    RetryMethodStateResult result = await controller.Retry.OnCallAsync!(
-                        context,
+                    Assert.That(controller.Retry!.OnCall, Is.Not.Null);
+                    RetryMethodStateResult result = await controller.Retry.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.Retry,
                         controller.NodeId,
-                        "missing",
-                        CancellationToken.None).ConfigureAwait(false);
+                        "missing").ConfigureAwait(false);
                     return (result.ServiceResult, 4);
                 },
                 controller => controller.Retry!.OutputArguments!.Value.Count);
@@ -186,13 +177,12 @@ namespace Opc.Ua.Robotics.Tests
                 "SubmitMission",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.SubmitMission!.OnCallAsync, Is.Not.Null);
-                    SubmitMissionMethodStateResult result = await controller.SubmitMission.OnCallAsync!(
-                        context,
+                    Assert.That(controller.SubmitMission!.OnCall, Is.Not.Null);
+                    SubmitMissionMethodStateResult result = await controller.SubmitMission.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.SubmitMission,
                         controller.NodeId,
-                        new MissionDataType { MissionId = Guid.NewGuid().ToString("N") },
-                        CancellationToken.None).ConfigureAwait(false);
+                        new MissionDataType { MissionId = Guid.NewGuid().ToString("N") }).ConfigureAwait(false);
                     return (result.ServiceResult, 5);
                 },
                 controller => controller.SubmitMission!.OutputArguments!.Value.Count);
@@ -200,15 +190,14 @@ namespace Opc.Ua.Robotics.Tests
                 "UpdateMission",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.UpdateMission!.OnCallAsync, Is.Not.Null);
-                    UpdateMissionMethodStateResult result = await controller.UpdateMission.OnCallAsync!(
-                        context,
+                    Assert.That(controller.UpdateMission!.OnCall, Is.Not.Null);
+                    UpdateMissionMethodStateResult result = await controller.UpdateMission.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.UpdateMission,
                         controller.NodeId,
                         "missing",
                         1,
-                        [],
-                        CancellationToken.None).ConfigureAwait(false);
+                        []).ConfigureAwait(false);
                     return (result.ServiceResult, 2);
                 },
                 controller => controller.UpdateMission!.OutputArguments!.Value.Count);
@@ -216,14 +205,13 @@ namespace Opc.Ua.Robotics.Tests
                 "CancelMission",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.CancelMission!.OnCallAsync, Is.Not.Null);
-                    CancelMissionMethodStateResult result = await controller.CancelMission.OnCallAsync!(
-                        context,
+                    Assert.That(controller.CancelMission!.OnCall, Is.Not.Null);
+                    CancelMissionMethodStateResult result = await controller.CancelMission.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.CancelMission,
                         controller.NodeId,
                         "missing",
-                        StopModeEnum.OnPath,
-                        CancellationToken.None).ConfigureAwait(false);
+                        StopModeEnum.OnPath).ConfigureAwait(false);
                     return (result.ServiceResult, 1);
                 },
                 controller => controller.CancelMission!.OutputArguments!.Value.Count);
@@ -231,14 +219,13 @@ namespace Opc.Ua.Robotics.Tests
                 "OpenRealTimeChannel",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.OpenRealTimeChannel!.OnCallAsync, Is.Not.Null);
-                    OpenRealTimeChannelMethodStateResult result = await controller.OpenRealTimeChannel.OnCallAsync!(
-                        context,
+                    Assert.That(controller.OpenRealTimeChannel!.OnCall, Is.Not.Null);
+                    OpenRealTimeChannelMethodStateResult result = await controller.OpenRealTimeChannel.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.OpenRealTimeChannel,
                         controller.NodeId,
                         "test-channel",
-                        10.0,
-                        CancellationToken.None).ConfigureAwait(false);
+                        10.0).ConfigureAwait(false);
                     return (result.ServiceResult, 5);
                 },
                 controller => controller.OpenRealTimeChannel!.OutputArguments!.Value.Count);
@@ -246,13 +233,12 @@ namespace Opc.Ua.Robotics.Tests
                 "CloseRealTimeChannel",
                 async (controller, context) =>
                 {
-                    Assert.That(controller.CloseRealTimeChannel!.OnCallAsync, Is.Not.Null);
-                    CloseRealTimeChannelMethodStateResult result = await controller.CloseRealTimeChannel.OnCallAsync!(
-                        context,
+                    Assert.That(controller.CloseRealTimeChannel!.OnCall, Is.Not.Null);
+                    CloseRealTimeChannelMethodStateResult result = await controller.CloseRealTimeChannel.OnCall!(
+                        new NodeCallbackContext(context),
                         controller.CloseRealTimeChannel,
                         controller.NodeId,
-                        "test-channel",
-                        CancellationToken.None).ConfigureAwait(false);
+                        "test-channel").ConfigureAwait(false);
                     return (result.ServiceResult, 1);
                 },
                 controller => controller.CloseRealTimeChannel!.OutputArguments!.Value.Count);

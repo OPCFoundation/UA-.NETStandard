@@ -380,9 +380,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
                         It.IsAny<SessionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
                         It.IsAny<SessionSecurityDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(() => new ValueTask<NodeId>(new NodeId((uint)Interlocked.Increment(ref nextSession), 1)));
                 m_server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);

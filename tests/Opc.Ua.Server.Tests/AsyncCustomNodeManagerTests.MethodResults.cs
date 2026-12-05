@@ -36,11 +36,11 @@ namespace Opc.Ua.Server.Tests
                 BrowseName = new QualifiedName("LegacyCall", ns)
             };
             int calls = 0;
-            method.OnCallMethod2 = (_, _, _, _, _) =>
+            method.OnCall = MethodCall.FromSync((_, _) =>
             {
                 calls++;
                 return null!;
-            };
+            });
             owner.AddChild(method);
             await manager.AddNodeAsync(context, NodeId.Null, owner).ConfigureAwait(false);
             using var operation = new OperationContext(Mock.Of<ISession>(), DiagnosticsMasks.None);
@@ -109,11 +109,11 @@ namespace Opc.Ua.Server.Tests
                     new LocalizedText("en", "Mode is valid"), null, innerResult: null)
                 : ServiceResult.Good;
             int calls = 0;
-            method.OnCallMethodWithResultAsync = (_, _, _, _, _) =>
+            method.OnCall = (_, call) =>
             {
                 calls++;
-                return new ValueTask<MethodInvocationResult>(new MethodInvocationResult(
-                    operation, inputArgumentResults: [accepted, inputError]));
+                return new ValueTask<ServiceResult>(call.Complete(new MethodInvocationResult(
+                    operation, inputArgumentResults: [accepted, inputError])));
             };
             parent.AddChild(method);
             await manager.AddNodeAsync(context, default, parent).ConfigureAwait(false);
@@ -223,10 +223,10 @@ namespace Opc.Ua.Server.Tests
                     "urn:dispatcher", new StatusCode(StatusCodes.Good.Code, "Completed"),
                     new LocalizedText("en", "Done"), null, innerResult: null);
             int calls = 0;
-            method.OnCallMethodWithResultAsync = (_, _, _, _, _) =>
+            method.OnCall = (_, call) =>
             {
                 calls++;
-                return new ValueTask<MethodInvocationResult>(new MethodInvocationResult(operation));
+                return new ValueTask<ServiceResult>(call.Complete(new MethodInvocationResult(operation)));
             };
             owner.AddChild(method);
             await manager.AddNodeAsync(manager.SystemContext, NodeId.Null, owner).ConfigureAwait(false);

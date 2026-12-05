@@ -118,10 +118,7 @@ namespace Opc.Ua.Types.Tests.State
                 node.OnStateChanged = s_changed;
                 if (node is BaseDataVariableState variable)
                 {
-                    variable.OnReadValue = s_fullValue;
-                    variable.OnWriteValue = s_fullValue;
-                    variable.OnSimpleReadValue = s_simpleValue;
-                    variable.OnSimpleWriteValue = s_simpleValue;
+                    variable.ValueSource = s_valueSource;
                 }
             }
             for (int i = 0; i < scenario.References; i++)
@@ -190,12 +187,9 @@ namespace Opc.Ua.Types.Tests.State
         private const string k_text = "0123456789ABCDEF";
         private static readonly NodeStateChangedHandler s_changed = static (_, _, _) => { };
 
-        private static readonly NodeValueSimpleEventHandler s_simpleValue =
-            static (_, _, ref _) => ServiceResult.Good;
-
-        private static readonly NodeValueEventHandler s_fullValue =
-            static (_, _, _, _,
-                ref _, ref _, ref _) => ServiceResult.Good;
+        private static readonly CallbackValueSource s_valueSource = VariableValueSource.Callback(
+            static (NodeCallbackContext _, BaseVariableState _, ref Variant _) => ServiceResult.Good,
+            static (NodeCallbackContext _, BaseVariableState _, ref Variant _) => ServiceResult.Good);
 
         private static readonly ITelemetryContext s_telemetry = NUnitTelemetryContext.CreateForBenchmarks();
         private static readonly SystemContext s_context = new(s_telemetry);

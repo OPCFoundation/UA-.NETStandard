@@ -801,31 +801,31 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             NodeId child = harness.Identity("urn:c2:native-views", "Child");
             NodeId first = Ua.VariableIds.Server_ServerStatus_StartTime;
             NodeId second = Ua.VariableIds.Server_ServerStatus_CurrentTime;
-            AttributeSimpleReadResult absent = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
-            Assert.That(absent.Result.StatusCode, Is.EqualTo(StatusCodes.BadWaitingForInitialData));
+            ValueReadResult absent = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
+            Assert.That(absent.Result!.StatusCode, Is.EqualTo(StatusCodes.BadWaitingForInitialData));
             WotCommittedPublicationState initial = await harness.PublishPreparedGraphAsync(
                 [harness.GraphRequest("child", child, [first], [])], [],
                 new WotCommittedPublicationState(harness.Registry.Current)).ConfigureAwait(false);
-            AttributeSimpleReadResult original = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
-            Assert.That(original.Result, Is.EqualTo(ServiceResult.Good));
+            ValueReadResult original = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(original.Result), Is.True);
             Assert.That(original.Value.TryGetValue(out ByteString originalDigest), Is.True);
             Assert.That(originalDigest.Length, Is.EqualTo(32));
             IWotPreparedViewPublication aborted = await harness.Views.PrepareAsync(
                 [harness.GraphRequest("child", child, [second], [])], [], initial).ConfigureAwait(false);
             await aborted.DisposeAsync().ConfigureAwait(false);
-            AttributeSimpleReadResult unchanged = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
+            ValueReadResult unchanged = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
             Assert.That(unchanged.Value, Is.EqualTo(original.Value));
             WotCommittedPublicationState replacement = await harness.PublishPreparedGraphAsync(
                 [harness.GraphRequest("child", child, [second], [])], [], initial).ConfigureAwait(false);
-            AttributeSimpleReadResult updated = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
-            Assert.That(updated.Result, Is.EqualTo(ServiceResult.Good));
+            ValueReadResult updated = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(updated.Result), Is.True);
             Assert.That(updated.Value.TryGetValue(out ByteString updatedDigest), Is.True);
             Assert.That(updatedDigest, Is.Not.EqualTo(originalDigest));
             Assert.That(updatedDigest, Is.EqualTo(WotCanonicalViewState.Parse(
                 replacement.RegistrySnapshot.CanonicalViewGraphState).Views[0].MembershipDigest));
             await harness.PublishPreparedGraphAsync([], replacement.Views, replacement).ConfigureAwait(false);
-            AttributeSimpleReadResult retired = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
-            Assert.That(retired.Result.StatusCode, Is.EqualTo(StatusCodes.BadWaitingForInitialData));
+            ValueReadResult retired = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
+            Assert.That(retired.Result!.StatusCode, Is.EqualTo(StatusCodes.BadWaitingForInitialData));
             using var cancelled = new CancellationTokenSource();
             cancelled.Cancel();
             await Assert.ThatAsync(async () =>
@@ -875,7 +875,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 for (int i = 0; i < viewCount; i++)
                 {
-                    AttributeSimpleReadResult read = await harness.ReadMembershipDigestAsync(resources[i])
+                    ValueReadResult read = await harness.ReadMembershipDigestAsync(resources[i])
                         .ConfigureAwait(false);
                     if (ServiceResult.IsGood(read.Result) && read.Value.TryGetValue(out ByteString digest) &&
                         digest == expected[i])
@@ -908,8 +908,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WotCommittedPublicationState committed = await harness.PublishPreparedGraphAsync(
                 [harness.GraphRequest("child", child, [Ua.VariableIds.Server_ServerStatus_StartTime], [])], [],
                 new WotCommittedPublicationState(harness.Registry.Current)).ConfigureAwait(false);
-            AttributeSimpleReadResult valid = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
-            Assert.That(valid.Result, Is.EqualTo(ServiceResult.Good));
+            ValueReadResult valid = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(valid.Result), Is.True);
             ByteString invalid = ByteString.From(Encoding.UTF8.GetBytes(
                 unsupported ? "{\"schemaVersion\":99}" : "{}"));
             IWotPreparedRegistryPublication metadata = await harness.Registry.PreparePublicationAsync(
@@ -957,13 +957,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             ByteString first = digests[harness.ResourceXid("child")];
             ByteString second = digests[harness.ResourceXid("left")];
             Assert.That(first, Is.Not.EqualTo(second));
-            (int Index, AttributeSimpleReadResult Read)[] results = await Task.WhenAll(
+            (int Index, ValueReadResult Read)[] results = await Task.WhenAll(
                 Enumerable.Range(0, 16).Select(index => Task.Run(async () =>
                     (index, await harness.ReadMembershipDigestAsync(index % 2 == 0 ? "child" : "left")
                         .ConfigureAwait(false))))).ConfigureAwait(false);
-            foreach ((int index, AttributeSimpleReadResult read) in results)
+            foreach ((int index, ValueReadResult read) in results)
             {
-                Assert.That(read.Result, Is.EqualTo(ServiceResult.Good));
+                Assert.That(ServiceResult.IsGood(read.Result), Is.True);
                 Assert.That(read.Value.TryGetValue(out ByteString digest), Is.True);
                 Assert.That(digest, Is.EqualTo(index % 2 == 0 ? first : second));
             }
@@ -1825,13 +1825,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// </summary>
             /// <param name="resource">The identifier of the registry resource.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
-            public ValueTask<AttributeSimpleReadResult> ReadMembershipDigestAsync(
+            public ValueTask<ValueReadResult> ReadMembershipDigestAsync(
                 string resource, CancellationToken cancellationToken = default)
             {
                 var manager = (WotRegistryNodeManager)RegistryRegistration.NodeManager;
                 WoTDocumentState document = manager.FindPredefinedNode<WoTDocumentState>(ResourceNodeId(resource));
                 PropertyState<ByteString> property = document.ProjectionMembershipDigest!;
-                return property.OnSimpleReadValueAsync!(manager.SystemContext, property, cancellationToken);
+                return property.ReadThroughSourceAsync(manager.SystemContext, cancellationToken);
             }
 
             public async Task<ByteString> LoadDurableGraphAsync()

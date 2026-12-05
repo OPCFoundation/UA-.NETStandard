@@ -226,11 +226,13 @@ namespace Opc.Ua.Server.Tests.Redundancy
             }
             var reporter = new ReplicatedEventReporter(
                 RedundancySupport.Transparent, Uuid.NewUuid(), new TestRelay());
+            AddCommentMethodStateMethodCallHandler? acknowledge = alarm.Acknowledge!.OnCall;
+            AddCommentMethodStateMethodCallHandler? confirm = alarm.Confirm!.OnCall;
 
             Assert.That(() => reporter.BindConditionMethods(alarm), Throws.InvalidOperationException);
             Assert.That(alarm.AutoReportStateChanges, Is.True);
-            Assert.That(alarm.Acknowledge!.OnCallAsync, Is.Null);
-            Assert.That(alarm.Confirm!.OnCallAsync, Is.Null);
+            Assert.That(alarm.Acknowledge.OnCall, Is.SameAs(acknowledge));
+            Assert.That(alarm.Confirm.OnCall, Is.SameAs(confirm));
             Assert.That(calls, Is.Zero);
         }
 

@@ -55,15 +55,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 loaded.Manager.FindPredefinedNode<RequestServerStateChangeMethodState>(
                     MethodIds.Server_RequestServerStateChange);
             DateTimeUtc estimatedReturnTime = DateTimeUtc.Now;
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 estimatedReturnTime,
                 10,
                 new LocalizedText("maintenance"),
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             Assert.That(method.NodeId, Is.EqualTo(MethodIds.Server_RequestServerStateChange));
@@ -84,15 +85,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             RequestServerStateChangeMethodState method =
                 loaded.Manager.FindPredefinedNode<RequestServerStateChangeMethodState>(
                     MethodIds.Server_RequestServerStateChange);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Failed,
                 DateTimeUtc.Now,
                 0,
                 new LocalizedText("failed"),
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             PropertyState<byte> serviceLevel =
@@ -117,15 +119,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             RequestServerStateChangeMethodState method =
                 loaded.Manager.FindPredefinedNode<RequestServerStateChangeMethodState>(
                     MethodIds.Server_RequestServerStateChange);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 DateTimeUtc.Now,
                 0,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(serviceLevel.Value, Is.EqualTo(ServiceLevels.Maximum));
@@ -141,15 +144,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             RequestServerStateChangeMethodState method =
                 loaded.Manager.FindPredefinedNode<RequestServerStateChangeMethodState>(
                     MethodIds.Server_RequestServerStateChange);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 DateTimeUtc.Now,
                 0,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             loaded.ConfigurationNodeManager.Verify(
@@ -167,15 +171,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             RequestServerStateChangeMethodState method =
                 loaded.Manager.FindPredefinedNode<RequestServerStateChangeMethodState>(
                     MethodIds.Server_RequestServerStateChange);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Suspended,
                 DateTimeUtc.Now,
                 0,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             PropertyState<byte> serviceLevel =
@@ -193,15 +198,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             RequestServerStateChangeMethodState method =
                 loaded.Manager.FindPredefinedNode<RequestServerStateChangeMethodState>(
                     MethodIds.Server_RequestServerStateChange);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Test,
                 DateTimeUtc.Now,
                 0,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             PropertyState<byte> serviceLevel =
@@ -224,15 +230,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             RequestServerStateChangeMethodState method =
                 loaded.Manager.FindPredefinedNode<RequestServerStateChangeMethodState>(
                     MethodIds.Server_RequestServerStateChange);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Running,
                 DateTimeUtc.Now,
                 0,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             PropertyState<byte> serviceLevel =
@@ -252,15 +259,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     MethodIds.Server_RequestServerStateChange);
             var estimatedReturnTime = new DateTimeUtc(638000000000000000);
             var reason = new LocalizedText("Planned maintenance");
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 estimatedReturnTime,
                 300,
                 reason,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             ServerStatusState serverStatus = loaded.Manager.FindPredefinedNode<ServerStatusState>(
@@ -278,15 +286,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             await task.OnServerStartedAsync(loaded.Server.Object).ConfigureAwait(false);
             RequestServerStateChangeMethodState method = FindMethod(loaded);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 DateTimeUtc.Now,
                 10,
                 LocalizedText.Null,
-                restart: true);
+                restart: true)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotSupported));
             Assert.That(ReadState(loaded), Is.EqualTo(ServerState.Running));
@@ -300,15 +309,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             await task.OnServerStartedAsync(loaded.Server.Object).ConfigureAwait(false);
             RequestServerStateChangeMethodState method = FindMethod(loaded);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Suspended,
                 DateTimeUtc.MinValue,
                 0,
                 new LocalizedText("maintenance"),
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             Assert.That(ReadState(loaded), Is.EqualTo(ServerState.Suspended));
@@ -329,15 +339,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             await task.OnServerStartedAsync(loaded.Server.Object).ConfigureAwait(false);
             RequestServerStateChangeMethodState method = FindMethod(loaded);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 DateTimeUtc.MinValue,
                 300,
                 new LocalizedText("Planned maintenance"),
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             Assert.That(ReadState(loaded), Is.EqualTo(ServerState.Shutdown));
@@ -363,15 +374,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             await task.OnServerStartedAsync(loaded.Server.Object).ConfigureAwait(false);
             RequestServerStateChangeMethodState method = FindMethod(loaded);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 state,
                 DateTimeUtc.MinValue,
                 0,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
             Assert.That(ReadState(loaded), Is.EqualTo(ServerState.Running));
@@ -390,27 +402,29 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 loaded.Manager.FindPredefinedNode<PropertyState<DateTimeUtc>>(
                     VariableIds.Server_EstimatedReturnTime);
 
-            ServiceResult suspend = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult suspend = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Suspended,
                 new DateTimeUtc(638000000000000000),
                 0,
                 new LocalizedText("maintenance"),
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
             Assert.That(suspend, Is.EqualTo(ServiceResult.Good));
             Assert.That(estimatedReturnTimeNode.Value, Is.EqualTo(new DateTimeUtc(638000000000000000)));
 
-            ServiceResult resume = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult resume = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Running,
                 new DateTimeUtc(638000000000000000),
                 0,
                 new LocalizedText("ignored"),
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(resume, Is.EqualTo(ServiceResult.Good));
             Assert.That(estimatedReturnTimeNode.Value, Is.EqualTo(DateTimeUtc.MinValue));
@@ -442,15 +456,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             RequestServerStateChangeMethodState method = FindMethod(loaded);
             PropertyState<byte> serviceLevel = loaded.Server.Object.ServerObject.ServiceLevel!;
             var estimate = new DateTimeUtc(638000000000000000);
-            ServiceResult suspend = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult suspend = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Suspended,
                 estimate,
                 0,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
             Assert.That(suspend, Is.EqualTo(ServiceResult.Good));
             Assert.That(serviceLevel.Value, Is.EqualTo(ServiceLevels.Maintenance));
 
@@ -458,15 +473,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
             clock.Advance(TimeSpan.FromSeconds(1));
             Assert.That(serviceLevel.Value, Is.EqualTo(ServiceLevels.Maintenance));
 
-            ServiceResult resume = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult resume = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Running,
                 estimate,
                 0,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
             Assert.That(resume, Is.EqualTo(ServiceResult.Good));
             Assert.That(serviceLevel.Value, Is.EqualTo(expected));
             Assert.That(loaded.Server.Object.ServerObject.EstimatedReturnTime!.Value, Is.EqualTo(DateTimeUtc.MinValue));
@@ -481,15 +497,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             await task.OnServerStartedAsync(loaded.Server.Object).ConfigureAwait(false);
             RequestServerStateChangeMethodState method = FindMethod(loaded);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Suspended,
                 DateTimeUtc.MinValue,
                 30,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             Assert.That(loaded.Status.Value.SecondsTillShutdown, Is.Zero);
@@ -505,15 +522,16 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             await task.OnServerStartedAsync(loaded.Server.Object).ConfigureAwait(false);
             RequestServerStateChangeMethodState method = FindMethod(loaded);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 DateTimeUtc.MinValue,
                 3,
                 new LocalizedText("maintenance"),
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             Assert.That(loaded.Status.Value.SecondsTillShutdown, Is.EqualTo(3));
@@ -537,24 +555,25 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             await task.OnServerStartedAsync(loaded.Server.Object).ConfigureAwait(false);
             RequestServerStateChangeMethodState method = FindMethod(loaded);
-            method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 DateTimeUtc.MinValue,
                 10,
                 LocalizedText.Null,
-                restart: false);
-            ServiceResult result = method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+                restart: false).ConfigureAwait(false);
+            ServiceResult result = (await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Running,
                 DateTimeUtc.MinValue,
                 0,
                 LocalizedText.Null,
-                restart: false);
+                restart: false)
+                .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
             Assert.That(timeProvider.ActiveTimers, Is.Zero);
@@ -572,15 +591,15 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             await task.OnServerStartedAsync(loaded.Server.Object).ConfigureAwait(false);
             RequestServerStateChangeMethodState method = FindMethod(loaded);
-            method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 DateTimeUtc.MinValue,
                 10,
                 LocalizedText.Null,
-                restart: false);
+                restart: false).ConfigureAwait(false);
 
             // the host restores Running after the tick read a stale Shutdown state; the
             // tick must check the state under the status lock it writes with.
@@ -602,15 +621,15 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             await task.OnServerStartedAsync(loaded.Server.Object).ConfigureAwait(false);
             RequestServerStateChangeMethodState method = FindMethod(loaded);
-            method.OnCall!(
-                loaded.Server.Object.DefaultSystemContext,
+            await method.OnCall!(
+                new NodeCallbackContext(loaded.Server.Object.DefaultSystemContext),
                 method,
                 ObjectIds.Server,
                 ServerState.Shutdown,
                 DateTimeUtc.MinValue,
                 10,
                 LocalizedText.Null,
-                restart: false);
+                restart: false).ConfigureAwait(false);
             task.Dispose();
             timeProvider.Advance(TimeSpan.FromSeconds(5));
 

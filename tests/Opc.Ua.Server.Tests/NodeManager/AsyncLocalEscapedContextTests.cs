@@ -349,17 +349,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             version.OnStateChangedAsync = async (_, _, _, _) =>
             {
                 Assert.That(NodeStateModelChangeExtensions.IsInsideFrameworkNodeVersionBump, Is.True);
-                await work.StartAsync(() =>
+                await work.StartAsync(async () =>
                 {
                     bool inside = NodeStateModelChangeExtensions.IsInsideFrameworkNodeVersionBump;
-                    var value = new Variant("42");
-                    StatusCode status = StatusCodes.Good;
-                    DateTimeUtc timestamp = DateTime.UtcNow;
-                    ServiceResult result = version.OnWriteValue!(
-                        context, version, NumericRange.Null, QualifiedName.Null,
-                        ref value, ref status, ref timestamp);
+                    ServiceResult result = await version.InvokeValueWriteAsync(
+                        context, new Variant("42")).ConfigureAwait(false);
                     Assert.That(ServiceResult.IsGood(result), Is.True);
-                    return new ValueTask<bool>(inside);
+                    return inside;
                 }, escaped).ConfigureAwait(false);
             };
 

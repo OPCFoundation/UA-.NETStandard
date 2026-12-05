@@ -33,11 +33,11 @@ namespace Opc.Ua.Server.Tests
         {
             BaseDataVariableState node = CreateNode();
             int reads = 0;
-            node.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant value) =>
+            node.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
             {
                 Interlocked.Increment(ref reads);
                 return ServiceResult.Good;
-            };
+            });
             var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, CreateServer().Object, node);
             Mock<IDataChangeMonitoredItem2>[] items = [.. Enumerable.Range(1, 3)
                 .Select(i => CreateItem((uint)i, Attributes.Value))];

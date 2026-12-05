@@ -192,13 +192,15 @@ namespace Opc.Ua.Types.Tests.State
             variable.ValueRank = ValueRanks.OneDimension;
             ArrayOf<int> initial = [1, 2, 3];
             variable.Value = Variant.From(initial);
-            variable.OnWriteValueAsync = (_, _, range, value, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, request) =>
             {
+                NumericRange range = request.IndexRange;
+                Variant value = request.Value;
                 Assert.That(range.ToString(), Is.EqualTo("1"));
                 Assert.That(value.TryGetValue(out ArrayOf<int> slice) && slice[0] == 9, Is.True);
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
-            };
+            }) { SupportsIndexRangeWrites = true };
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
             ArrayOf<int> replacement = [9];
 
@@ -305,11 +307,11 @@ namespace Opc.Ua.Types.Tests.State
             variable.Timestamp = s_initialTimestamp;
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
             int calls = 0;
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -412,11 +414,11 @@ namespace Opc.Ua.Types.Tests.State
             variable.Timestamp = s_initialTimestamp;
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
             int calls = 0;
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -467,11 +469,11 @@ namespace Opc.Ua.Types.Tests.State
             variable.Timestamp = s_initialTimestamp;
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
             int calls = 0;
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -522,11 +524,11 @@ namespace Opc.Ua.Types.Tests.State
             variable.Timestamp = s_initialTimestamp;
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
             int calls = 0;
-            variable.OnSimpleWriteValueAsync = (_, _, _, _) =>
+            variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            };
+            });
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -562,11 +564,16 @@ namespace Opc.Ua.Types.Tests.State
         {
             if (simple)
             {
-                variable.OnSimpleWriteValueAsync = (_, _, _, ct) => write(ct);
+                variable.ValueSource = new CallbackValueSource(
+                    null, (callContext, _, _) => write(callContext.CancellationToken));
             }
             else
             {
-                variable.OnWriteValueAsync = (_, _, _, _, ct) => write(ct);
+                variable.ValueSource = new CallbackValueSource(
+                    null, (callContext, _, _) => write(callContext.CancellationToken))
+                {
+                    SupportsIndexRangeWrites = true
+                };
             }
         }
 

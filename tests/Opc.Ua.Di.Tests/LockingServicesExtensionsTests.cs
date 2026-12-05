@@ -85,9 +85,9 @@ namespace Opc.Ua.Di.Tests
 
             lockState.BindToLockService(s_elementId, service.Object);
 
-            Assert.That(lockState.InitLock!.OnCall, Is.Null);
-            InitLockMethodStateResult result = await lockState.InitLock.OnCallAsync!(
-                ctx, lockState.InitLock, NodeId.Null, "tag", CancellationToken.None).ConfigureAwait(false);
+            Assert.That(lockState.InitLock!.OnCall, Is.Not.Null);
+            InitLockMethodStateResult result = await lockState.InitLock.OnCall!(
+                new NodeCallbackContext(ctx), lockState.InitLock, NodeId.Null, "tag").ConfigureAwait(false);
 
             Assert.That(result.ServiceResult, Is.EqualTo(ServiceResult.Good));
             Assert.That(result.InitLockStatus, Is.EqualTo(42));
@@ -108,9 +108,9 @@ namespace Opc.Ua.Di.Tests
 
             lockState.BindToLockService(s_elementId, service.Object);
 
-            Assert.That(lockState.RenewLock!.OnCall, Is.Null);
-            RenewLockMethodStateResult result = await lockState.RenewLock.OnCallAsync!(
-                ctx, lockState.RenewLock, NodeId.Null, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(lockState.RenewLock!.OnCall, Is.Not.Null);
+            RenewLockMethodStateResult result = await lockState.RenewLock.OnCall!(
+                new NodeCallbackContext(ctx), lockState.RenewLock, NodeId.Null).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult, Is.EqualTo(ServiceResult.Good));
             Assert.That(result.RenewLockStatus, Is.EqualTo(7));
@@ -131,9 +131,9 @@ namespace Opc.Ua.Di.Tests
 
             lockState.BindToLockService(s_elementId, service.Object);
 
-            Assert.That(lockState.ExitLock!.OnCall, Is.Null);
-            ExitLockMethodStateResult result = await lockState.ExitLock.OnCallAsync!(
-                ctx, lockState.ExitLock, NodeId.Null, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(lockState.ExitLock!.OnCall, Is.Not.Null);
+            ExitLockMethodStateResult result = await lockState.ExitLock.OnCall!(
+                new NodeCallbackContext(ctx), lockState.ExitLock, NodeId.Null).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult, Is.EqualTo(ServiceResult.Good));
             Assert.That(result.ExitLockStatus, Is.EqualTo(13));
@@ -164,9 +164,9 @@ namespace Opc.Ua.Di.Tests
 
             lockState.BindToLockService(s_elementId, service.Object);
 
-            Assert.That(lockState.BreakLock!.OnCall, Is.Null);
-            BreakLockMethodStateResult result = await lockState.BreakLock.OnCallAsync!(
-                ctx, lockState.BreakLock, NodeId.Null, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(lockState.BreakLock!.OnCall, Is.Not.Null);
+            BreakLockMethodStateResult result = await lockState.BreakLock.OnCall!(
+                new NodeCallbackContext(ctx), lockState.BreakLock, NodeId.Null).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult, Is.EqualTo(ServiceResult.Good));
             Assert.That(result.BreakLockStatus, Is.EqualTo(99));
@@ -192,8 +192,8 @@ namespace Opc.Ua.Di.Tests
                 BreakLock = new BreakLockMethodState(parent: null)
             };
             lockState.BindToLockService(s_elementId, service.Object);
-            BreakLockMethodStateResult result = await lockState.BreakLock!.OnCallAsync!(
-                context, lockState.BreakLock, NodeId.Null, CancellationToken.None).ConfigureAwait(false);
+            BreakLockMethodStateResult result = await lockState.BreakLock!.OnCall!(
+                new NodeCallbackContext(context), lockState.BreakLock, NodeId.Null).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             service.VerifyNoOtherCalls();
@@ -229,8 +229,8 @@ namespace Opc.Ua.Di.Tests
 
             lockState.BindToLockService(s_elementId, service.Object);
 
-            Assert.That(lockState.InitLock!.OnCallAsync, Is.Not.Null);
-            Assert.That(lockState.ExitLock!.OnCallAsync, Is.Not.Null);
+            Assert.That(lockState.InitLock!.OnCall, Is.Not.Null);
+            Assert.That(lockState.ExitLock!.OnCall, Is.Not.Null);
             Assert.That(lockState.RenewLock, Is.Null);
             Assert.That(lockState.BreakLock, Is.Null);
         }
@@ -301,8 +301,8 @@ namespace Opc.Ua.Di.Tests
             state.BindToLockService(s_elementId, service.Object);
 
             Task<ValueTask<InitLockMethodStateResult>> invocation = Task.Run(
-                () => initLock.OnCallAsync!(
-                    context, initLock, NodeId.Null, "tag", CancellationToken.None));
+                () => initLock.OnCall!(
+                    new NodeCallbackContext(context), initLock, NodeId.Null, "tag"));
             await WaitForNotificationAsync(entered.Task, release, invocation).ConfigureAwait(false);
             bool returnedBeforeNotificationCompleted = invocation.IsCompleted;
             ValueTask<InitLockMethodStateResult> call = default;
@@ -388,8 +388,8 @@ namespace Opc.Ua.Di.Tests
             ISystemContext context = Mock.Of<ISystemContext>();
             state.BindToLockService(s_elementId, service.Object);
 
-            AttributeSimpleReadResult read = await state.RemainingLockTime.OnSimpleReadValueAsync!(
-                context, state.RemainingLockTime, CancellationToken.None).ConfigureAwait(false);
+            ValueReadResult read = await state.RemainingLockTime.ReadThroughSourceAsync(
+                context, CancellationToken.None).ConfigureAwait(false);
             Assert.That(read.Value.TryGetValue(out double remaining), Is.True);
             Assert.That(remaining, Is.EqualTo(2500));
 

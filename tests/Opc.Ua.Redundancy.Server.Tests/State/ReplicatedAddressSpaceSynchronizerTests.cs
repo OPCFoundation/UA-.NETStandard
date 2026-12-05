@@ -120,18 +120,15 @@ namespace Opc.Ua.Redundancy.Server.Tests
             existingChild.Handle = runtimeHandle;
             int callbackCount = 0;
             ServiceResult callback(
-ISystemContext context,
-NodeState node,
-NumericRange indexRange,
-QualifiedName dataEncoding,
-                ref Variant value,
-                ref StatusCode statusCode,
-                ref DateTimeUtc timestamp)
+                NodeCallbackContext context,
+                BaseVariableState node,
+                ref Variant value)
             {
                 callbackCount++;
                 return ServiceResult.Good;
             }
-            existingChild.OnReadValue = callback;
+            CallbackValueSource source = VariableValueSource.Callback(callback, null);
+            existingChild.ValueSource = source;
             DataValue before = await serverB.ReadAsync(
                 existingChild.NodeId, ObjectIds.WellKnownRole_AuthenticatedUser).ConfigureAwait(false);
             Assert.That(before.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -155,7 +152,7 @@ QualifiedName dataEncoding,
             Assert.That(replicaB.GetVariable(root.NodeId), Is.SameAs(existingRoot));
             Assert.That(replicaB.GetVariable(child.NodeId), Is.SameAs(existingChild));
             Assert.That(existingChild.Handle, Is.SameAs(runtimeHandle));
-            Assert.That(existingChild.OnReadValue, Is.EqualTo((NodeValueEventHandler)callback));
+            Assert.That(existingChild.ValueSource, Is.SameAs(source));
             DataValue denied = await serverB.ReadAsync(
                 child.NodeId, ObjectIds.WellKnownRole_AuthenticatedUser).ConfigureAwait(false);
             Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));

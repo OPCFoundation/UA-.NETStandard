@@ -59,15 +59,16 @@ namespace Opc.Ua.Server.Tests
                     Value = 0,
                     AccessLevel = AccessLevels.CurrentRead,
                     UserAccessLevel = AccessLevels.CurrentRead,
-                    OnReadValueAsync = async (_, _, _, _, ct) =>
+                    ValueSource = new CallbackValueSource(async (callbackContext, _, _) =>
                     {
+                        CancellationToken ct = callbackContext.CancellationToken;
                         ambientDuringRead = DeterministicServerMock.HasImplicitEventSource(server.Object, manager.Object);
                         entered.TrySetResult(true);
                         await release.Task.WaitAsync(ct).ConfigureAwait(false);
-                        return new AttributeReadResult(
-                            ServiceResult.Good, new Variant(555), StatusCodes.Good, DateTimeUtc.Now);
+                        return new ValueReadResult(
+                            new Variant(555), StatusCodes.Good, DateTimeUtc.Now);
                     }
-                };
+                )};
                 using var item = new MonitoredItem(
                     server.Object,
                     manager.Object,
@@ -2957,9 +2958,13 @@ namespace Opc.Ua.Server.Tests
                 UserAccessLevel = AccessLevels.CurrentRead,
                 Value = 0,
                 // The asynchronous read handler returns a value that differs from the cached one.
-                OnSimpleReadValueAsync = (c, n, ct) => new ValueTask<AttributeSimpleReadResult>(
-                        new AttributeSimpleReadResult(ServiceResult.Good, new Variant(777)))
-            };
+                ValueSource = new CallbackValueSource((callbackContext, n, _) =>
+                    {
+                        ISystemContext c = callbackContext.SystemContext;
+                        CancellationToken ct = callbackContext.CancellationToken;
+                        return new ValueTask<ValueReadResult>(
+                        new ValueReadResult(new Variant(777)));
+                    })};
 
             var nodeManagerMock = new Mock<IAsyncNodeManager>();
             nodeManagerMock
@@ -3021,17 +3026,21 @@ namespace Opc.Ua.Server.Tests
                 AccessLevel = AccessLevels.CurrentRead,
                 UserAccessLevel = AccessLevels.CurrentRead,
                 Value = 0,
-                OnReadValueAsync = async (c, n, range, encoding, ct) =>
+                ValueSource = new CallbackValueSource(async (callbackContext, n, request) =>
                     {
+                        ISystemContext c = callbackContext.SystemContext;
+                        NumericRange range = request.IndexRange;
+                        QualifiedName encoding = request.DataEncoding;
+                        CancellationToken ct = callbackContext.CancellationToken;
                         readStarted.Set();
                         // The read only completes once the test releases it, so
                         // the producer cannot be completing synchronously.
                         await releaseRead.WaitAsync(TimeSpan.FromSeconds(30))
                             .ConfigureAwait(false);
-                        return new AttributeReadResult(
-                            ServiceResult.Good, new Variant(555), StatusCodes.Good, DateTimeUtc.Now);
+                        return new ValueReadResult(
+                            new Variant(555), StatusCodes.Good, DateTimeUtc.Now);
                     }
-            };
+            )};
 
             var nodeManagerMock = new Mock<IAsyncNodeManager>();
             nodeManagerMock
@@ -3820,13 +3829,13 @@ namespace Opc.Ua.Server.Tests
                     Value = 555,
                     AccessLevel = AccessLevels.CurrentRead,
                     UserAccessLevel = AccessLevels.CurrentRead,
-                    OnReadValueAsync = (_, _, _, _, _) =>
+                    ValueSource = new CallbackValueSource((_, _, _) =>
                     {
                         reads++;
-                        return new ValueTask<AttributeReadResult>(new AttributeReadResult(
-                            ServiceResult.Good, new Variant(sampledValue), StatusCodes.Good, DateTimeUtc.Now));
+                        return new ValueTask<ValueReadResult>(new ValueReadResult(
+                            new Variant(sampledValue), StatusCodes.Good, DateTimeUtc.Now));
                     }
-                };
+                )};
                 using var item = new MonitoredItem(
                     server.Object, manager.Object, new NodeHandle { NodeId = node.NodeId, Node = node },
                     1, 2, new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value },

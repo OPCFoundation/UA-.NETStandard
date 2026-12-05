@@ -57,13 +57,11 @@ namespace Opc.Ua.Server.Tests
                 var node = manager.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
                 MethodState reset = node!.ResetToServerDefaults!;
 
-                ServiceResult result = await reset.OnCallMethod2Async!(
+                ServiceResult result = await reset.InvokeOnCallAsync(
                     CreateAdminContextForSession(new NodeId(1, 1)),
-                    reset,
                     node.NodeId,
                     ArrayOf<Variant>.Empty,
-                    new List<Variant>(),
-                    CancellationToken.None).ConfigureAwait(false);
+                    new List<Variant>()).ConfigureAwait(false);
 
                 // §7.10.13: the response is returned first.
                 Assert.That(ServiceResult.IsGood(result), Is.True);
@@ -77,13 +75,11 @@ namespace Opc.Ua.Server.Tests
                 // advertised the pending shutdown by the time it runs.
                 Assert.That(serverInternal.CurrentState, Is.EqualTo(ServerState.Shutdown));
                 Task pending = manager.DrainPendingResetAsync();
-                result = await reset.OnCallMethod2Async!(
+                result = await reset.InvokeOnCallAsync(
                     CreateAdminContextForSession(new NodeId(1, 1)),
-                    reset,
                     node.NodeId,
                     [],
-                    [],
-                    CancellationToken.None).ConfigureAwait(false);
+                    []).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result), Is.True);
                 Assert.That(manager.DrainPendingResetAsync(), Is.SameAs(pending));
                 provider.Release();
@@ -148,9 +144,9 @@ namespace Opc.Ua.Server.Tests
                 ServerConfigurationState? node = manager.FindPredefinedNode<ServerConfigurationState>(
                     ObjectIds.ServerConfiguration);
                 MethodState reset = node!.ResetToServerDefaults!;
-                ServiceResult result = await reset.OnCallMethod2Async!(
-                    CreateAdminContextForSession(new NodeId(3, 1)), reset, node.NodeId,
-                    [], [], CancellationToken.None).ConfigureAwait(false);
+                ServiceResult result = await reset.InvokeOnCallAsync(
+                    CreateAdminContextForSession(new NodeId(3, 1)), node.NodeId,
+                    [], []).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result), Is.True);
                 await provider.Entered.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
 
@@ -213,13 +209,11 @@ namespace Opc.Ua.Server.Tests
                 var node = manager.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
                 MethodState reset = node!.ResetToServerDefaults!;
 
-                ServiceResult result = await reset.OnCallMethod2Async!(
+                ServiceResult result = await reset.InvokeOnCallAsync(
                     CreateAdminContextForSession(new NodeId(2, 1)),
-                    reset,
                     node.NodeId,
                     ArrayOf<Variant>.Empty,
-                    new List<Variant>(),
-                    CancellationToken.None).ConfigureAwait(false);
+                    new List<Variant>()).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result), Is.True);
 
                 // Disposing the manager signals the shutdown token; the deferred

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System.Collections.Generic;
+using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Di.Server.Transfer;
@@ -54,7 +54,7 @@ namespace Opc.Ua.Di.Tests
         }
 
         [Test]
-        public void BoundTransferMethodsRouteToService()
+        public async Task BoundTransferMethodsRouteToServiceAsync()
         {
             NodeId elementId = new("Device", 2);
             var service = new Mock<ITransferService>(MockBehavior.Strict);
@@ -74,22 +74,14 @@ namespace Opc.Ua.Di.Tests
             (BaseObjectState Object, MethodState To, MethodState From, _) =
                 CreateTransferServices();
             Object.BindToTransferService(elementId, service.Object);
-            var toOutputs = new List<Variant>();
-            var fromOutputs = new List<Variant>();
+            var toOutputs = new Variant[2];
+            var fromOutputs = new Variant[2];
             var context = new SystemContext(telemetry: null!);
 
-            ServiceResult toResult = To.OnCallMethod2!(
-                context,
-                To,
-                Object.NodeId,
-                [],
-                toOutputs);
-            ServiceResult fromResult = From.OnCallMethod2!(
-                context,
-                From,
-                Object.NodeId,
-                [],
-                fromOutputs);
+            ServiceResult toResult = await InvokeAsync(To, context, Object.NodeId, [], toOutputs)
+                .ConfigureAwait(false);
+            ServiceResult fromResult = await InvokeAsync(From, context, Object.NodeId, [], fromOutputs)
+                .ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -103,7 +95,7 @@ namespace Opc.Ua.Di.Tests
         }
 
         [Test]
-        public void BoundFetchValidatesAndRoutesArguments()
+        public async Task BoundFetchValidatesAndRoutesArgumentsAsync()
         {
             var service = new Mock<ITransferService>(MockBehavior.Strict);
             service
@@ -126,35 +118,51 @@ namespace Opc.Ua.Di.Tests
                 new Variant(25),
                 new Variant(true)
             ];
-            var outputs = new List<Variant>();
+            var outputs = new Variant[1];
 
-            ServiceResult missing = Fetch.OnCallMethod2!(
-                context,
+            ServiceResult missing = await InvokeAsync(
                 Fetch,
+                context,
                 Object.NodeId,
                 [new Variant(7)],
-                []);
-            ServiceResult success = Fetch.OnCallMethod2!(
-                context,
+                new Variant[1]).ConfigureAwait(false);
+            ServiceResult success = await InvokeAsync(
                 Fetch,
+                context,
                 Object.NodeId,
                 inputs,
-                outputs);
-            ServiceResult failure = Fetch.OnCallMethod2!(
-                context,
+                outputs).ConfigureAwait(false);
+            ServiceResult failure = await InvokeAsync(
                 Fetch,
+                context,
                 Object.NodeId,
                 inputs,
-                []);
+                new Variant[1]).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
                 Assert.That(missing.StatusCode, Is.EqualTo(StatusCodes.BadArgumentsMissing));
                 Assert.That(ServiceResult.IsGood(success), Is.True);
-                Assert.That(outputs, Has.Count.EqualTo(1));
+                Assert.That(outputs, Has.Length.EqualTo(1));
                 Assert.That(outputs[0].IsNull, Is.True);
                 Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
             });
+        }
+
+        /// <summary>
+        /// Runs the bound handler directly. The test methods declare no output
+        /// arguments, so the caller sizes the output slots the handler fills.
+        /// </summary>
+        private static ValueTask<ServiceResult> InvokeAsync(
+            MethodState method,
+            ISystemContext context,
+            NodeId objectId,
+            ArrayOf<Variant> inputs,
+            Variant[] outputs)
+        {
+            return method.OnCall!(
+                new NodeCallbackContext(context),
+                new MethodCall(method, objectId, inputs, outputs));
         }
 
         private static (

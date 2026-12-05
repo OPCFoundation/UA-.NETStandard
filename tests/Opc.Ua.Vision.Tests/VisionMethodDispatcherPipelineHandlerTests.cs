@@ -405,7 +405,7 @@ namespace Opc.Ua.Vision.Tests
             Assert.DoesNotThrow(() => dispatcher.AttachPipelineMethods(registration.NodeId, pipeline),
                 "AttachPipelineMethods must tolerate a partial pipeline surface — a missing " +
                 "StartContinuous or Stop method must not cause an NRE when only RunInference is wired.");
-            Assert.That(pipeline.RunInference!.OnCallAsync, Is.Not.Null,
+            Assert.That(pipeline.RunInference!.OnCall, Is.Not.Null,
                 "The RunInference handler must still be wired even when the other two methods are missing.");
         }
 
@@ -464,9 +464,11 @@ namespace Opc.Ua.Vision.Tests
                 // Attach against attachNodeId — normally the same as the registered NodeId,
                 // but tests may supply an unregistered NodeId to exercise BadNodeIdUnknown.
                 dispatcher.AttachPipelineMethods(attachNodeId, pipeline);
-                m_runInference = pipeline.RunInference!.OnCallAsync;
-                m_startContinuous = pipeline.StartContinuous!.OnCallMethod2Async;
-                m_stop = pipeline.Stop!.OnCallMethod2Async;
+                m_runInference = pipeline.RunInference!.OnCall;
+                m_startContinuousMethod = pipeline.StartContinuous!;
+                m_stopMethod = pipeline.Stop!;
+                m_startContinuous = m_startContinuousMethod.OnCall;
+                m_stop = m_stopMethod.OnCall;
 
                 Assert.That(m_runInference, Is.Not.Null);
                 Assert.That(m_startContinuous, Is.Not.Null);
@@ -478,41 +480,32 @@ namespace Opc.Ua.Vision.Tests
             public async Task<RunInferenceMethodStateResult> InvokeRunInference(DateTimeUtc timestamp)
             {
                 return await m_runInference!(
-                    null!,
+                    TestCallContext.Create(),
                     null!,
                     PipelineNodeId,
-                    timestamp,
-                    CancellationToken.None).ConfigureAwait(false);
+                    timestamp).ConfigureAwait(false);
             }
 
             public async Task<ServiceResult> InvokeStartContinuous()
             {
-                var outputs = new List<Variant>();
                 return await m_startContinuous!(
-                    null!,
-                    null!,
-                    PipelineNodeId,
-                    [],
-                    outputs,
-                    CancellationToken.None).ConfigureAwait(false);
+                    TestCallContext.Create(),
+                    new MethodCall(m_startContinuousMethod, PipelineNodeId, [], [])).ConfigureAwait(false);
             }
 
             public async Task<ServiceResult> InvokeStop()
             {
-                var outputs = new List<Variant>();
                 return await m_stop!(
-                    null!,
-                    null!,
-                    PipelineNodeId,
-                    [],
-                    outputs,
-                    CancellationToken.None).ConfigureAwait(false);
+                    TestCallContext.Create(),
+                    new MethodCall(m_stopMethod, PipelineNodeId, [], [])).ConfigureAwait(false);
             }
 
             private readonly VisionRegistry m_registry;
-            private readonly RunInferenceMethodStateMethodAsyncCallHandler? m_runInference;
-            private readonly GenericMethodCalledEventHandler2Async? m_startContinuous;
-            private readonly GenericMethodCalledEventHandler2Async? m_stop;
+            private readonly RunInferenceMethodStateMethodCallHandler? m_runInference;
+            private readonly MethodCallHandler? m_startContinuous;
+            private readonly MethodCallHandler? m_stop;
+            private readonly MethodState m_startContinuousMethod;
+            private readonly MethodState m_stopMethod;
         }
     }
 }

@@ -369,7 +369,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void ClientAcknowledgeMethodMarksAlarmAcknowledged()
+        public async Task ClientAcknowledgeMethodMarksAlarmAcknowledgedAsync()
         {
             AlarmHarness harness = CreateHarness();
             CertificateExpirationAlarmState alarm = harness.Monitor.CertificateExpired!;
@@ -381,12 +381,13 @@ namespace Opc.Ua.Server.Tests
             // Invoke the generated, wired Acknowledge method handler exactly as
             // the server routes a client Acknowledge call.
             ByteString eventId = alarm.EventId!.Value;
-            ServiceResult result = alarm.Acknowledge!.OnCall!(
-                harness.Context,
+            AddCommentMethodStateResult acknowledged = await alarm.Acknowledge!.OnCall!(
+                new NodeCallbackContext(harness.Context),
                 alarm.Acknowledge,
                 alarm.NodeId,
                 eventId,
-                LocalizedText.From("acknowledged by test"));
+                LocalizedText.From("acknowledged by test")).ConfigureAwait(false);
+            ServiceResult result = acknowledged.ServiceResult;
 
             Assert.Multiple(() =>
             {

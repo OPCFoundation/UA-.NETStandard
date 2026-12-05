@@ -526,12 +526,12 @@ namespace Opc.Ua.Server.Tests
                 uint nextId = 0;
                 diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(), It.IsAny<SessionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<SessionSecurityDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<CancellationToken>()))
+                        It.IsAny<DiagnosticsUpdateHandler>(), It.IsAny<SessionSecurityDiagnosticsDataType>(),
+                        It.IsAny<DiagnosticsUpdateHandler>(), It.IsAny<CancellationToken>()))
                     .Returns(() => new ValueTask<NodeId>(new NodeId(++nextId, 1)));
                 diagnostics.Setup(value => value.CreateSubscriptionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(), It.IsAny<SubscriptionDiagnosticsDataType>(),
-                        It.IsAny<NodeValueSimpleEventHandler>()))
+                        It.IsAny<DiagnosticsUpdateHandler>()))
                     .Returns(() => new ValueTask<NodeId>(new NodeId(++nextId, 1)));
                 m_server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
                 var configuration = new ApplicationConfiguration
@@ -575,11 +575,11 @@ namespace Opc.Ua.Server.Tests
                         }
                     ]
                 };
-                m_value.OnSimpleReadValue = (ISystemContext _, NodeState _, ref Variant _) =>
+                m_value.ValueSource = VariableValueSource.Callback((NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
                 {
                     ValueReads++;
                     return ServiceResult.Good;
-                };
+                });
                 var factory = new Mock<IMainNodeManagerFactory>();
                 factory.Setup(value => value.CreateConfigurationNodeManager())
                     .Returns(m_server.Object.NodeManager.ConfigurationNodeManager!);

@@ -239,7 +239,7 @@ namespace Opc.Ua.Core.Tests.Programs
             MethodState start = machine.CreateOrReplaceStart(context, null, false);
             machine.WireCauseMethods(context);
             Assert.That(machine.Start, Is.SameAs(start));
-            Assert.That(start.OnCallMethod, Is.Not.Null);
+            Assert.That(start.OnCall, Is.Not.Null);
             Assert.That(start.BrowseName.NamespaceIndex, Is.Zero);
             Assert.That(machine.CreateOrReplaceProgramDiagnostic(context, null, false),
                 Is.TypeOf<ProgramDiagnostic2State>());

@@ -98,8 +98,8 @@ namespace Opc.Ua.ECM.Tests
 
             var pauseTime = Required(binding.Standby.PauseTime);
             var status = Required(binding.Standby.StandbyManagementStatus);
-            AttributeWriteResult write = await pauseTime.OnSimpleWriteValueAsync!(
-                context, pauseTime, new Variant(10000d), CancellationToken.None).ConfigureAwait(false);
+            AttributeWriteResult write = await pauseTime.WriteThroughSourceAsync(
+                context, new Variant(10000d), CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(write.Result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(write.SuppressCacheUpdate, Is.True);
@@ -107,8 +107,8 @@ namespace Opc.Ua.ECM.Tests
             Assert.That(status.Value,
                 Is.EqualTo((byte)EcmStandbyStatus.MovingToEnergySavingMode));
 
-            AttributeWriteResult reverse = await pauseTime.OnSimpleWriteValueAsync!(
-                context, pauseTime, new Variant(0d), CancellationToken.None).ConfigureAwait(false);
+            AttributeWriteResult reverse = await pauseTime.WriteThroughSourceAsync(
+                context, new Variant(0d), CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(reverse.Result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(reverse.SuppressCacheUpdate, Is.True);
@@ -126,12 +126,12 @@ namespace Opc.Ua.ECM.Tests
             SystemContext context = CreateContext();
             await using EcmPowerBinding binding = CreateBinding(context, CreateProvider());
             var pauseTime = Required(binding.Standby.PauseTime);
-            await pauseTime.OnSimpleWriteValueAsync!(
-                context, pauseTime, new Variant(10000d), CancellationToken.None).ConfigureAwait(false);
+            await pauseTime.WriteThroughSourceAsync(
+                context, new Variant(10000d), CancellationToken.None).ConfigureAwait(false);
             DateTimeUtc timestamp = pauseTime.Timestamp;
 
-            AttributeWriteResult rejected = await pauseTime.OnSimpleWriteValueAsync!(
-                context, pauseTime, new Variant(1d), CancellationToken.None).ConfigureAwait(false);
+            AttributeWriteResult rejected = await pauseTime.WriteThroughSourceAsync(
+                context, new Variant(1d), CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(rejected.Result.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
             Assert.That(rejected.SuppressCacheUpdate, Is.True);
@@ -153,10 +153,10 @@ namespace Opc.Ua.ECM.Tests
 
             var startPause = Required(standby.StartPause);
             var pauseTime = Required(standby.PauseTime);
-            var call = await startPause.OnCallAsync!(
-                context, startPause, standby.NodeId, 10000, CancellationToken.None).ConfigureAwait(false);
-            AttributeWriteResult write = await pauseTime.OnSimpleWriteValueAsync!(
-                context, pauseTime, new Variant(10000d), CancellationToken.None).ConfigureAwait(false);
+            var call = await startPause.OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), startPause, standby.NodeId, 10000).ConfigureAwait(false);
+            AttributeWriteResult write = await pauseTime.WriteThroughSourceAsync(
+                context, new Variant(10000d), CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(call.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(write.Result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -192,19 +192,22 @@ namespace Opc.Ua.ECM.Tests
                 switch (command)
                 {
                     case 0:
-                        await Required(standby.StartPause).OnCallAsync!(
-                            context, Required(standby.StartPause), standby.NodeId, 10000, cancellation.Token);
+                        await Required(standby.StartPause).OnCall!(
+                            new NodeCallbackContext(context, cancellation.Token), Required(standby.StartPause), standby.NodeId, 10000);
                         break;
                     case 1:
-                        await Required(standby.EndPause).OnCallAsync!(
-                            context, Required(standby.EndPause), standby.NodeId, cancellation.Token);
+                        await Required(standby.EndPause).OnCall!(
+                            new NodeCallbackContext(context, cancellation.Token), Required(standby.EndPause), standby.NodeId);
                         break;
                     case 2:
-                        await Required(standby.SwitchToEnergySavingMode).OnCallAsync!(
-                            context, Required(standby.SwitchToEnergySavingMode), standby.NodeId, 1, cancellation.Token);
+                        await Required(standby.SwitchToEnergySavingMode).OnCall!(
+                            new NodeCallbackContext(context, cancellation.Token),
+                            Required(standby.SwitchToEnergySavingMode),
+                            standby.NodeId,
+                            1);
                         break;
                     default:
-                        await Required(standby.PauseTime).OnSimpleWriteValueAsync!(context, Required(standby.PauseTime),
+                        await Required(standby.PauseTime).WriteThroughSourceAsync(context,
                             new Variant(command == 3 ? 10000d : 0d), cancellation.Token);
                         break;
                 }
@@ -246,10 +249,11 @@ namespace Opc.Ua.ECM.Tests
             var caller = new Mock<ISessionSystemContext>(MockBehavior.Strict);
             caller.SetupGet(value => value.UserIdentity).Returns(identity.Object);
 
-            var call = await Required(standby.StartPause).OnCallAsync!(caller.Object, Required(standby.StartPause),
-                standby.NodeId, 10000, CancellationToken.None);
-            AttributeWriteResult write = await Required(standby.PauseTime).OnSimpleWriteValueAsync!(
-                caller.Object, Required(standby.PauseTime), new Variant(0d), CancellationToken.None);
+            var call = await Required(standby.StartPause).OnCall!(
+                new NodeCallbackContext(caller.Object, CancellationToken.None), Required(standby.StartPause),
+                standby.NodeId, 10000);
+            AttributeWriteResult write = await Required(standby.PauseTime).WriteThroughSourceAsync(
+                caller.Object, new Variant(0d), CancellationToken.None);
 
             StatusCode expected = allowed ? StatusCodes.Good : StatusCodes.BadUserAccessDenied;
             Assert.That(call.ServiceResult.StatusCode, Is.EqualTo(expected));
@@ -275,11 +279,11 @@ namespace Opc.Ua.ECM.Tests
                     service.IsLockOwner(context, It.IsAny<NodeId>())).Returns(false);
             }
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object, locks.Object);
-            var call = await Required(binding.Standby.EndPause).OnCallAsync!(context,
-                Required(binding.Standby.EndPause), binding.Standby.NodeId, CancellationToken.None)
+            var call = await Required(binding.Standby.EndPause).OnCall!(new NodeCallbackContext(context, CancellationToken.None),
+                Required(binding.Standby.EndPause), binding.Standby.NodeId)
                 .ConfigureAwait(false);
-            AttributeWriteResult write = await Required(binding.Standby.PauseTime).OnSimpleWriteValueAsync!(context,
-                Required(binding.Standby.PauseTime), new Variant(0d), CancellationToken.None).ConfigureAwait(false);
+            AttributeWriteResult write = await Required(binding.Standby.PauseTime).WriteThroughSourceAsync(
+                context, new Variant(0d), CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(call.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(write.Result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -334,8 +338,8 @@ namespace Opc.Ua.ECM.Tests
             await binding.DisposeAsync().ConfigureAwait(false);
             await binding.DisposeAsync().ConfigureAwait(false);
 
-            Assert.That(Required(binding.Standby.StartPause).OnCallAsync, Is.Null);
-            Assert.That(Required(binding.Standby.PauseTime).OnSimpleWriteValueAsync, Is.Null);
+            Assert.That(Required(binding.Standby.StartPause).OnCall, Is.Null);
+            Assert.That(Required(binding.Standby.PauseTime).ValueSource, Is.SameAs(VariableValueSource.Stored));
             await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
                 await binding.RefreshAsync().ConfigureAwait(false));
             disposable.Verify(service => service.DisposeAsync(), Times.Never);
@@ -357,8 +361,8 @@ namespace Opc.Ua.ECM.Tests
                 authorize: static (_, _) => new ValueTask<bool>(true));
             await binding.RefreshAsync().ConfigureAwait(false);
 
-            var call = await Required(powerOff.SwitchOffWOL).OnCallAsync!(
-                context, Required(powerOff.SwitchOffWOL), powerOff.NodeId, CancellationToken.None)
+            var call = await Required(powerOff.SwitchOffWOL).OnCall!(
+                new NodeCallbackContext(context, CancellationToken.None), Required(powerOff.SwitchOffWOL), powerOff.NodeId)
                 .ConfigureAwait(false);
 
             Assert.That(Required(powerOff.WOLMagicPacket).Value, Is.EqualTo(provider.MacAddress));
@@ -421,21 +425,21 @@ namespace Opc.Ua.ECM.Tests
                     exclusiveAccess ? locks.Object : null))!;
 
             Assert.That(error.Message, Is.EqualTo("WOL metadata unavailable."));
-            Assert.That(Required(standby.PauseTime).OnSimpleWriteValueAsync, Is.Null);
-            Assert.That(Required(standby.StartPause).OnCallAsync, Is.Null);
-            Assert.That(Required(standby.EndPause).OnCallAsync, Is.Null);
-            Assert.That(Required(standby.SwitchToEnergySavingMode).OnCallAsync, Is.Null);
-            Assert.That(Required(powerOff.SwitchOffWOL).OnCallAsync, Is.Null);
+            Assert.That(Required(standby.PauseTime).ValueSource, Is.SameAs(VariableValueSource.Stored));
+            Assert.That(Required(standby.StartPause).OnCall, Is.Null);
+            Assert.That(Required(standby.EndPause).OnCall, Is.Null);
+            Assert.That(Required(standby.SwitchToEnergySavingMode).OnCall, Is.Null);
+            Assert.That(Required(powerOff.SwitchOffWOL).OnCall, Is.Null);
             if (standby.Lock != null)
             {
                 Assert.That(Required(standby.Lock.InitLock).OnCall, Is.Null);
                 Assert.That(Required(standby.Lock.RenewLock).OnCall, Is.Null);
                 Assert.That(Required(standby.Lock.ExitLock).OnCall, Is.Null);
                 Assert.That(Required(standby.Lock.BreakLock).OnCall, Is.Null);
-                Assert.That(Required(standby.Lock.Locked).OnSimpleReadValueAsync, Is.Null);
-                Assert.That(Required(standby.Lock.LockingClient).OnSimpleReadValueAsync, Is.Null);
-                Assert.That(Required(standby.Lock.LockingUser).OnSimpleReadValueAsync, Is.Null);
-                Assert.That(Required(standby.Lock.RemainingLockTime).OnSimpleReadValueAsync, Is.Null);
+                Assert.That(Required(standby.Lock.Locked).ValueSource, Is.SameAs(VariableValueSource.Stored));
+                Assert.That(Required(standby.Lock.LockingClient).ValueSource, Is.SameAs(VariableValueSource.Stored));
+                Assert.That(Required(standby.Lock.LockingUser).ValueSource, Is.SameAs(VariableValueSource.Stored));
+                Assert.That(Required(standby.Lock.RemainingLockTime).ValueSource, Is.SameAs(VariableValueSource.Stored));
             }
             provider.VerifyNoOtherCalls();
             locks.VerifyNoOtherCalls();
@@ -764,12 +768,11 @@ namespace Opc.Ua.ECM.Tests
 
             (bool returnedBeforeRelease, Task<StartPauseMethodStateResult> command) =
                 await CompleteAfterGatedNotificationAsync(
-                    () => Required(binding.Standby.StartPause).OnCallAsync!(
-                        context,
+                    () => Required(binding.Standby.StartPause).OnCall!(
+                        new NodeCallbackContext(context, CancellationToken.None),
                         Required(binding.Standby.StartPause),
                         binding.Standby.NodeId,
-                        10000,
-                        CancellationToken.None).AsTask(),
+                        10000).AsTask(),
                     entered,
                     release,
                     () => Assert.That(pauseTime.StatusCode, Is.EqualTo(StatusCodes.Good)));
@@ -811,12 +814,11 @@ namespace Opc.Ua.ECM.Tests
 
             (bool returnedBeforeRelease, Task<StartPauseMethodStateResult> command) =
                 await CompleteAfterGatedNotificationAsync(
-                    () => Required(binding.Standby.StartPause).OnCallAsync!(
-                        context,
+                    () => Required(binding.Standby.StartPause).OnCall!(
+                        new NodeCallbackContext(context, CancellationToken.None),
                         Required(binding.Standby.StartPause),
                         binding.Standby.NodeId,
-                        10000,
-                        CancellationToken.None).AsTask(),
+                        10000).AsTask(),
                     entered,
                     release,
                     () =>
@@ -851,9 +853,9 @@ namespace Opc.Ua.ECM.Tests
             try
             {
                 var startPause = Required(binding.Standby.StartPause);
-                var callback = startPause.OnCallAsync!;
-                Task command = callback(context, startPause,
-                    binding.Standby.NodeId, 10000, CancellationToken.None).AsTask();
+                var callback = startPause.OnCall!;
+                Task command = callback(new NodeCallbackContext(context, CancellationToken.None), startPause,
+                    binding.Standby.NodeId, 10000).AsTask();
                 await entered.Task.ConfigureAwait(false);
                 Task queued = binding.RefreshAsync().AsTask();
 
@@ -864,7 +866,7 @@ namespace Opc.Ua.ECM.Tests
                 await Assert.ThrowsAsync<OperationCanceledException>(async () =>
                     await queued.ConfigureAwait(false));
                 Assert.That(cancellationObserved.Task.Status, Is.EqualTo(TaskStatus.RanToCompletion));
-                Assert.That(startPause.OnCallAsync, Is.Null);
+                Assert.That(startPause.OnCall, Is.Null);
                 provider.Verify(service => service.StartPauseAsync(10000,
                     It.IsAny<CancellationToken>()), Times.Once);
                 provider.VerifyNoOtherCalls();

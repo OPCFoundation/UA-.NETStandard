@@ -44,16 +44,15 @@ namespace Opc.Ua.Server.Tests
                 SessionSystemContext context = BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin);
                 DateTime before = DateTime.UtcNow;
 
-                await state.AddUser!.OnCallAsync!(context, state.AddUser, state.NodeId,
-                    "alice", "secret-1", (uint)UserConfigurationMask.None, "Alice", CancellationToken.None)
+                await state.AddUser!.OnCall!(new NodeCallbackContext(context), state.AddUser, state.NodeId,
+                    "alice", "secret-1", (uint)UserConfigurationMask.None, "Alice")
                     .ConfigureAwait(false);
-                await state.ModifyUser!.OnCallAsync!(context, state.ModifyUser, state.NodeId,
-                    "alice", true, "secret-2", false, (uint)UserConfigurationMask.None, false, "Alice",
-                    CancellationToken.None).ConfigureAwait(false);
-                await state.RemoveUser!.OnCallAsync!(context, state.RemoveUser, state.NodeId,
-                    "alice", CancellationToken.None).ConfigureAwait(false);
-                await state.ChangePassword!.OnCallAsync!(context, state.ChangePassword, state.NodeId,
-                    "secret-3", "secret-4", CancellationToken.None).ConfigureAwait(false);
+                await state.ModifyUser!.OnCall!(new NodeCallbackContext(context), state.ModifyUser, state.NodeId,
+                    "alice", true, "secret-2", false, (uint)UserConfigurationMask.None, false, "Alice").ConfigureAwait(false);
+                await state.RemoveUser!.OnCall!(new NodeCallbackContext(context), state.RemoveUser, state.NodeId,
+                    "alice").ConfigureAwait(false);
+                await state.ChangePassword!.OnCall!(new NodeCallbackContext(context), state.ChangePassword, state.NodeId,
+                    "secret-3", "secret-4").ConfigureAwait(false);
 
                 Assert.That(events, Has.Count.EqualTo(4));
                 AssertMethodAudit(events[0], state.AddUser, state.NodeId, status: true, before);
@@ -89,8 +88,8 @@ namespace Opc.Ua.Server.Tests
             {
                 SessionSystemContext context = BuildAuditContext("observer", ObjectIds.WellKnownRole_Observer);
 
-                AddUserMethodStateResult result = await state.AddUser!.OnCallAsync!(context, state.AddUser,
-                    state.NodeId, "mallory", "secret", 0, string.Empty, CancellationToken.None)
+                AddUserMethodStateResult result = await state.AddUser!.OnCall!(new NodeCallbackContext(context), state.AddUser,
+                    state.NodeId, "mallory", "secret", 0, string.Empty)
                     .ConfigureAwait(false);
 
                 Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -111,9 +110,9 @@ namespace Opc.Ua.Server.Tests
             using (manager)
             using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
             {
-                await state.RemoveUser!.OnCallAsync!(
-                    BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin),
-                    state.RemoveUser, state.NodeId, "alice", CancellationToken.None).ConfigureAwait(false);
+                await state.RemoveUser!.OnCall!(
+                    new NodeCallbackContext(BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin)),
+                    state.RemoveUser, state.NodeId, "alice").ConfigureAwait(false);
 
                 Assert.That(events, Is.Empty);
             }
@@ -135,8 +134,8 @@ namespace Opc.Ua.Server.Tests
                 DateTime before = DateTime.UtcNow;
 
                 Assert.That(
-                    async () => await state.ChangePassword!.OnCallAsync!(context, state.ChangePassword,
-                        state.NodeId, "secret-1", "secret-2", CancellationToken.None).ConfigureAwait(false),
+                    async () => await state.ChangePassword!.OnCall!(new NodeCallbackContext(context), state.ChangePassword,
+                        state.NodeId, "secret-1", "secret-2").ConfigureAwait(false),
                     Throws.InvalidOperationException);
 
                 Assert.That(events, Has.Count.EqualTo(1));
@@ -191,9 +190,9 @@ namespace Opc.Ua.Server.Tests
             using (manager)
             using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
             {
-                await state.RemoveUser!.OnCallAsync!(
-                    BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin),
-                    state.RemoveUser, state.NodeId, "alice", CancellationToken.None).ConfigureAwait(false);
+                await state.RemoveUser!.OnCall!(
+                    new NodeCallbackContext(BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin)),
+                    state.RemoveUser, state.NodeId, "alice").ConfigureAwait(false);
 
                 Assert.That(events, Has.Count.EqualTo(1));
                 Assert.That(events[0].ActionTimeStamp!.Value.ToDateTime(), Is.LessThanOrEqualTo(handlerEntered));

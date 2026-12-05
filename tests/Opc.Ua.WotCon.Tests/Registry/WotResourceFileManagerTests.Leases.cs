@@ -55,8 +55,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 acquireVersionLease: (version, ct) => owner.AcquireVersionLeaseAsync(
                     WotRegistryGroups.ThingDescriptions, "draining-lease", version, ct));
             harness.Manager.UpdatePersistedContent(first, first.ContentType);
-            OpenMethodStateResult opened = await harness.File.Open!.OnCallAsync!(
-                harness.Context, harness.File.Open, harness.File.NodeId, ModeRead, CancellationToken.None)
+            OpenMethodStateResult opened = await harness.File.Open!.OnCall!(
+                new NodeCallbackContext(harness.Context), harness.File.Open, harness.File.NodeId, ModeRead)
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(opened.ServiceResult), Is.True);
             Task<(ServiceResult Status, ByteString Data)> reading = harness.ReadAsync(opened.FileHandle, 8).AsTask();
@@ -126,8 +126,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 });
             harness.Manager.UpdatePersistedContent(first, first.ContentType);
             using var canceled = new CancellationTokenSource();
-            Task<OpenMethodStateResult> opening = harness.File.Open!.OnCallAsync!(
-                harness.Context, harness.File.Open, harness.File.NodeId, mode, canceled.Token).AsTask();
+            Task<OpenMethodStateResult> opening = harness.File.Open!.OnCall!(
+                new NodeCallbackContext(harness.Context, canceled.Token), harness.File.Open, harness.File.NodeId, mode).AsTask();
             try
             {
                 await acquired.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -144,8 +144,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 WotRegistryGroups.ThingDescriptions, "cancel-lease", "v3", WoTDocumentKindEnum.ThingDescription)
                 .ConfigureAwait(false);
             Assert.That(pending, Is.Not.Null, "Canceled Open must not leave a retention lease.");
-            OpenMethodStateResult recovered = await harness.File.Open.OnCallAsync!(
-                harness.Context, harness.File.Open, harness.File.NodeId, ModeWriteErase, CancellationToken.None)
+            OpenMethodStateResult recovered = await harness.File.Open.OnCall!(
+                new NodeCallbackContext(harness.Context), harness.File.Open, harness.File.NodeId, ModeWriteErase)
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(recovered.ServiceResult), Is.True);
             Assert.That(ServiceResult.IsGood(await harness.CloseAsync(recovered.FileHandle).ConfigureAwait(false)),

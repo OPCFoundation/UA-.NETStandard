@@ -210,19 +210,17 @@ namespace Opc.Ua.XRegistry.Tests
             });
             events.Clear();
 
-            await v2.Write!.OnCallAsync!(
-                manager.SystemContext,
+            await v2.Write!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 v2.Write,
                 v2.NodeId,
                 second.FileHandle,
-                ByteString.From([1, 2, 3]),
-                CancellationToken.None).ConfigureAwait(false);
-            await v2.Close!.OnCallAsync!(
-                manager.SystemContext,
+                ByteString.From([1, 2, 3])).ConfigureAwait(false);
+            await v2.Close!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 v2.Close,
                 v2.NodeId,
-                second.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                second.FileHandle).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(events.Select(evt => evt.GetType()), Is.EquivalentTo(
@@ -250,12 +248,11 @@ namespace Opc.Ua.XRegistry.Tests
                     "v2",
                     true,
                     CancellationToken.None).ConfigureAwait(false);
-            await v2.Close!.OnCallAsync!(
-                manager.SystemContext,
+            await v2.Close!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 v2.Close,
                 v2.NodeId,
-                cleanHandle.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                cleanHandle.FileHandle).ConfigureAwait(false);
             Assert.That(events, Is.Empty);
 
             bool v2ReportedDeletedVersion = false;
@@ -348,42 +345,37 @@ namespace Opc.Ua.XRegistry.Tests
                 CancellationToken.None).ConfigureAwait(false);
             var resource = (ResourceState)manager.Find(created.ResourceNodeId)!;
             byte[] document = [1, 2, 3];
-            await resource.Write!.OnCallAsync!(
-                manager.SystemContext,
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 resource.Write,
                 resource.NodeId,
                 created.FileHandle,
-                ByteString.From(document),
-                CancellationToken.None).ConfigureAwait(false);
-            await resource.Close!.OnCallAsync!(
-                manager.SystemContext,
+                ByteString.From(document)).ConfigureAwait(false);
+            await resource.Close!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 resource.Close,
                 resource.NodeId,
-                created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                created.FileHandle).ConfigureAwait(false);
             uint epoch = resource.Epoch!.Value;
             DateTimeUtc modifiedAt = resource.ModifiedAt!.Value;
             events.Clear();
 
-            OpenMethodStateResult opened = await resource.Open!.OnCallAsync!(
-                manager.SystemContext,
+            OpenMethodStateResult opened = await resource.Open!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 resource.Open,
                 resource.NodeId,
-                6,
-                CancellationToken.None).ConfigureAwait(false);
-            await resource.Write!.OnCallAsync!(
-                manager.SystemContext,
+                6).ConfigureAwait(false);
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 resource.Write,
                 resource.NodeId,
                 opened.FileHandle,
-                ByteString.From(document),
-                CancellationToken.None).ConfigureAwait(false);
-            CloseMethodStateResult closed = await resource.Close!.OnCallAsync!(
-                manager.SystemContext,
+                ByteString.From(document)).ConfigureAwait(false);
+            CloseMethodStateResult closed = await resource.Close!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 resource.Close,
                 resource.NodeId,
-                opened.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+                opened.FileHandle).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -440,23 +432,21 @@ namespace Opc.Ua.XRegistry.Tests
             events.Clear();
 
             AddAttributeMethodStateResult staleVersion =
-                await v1.Labels!.AddAttribute!.OnCallAsync!(
-                    manager.SystemContext,
+                await v1.Labels!.AddAttribute!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
                     v1.Labels.AddAttribute,
                     v1.NodeId,
                     "version",
                     "stale",
-                    v1.Epoch!.Value + 1,
-                    CancellationToken.None).ConfigureAwait(false);
+                    v1.Epoch!.Value + 1).ConfigureAwait(false);
             AddAttributeMethodStateResult versionLabel =
-                await v1.Labels.AddAttribute.OnCallAsync!(
-                    manager.SystemContext,
+                await v1.Labels.AddAttribute.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
                     v1.Labels.AddAttribute,
                     v1.NodeId,
                     "version",
                     "one",
-                    v1.Epoch.Value,
-                    CancellationToken.None).ConfigureAwait(false);
+                    v1.Epoch.Value).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -474,23 +464,21 @@ namespace Opc.Ua.XRegistry.Tests
             events.Clear();
 
             AddAttributeMethodStateResult staleMeta =
-                await v1.MetaLabels!.AddAttribute!.OnCallAsync!(
-                    manager.SystemContext,
+                await v1.MetaLabels!.AddAttribute!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
                     v1.MetaLabels.AddAttribute,
                     v1.NodeId,
                     "owner",
                     "stale",
-                    metaEpoch + 1,
-                    CancellationToken.None).ConfigureAwait(false);
+                    metaEpoch + 1).ConfigureAwait(false);
             AddAttributeMethodStateResult metaLabel =
-                await v1.MetaLabels.AddAttribute.OnCallAsync!(
-                    manager.SystemContext,
+                await v1.MetaLabels.AddAttribute.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
                     v1.MetaLabels.AddAttribute,
                     v1.NodeId,
                     "owner",
                     "plant-1",
-                    metaEpoch,
-                    CancellationToken.None).ConfigureAwait(false);
+                    metaEpoch).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -555,22 +543,20 @@ namespace Opc.Ua.XRegistry.Tests
             var v1 = (ResourceState)manager.Find(first.ResourceNodeId)!;
             var v2 = (ResourceState)manager.Find(second.ResourceNodeId)!;
 
-            await v1.Labels!.AddAttribute!.OnCallAsync!(
-                manager.SystemContext,
+            await v1.Labels!.AddAttribute!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 v1.Labels.AddAttribute,
                 v1.NodeId,
                 "version",
                 "one",
-                v1.Epoch!.Value,
-                CancellationToken.None).ConfigureAwait(false);
-            await v1.MetaLabels!.AddAttribute!.OnCallAsync!(
-                manager.SystemContext,
+                v1.Epoch!.Value).ConfigureAwait(false);
+            await v1.MetaLabels!.AddAttribute!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext),
                 v1.MetaLabels.AddAttribute,
                 v1.NodeId,
                 "owner",
                 "plant-1",
-                v1.MetaEpoch!.Value,
-                CancellationToken.None).ConfigureAwait(false);
+                v1.MetaEpoch!.Value).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
