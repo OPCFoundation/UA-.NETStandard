@@ -106,9 +106,8 @@ namespace Opc.Ua.AMB.Tests
                 }
                 ILifecycleCapture removalCapture = server.NodeManagerLifecycle.CaptureChanges();
                 Assert.That(committed.Slots[0].TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
-                Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? published), Is.True);
-                Assert.That(current.NodeManager, Is.SameAs(published));
-                Assert.That(current.Generation, Is.EqualTo(committed.Registrations[0].Generation));
+                Assert.That(committed.ChangedSlots[0], Is.SameAs(committed.Slots[0]));
+                Assert.That(current.NodeManager, Is.Not.Null);
                 await using ILifecycleWriter removalWriter = await removalCapture.BeginAsync().ConfigureAwait(false);
                 await using IPreparedChanges removal = await removalWriter.PrepareAsync(
                     [LifecycleChange.Remove(committed.Slots[0])]).ConfigureAwait(false);
@@ -183,9 +182,8 @@ namespace Opc.Ua.AMB.Tests
                 }
                 ILifecycleCapture removalCapture = server.NodeManagerLifecycle.CaptureChanges();
                 Assert.That(committed.Slots[0].TryGetCurrent(out NodeManagerSlotSnapshot current), Is.True);
-                Assert.That(committed.Registrations[0].TryGetNodeManager(out IAsyncNodeManager? published), Is.True);
-                Assert.That(current.NodeManager, Is.SameAs(published));
-                Assert.That(current.Generation, Is.EqualTo(committed.Registrations[0].Generation));
+                Assert.That(committed.ChangedSlots[0], Is.SameAs(committed.Slots[0]));
+                Assert.That(current.NodeManager, Is.Not.Null);
                 await using ILifecycleWriter removalWriter = await removalCapture.BeginAsync().ConfigureAwait(false);
                 await using IPreparedChanges removal = await removalWriter.PrepareAsync(
                     [LifecycleChange.Remove(committed.Slots[0])]).ConfigureAwait(false);

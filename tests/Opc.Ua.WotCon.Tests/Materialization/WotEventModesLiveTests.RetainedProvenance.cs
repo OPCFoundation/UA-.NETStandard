@@ -174,11 +174,28 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             INodeManagerLifecycle lifecycle,
             Action<LifecycleResult> committed)
         {
-            var observed = new Mock<INodeManagerLifecycle>(MockBehavior.Strict);
+            var observed = new Mock<INodeManagerCallbackLifecycle>(MockBehavior.Strict);
             observed.SetupGet(owner => owner.Revision).Returns(() => lifecycle.Revision);
             observed.SetupGet(owner => owner.Slots).Returns(() => lifecycle.Slots);
             observed.SetupGet(owner => owner.Registrations).Returns(() => lifecycle.Registrations);
             observed.SetupGet(owner => owner.IsShuttingDown).Returns(() => lifecycle.IsShuttingDown);
+            var callbacks = (INodeManagerCallbackLifecycle)lifecycle;
+            observed.Setup(owner => owner.CaptureFromReadiness(It.IsAny<NodeManagerReadinessContext>()))
+                .Returns((NodeManagerReadinessContext readiness) =>
+                    ObservePublicationCapture(callbacks.CaptureFromReadiness(readiness), committed));
+            observed.Setup(owner => owner.PrepareFromDecisionAsync(
+                It.IsAny<ArrayOf<LifecycleChange>>(), It.IsAny<NodeManagerDecisionContext>(),
+                It.IsAny<CancellationToken>()))
+                .Returns(async (ArrayOf<LifecycleChange> changes, NodeManagerDecisionContext decision,
+                    CancellationToken token) => ObservePreparedBatch(
+                        await callbacks.PrepareFromDecisionAsync(changes, decision, token).ConfigureAwait(false),
+                        committed));
+            observed.Setup(owner => owner.PrepareFromCallbackAsync(
+                It.IsAny<ArrayOf<LifecycleChange>>(), It.IsAny<OperationContext>(), It.IsAny<CancellationToken>()))
+                .Returns(async (ArrayOf<LifecycleChange> changes, OperationContext context,
+                    CancellationToken token) => ObservePreparedBatch(
+                        await callbacks.PrepareFromCallbackAsync(changes, context, token).ConfigureAwait(false),
+                        committed));
             observed.Setup(owner => owner.CaptureChanges())
                 .Returns(() => ObservePublicationCapture(lifecycle.CaptureChanges(), committed));
             observed.Setup(owner => owner.PrepareAsync(
@@ -238,7 +255,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             IPreparedChanges prepared,
             Action<LifecycleResult> committed)
         {
-            var observed = new Mock<IPreparedChanges>(MockBehavior.Strict);
+            var observed = new Mock<IInternalPreparedChanges>(MockBehavior.Strict);
             observed.SetupGet(owner => owner.Slots).Returns(() => prepared.Slots);
             observed.SetupGet(owner => owner.Registrations).Returns(() => prepared.Registrations);
             observed.SetupGet(owner => owner.IsCommitted).Returns(() => prepared.IsCommitted);

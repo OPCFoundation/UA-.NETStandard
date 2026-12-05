@@ -365,15 +365,19 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     runtime => runtime.RequestTicketsAsync(It.IsAny<CancellationToken>()), Times.Once);
 
                 Assert.That(
-                    added.Registrations[0].TryGetRegistration(out NodeManagerRegistration? original), Is.True);
+                    slot1.TryGetCurrent(out NodeManagerSlotSnapshot original), Is.True);
                 var replacementFactory = new ProvisionableDeviceNodeManagerFactory(runtime1.Object);
+                Assert.That(
+                    replacementFactory.QueueReplacement(
+                        Mock.Of<INodeManagerLifecycle>(), original, cancellationToken),
+                    Is.EqualTo(StatusCodes.BadNotSupported));
                 long originalRevision = server.NodeManagerLifecycle.Revision;
                 Assert.That(
-                    replacementFactory.QueueReplacement(server.NodeManagerLifecycle, original!, cancellationToken),
+                    replacementFactory.QueueReplacement(server.NodeManagerLifecycle, original, cancellationToken),
                     Is.EqualTo(StatusCodes.Good));
                 while (server.NodeManagerLifecycle.Revision == originalRevision ||
                     !slot1.TryGetCurrent(out NodeManagerSlotSnapshot replacement) ||
-                    replacement.Generation == original!.Generation)
+                    replacement.Generation == original.Generation)
                 {
                     await Task.Delay(10, cancellationToken).ConfigureAwait(false);
                 }

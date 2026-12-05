@@ -66,19 +66,44 @@ namespace Opc.Ua.WotCon.Server.Materialization
         ArrayOf<LifecycleChange> Changes { get; }
 
         /// <summary>
-        /// Binds the corresponding addition/replacement registrations after aggregate preparation.
-        /// Returns a complete candidate graph and all affected Resources, not only the selected parents.
-        /// No live mutation or durable publication occurs here.
-        /// </summary>
-        WotPreparedViewGraphState BindPreparedRegistrations(ArrayOf<NodeManagerRegistration> registrations);
-
-        /// <summary>
         /// Acknowledges the coordinator's committed publication through non-failing, non-I/O bookkeeping.
         /// It cannot allocate generations, change live Nodes, or make another persistence decision.
         /// Disposal must not undo the acknowledged publication.
         /// </summary>
         /// <param name="publication">The WoT committed publication state.</param>
         void OnPublished(WotCommittedPublicationState publication);
+    }
+
+    /// <summary>
+    /// Binds the prepared NodeManager generations of a custom View participant. Implement it next to
+    /// <see cref="IWotPreparedViewPublication"/> when a custom <see cref="IWotPreparedViewProjectionHost"/>
+    /// supports prepared publication.
+    /// </summary>
+    public interface IWotPreparedViewSlotBinding
+    {
+        /// <summary>
+        /// Binds the addition/replacement candidates after aggregate preparation, in the order of
+        /// <see cref="IWotPreparedViewPublication.Changes"/>. Each snapshot names the target slot, the
+        /// generation the candidate publishes as, and the prepared NodeManager. Nothing is published yet.
+        /// Returns a complete candidate graph and all affected Resources, not only the selected parents.
+        /// No live mutation or durable publication occurs here.
+        /// </summary>
+        /// <param name="candidates">The prepared View candidates.</param>
+        WotPreparedViewGraphState BindPreparedSlots(ArrayOf<NodeManagerSlotSnapshot> candidates);
+    }
+
+    /// <summary>
+    /// Binds the server-internal registrations of a prepared View participant. The built-in View host
+    /// implements it next to <see cref="IWotPreparedViewPublication"/>.
+    /// </summary>
+    internal interface IWotPreparedViewRegistrationBinding
+    {
+        /// <summary>
+        /// Binds the corresponding addition/replacement registrations after aggregate preparation.
+        /// Returns a complete candidate graph and all affected Resources, not only the selected parents.
+        /// No live mutation or durable publication occurs here.
+        /// </summary>
+        WotPreparedViewGraphState BindPreparedRegistrations(ArrayOf<NodeManagerRegistration> registrations);
     }
 
     /// <summary>

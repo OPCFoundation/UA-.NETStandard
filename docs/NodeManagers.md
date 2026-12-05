@@ -257,7 +257,8 @@ Request tracking handles cancellation and deadlines independently of routing lif
 register a separate lifecycle scope, and publication never snapshots or drains all executing requests.
 Retirement waits only for the retired generation's view pins and admitted generation work.
 
-Application-state providers implement `INodeManagerReadImageSource` for live reads. Request-aware consumers call
+Server-internal application-state providers, such as WoT Connectivity, implement `INodeManagerReadImageSource`
+for live reads. Since 2.1 only `INodeManagerReadImage` is public. Request-aware consumers call
 `source.GetReadImage(operationContext, owner)` explicitly. A pinned view with no state for the owner returns
 `null`, even if a later publication has state; work without a request pin reads the provider's live image.
 Application-state images remain request-specific even though metadata is shared.
@@ -359,7 +360,7 @@ The default server does not create file-system, alias-name, or runtime-NodeSet m
 
 ### Runtime lifecycle provider
 
-`StandardServer` also creates a `NodeManagerLifecycle` provider. It is not itself a node manager; it is the host control-plane object behind `INodeManagerLifecycle`. Hosted servers expose it through dependency injection, and direct `StandardServer` users can access `StandardServer.NodeManagerLifecycle`. The lifecycle provider prepares, commits, reloads, removes, and drains lifecycle-managed managers through the master node manager.
+`StandardServer` also creates an internal lifecycle provider. It is not itself a node manager; it is the host control-plane object behind `INodeManagerLifecycle`. Hosted servers expose it through dependency injection, and direct `StandardServer` users can access `StandardServer.NodeManagerLifecycle`. The lifecycle provider prepares, commits, reloads, removes, and drains lifecycle-managed managers through the master node manager.
 
 #### Why the lifecycle provider exists
 
@@ -868,7 +869,7 @@ set of models has to change without restarting the server.
 
 `AddNodeManager` and `AddRuntimeNodeSet` register a factory on `IOpcUaServerBuilder`; the server
 builds its address space from all factories while it starts. Each application NodeManager then
-appears as a [generation-1 entry](#registration-generations) in `INodeManagerLifecycle.Registrations`.
+appears as a [generation-1 entry](#registration-generations) in `INodeManagerLifecycle.Slots`.
 
 `StandardServer` installs and initializes the system managers before invoking application
 factories. Application factories and `CreateAddressSpaceAsync` receive private staged metadata;
@@ -1050,9 +1051,8 @@ scope against the pending generation selected by the request's pinned view. Neit
 lookup nor a routing pin grants readiness.
 
 `AddNodeAsync` and `DeleteNodeAsync` callbacks carry admission in their `OperationContext`.
-Pass that context to `INodeManagerCallbackLifecycle.PrepareFromCallbackAsync` for nested lifecycle
-changes. Use `PrepareFromDecisionAsync` on the same interface when passing a durable decision
-context. The default host registers both lifecycle interfaces on the same instance. For a separate local
+Nested lifecycle preparation that borrows that admission is internal to the server since 2.1;
+start other lifecycle changes after the callback returns. For a separate local
 node-management operation, use `InheritNodeManagerAdmission` to pass admission to its context.
 Each item has its own callback context and permit, while the request keeps its routing view
 and diagnostic string table. Only the issuing host accepts the permit, and callback exit
@@ -1063,9 +1063,8 @@ through a supported manager adapter. Use `ReadAsync` on that context for an auth
 read of pending nodes, or `PublishAsync` for dependent lifecycle changes. Neither method grants
 admission to a different server. The lifecycle revokes admission when initialization ends.
 `INodeManagerReadinessNotification` still runs callbacks that do not need initializer admission.
-Lifecycle providers can implement `INodeManagerCallbackLifecycle.CaptureFromReadiness` to
-carry the initializer into optimistic capture and publication. A provider implementing only
-`INodeManagerLifecycle` keeps its ordinary capture path and receives no added admission.
+A custom `INodeManagerLifecycle` implementation keeps its ordinary capture path and receives no
+added admission.
 
 A completed readiness scope cannot grant access to its own generation or to an enclosing
 initializer. An active descendant keeps access to its own server and generation but cannot
@@ -1185,7 +1184,7 @@ retry does not replay it.
 A failed retirement retains unfinished cleanup and the server internals for retry. `StopAsync`
 and `DisposeAsync` report the failure; retry the failed operation to finish remaining stages.
 Successful deletion and disposal callbacks are not repeated. A failed manager disposal or a
-participant that retains a failed resource requires [verified cleanup recovery](#recovering-retained-cleanup);
+participant that retains a failed resource stays with [cleanup recovery](#recovering-retained-cleanup);
 retrying server shutdown alone does not repeat the failed disposal. An explicit call to hosted
 `MasterNodeManager.ShutdownAsync` defensively joins the same stop attempt as `ServerBase.StopAsync`,
 including transport closure and failure propagation. Ordinary server stop drives the lifecycle
@@ -1229,12 +1228,12 @@ reloads through `INodeManagerLifecycle` already await readiness; do not call it 
 ### Registration generations
 
 A **generation** identifies one published NodeManager instance within a logical registration.
-`NodeManagerRegistration.Id` stays the same across reloads; `Generation` counts the instances:
+`NodeManagerSlot.Id` stays the same across reloads; `Generation` counts the instances:
 initial and runtime additions create generation 1 and each committed [replacement](#reload-modes)
 creates the next. Generation is independent of the information model's version and namespace
-index. After a replacement, the previous strong registration handle is stale even while an admitted
-request finishes on its old view. The committed result records the replacement in
-`LifecycleResult.Registrations`. A new registration starts at generation 1 with a new `Id`.
+index. After a replacement, a previously captured `NodeManagerSlotSnapshot` is stale even while an
+admitted request finishes on its old view. The committed result lists the replaced slot in
+`LifecycleResult.ChangedSlots`. A new registration starts at generation 1 with a new slot `Id`.
 
 ### Runtime registration
 
@@ -1247,7 +1246,7 @@ public sealed class ModelLoader(INodeManagerLifecycle lifecycle)
     public async ValueTask<LifecycleResult> LoadAsync(IAsyncNodeManagerFactory factory, CancellationToken ct)
     {
         LifecycleResult result = await lifecycle.ApplyAsync([LifecycleChange.Add(factory)], ct);
-        m_slot = result.Registrations[0].Slot;
+        m_slot = result.ChangedSlots[0];
         return result;
     }
 
@@ -1276,23 +1275,22 @@ Use [lifecycle change sets](#lifecycle-change-sets) to combine changes, or
 [explicit preparation](#preparation-decision-and-abort) when publication must
 follow a durable application decision.
 
-Each committed addition or replacement appears in `LifecycleResult.Registrations` as a
-`NodeManagerRegistrationSnapshot`. Replacement advances the generation and makes the previous legacy
-registration handle stale. The provider's `Registrations` property exposes strong handles for live
-application NodeManagers, including those composed before startup. It excludes the protected diagnostics,
-configuration and core managers. A control plane can remove those application managers or, if they implement
+Each committed addition, replacement or removal appears in `LifecycleResult.ChangedSlots`, in
+change order. Replacement advances the generation of the slot. The provider's `Slots` property
+lists the slots of live application NodeManagers, including those composed before startup. It
+excludes the protected diagnostics, configuration and core managers. A control plane can remove those application managers or, if they implement
 `INodeManagerReloadParticipant`, reload them.
 
 Use `server.NodeManagerLifecycle` directly, or resolve `INodeManagerLifecycle` from
 hosted DI. The server owns the lifecycle and remains responsible for completing retirement.
 
-`registration.Slot` is the stable handle shared by every generation of that logical registration.
+A `NodeManagerSlot` is the stable handle shared by every generation of that logical registration.
 Use `TryGetCurrent` to capture the current manager and generation together; it returns `false` after
 the registration is removed. A captured `NodeManagerSlotSnapshot` holds a strong reference to that
 exact manager, even if a later reload publishes another generation:
 
 ```csharp
-NodeManagerSlot slot = registration.Slot;
+NodeManagerSlot slot = result.ChangedSlots[0];
 if (slot.TryGetCurrent(out NodeManagerSlotSnapshot current))
 {
     IAsyncNodeManager manager = current.NodeManager;
@@ -1311,12 +1309,8 @@ the callback or request whose own view or generation admission must drain.
 Service, Method, event-source, session, and hosted-service callbacks use the same context-free
 transaction members and ordinary factories; no callback opt-in or request exclusion is needed.
 No explicit `OperationContext` is passed to lifecycle preparation or publication admission.
-Durable decisions that call back into the host use `CommitWithDecisionAsync` and pass the supplied
-`NodeManagerDecisionContext`. Use the context-taking lifecycle and namespace operations, or set
-`OperationContext.PublicationDecision` for local node management. The context rejects re-entry
-against its own writer or reservation and does not change ordinary admission on another host.
-Context-free decision delegates are for persistence only; do not re-enter through a captured host
-or lifecycle without the supplied context.
+Decision delegates passed to `CommitAsync` are for persistence only; do not re-enter the host or
+lifecycle that is publishing from them.
 
 Node-management and session-closing callbacks retain their host mutation admission while they
 execute. Session closing acquires address-space and server-lifecycle admission together before
@@ -1353,8 +1347,7 @@ LifecycleResult result = await lifecycle.ApplyAsync(
     ], cancellationToken);
 ```
 
-`Registrations` lists additions and replacements in change order; removals
-have no new registration. Duplicate targets, foreign or removed slots, and
+`ChangedSlots` lists the targeted slots in change order, including removals. Duplicate targets, foreign or removed slots, and
 protected system slots are rejected before factories run. `Reload` and
 `Replace` name the same operation. Their default transition mode is `Migrate`;
 see [reload modes](#reload-modes) for monitored-item behavior.
@@ -1362,12 +1355,6 @@ see [reload modes](#reload-modes) for monitored-item behavior.
 Use an `IAsyncNodeManagerFactory` for candidates. An existing synchronous
 factory can use `factory.AsAsync()`; creation in that adapter stays synchronous
 and does not block on asynchronous work.
-
-A factory that captures state from the generation it succeeds can implement
-`IRegistrationBoundNodeManagerFactory`. Its `ExpectedRegistration` names that
-exact predecessor, or is `null` for a factory that only creates an addition.
-Preparation rejects a change whose target is a different registration with an
-`ArgumentException`, before the factory runs.
 
 #### Preparation, decision and abort
 
@@ -1438,10 +1425,9 @@ one owner. Concurrent disposal calls await that attempt and observe its outcome.
 Later calls do not replay those callbacks, even if address-space teardown failed.
 
 When a private candidate was explicitly registered as a conformance contributor, abort leaves
-that registration in place. `NodeManagerCleanupDeferredException.Completion` represents the
-eventual physical cleanup. The registration owner must unregister the contributor; no new
-aggregate reads are then admitted, and cleanup waits for reads already using it. The completion
-task reports a cleanup failure if one occurs. Retrying an unsafe abort or disposal callback is
+that registration in place, and the lifecycle retains the eventual physical cleanup. The registration owner must unregister the contributor; no new
+aggregate reads are then admitted, and cleanup waits for reads already using it. The lifecycle
+retains a cleanup failure if one occurs. Retrying an unsafe abort or disposal callback is
 not implied by releasing the registration.
 
 Disposal of a candidate-owned historian builder is terminal. It detaches existing
@@ -1459,19 +1445,11 @@ When an explicitly abandoned unit finishes physical cleanup, an active writer
 releases its reference to that unit. Pending or failed cleanup stays retained,
 and an earlier disposal failure remains reportable when the writer is disposed.
 
-`LifecycleResult.Registrations` and `PublishedSlots` hold slots and record
-generation metadata. A slot retains its currently published generation, which
-may differ from the recorded generation, and any unresolved subscription items.
-The registration snapshot's references to its registration, generation, and
-NodeManager are weak; `TryGetNodeManager` resolves the recorded manager while
-that reference is still available.
-
-`TryGetRegistration` returns the original registration if its weak reference
-resolves. Otherwise, it reconstructs a handle only while the original generation
-and manager are available. Reusing the manager for another generation does not
-rebind the snapshot; if the original generation is no longer available, the
-method returns `false`. Snapshot equality compares the slot, identifier, and
-generation number, not the exact prepared generation instance.
+`LifecycleResult.Slots` and `ChangedSlots` hold slots. A slot retains its currently
+published generation and any unresolved subscription items. `TryGetCurrent` reads
+live state: another commit can replace or remove the slot before the original
+`CommitAsync` returns, so it is live inspection, not the generation that commit
+published. There is no public API for an exact publication-time snapshot.
 
 Lifecycle registration reserves the exact logical NodeManager identity.
 Transparent stack adapters preserve that identity, including a synchronous
@@ -1511,108 +1489,21 @@ before physical cleanup starts and after its admitted work has drained.
 The routing swap commits the transaction. A later callback failure cannot
 abort it. Retain `LifecycleResult` and retry unfinished
 [reconciliation](#retrying-committed-reconciliation), not the change set.
-`PublishedSlots` records the exact generations in that publication;
 `Slots` contains stable handles whose current contents can change later.
 `Retired` completes independently after retired generations drain and cleanup
-finishes. `RetirementStatus` distinguishes pending, completed,
-completed-with-failure and canceled retirement.
+finishes; its `Status` distinguishes pending, completed, completed-with-failure
+and canceled retirement.
 
 #### Recovering retained cleanup
 
-A NodeManager can implement `INodeManagerCleanupParticipant` to retain an exact resource
-whose disposal failed. The participant keeps the resource and original exception private,
-assigns an opaque failure identifier, and reports a bounded description. It must not repeat
-the failed disposal merely because shutdown or recovery is requested. Confirmation removes
-only the matching retained failure; other failures continue to block cleanup.
-The lifecycle also retains a failed manager-disposal attempt. For a transparent
-stack adapter, verification receives the wrapped disposal target; a custom facade
-remains the resource to verify.
-Each participant returns a stable snapshot whose backing storage is not changed by later
-registry updates. The host revokes each participant capability when its callback returns or
-throws, before inspecting the returned snapshot or confirmation outcome. It copies and validates
-the snapshot before using it.
-Consuming or revoking a capability releases its participant reference. A retained spent
-capability cannot keep the participant alive; confirmation still records whether it was consumed.
-Discovery and confirmation must remain available until lifecycle cleanup finishes, including
-after the manager's disposal callback returns. During published retirement and private-candidate
-cleanup, the lifecycle checks for retained failures before producer preparation and after
-its outer cleanup stages. A callback must also stop its own later cleanup steps if one of its
-internal steps retains a failure.
-
-The host configures trusted `INodeManagerCleanupAuthorization`, `INodeManagerCleanupVerifier`,
-and `INodeManagerCleanupAudit` adapters before the server starts or becomes accessible. With
-the generic host, register those adapters in dependency injection before building the host.
-For a directly constructed `StandardServer`, construct `NodeManagerCleanupRecovery` with the
-server and adapters before starting it. The authority is fixed for that server once bound;
-starting without recovery configuration does not permit installing adapters later.
-
-The authorization adapter authenticates the current host request and authorizes each operation.
-The verifier receives a `NodeManagerCleanupResource` containing the exact synchronous or
-asynchronous resource and must establish that it was actually cleaned up. Use
-`TryGetDisposable` or `TryGetAsyncDisposable` to identify the disposal path and retrieve
-the original resource. Authentication, a resource name, or an operator assertion alone is not proof.
-The host retains the generation until verification returns. The verifier must honor
-cancellation, must not retain the resource after it returns, and must not await cleanup of
-that generation from its callback. Pass the supplied `NodeManagerCleanupVerificationContext`
-to `ConfirmAsync` or `ReconcileAsync` when calling recovery from a verifier.
-A participant gets the context from `NodeManagerCleanupAccess.Context` when the host
-inspects the retained failure, and from `NodeManagerCleanupVerification.Context` when it
-resolves the resource. The context rejects recovery that would wait
-for an active verification of the same generation, even through a nested verification.
-It grants no authorization and does not retain the generation or resource. Recovery through
-a separately captured service without the supplied context is unsupported from these callbacks.
-The audit adapter must persist each record before returning and remain available for recovery
-after a failed stop. The host can resolve `INodeManagerCleanupRecovery` and expose its
-operations through an appropriately protected operator interface. Given the resolved
-`recovery` service and a request cancellation token:
-
-```csharp
-NodeManagerCleanupDiscoveryResult discovery =
-    await recovery.DiscoverDetailedAsync(cancellationToken);
-ArrayOf<RetainedNodeManagerCleanupFailure> failures = discovery.Failures;
-ArrayOf<NodeManagerCleanupDiscoveryIssue> issues = discovery.Issues;
-ArrayOf<NodeManagerCleanupFailureHandle> pending =
-    await recovery.DiscoverPendingConfirmationsAsync(cancellationToken);
-```
-
-These snapshots require authorization and audit. Detailed discovery returns available failures even when
-a participant cannot be inspected, with an opaque generation or participant identifier and a typed issue.
-An issue is not evidence that the affected participant has no failures; cleanup cannot treat an uninspectable
-participant as empty. A generation with closed recovery admission may already be undergoing cleanup.
-The host records a partial discovery outcome. `DiscoverAsync` instead throws if the snapshot is incomplete.
-Failure descriptions contain no resource
-reference or exception. The host exposes the known `DirectoryCursor`, `CompanionResource`,
-`HistoryContinuation`, `NodeManager`, and `RetiredConsumer` kinds, replaces other kinds with `Resource`, omits
-names, and retains only the status code bits without participant-supplied status text or flags. Pending confirmation
-discovery returns opaque handles only. A snapshot can become stale. If a generation has closed recovery
-admission, retry its discovery after the active cleanup operation completes.
-
-After an authorized operator selects a failure, `ConfirmAsync` verifies its exact resource
-and records the request and successful verification before asking the participant to clear
-it. Verification calls can overlap, but once a verified request reserves confirmation, new
-verifications for that generation are rejected and confirmation waits for admitted verifiers
-to exit. Reconciliation also waits for admitted verifiers before inspecting retained failures.
-Cancelling either wait does not clear the failure. If the confirmation outcome cannot
-be observed, or if auditing or resumption fails after
-the participant cleared the failure, the handle remains available through pending
-confirmation discovery while evidence is retained. Rediscover the failures: if the same
-failure remains, confirmation requires fresh verification; if it is absent, use
-`ReconcileAsync` with the pending handle. Reconciliation requires fresh authorization and
-audit, and other retained failures must also be addressed. Discovery itself does not grant
-confirmation or reconciliation authority.
-
-If another failure appears while an audited confirmation is waiting for retirement, the
-host can confirm that failure without discarding the earlier confirmation. The earlier offer
-is held while the new operation runs. If that operation does not establish a safe outcome,
-the earlier handle remains discoverable and must be reconciled before cleanup can resume.
-
-An audit record of `Succeeded` for confirmation or reconciliation records that the relevant
-checks completed; it is written before cleanup resumption and does not report physical
-retirement. A later resumption failure can produce `ResumptionFailed` or a
-`NodeManagerCleanupPostConfirmationException`. Check pending discovery rather than assuming
-the participant was rolled back or that cleanup remains unfinished. Observe the retirement
-or deferred-cleanup completion separately. Those original outcomes are not rewritten when
-later recovery succeeds.
+Cleanup recovery is an internal host service. When disposing a NodeManager, a
+directory cursor, a history continuation or another owned resource fails, the
+lifecycle retains that exact resource and its generation rather than repeating
+the failed disposal. Retrying `StopAsync` or `DisposeAsync` does not repeat it
+either. The server's friend assemblies participate in this service; since 2.1
+applications neither implement participants nor configure the authorization,
+verification and audit adapters. See the
+[2.1 migration notes](MigrationGuide.md#nodemanager-lifecycle-public-surface-in-21).
 
 The original cleanup exception is retained to preserve its identity. An exception, result,
 task, or prepared unit retained by application code can therefore keep referenced resources
@@ -1637,15 +1528,14 @@ revision change makes the writer stale, so preparation fails before factories ru
 
 For a dry run, call `writer.ValidateAsync(changes, inspectAsync, ct)`. The
 inspection callback receives a noncommittable `IPreparedChanges`: it can inspect
-candidate registration snapshots and bind metadata. The lifecycle validates the
+the targeted slots. The lifecycle validates the
 resulting routing and reference image, then disposes candidates even if
 inspection or validation fails. Validation does not publish namespaces, run
 readiness or advance the writer's evidence. Preparing and disposing an ordinary
 unit does not perform this validation.
 The inspection view borrows the provider; the publication owns candidate
 cleanup. When inspection ends, the view releases its direct provider reference
-even if the callback throws. Retaining the view preserves registration snapshots
-and slots; a slot can retain its current generation and unresolved items.
+even if the callback throws. Retaining the view preserves its slots; a slot can retain its current generation and unresolved items.
 
 If inspection or validation fails and candidate cleanup also fails,
 `ValidateAsync` throws an `AggregateException` containing the original failure
@@ -1654,32 +1544,12 @@ once and leaves the serving image unchanged.
 
 #### Publishing typed metadata
 
-Bind immutable `INodeManagerReadImage` metadata before consuming the prepared unit:
-
-```csharp
-NodeManagerRegistrationSnapshot candidate = prepared.Registrations[0];
-if (!candidate.TryGetNodeManager(out IAsyncNodeManager? manager) || manager is null)
-{
-    throw new InvalidOperationException("The prepared candidate is no longer available.");
-}
-INodeManagerReadImage image = application.CreateReadImage(manager);
-prepared.SetMetadata(candidate.Slot, image);
-```
-
-The image's `Owner` must be the exact candidate or unchanged live manager for
-that slot in the resulting routing image. Each slot can be bound once. Foreign,
-removed and replaced predecessor owners are rejected before the decision.
-`prepared.SetMetadata(image)` resolves the owner's existing slot.
-
-This permits a stable registry manager's metadata to publish atomically with
-source and View replacements without replacing the registry manager itself.
-Until publication, readers retain the preceding routes and metadata.
-[WoT Connectivity](WotCon.md#ownership-and-publication) uses this contract for
-source projections and canonical Views.
-
-For metadata-only publication, call `writer.PrepareReadImagesAsync(images, ct)`
-and commit the returned unit. Those images are bound during preparation and
-cannot be changed through `SetMetadata`.
+Immutable read metadata (`INodeManagerReadImage`) binds to a prepared unit before
+it is consumed, so a stable registry manager's metadata publishes atomically with
+source and View replacements. Until publication, readers retain the preceding
+routes and metadata. Since 2.1 binding is internal to the server and its friend
+assemblies; [WoT Connectivity](WotCon.md#ownership-and-publication) uses
+it for source projections and canonical Views.
 
 #### Prepared forwarded sources
 
@@ -2171,12 +2041,11 @@ The following interfaces carry its publication and ownership guarantees:
 
 | Surface | Current responsibility | Consumer guidance |
 |---|---|---|
-| `INodeManagerLifecycle` | Exposes live slots and registrations, captures revisions, and prepares transactions. | Use `StandardServer.NodeManagerLifecycle` or the injected provider. Live registration inspection holds strong handles. |
-| `ILifecycleCapture` and `ILifecycleWriter` | Preserve captured revisions across sequential prepared units. | Capture before reading application inputs or checking an exact registration. A stale writer rejects preparation before factory effects. |
-| `IPreparedChanges` | Owns unpublished candidates and immutable read metadata until commit or disposal. | Commit once or dispose; terminal completion releases the preparation payload. |
-| `LifecycleResult` | Reports the committed revision, weak registration snapshots, reconciliation issues and independent retirement. | Handle `CleanupFailure` without replaying the durable decision. Join `Retired` only outside callbacks whose admissions must drain. |
+| `INodeManagerLifecycle` | Exposes live slots, captures revisions, and prepares transactions. | Use `StandardServer.NodeManagerLifecycle` or the injected provider. `NodeManagerSlot.TryGetCurrent` returns a strong snapshot of the live generation. |
+| `ILifecycleCapture` and `ILifecycleWriter` | Preserve captured revisions across sequential prepared units. | Capture before reading application inputs or checking an exact slot generation. A stale writer rejects preparation before factory effects. |
+| `IPreparedChanges` | Owns unpublished candidates until commit or disposal. | Commit once or dispose; terminal completion releases the preparation payload. |
+| `LifecycleResult` | Reports the committed revision, the changed slots, reconciliation issues and independent retirement. | Handle `CleanupFailure` without replaying the durable decision. Join `Retired` only outside callbacks whose admissions must drain. |
 | `INodeManagerReadinessNotification` | Completes readiness for native and adapted classic managers through one awaited callback. | Classic managers can perform synchronous initialization and return a completed `ValueTask`; see [Awaited readiness](#awaited-readiness). |
-| `INodeManagerReadImage`, `INodeManagerReadImageSource` and `NodeManagerReadImageExtensions` | Select immutable application state through the request's routing view, or live state without a request pin. A pinned view with no image for an owner does not fall back to newer live state. | Use the context-aware `GetReadImage` and `GetNodeManagers` extensions for request work. Bind new metadata through the [prepared unit](#publishing-typed-metadata); account for any strong references the image holds to its exact `Owner`. |
 
 Use `LifecycleChange` with `RuntimeNodeSetNodeManagerFactory` to publish runtime
 NodeSets; see
@@ -2188,10 +2057,8 @@ continuation points in the built-in Session store. It does not notify custom
 `ISessionContinuationPoints` implementations.
 
 These interfaces do not make explicit inspection handles non-owning. A
-`NodeManagerRegistration` or `NodeManagerSlotSnapshot` can
-retain a retired manager after cleanup. Modern result metadata uses
-`NodeManagerRegistrationSnapshot` and `NodeManagerGenerationSnapshot` instead;
-their slots can retain current generations and unresolved subscription items.
+`NodeManagerSlotSnapshot` can retain a retired manager after cleanup, and a
+`NodeManagerSlot` can retain its current generation and unresolved subscription items.
 Callers must also account for references carried by their own exception types,
 exception data and callbacks; exposing an exception does not detach its object
 graph.

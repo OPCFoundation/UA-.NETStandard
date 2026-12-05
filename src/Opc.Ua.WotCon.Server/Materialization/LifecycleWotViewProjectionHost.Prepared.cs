@@ -199,7 +199,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             ArrayOf<string> removals,
             WotCanonicalViewState? recovered = null,
             bool retire = false)
-            : IWotPreparedViewPublication, IAsyncNodeManagerFactory,
+            : IWotPreparedViewPublication, IWotPreparedViewRegistrationBinding, IAsyncNodeManagerFactory,
                 IWotPreparedViewSourceConsumer, IRegistrationBoundNodeManagerFactory
         {
             public ArrayOf<LifecycleChange> Changes

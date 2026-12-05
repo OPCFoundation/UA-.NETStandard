@@ -72,12 +72,21 @@ namespace Opc.Ua.WotCon.Server.Materialization
         }
 
         /// <summary>
-        /// Creates an unpublished shared View-image factory for an existing lifecycle or aggregate preparation.
+        /// Creates an unpublished shared View-image factory for an addition to a lifecycle or aggregate preparation.
+        /// </summary>
+        /// <param name="state">The WoT canonical view state.</param>
+        public static IAsyncNodeManagerFactory CreateCanonicalNodeManagerFactory(WotCanonicalViewState state)
+        {
+            return CreateCanonicalNodeManagerFactory(state, null, null);
+        }
+
+        /// <summary>
+        /// Creates an unpublished shared View-image factory that replaces an exact registration.
         /// </summary>
         /// <param name="state">The WoT canonical view state.</param>
         /// <param name="previous">The node manager registration.</param>
-        public static IAsyncNodeManagerFactory CreateCanonicalNodeManagerFactory(
-            WotCanonicalViewState state, NodeManagerRegistration? previous = null)
+        internal static IAsyncNodeManagerFactory CreateCanonicalNodeManagerFactory(
+            WotCanonicalViewState state, NodeManagerRegistration? previous)
         {
             return CreateCanonicalNodeManagerFactory(state, previous, null);
         }
