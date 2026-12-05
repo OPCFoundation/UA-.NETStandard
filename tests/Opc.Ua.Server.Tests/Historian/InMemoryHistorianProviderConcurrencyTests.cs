@@ -240,11 +240,13 @@ namespace Opc.Ua.Server.Tests.Historian
 
             using var entered = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
+            bool releasedByTest = false;
             var heldNode = new NodeId("held", NamespaceIndex);
             provider.RegisterStructured(heldNode, new GatedKeySelector(() =>
             {
                 entered.Set();
-                release.Wait(GateTimeout);
+                // outlasts the read deadline, so the lock is still held while the read runs.
+                releasedByTest = release.Wait(GateTimeout + GateTimeout);
             }));
 
             Task writer = RunOnOwnThread(() => Write(
@@ -257,13 +259,16 @@ namespace Opc.Ua.Server.Tests.Historian
                 Task first = await Task.WhenAny(read, Task.Delay(GateTimeout));
                 Assert.That(first, Is.SameAs(read), "The read of another node waited for the held archive lock.");
                 Assert.That(await read, Is.EqualTo(1));
-                Assert.That(writer.IsCompleted, Is.False);
             }
             finally
             {
                 release.Set();
                 await writer;
             }
+
+            // the write held the archive lock until the test released it, so the read
+            // above ran while node A's lock was held.
+            Assert.That(releasedByTest, Is.True, "The gate timed out before the test released it.");
         }
 
         /// <summary>

@@ -466,7 +466,6 @@ namespace Opc.Ua.Server.Historian.InMemory
             }
 
             var result = new HistorianUpdateOutcome<DataValue>[batch.Count];
-            DateTime cutoff = GetRawRetentionCutoff();
             for (int batchIndex = 0; batchIndex < batch.Count; batchIndex++)
             {
                 HistorianDataBatch entry = batch[batchIndex];
@@ -484,8 +483,10 @@ namespace Opc.Ua.Server.Historian.InMemory
                         {
                             continue;
                         }
+                        // The retention window is read under the lock, so an entry that
+                        // waited for the lock is checked against the current cutoff.
                         result[batchIndex] = InsertBatchEntry(
-                            archive, archive.KeySelector, entry.Values, cutoff);
+                            archive, archive.KeySelector, entry.Values, GetRawRetentionCutoff());
                         break;
                     }
                 }
