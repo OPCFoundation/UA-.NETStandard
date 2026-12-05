@@ -21,31 +21,6 @@ namespace Opc.Ua.Gds.Server.Onboarding
     public static class DeviceRegistrarAdminExtensions
     {
         /// <summary>
-        /// Routes the <c>RegisterTickets</c> /
-        /// <c>UnregisterTickets</c> method calls on
-        /// <paramref name="registrar"/> through
-        /// <paramref name="store"/>.
-        /// </summary>
-        /// <param name="registrar">
-        /// A <see cref="BaseObjectState"/> instance whose children
-        /// include two <see cref="MethodState"/> nodes named
-        /// <c>RegisterTickets</c> and <c>UnregisterTickets</c>.
-        /// </param>
-        /// <param name="store">The ticket store.</param>
-        /// <exception cref="ServiceResultException">
-        /// Thrown when the supplied node does not expose the two
-        /// expected child methods.
-        /// </exception>
-        /// <exception cref="ArgumentNullException"><paramref name="registrar"/> is <c>null</c>.</exception>
-        [Obsolete("Supply an IOnboardingTicketValidator. Registration without a validator returns BadConfigurationError.")]
-        public static void BindToTicketStore(
-            this BaseObjectState registrar,
-            ITicketStore store)
-        {
-            BindToTicketStoreCore(registrar, store, validator: null);
-        }
-
-        /// <summary>
         /// Binds ticket administration to a store and verifies every registered ticket
         /// against out-of-band authority trust before retaining it.
         /// </summary>

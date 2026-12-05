@@ -1687,17 +1687,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         }
 
         [Test]
-#pragma warning disable CS0618 // Type or member is obsolete
-        public void ConstructFromVariantReturnsTypeInfo()
-        {
-            var variant = new Variant(42);
-            var result = TypeInfo.Construct(variant);
-            Assert.That(result.BuiltInType, Is.EqualTo(BuiltInType.Int32));
-            Assert.That(result.ValueRank, Is.EqualTo(ValueRanks.Scalar));
-        }
-#pragma warning restore CS0618
-
-        [Test]
         public void ConstructFromObjectTypeReturnsVariant()
         {
             var result = TypeInfo.Construct(typeof(object));

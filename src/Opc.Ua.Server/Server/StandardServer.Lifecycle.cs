@@ -30,7 +30,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// Nested in <see cref="StandardServer"/> because the startup builds the server
-        /// through the protected virtual factory methods (CreateMasterNodeManager,
+        /// through the protected virtual factory methods (CreateMasterNodeManagerAsync,
         /// CreateSessionManager, OnServerStarted and so on) that derived servers override.
         /// The order of the start sequence is unchanged.
         /// </remarks>
@@ -187,7 +187,7 @@ namespace Opc.Ua.Server
 
                     // create the master node manager.
                     m_server.m_logger.ServerCreateMasterNodeManager();
-                    IMasterNodeManager masterNodeManager = await m_server.CreateMasterNodeManagerForStartupAsync(
+                    IMasterNodeManager masterNodeManager = await m_server.CreateMasterNodeManagerAsync(
                         m_server.m_serverInternal,
                         configuration,
                         cancellationToken).ConfigureAwait(false);
@@ -196,7 +196,7 @@ namespace Opc.Ua.Server
                     m_server.m_serverInternal.SetNodeManager(masterNodeManager);
 
                     // Bind the dynamic host once, at the composition root that created the master.
-                    // CreateMasterNodeManager is an extensibility point returning the public
+                    // CreateMasterNodeManagerAsync is an extensibility point returning the public
                     // IMasterNodeManager, so this is the single place the internal capability is
                     // resolved; the lifecycle and hosted NodeManagers receive it explicitly.
                     IDynamicNodeManagerHost? host = masterNodeManager as IDynamicNodeManagerHost;

@@ -562,8 +562,7 @@ evidence across multiple applications remains required.
 when the secure-channel client certificate matches a certificate stored
 for the registered `ApplicationRecordDataType` found by the channel
 ApplicationUri. The provider is an `IIdentityAugmenter`, so it layers
-SelfAdmin on top of any accepted identity instead of using a custom
-`ImpersonateUser` callback.
+SelfAdmin on top of any accepted identity.
 
 For dependency-injection-hosted GDS servers the provider is registered with the symmetric
 builder extension:

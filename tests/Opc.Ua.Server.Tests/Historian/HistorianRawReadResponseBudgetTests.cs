@@ -207,10 +207,8 @@ namespace Opc.Ua.Server.Tests.Historian
                 Results = [result],
                 DiagnosticInfos = []
             };
-            var messageContext = new ServiceMessageContext(NUnitTelemetryContext.Create())
-            {
-                MaxMessageSize = maxMessageSize
-            };
+            var messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            messageContext.MaxMessageSize = maxMessageSize;
             using var encoder = new BinaryEncoder(messageContext);
             Assert.DoesNotThrow(() => encoder.EncodeMessage(response));
         }
@@ -253,10 +251,8 @@ namespace Opc.Ua.Server.Tests.Historian
                 Results = [result],
                 DiagnosticInfos = []
             };
-            var messageContext = new ServiceMessageContext(NUnitTelemetryContext.Create())
-            {
-                MaxMessageSize = maxMessageSize
-            };
+            var messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            messageContext.MaxMessageSize = maxMessageSize;
             using var encoder = new BinaryEncoder(messageContext);
             Assert.DoesNotThrow(() => encoder.EncodeMessage(response));
         }
@@ -305,10 +301,8 @@ namespace Opc.Ua.Server.Tests.Historian
                 Results = [empty, result],
                 DiagnosticInfos = []
             };
-            var messageContext = new ServiceMessageContext(NUnitTelemetryContext.Create())
-            {
-                MaxMessageSize = maxMessageSize
-            };
+            var messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            messageContext.MaxMessageSize = maxMessageSize;
             using var encoder = new BinaryEncoder(messageContext);
             Assert.DoesNotThrow(() => encoder.EncodeMessage(response));
         }
@@ -470,10 +464,8 @@ namespace Opc.Ua.Server.Tests.Historian
                 Results = results.ToArray(),
                 DiagnosticInfos = []
             };
-            var messageContext = new ServiceMessageContext(NUnitTelemetryContext.Create())
-            {
-                MaxMessageSize = maxMessageSize
-            };
+            var messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            messageContext.MaxMessageSize = maxMessageSize;
             using var encoder = new BinaryEncoder(messageContext);
             Assert.That(
                 () => encoder.EncodeMessage(response),
@@ -580,11 +572,9 @@ namespace Opc.Ua.Server.Tests.Historian
                 server.Setup(s => s.Telemetry).Returns(new Mock<ITelemetryContext>().Object);
                 if (maxEncodingNestingLevels > 0)
                 {
-                    server.Setup(s => s.MessageContext).Returns(new ServiceMessageContext(
-                        NUnitTelemetryContext.Create())
-                    {
-                        MaxEncodingNestingLevels = maxEncodingNestingLevels
-                    });
+                    var nestingContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+                    nestingContext.MaxEncodingNestingLevels = maxEncodingNestingLevels;
+                    server.Setup(s => s.MessageContext).Returns(nestingContext);
                 }
                 var operation = new OperationContext(
                     new RequestHeader(),

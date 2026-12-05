@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -13,19 +11,19 @@ using Opc.Ua.Server.TestFramework;
 namespace Opc.Ua.Server.Tests.NodeManager
 {
     /// <summary>
-    /// The select clause limit of a HistoryRead event filter applies to legacy
-    /// <see cref="CustomNodeManager2"/> node managers too, so a filter over the limit never
-    /// reaches their historian (and the continuation points that keep the filter).
+    /// The select clause limit of a HistoryRead event filter applies before an
+    /// <see cref="AsyncCustomNodeManager"/> is called, so a filter over the limit never
+    /// reaches its historian (and the continuation points that keep the filter).
     /// </summary>
     [TestFixture]
     [Category("NodeManager")]
     [Category("Historian")]
-    public sealed class LegacyHistoryReadEventFilterLimitTests
+    public sealed class HistoryReadEventFilterLimitTests
     {
         [Test]
-        public async Task LegacyNodeManagerRejectsEventFilterOverSelectClauseLimitAsync()
+        public async Task NodeManagerRejectsEventFilterOverSelectClauseLimitAsync()
         {
-            LegacyEventHistoryNodeManager? nodeManager = null;
+            EventHistoryNodeManager? nodeManager = null;
             var fixture = new ServerFixture<StandardServer>(telemetry =>
             {
                 var server = new StandardServer(telemetry);
@@ -40,12 +38,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
                 (RequestHeader requestHeader, SecureChannelContext secureChannelContext) =
-                    await server.CreateAndActivateSessionAsync(nameof(LegacyEventHistoryNodeManager))
+                    await server.CreateAndActivateSessionAsync(nameof(EventHistoryNodeManager))
                         .ConfigureAwait(false);
                 Assert.That(nodeManager, Is.Not.Null);
                 ushort namespaceIndex = (ushort)server.CurrentInstance.NamespaceUris
-                    .GetIndex(LegacyEventHistoryNodeManager.NamespaceUri);
-                var notifierId = new NodeId(LegacyEventHistoryNodeManager.NotifierName, namespaceIndex);
+                    .GetIndex(EventHistoryNodeManager.NamespaceUri);
+                var notifierId = new NodeId(EventHistoryNodeManager.NotifierName, namespaceIndex);
 
                 async Task<StatusCode> ReadEventsAsync(int selectClauses)
                 {
@@ -98,7 +96,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(nodeManager.EventReads, Is.EqualTo(1));
 
                 // resuming an issued point with an oversized filter is rejected as well, and
-                // the point is released instead of reaching the legacy manager.
+                // the point is released instead of reaching the node manager.
                 nodeManager.IssueContinuationPoints = true;
                 HistoryReadResult first = await ReadAsync(limit, default, false).ConfigureAwait(false);
                 Assert.That(first.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -136,38 +134,43 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
-        private sealed class Factory(Action<LegacyEventHistoryNodeManager> created) : INodeManagerFactory
+        private sealed class Factory(Action<EventHistoryNodeManager> created) : IAsyncNodeManagerFactory
         {
-            public ArrayOf<string> NamespacesUris => [LegacyEventHistoryNodeManager.NamespaceUri];
+            public ArrayOf<string> NamespacesUris => [EventHistoryNodeManager.NamespaceUri];
 
-            public INodeManager Create(IServerInternal server, ApplicationConfiguration configuration)
+            public ValueTask<IAsyncNodeManager> CreateAsync(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
             {
 #pragma warning disable CA2000 // Ownership of the node manager is transferred to the server.
-                var nodeManager = new LegacyEventHistoryNodeManager(server, configuration);
+                var nodeManager = new EventHistoryNodeManager(server, configuration);
 #pragma warning restore CA2000
                 created(nodeManager);
-                return nodeManager;
+                return new ValueTask<IAsyncNodeManager>(nodeManager);
             }
         }
 
         /// <summary>
-        /// A legacy node manager with one event notifier that records its event history reads.
+        /// A node manager with one event notifier that records its event history reads.
         /// </summary>
-        private sealed class LegacyEventHistoryNodeManager : CustomNodeManager2
+        private sealed class EventHistoryNodeManager : AsyncCustomNodeManager
         {
-            public const string NamespaceUri = "urn:tests:legacy-event-history";
+            public const string NamespaceUri = "urn:tests:event-history";
             public const string NotifierName = "Notifier";
 
-            public LegacyEventHistoryNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+            public EventHistoryNodeManager(IServerInternal server, ApplicationConfiguration configuration)
                 : base(server, configuration, NamespaceUri)
             {
             }
 
             public int EventReads => Volatile.Read(ref m_eventReads);
 
-            public override void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
+            public override async ValueTask CreateAddressSpaceAsync(
+                IDictionary<NodeId, IList<IReference>> externalReferences,
+                CancellationToken cancellationToken = default)
             {
-                base.CreateAddressSpace(externalReferences);
+                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
                 ushort namespaceIndex = NamespaceIndexes[0];
                 var notifier = new BaseObjectState(null)
                 {
@@ -177,10 +180,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType,
                     EventNotifier = EventNotifiers.SubscribeToEvents | EventNotifiers.HistoryRead
                 };
-                AddPredefinedNode(SystemContext, notifier);
+                await AddPredefinedNodeAsync(
+                    SystemContext, notifier, PredefinedNodeRegistration.TopLevel, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
-            protected override void HistoryReadEvents(
+            protected override ValueTask HistoryReadEventsAsync(
                 ServerSystemContext context,
                 ReadEventDetails details,
                 TimestampsToReturn timestampsToReturn,
@@ -188,7 +193,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IList<HistoryReadResult> results,
                 IList<ServiceResult> errors,
                 List<NodeHandle> nodesToProcess,
-                IDictionary<NodeId, NodeState> cache)
+                IDictionary<NodeId, NodeState> cache,
+                CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref m_eventReads);
                 foreach (NodeHandle handle in nodesToProcess)
@@ -204,6 +210,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         results[handle.Index].ContinuationPoint = point.Id.ToByteArray().ToByteString();
                     }
                 }
+                return default;
             }
 
             /// <summary>

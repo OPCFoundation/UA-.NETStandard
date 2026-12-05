@@ -117,29 +117,6 @@ namespace Opc.Ua.Server
     public static class LifecycleChangeExtensions
     {
         /// <summary>
-        /// Adapts an existing synchronous factory to the asynchronous change-set boundary.
-        /// Factory creation remains synchronous; this does not block on asynchronous work.
-        /// </summary>
-        /// <param name="factory">The existing factory.</param>
-        /// <returns>The shared compatibility factory adapter.</returns>
-        /// <exception cref="ArgumentNullException"><paramref name="factory"/> is null.</exception>
-        // TODO: Remove this naming exemption when RCS1047 recognizes async-interface adapter names.
-#pragma warning disable RCS1047 // AsAsync names an interface adapter, not asynchronous execution.
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.INodeManagerFactory,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.INodeManagerFactory)]
-#endif
-        public static IAsyncNodeManagerFactory AsAsync(this INodeManagerFactory factory)
-        {
-            return new SyncFactoryAdapter(
-                factory ?? throw new ArgumentNullException(nameof(factory)));
-        }
-#pragma warning restore RCS1047
-
-        /// <summary>
         /// Prepares and commits one change set with an in-memory decision, without conflict retries.
         /// Use preparation and explicit commit for an external durable decision or application-state callback.
         /// </summary>
@@ -198,33 +175,5 @@ namespace Opc.Ua.Server
             }
             return writer;
         }
-
-        /// <summary>
-        /// Adapts released synchronous factory creation without blocking asynchronous work.
-        /// </summary>
-        /// <param name="factory">The released factory-list implementation.</param>
-#pragma warning disable CS0618, UA0031 // Compatibility bridge for the released synchronous factory list.
-        // TODO: Remove this bridge when synchronous factories are removed.
-        internal sealed class SyncFactoryAdapter(INodeManagerFactory factory) : IAsyncNodeManagerFactory
-        {
-            /// <inheritdoc/>
-            public ArrayOf<string> NamespacesUris => m_factory.NamespacesUris;
-
-            /// <inheritdoc/>
-            public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
-                ApplicationConfiguration configuration,
-                CancellationToken ct = default)
-            {
-                ct.ThrowIfCancellationRequested();
-                return new ValueTask<IAsyncNodeManager>(
-                    m_factory.Create(server, configuration).ToAsyncNodeManager());
-            }
-
-            /// <summary>The released factory whose synchronous creation is adapted.</summary>
-            private readonly INodeManagerFactory m_factory = factory
-                ?? throw new ArgumentNullException(nameof(factory));
-        }
-#pragma warning restore CS0618, UA0031
     }
 }

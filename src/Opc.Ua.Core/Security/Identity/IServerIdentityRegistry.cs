@@ -23,10 +23,7 @@ namespace Opc.Ua.Identity
     ///         tried first, in the order they were registered.</item>
     ///   <item>If no authenticator returns
     ///         <see cref="AuthenticationOutcome.Accepted"/> or
-    ///         <see cref="AuthenticationOutcome.Rejected"/>, the
-    ///         <c>SessionManager</c> falls back to the legacy
-    ///         <c>ImpersonateUser</c> event.</item>
-    ///   <item>If neither path handles the token, only Anonymous may be
+    ///         <see cref="AuthenticationOutcome.Rejected"/>, only Anonymous may be
     ///         wrapped as a raw <c>UserIdentity</c>. Other token types
     ///         are rejected.</item>
     /// </list>

@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Dispatch still serves the legacy GetManagerHandle(out INodeManager) lookup.
-
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -81,20 +79,13 @@ namespace Opc.Ua.Server
             m_configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
             // Delegates bind to the most derived override, so the declaring type identifies an override point
-            // that a derived master actually replaced. The context overload is preferred; the obsolete
-            // context-free overload is honored only when it is the one replaced.
+            // that a derived master actually replaced.
             Func<OperationContext?, NodeId, CancellationToken,
                 ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>> contextLookup =
-                owner.GetManagerHandleAsync;
-            Func<NodeId, CancellationToken, ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>> legacyLookup =
                 owner.GetManagerHandleAsync;
             if (contextLookup.Method.DeclaringType != typeof(MasterNodeManager))
             {
                 m_handleLookupOverride = contextLookup;
-            }
-            else if (legacyLookup.Method.DeclaringType != typeof(MasterNodeManager))
-            {
-                m_handleLookupOverride = (_, nodeId, cancellationToken) => legacyLookup(nodeId, cancellationToken);
             }
         }
 
@@ -201,76 +192,6 @@ namespace Opc.Ua.Server
             }
             // External proxy owners are controlled by the override, not the managed routing lifetime.
             return result;
-        }
-
-        /// <summary>
-        /// Resolves a node's handle and owning synchronous node manager through the namespace routing table.
-        /// </summary>
-        internal object? GetManagerHandle(NodeId nodeId, out INodeManager? nodeManager)
-        {
-            object? handle;
-            nodeManager = null;
-
-            // null node ids have no manager.
-            if (nodeId.IsNull)
-            {
-                return null;
-            }
-
-            // use the namespace index to select the node manager.
-            int index = nodeId.NamespaceIndex;
-            NodeManagerRoutingTable.RoutingSnapshot snapshot = m_nodeManagers.Revision;
-            var routing = m_nodeManagers.GetDispatchView(snapshot);
-            if (snapshot.NodeOverrides.TryGetValue(nodeId, out IAsyncNodeManager? overrideManager))
-            {
-                if (!CanDispatchTo(snapshot, overrideManager, null))
-                {
-                    return null;
-                }
-                nodeManager = overrideManager.SyncNodeManager;
-                return nodeManager.GetManagerHandle(nodeId);
-            }
-
-            // check if node managers are registered - use the core node manager if unknown.
-            if (!routing.NamespaceManagers.TryGetValue(index, out IReadOnlyList<IAsyncNodeManager>? nodeManagers))
-            {
-                // Routing is withdrawn before disposal callbacks release their remaining node references.
-                if (routing.NodeManagers.Length < 2)
-                {
-                    return null;
-                }
-                if (!CanDispatchTo(snapshot, routing.NodeManagers[1], null))
-                {
-                    return null;
-                }
-                INodeManager core = routing.NodeManagers[1].SyncNodeManager;
-                handle = core.GetManagerHandle(nodeId);
-
-                if (handle != null)
-                {
-                    nodeManager = core;
-                    return handle;
-                }
-                return null;
-            }
-
-            foreach (IAsyncNodeManager asyncNodeManager in nodeManagers!)
-            {
-                if (!CanDispatchTo(snapshot, asyncNodeManager, null))
-                {
-                    continue;
-                }
-                handle = asyncNodeManager.SyncNodeManager.GetManagerHandle(nodeId);
-
-                if (handle != null)
-                {
-                    nodeManager = asyncNodeManager.SyncNodeManager;
-                    return handle;
-                }
-            }
-
-            // node not recognized.
-            return null;
         }
 
         /// <summary>
@@ -3669,7 +3590,7 @@ namespace Opc.Ua.Server
                     item.IsRestored = true;
 
                     // check if a valid node.
-                    (object? handle, IAsyncNodeManager? nodeManager) = await m_owner.GetManagerHandleAsync(item.NodeId, cancellationToken)
+                    (object? handle, IAsyncNodeManager? nodeManager) = await m_owner.GetManagerHandleAsync(null, item.NodeId, cancellationToken)
                         .ConfigureAwait(false);
 
                     if (handle == null)

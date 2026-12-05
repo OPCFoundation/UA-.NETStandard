@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -93,8 +91,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 null,
-                managers.ToList(),
-                null);
+                managers.ToArray());
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;
         }
@@ -143,7 +140,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public static MasterNodeManager CreateIsolatedMasterNodeManager(
             IServerInternal template,
             ApplicationConfiguration configuration,
-            ArrayOf<INodeManager> additionalManagers = default,
             ArrayOf<IAsyncNodeManager> additionalAsyncManagers = default,
             Action<Mock<IServerInternal>>? configure = null)
         {
@@ -230,7 +226,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             manager = new MasterNodeManager(
                 server.Object, configuration, null,
-                additionalAsyncManagers.ToArray(), additionalManagers.ToArray());
+                additionalAsyncManagers.ToArray());
             return manager;
         }
     }

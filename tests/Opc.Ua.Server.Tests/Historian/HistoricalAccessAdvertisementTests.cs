@@ -413,7 +413,7 @@ namespace Opc.Ua.Server.Tests.Historian
 
             public ValueTask AddNodeAsync(ISystemContext context, NodeState node)
             {
-                return AddPredefinedNodeAsync(context, node);
+                return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel);
             }
         }
 
@@ -464,11 +464,13 @@ namespace Opc.Ua.Server.Tests.Historian
                 await AddPredefinedNodeAsync(
                     SystemContext,
                     CreateReadPathVariable(NoHistorianNodeId, "ReadPathNoHistorian"),
+                    PredefinedNodeRegistration.TopLevel,
                     cancellationToken).ConfigureAwait(false);
 
                 await AddPredefinedNodeAsync(
                     SystemContext,
                     CreateReadPathVariable(HistorianNodeId, "ReadPathWithHistorian"),
+                    PredefinedNodeRegistration.TopLevel,
                     cancellationToken).ConfigureAwait(false);
             }
 

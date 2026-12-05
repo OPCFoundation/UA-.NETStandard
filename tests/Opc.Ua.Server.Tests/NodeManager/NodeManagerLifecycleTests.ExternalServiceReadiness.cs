@@ -63,7 +63,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 publication = StartReadinessChangeAsync(
                     change,
                     original,
-                    synchronousFactory: false,
                     kGeneration2Value,
                     manager =>
                     {
@@ -289,7 +288,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 publication = StartReadinessChangeAsync(
                     change,
                     original,
-                    synchronousFactory: false,
                     kGeneration2Value,
                     manager =>
                     {
@@ -393,7 +391,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 publication = StartReadinessChangeAsync(
                     change,
                     original,
-                    synchronousFactory: false,
                     kGeneration2Value,
                     manager =>
                     {

@@ -2,13 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Text.Json.Serialization;
 
 namespace Opc.Ua.Client
 {
-    [JsonSerializable(typeof(BrowserOptions))]
-    internal partial class BrowserOptionsContext : JsonSerializerContext;
-
     /// <summary>
     /// Stores the options to use for a browse operation. Can be serialized and
     /// deserialized via the source-generated IEncodeable implementation.

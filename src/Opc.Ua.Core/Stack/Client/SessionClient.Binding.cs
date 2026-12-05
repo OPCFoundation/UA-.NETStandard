@@ -167,20 +167,6 @@ namespace Opc.Ua
                     StatusCodes.BadNotSupported, "A captured client cannot change its session incarnation.");
             }
 
-            [Obsolete("A captured client cannot replace its channel.")]
-            public override void AttachChannel(ITransportChannel channel)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadNotSupported, "A captured client cannot replace its channel.");
-            }
-
-            [Obsolete("Close or dispose the captured client instead.")]
-            public override void DetachChannel()
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadNotSupported, "A captured client cannot detach its channel.");
-            }
-
             protected override void UpdateRequestHeader(IServiceRequest request, bool useDefaults)
             {
                 m_binding.ThrowIfInvalid();

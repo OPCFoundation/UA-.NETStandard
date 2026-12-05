@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 #pragma warning disable CA2000
 using System.Threading.Tasks;
 using Moq;
@@ -173,7 +171,6 @@ namespace Opc.Ua.Server.Tests
             m_mockServer.Setup(server => server.ResourceManager).Returns(resources);
             manager ??= CreateManager();
             var core = new Mock<ICoreNodeManager>();
-            core.Setup(value => value.SyncNodeManager).Returns(Mock.Of<INodeManager>());
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateConfigurationNodeManager())
                 .Returns(CreateUnrestrictedConfigurationNodeManager().Object);

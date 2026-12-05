@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
-using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -73,78 +70,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(source.ReferenceExists(item.ReferenceTypeId, !inverse, target), Is.True);
         }
 
-        [TestCase(0, TestName = "LifecycleAdapterPreservesAddedReferenceResult")]
-        [TestCase(1, TestName = "LifecycleAdapterPreservesExistingReferenceResult")]
-        [TestCase(2, TestName = "LifecycleAdapterPreservesUnsupportedReferenceResult")]
-        public async Task LifecycleAdapterForwardsReferenceAddition(int outcome)
-        {
-            var manager = new Mock<IAsyncNodeManager>(MockBehavior.Strict);
-            IAsyncNodeManager adapted = manager.Object.ToSyncNodeManager().ToAsyncNodeManager();
-            using var context = new OperationContext(
-                new RequestHeader(), null, RequestType.AddReferences, RequestLifetime.None);
-            using var cancellation = new CancellationTokenSource();
-            var item = new AddReferencesItem
-            {
-                SourceNodeId = new NodeId("Peer", 2),
-                ReferenceTypeId = ReferenceTypeIds.Organizes,
-                IsForward = true,
-                TargetNodeId = new NodeId("Source", 3)
-            };
-            ArrayOf<StatusCode> outcomes =
-                [StatusCodes.Good, StatusCodes.BadDuplicateReferenceNotAllowed, StatusCodes.BadNotSupported];
-            var expected = new ServiceResult(outcomes[outcome]);
-            manager.Setup(value => value.AddReferenceAsync(context, item, cancellation.Token))
-                .ReturnsAsync(expected);
-
-            ServiceResult actual = await adapted.AddReferenceAsync(context, item, cancellation.Token)
-                .ConfigureAwait(false);
-
-            Assert.That(actual, Is.SameAs(expected));
-            manager.VerifyAll();
-        }
-
-        [TestCase(0, TestName = "LifecycleAdapterPreservesDeletedReferenceResult")]
-        [TestCase(1, TestName = "LifecycleAdapterPreservesMissingReferenceResult")]
-        [TestCase(2, TestName = "LifecycleAdapterPreservesUnsupportedDeletionResult")]
-        public async Task LifecycleAdapterForwardsReferenceDeletion(int outcome)
-        {
-            var manager = new Mock<IAsyncNodeManager>(MockBehavior.Strict);
-            IAsyncNodeManager adapted = manager.Object.ToSyncNodeManager().ToAsyncNodeManager();
-            using var context = new OperationContext(
-                new RequestHeader(), null, RequestType.DeleteReferences, RequestLifetime.None);
-            using var cancellation = new CancellationTokenSource();
-            var item = new DeleteReferencesItem
-            {
-                SourceNodeId = new NodeId("Peer", 2),
-                ReferenceTypeId = ReferenceTypeIds.Organizes,
-                IsForward = true,
-                TargetNodeId = new NodeId("Source", 3),
-                DeleteBidirectional = false
-            };
-            ArrayOf<StatusCode> outcomes = [StatusCodes.Good, StatusCodes.BadNoMatch, StatusCodes.BadNotSupported];
-            var expected = new ServiceResult(outcomes[outcome]);
-            manager.Setup(value => value.DeleteReferenceAsync(context, item, cancellation.Token))
-                .ReturnsAsync(expected);
-
-            ServiceResult actual = await adapted.DeleteReferenceAsync(context, item, cancellation.Token)
-                .ConfigureAwait(false);
-
-            Assert.That(actual, Is.SameAs(expected));
-            manager.VerifyAll();
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
-        public void LifecycleAdapterPreservesNodeManagementOptIn(bool allowed)
-        {
-            var manager = new Mock<IAsyncNodeManager>(MockBehavior.Strict);
-            manager.SetupGet(value => value.AllowNodeManagement).Returns(allowed);
-            IAsyncNodeManager adapted = manager.Object.ToSyncNodeManager().ToAsyncNodeManager();
-
-            Assert.That(adapted.AllowNodeManagement, Is.EqualTo(allowed));
-            manager.VerifyAll();
-        }
-
         private sealed class ReferenceNodeManager : AsyncCustomNodeManager
         {
             public ReferenceNodeManager(IServerInternal server)
@@ -155,7 +80,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public ValueTask RegisterAsync(NodeState node)
             {
-                return AddPredefinedNodeAsync(SystemContext, node);
+                return AddPredefinedNodeAsync(node);
             }
         }
     }

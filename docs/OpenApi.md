@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA over OpenAPI
 
 This guide shows how to let an OPC UA server built with this stack describe
@@ -131,7 +136,7 @@ maps. Discovery and session management remain available on the binary and
 
 The service set only limits the routes. Whether the server answers a request
 that carries no session (OPC 10000-4 6.3) is decided by the server's session
-manager: without a `ValidateSessionLessRequest` handler on `ISessionManager`,
+manager: without session-less invocation enabled (`AddSessionlessInvocation`),
 such a request is answered with `Bad_SessionIdInvalid`.
 
 ### Composing your own pipeline

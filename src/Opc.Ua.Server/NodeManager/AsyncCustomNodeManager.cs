@@ -23,7 +23,7 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// This node manager is a base class used in multiple samples. It implements the IAsyncNodeManager
     /// interface and allows sub-classes to override only the methods that they need. This example
-    /// is not part of the SDK because most real implementations of a INodeManager will need to
+    /// is not part of the SDK because most real implementations of a node manager will need to
     /// modify the behavior of the base class.
     /// </remarks>
     public partial class AsyncCustomNodeManager :
@@ -161,10 +161,6 @@ namespace Opc.Ua.Server
             // nodes created at runtime get a deterministic NodeId derived
             // from their browse path unless a sub-class picks another rule.
             m_nodeIdFactory = ResolveNodeIdFactory(server, DefaultNamespaceIndex);
-
-#pragma warning disable CS0618, UA0031 // Creates the legacy SyncNodeManager view.
-            m_syncNodeManager = (INodeManager3)this.ToSyncNodeManager();
-#pragma warning restore CS0618, UA0031
 
             // create a monitored item manager that owns sampling groups / monitoredNodes
             if (useSamplingGroups)
@@ -1723,11 +1719,6 @@ namespace Opc.Ua.Server
             m_monitoredItemManager.Dispose();
             m_monitoredItemManager = replacement;
         }
-
-        /// <inheritdoc/>
-#pragma warning disable CS0618, UA0031 // Implements IAsyncNodeManager.SyncNodeManager, still needed by the runtime.
-        public INodeManager SyncNodeManager => m_syncNodeManager;
-#pragma warning restore CS0618, UA0031
 
         /// <summary>
         /// Marks a node for dynamic scaling of event consumer tasks. When a
@@ -3990,37 +3981,6 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// <para>
-        /// This overload carries none of the state of the registration it is part of.
-        /// When a derived class overrides it, the framework still calls the override once
-        /// for every node, but the base implementation registers the node as a new
-        /// subtree: the node and every child announce themselves to the local address
-        /// space, and a subtree created by AddNodes may replace a node that took one of
-        /// its identifiers after they were reserved.
-        /// </para>
-        /// <para>
-        /// When no derived class overrides it, the call is the start of a new
-        /// registration with <see cref="PredefinedNodeRegistration.TopLevel"/>.
-        /// </para>
-        /// </remarks>
-        [Obsolete("Override or call the overload that takes a PredefinedNodeRegistration. Overrides of this " +
-            "overload are still called for every node, but without the registration state: every node is " +
-            "announced to the local address space and AddNodes subtrees lose their NodeId reservation.")]
-        protected virtual ValueTask AddPredefinedNodeAsync(ISystemContext context, NodeState node, CancellationToken cancellationToken = default)
-        {
-            if (OverridesObsoleteAddPredefinedNode())
-            {
-                // reached from the override's base call, which the registration
-                // overload already dispatched to.
-                return AddPredefinedNodeCoreAsync(context, node, PredefinedNodeRegistration.TopLevel, cancellationToken);
-            }
-            return AddPredefinedNodeAsync(context, node, PredefinedNodeRegistration.TopLevel, cancellationToken);
-        }
-
-        /// <summary>
-        /// Recursively indexes the node and its children.
-        /// </summary>
-        /// <remarks>
-        /// <para>
         /// Calls <see cref="OnPredefinedNodeAdded"/> for every node of the subtree once it
         /// and its children are indexed. The children are registered through this method
         /// with <see cref="PredefinedNodeRegistration.ForChild"/>.
@@ -4048,42 +4008,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(registration));
             }
-            if (OverridesObsoleteAddPredefinedNode())
-            {
-#pragma warning disable CS0618 // Type or member is obsolete
-                return AddPredefinedNodeAsync(context, node, cancellationToken);
-#pragma warning restore CS0618 // Type or member is obsolete
-            }
             return AddPredefinedNodeCoreAsync(context, node, registration, cancellationToken);
-        }
-
-        /// <summary>
-        /// Whether the runtime type overrides the obsolete overload of
-        /// <c>AddPredefinedNodeAsync</c> that takes no registration. A delegate to the
-        /// virtual method binds the most derived override. When the method cannot be
-        /// inspected, the overload is treated as not overridden.
-        /// </summary>
-        private bool OverridesObsoleteAddPredefinedNode()
-        {
-            int state = Volatile.Read(ref m_obsoleteAddPredefinedNodeOverride);
-            if (state == 0)
-            {
-                bool overridden;
-                try
-                {
-#pragma warning disable CS0618 // Type or member is obsolete
-                    Func<ISystemContext, NodeState, CancellationToken, ValueTask> add = AddPredefinedNodeAsync;
-#pragma warning restore CS0618 // Type or member is obsolete
-                    overridden = add.Method.DeclaringType != typeof(AsyncCustomNodeManager);
-                }
-                catch (Exception)
-                {
-                    overridden = false;
-                }
-                state = overridden ? 2 : 1;
-                Volatile.Write(ref m_obsoleteAddPredefinedNodeOverride, state);
-            }
-            return state == 2;
         }
 
         private async ValueTask AddPredefinedNodeCoreAsync(
@@ -4568,7 +4493,7 @@ namespace Opc.Ua.Server
             // remove from type table.
 
             if (node is BaseTypeState type && registrationVersion != 0 &&
-                !IsTypeOwnedByAnotherNodeManager(type.NodeId))
+                !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
             {
                 MasterNodeManager.RemoveTypeRegistration(
                     Server, typeTree, type.NodeId, registrationVersion, stagingServer, wasServing);
@@ -4680,16 +4605,15 @@ namespace Opc.Ua.Server
             return new ValueTask();
         }
 
-        private bool IsTypeOwnedByAnotherNodeManager(NodeId typeId)
+        private async ValueTask<bool> IsTypeOwnedByAnotherNodeManagerAsync(NodeId typeId, CancellationToken cancellationToken)
         {
             foreach (IAsyncNodeManager nodeManager in Server.NodeManager.AsyncNodeManagers)
             {
-                if (ReferenceEquals(nodeManager, this) ||
-                    ReferenceEquals(nodeManager.SyncNodeManager, SyncNodeManager))
+                if (ReferenceEquals(nodeManager, this))
                 {
                     continue;
                 }
-                if (nodeManager.SyncNodeManager.GetManagerHandle(typeId) is not null)
+                if (await nodeManager.GetManagerHandleAsync(typeId, cancellationToken).ConfigureAwait(false) is not null)
                 {
                     return true;
                 }
@@ -5010,7 +4934,7 @@ namespace Opc.Ua.Server
                 DisposeValueReadAuthorization(node);
                 await OnNodeRemovedAsync(node, cancellationToken).ConfigureAwait(false);
                 if (node is BaseTypeState type && registrationVersion != 0 &&
-                    !IsTypeOwnedByAnotherNodeManager(type.NodeId))
+                    !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
                 {
                     MasterNodeManager.RemoveTypeRegistration(
                         Server, typeTree, type.NodeId, registrationVersion, stagingServer, wasServing);
@@ -8971,39 +8895,11 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Subscribes or unsubscribes to events produced by all event sources.
-        /// </summary>
-        /// <remarks>
-        /// This method is called when a event subscription is created or deleted. The node
-        /// manager must start/stop reporting events for all objects that it manages.
-        /// This overload has no binding: every call of one monitored item shares one logical owner.
-        /// When a derived type overrides the overload with a binding, this implementation forwards to it.
-        /// </remarks>
-        [Obsolete(EventSubscriptionDeprecation.AllEventsWithoutBinding)]
-        public virtual ValueTask<ServiceResult> SubscribeToAllEventsAsync(
-            OperationContext context,
-            uint subscriptionId,
-            IEventMonitoredItem monitoredItem,
-            bool unsubscribe,
-            CancellationToken cancellationToken = default)
-        {
-            if ((GetLegacyEventOverrides() & kAllEventsOverride) != 0)
-            {
-                return SubscribeToAllEventsAsync(
-                    context, subscriptionId, monitoredItem, unsubscribe, binding: null, cancellationToken);
-            }
-            return SubscribeToAllEventsCoreAsync(
-                context, monitoredItem, unsubscribe, binding: null, cancellationToken);
-        }
-
-        /// <summary>
         /// Subscribes or unsubscribes to events produced by all event sources for one logical binding.
         /// </summary>
         /// <remarks>
         /// This method is called when a event subscription is created or deleted. The node
         /// manager must start/stop reporting events for all objects that it manages.
-        /// When a derived type overrides only the obsolete overload without a binding, this
-        /// implementation forwards to that override and the binding is not used.
         /// </remarks>
         /// <param name="context">The operation context.</param>
         /// <param name="subscriptionId">The subscription that owns the monitored item.</param>
@@ -9020,13 +8916,6 @@ namespace Opc.Ua.Server
             AllEventsBinding? binding,
             CancellationToken cancellationToken = default)
         {
-            if ((GetLegacyEventOverrides() & kLegacyAllEventsOverride) != 0)
-            {
-#pragma warning disable CS0618 // Keeps an override of the obsolete overload in the call path.
-                return SubscribeToAllEventsAsync(
-                    context, subscriptionId, monitoredItem, unsubscribe, cancellationToken);
-#pragma warning restore CS0618
-            }
             return SubscribeToAllEventsCoreAsync(context, monitoredItem, unsubscribe, binding, cancellationToken);
         }
 
@@ -9425,36 +9314,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Subscribes to events.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="source">The source.</param>
-        /// <param name="monitoredItem">The monitored item.</param>
-        /// <param name="unsubscribe">if set to <c>true</c> [unsubscribe].</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns>Any error code.</returns>
-        /// <remarks>
-        /// This overload has no root change: an all-events release through it detaches the root even when
-        /// another owner of the monitored item still needs it.
-        /// When a derived type overrides the overload with a root change, this implementation forwards to it.
-        /// </remarks>
-        [Obsolete(EventSubscriptionDeprecation.RootHookWithoutChange)]
-        protected virtual ValueTask<ServiceResult> SubscribeToEventsAsync(
-            ServerSystemContext context,
-            NodeState source,
-            IEventMonitoredItem monitoredItem,
-            bool unsubscribe,
-            CancellationToken cancellationToken = default)
-        {
-            if ((GetLegacyEventOverrides() & kRootHookOverride) != 0)
-            {
-                return SubscribeToEventsAsync(
-                    context, source, monitoredItem, unsubscribe, rootChange: null, cancellationToken);
-            }
-            return SubscribeToEventsCoreAsync(context, source, monitoredItem, unsubscribe, null, cancellationToken);
-        }
-
-        /// <summary>
         /// Subscribes to events of one source.
         /// </summary>
         /// <param name="context">The context.</param>
@@ -9467,10 +9326,6 @@ namespace Opc.Ua.Server
         /// </param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>Any error code.</returns>
-        /// <remarks>
-        /// When a derived type overrides only the obsolete overload without a root change, this
-        /// implementation forwards to that override and the root change is not used.
-        /// </remarks>
         protected virtual ValueTask<ServiceResult> SubscribeToEventsAsync(
             ServerSystemContext context,
             NodeState source,
@@ -9479,12 +9334,6 @@ namespace Opc.Ua.Server
             AllEventsRootChange? rootChange,
             CancellationToken cancellationToken = default)
         {
-            if ((GetLegacyEventOverrides() & kLegacyRootHookOverride) != 0)
-            {
-#pragma warning disable CS0618 // Keeps an override of the obsolete overload in the call path.
-                return SubscribeToEventsAsync(context, source, monitoredItem, unsubscribe, cancellationToken);
-#pragma warning restore CS0618
-            }
             return SubscribeToEventsCoreAsync(context, source, monitoredItem, unsubscribe, rootChange, cancellationToken);
         }
 
@@ -11597,34 +11446,6 @@ namespace Opc.Ua.Server
         /// <param name="monitoredItems">The set of monitoring items to update.</param>
         /// <param name="processedItems">The list of bool with items that were already processed.</param>
         /// <param name="errors">Any errors.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        [Obsolete("Use TransferMonitoredItemsAsync with MonitoredItemTransferOptions.")]
-        public virtual ValueTask TransferMonitoredItemsAsync(
-            OperationContext context,
-            bool sendInitialValues,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return TransferMonitoredItemsAsync(
-                context,
-                sendInitialValues,
-                monitoredItems,
-                processedItems,
-                errors,
-                new MonitoredItemTransferOptions(),
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Transfers a set of monitored items.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="sendInitialValues">Whether the subscription should send initial values after transfer.</param>
-        /// <param name="monitoredItems">The set of monitoring items to update.</param>
-        /// <param name="processedItems">The list of bool with items that were already processed.</param>
-        /// <param name="errors">Any errors.</param>
         /// <param name="transferOptions">Options that describe the transfer execution.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         public virtual async ValueTask TransferMonitoredItemsAsync(
@@ -13159,13 +12980,6 @@ namespace Opc.Ua.Server
         // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();
         /// <summary>
-        /// the sync NodeManager adapter
-        /// </summary>
-#pragma warning disable CS0618, UA0031 // Backing field of the legacy SyncNodeManager view.
-        protected INodeManager3 m_syncNodeManager;
-#pragma warning restore CS0618, UA0031
-
-        /// <summary>
         /// The synchronaization primitive used to synchronize write operations;
         /// </summary>
         protected SemaphoreSlim m_writeSemaphore = new(1, 1);
@@ -13186,9 +13000,6 @@ namespace Opc.Ua.Server
         /// </summary>
         private IRebasableNodeIdFactory m_nodeIdFactory;
         private PredefinedNodesAddressSpace? m_localAddressSpace;
-
-        // 0 = not determined, 1 = not overridden, 2 = the obsolete AddPredefinedNodeAsync overload is overridden.
-        private int m_obsoleteAddPredefinedNodeOverride;
 
         /// <summary>
         /// The references collected by a removal the local address space drives. The list

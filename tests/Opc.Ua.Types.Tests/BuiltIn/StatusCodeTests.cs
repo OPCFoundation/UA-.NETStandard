@@ -993,9 +993,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         }
 #pragma warning restore NUnit2043 // Use ComparisonConstraint for better assertion messages in case of failure
 
-#pragma warning disable CS0618 // Type or member is obsolete
         [Test]
-        public void LookupSymbolicIdReturnsNameForKnownCode()
+        public void SymbolicIdReturnsNameForKnownCode()
         {
             // Ensure we have a known code in the intern table
             var customCodes = new List<StatusCode>
@@ -1004,17 +1003,16 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             };
             StatusCode.Intern(customCodes);
 
-            string? result = StatusCode.LookupSymbolicId(0x0FFA0000);
+            string? result = new StatusCode(0x0FFA0000).SymbolicId;
             Assert.That(result, Is.EqualTo("LookupTest"));
         }
 
         [Test]
-        public void LookupSymbolicIdReturnsNullForUnknownCode()
+        public void SymbolicIdReturnsNullForUnknownCode()
         {
-            string? result = StatusCode.LookupSymbolicId(0x12340000);
+            string? result = new StatusCode(0x12340000).SymbolicId;
             Assert.That(result, Is.Null);
         }
-#pragma warning restore CS0618  // Type or member is obsolete
 
         [Test]
         public void LookupUtf8SymbolicIdReturnsBytesForKnownCode()

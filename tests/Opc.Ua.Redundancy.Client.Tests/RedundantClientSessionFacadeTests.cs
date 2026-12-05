@@ -171,14 +171,12 @@ namespace Opc.Ua.Client.Redundancy.Tests
             // Reference-typed members whose concrete instances are awkward to fabricate are asserted by delegation.
             _ = facade.ConfiguredEndpoint;
             _ = facade.PreferredLocales;
-            _ = ((ISession)facade).DefaultSubscription;
             _ = facade.OperationLimits;
             _ = facade.ServerCapabilities;
             _ = facade.Endpoint;
             _ = facade.EndpointConfiguration;
             session.VerifyGet(s => s.ConfiguredEndpoint, Times.Once());
             session.VerifyGet(s => s.PreferredLocales, Times.Once());
-            session.VerifyGet(s => s.DefaultSubscription, Times.Once());
             session.VerifyGet(s => s.OperationLimits, Times.Once());
             session.VerifyGet(s => s.ServerCapabilities, Times.Once());
             session.VerifyGet(s => s.Endpoint, Times.Once());
@@ -202,7 +200,6 @@ namespace Opc.Ua.Client.Redundancy.Tests
             facade.ReturnDiagnostics = DiagnosticsMasks.ServiceSymbolicId;
             facade.OperationTimeout = 30000;
             facade.DefaultTimeoutHint = 12345;
-            ((ISession)facade).DefaultSubscription = null!;
 
             session.VerifySet(s => s.DeleteSubscriptionsOnClose = true, Times.Once());
             session.VerifySet(s => s.PublishRequestCancelDelayOnCloseSession = 11, Times.Once());
@@ -215,7 +212,6 @@ namespace Opc.Ua.Client.Redundancy.Tests
             session.VerifySet(s => s.ReturnDiagnostics = DiagnosticsMasks.ServiceSymbolicId, Times.Once());
             session.VerifySet(s => s.OperationTimeout = 30000, Times.Once());
             session.VerifySet(s => s.DefaultTimeoutHint = 12345, Times.Once());
-            session.VerifySet(s => s.DefaultSubscription = It.IsAny<Subscription>(), Times.Once());
 
             // The Handle setter also remembers the value and is a no-op for a non-managed session.
             Assert.That(() => facade.Handle = new object(), Throws.Nothing);
@@ -252,12 +248,6 @@ namespace Opc.Ua.Client.Redundancy.Tests
                 s => s.Save(Stream.Null, It.IsAny<IEnumerable<Subscription>>(), null),
                 Times.Once());
             session.Verify(s => s.StartPublishing(1000, true), Times.Once());
-
-            ITransportChannel channel = Mock.Of<ITransportChannel>();
-            ((ISession)facade).AttachChannel(channel);
-            ((ISession)facade).DetachChannel();
-            session.Verify(s => s.AttachChannel(channel), Times.Once());
-            session.Verify(s => s.DetachChannel(), Times.Once());
         }
 
         [Test]
@@ -852,7 +842,6 @@ namespace Opc.Ua.Client.Redundancy.Tests
             ISession? keepAliveSender = null;
             ISession? notificationSender = null;
             ISession? publishErrorSender = null;
-            ISession? acknowledgeSender = null;
             object? subscriptionsChangedSender = null;
             object? sessionClosingSender = null;
             object? sessionConfigurationChangedSender = null;
@@ -861,8 +850,6 @@ namespace Opc.Ua.Client.Redundancy.Tests
             void KeepAliveHandler(ISession s, KeepAliveEventArgs e) => keepAliveSender = s;
             void NotificationHandler(ISession s, NotificationEventArgs e) => notificationSender = s;
             void PublishErrorHandler(ISession s, PublishErrorEventArgs e) => publishErrorSender = s;
-            void AcknowledgeHandler(ISession s, PublishSequenceNumbersToAcknowledgeEventArgs e) =>
-                acknowledgeSender = s;
             void SubscriptionsChangedHandler(object? sender, EventArgs e) => subscriptionsChangedSender = sender;
             void SessionClosingHandler(object? sender, EventArgs e) => sessionClosingSender = sender;
             void SessionConfigurationChangedHandler(object? sender, EventArgs e) =>
@@ -876,7 +863,6 @@ namespace Opc.Ua.Client.Redundancy.Tests
             facade.KeepAlive += KeepAliveHandler;
             facade.Notification += NotificationHandler;
             facade.PublishError += PublishErrorHandler;
-            ((ISession)facade).PublishSequenceNumbersToAcknowledge += AcknowledgeHandler;
             facade.SubscriptionsChanged += SubscriptionsChangedHandler;
             facade.SessionClosing += SessionClosingHandler;
             facade.SessionConfigurationChanged += SessionConfigurationChangedHandler;
@@ -894,12 +880,6 @@ namespace Opc.Ua.Client.Redundancy.Tests
                 s => s.PublishError += null,
                 session.Object,
                 new PublishErrorEventArgs(ServiceResult.Good));
-            session.Raise(
-                s => s.PublishSequenceNumbersToAcknowledge += null,
-                session.Object,
-                new PublishSequenceNumbersToAcknowledgeEventArgs(
-                    [],
-                    []));
             session.Raise(s => s.SubscriptionsChanged += null, session.Object, EventArgs.Empty);
             session.Raise(s => s.SessionClosing += null, session.Object, EventArgs.Empty);
             session.Raise(s => s.SessionConfigurationChanged += null, session.Object, EventArgs.Empty);
@@ -908,7 +888,6 @@ namespace Opc.Ua.Client.Redundancy.Tests
             Assert.That(keepAliveSender, Is.SameAs(facade));
             Assert.That(notificationSender, Is.SameAs(facade));
             Assert.That(publishErrorSender, Is.SameAs(facade));
-            Assert.That(acknowledgeSender, Is.SameAs(facade));
             Assert.That(subscriptionsChangedSender, Is.SameAs(facade));
             Assert.That(sessionClosingSender, Is.SameAs(facade));
             Assert.That(sessionConfigurationChangedSender, Is.SameAs(facade));
@@ -918,7 +897,6 @@ namespace Opc.Ua.Client.Redundancy.Tests
             facade.KeepAlive -= KeepAliveHandler;
             facade.Notification -= NotificationHandler;
             facade.PublishError -= PublishErrorHandler;
-            ((ISession)facade).PublishSequenceNumbersToAcknowledge -= AcknowledgeHandler;
             facade.SubscriptionsChanged -= SubscriptionsChangedHandler;
             facade.SessionClosing -= SessionClosingHandler;
             facade.SessionConfigurationChanged -= SessionConfigurationChangedHandler;

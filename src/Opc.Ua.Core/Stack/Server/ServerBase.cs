@@ -1201,15 +1201,6 @@ namespace Opc.Ua
         protected IList<UserTokenPolicy> UserTokenPolicys { get; } = [];
 
         /// <summary>
-        /// Returns the service contract to use.
-        /// </summary>
-        [Obsolete("WCF not supported in this version.")]
-        protected virtual Type? GetServiceContract()
-        {
-            return null;
-        }
-
-        /// <summary>
         /// Returns an instance of the endpoint to use.
         /// </summary>
         protected virtual EndpointBase? GetEndpointInstance(ServerBase server)
@@ -2113,22 +2104,7 @@ namespace Opc.Ua
         /// </remarks>
         protected virtual ValueTask OnUpdateConfigurationAsync(ApplicationConfiguration configuration, CancellationToken cancellationToken = default)
         {
-#pragma warning disable CS0618 // Type or member is obsolete
-            OnUpdateConfiguration(configuration);
-#pragma warning restore CS0618 // Type or member is obsolete
             return default;
-        }
-
-        /// <summary>
-        /// Called when the server configuration is changed on disk.
-        /// </summary>
-        /// <param name="configuration">The object that stores the configurable configuration information for a UA application.</param>
-        /// <remarks>
-        /// Servers are free to ignore changes if it is difficult/impossible to apply them without a restart.
-        /// </remarks>
-        [Obsolete("User OnUpdateConfigurationAsync")]
-        protected virtual void OnUpdateConfiguration(ApplicationConfiguration configuration)
-        {
         }
 
         /// <summary>
@@ -2328,16 +2304,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Starts the server application.
-        /// </summary>
-        /// <param name="configuration">The object that stores the configurable configuration information for a UA application.</param>
-        [Obsolete("Use StartApplicationAsync")]
-        protected virtual void StartApplication(ApplicationConfiguration configuration)
-        {
-            // must be defined by the subclass.
-        }
-
-        /// <summary>
         /// Called after server application initialization, before <c>StartAsync</c> returns.
         /// </summary>
         /// <remarks>
@@ -2367,15 +2333,6 @@ namespace Opc.Ua
         {
             // may be overridden by the subclass.
             return default;
-        }
-
-        /// <summary>
-        /// Called before the server stops
-        /// </summary>
-        [Obsolete("Use OnServerStoppingAsync")]
-        protected virtual void OnServerStopping()
-        {
-            // may be overridden by the subclass.
         }
 
         /// <summary>

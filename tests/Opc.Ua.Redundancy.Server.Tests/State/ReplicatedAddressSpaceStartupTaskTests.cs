@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 #pragma warning disable CA2007
 
 using System;
@@ -50,15 +48,15 @@ namespace Opc.Ua.Redundancy.Server.Tests
                 Value = new Variant(1.0)
             }).ConfigureAwait(false);
 
-            var optedIn = new Mock<INodeManager>();
+            var optedIn = new Mock<IAsyncNodeManager>();
             optedIn.Setup(s => s.NamespaceUris).Returns(["urn:test:crdt-startup"]);
             optedIn.As<ILocalAddressSpaceSource>()
                 .Setup(s => s.CreateLocalAddressSpace())
                 .Returns(addressSpace);
-            var notOptedIn = new Mock<INodeManager>();
+            var notOptedIn = new Mock<IAsyncNodeManager>();
 
             var masterNodeManager = new Mock<IMasterNodeManager>();
-            masterNodeManager.Setup(m => m.NodeManagers)
+            masterNodeManager.Setup(m => m.AsyncNodeManagers)
                 .Returns([optedIn.Object, notOptedIn.Object]);
 
             var server = new Mock<IServerInternal>();

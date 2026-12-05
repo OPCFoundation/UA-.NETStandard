@@ -21,8 +21,7 @@ namespace Opc.Ua
         /// Initializes the matrix with a multidimensional array.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="value"/> is null.</exception>
-        [Obsolete("Use MatrixOf<T> instead of Matrix")]
-        public Matrix(Array value, BuiltInType builtInType)
+        internal Matrix(Array value, BuiltInType builtInType)
         {
             Elements = value ?? throw new ArgumentNullException(nameof(value));
             Dimensions = new int[value.Rank];
@@ -41,8 +40,7 @@ namespace Opc.Ua
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="elements"/> is null.</exception>
         /// <exception cref="ArgumentException">The number of elements in the array does not match the dimensions.</exception>
-        [Obsolete("Use MatrixOf<T> instead of Matrix")]
-        public Matrix(Array elements, BuiltInType builtInType, params int[] dimensions)
+        internal Matrix(Array elements, BuiltInType builtInType, params int[] dimensions)
         {
             Elements = elements ?? throw new ArgumentNullException(nameof(elements));
             Dimensions = dimensions;

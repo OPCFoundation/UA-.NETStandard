@@ -591,7 +591,7 @@ namespace Opc.Ua.Server.Tests
                 new(alternativeTypeId, units),
                 ExtensionObject.Null,
                 new(range),
-                new(ExpandedNodeId.Null, (object)units),
+                new(ExpandedNodeId.Null, ByteString.From(new byte[] { 1, 2 })),
                 new(alternativeTypeId, "unsupported encoded body"),
                 new(new ExpandedNodeId("other-units", "urn:alternative"), units)
             ];
@@ -653,8 +653,6 @@ namespace Opc.Ua.Server.Tests
             Variant range = Variant.FromStructure(new Range { Low = 1, High = 2 });
             Variant nullArray = Variant.From(default(ArrayOf<ExtensionObject>));
             Variant emptyArray = Variant.From(ArrayOf.Empty<ExtensionObject>());
-            // The compatibility constructor can retain a null envelope ID with an encodeable body.
-            Variant unidentified = Variant.From(new ExtensionObject(ExpandedNodeId.Null, (object)units));
             Variant encoded = Variant.From(new ExtensionObject(
                 new ExpandedNodeId("units", "urn:alternative"), "unsupported encoded body"));
             Variant nullMatrix = Variant.From(default(MatrixOf<ExtensionObject>));
@@ -666,14 +664,12 @@ namespace Opc.Ua.Server.Tests
             Assert.That(resourceManager.TranslateValue(["de-DE"], range), Is.EqualTo(range));
             Assert.That(resourceManager.TranslateValue(["de-DE"], nullArray), Is.EqualTo(nullArray));
             Assert.That(resourceManager.TranslateValue(["de-DE"], emptyArray), Is.EqualTo(emptyArray));
-            Assert.That(resourceManager.TranslateValue(["de-DE"], unidentified), Is.EqualTo(unidentified));
             Assert.That(resourceManager.TranslateValue(["de-DE"], encoded), Is.EqualTo(encoded));
             Assert.That(resourceManager.TranslateValue(["de-DE"], nullMatrix), Is.EqualTo(nullMatrix));
             Assert.That(resourceManager.TranslateValue(["de-DE"], emptyMatrix), Is.EqualTo(emptyMatrix));
             Assert.That(resourceManager.TranslateValue(["de-DE"], unrelatedMatrix), Is.EqualTo(unrelatedMatrix));
             Assert.That(resourceManager.TranslateValue(["de-DE"], derived), Is.EqualTo(derived));
             Assert.That(ResourceManager.CanTranslateValue(range), Is.False);
-            Assert.That(ResourceManager.CanTranslateValue(unidentified), Is.False);
             Assert.That(ResourceManager.CanTranslateValue(encoded), Is.False);
             Assert.That(ResourceManager.CanTranslateValue(nullArray), Is.False);
             Assert.That(ResourceManager.CanTranslateValue(emptyArray), Is.False);

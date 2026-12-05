@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Test doubles implement or inspect the legacy IAsyncNodeManager.SyncNodeManager view.
-
 // CA2000: test code; the created queues/monitored items are short-lived and disposed by the runtime.
 #pragma warning disable CA2000
 using System;
@@ -418,7 +416,7 @@ namespace Opc.Ua.Server.Tests
                 serverMock.Setup(s => s.MainNodeManagerFactory)
                     .Returns(fixture.Server.CurrentInstance.MainNodeManagerFactory);
                 serverMock.Setup(s => s.SubscriptionStore).Returns((ISubscriptionStore)null!);
-                manager = new MasterNodeManager(serverMock.Object, fixture.Config, null, Array.Empty<INodeManager>());
+                manager = new MasterNodeManager(serverMock.Object, fixture.Config, (string?)null);
                 var owner = new MasterNodeManagerFixture(fixture, serverMock, manager, telemetry);
                 transferred = true;
                 return owner;

@@ -1550,15 +1550,6 @@ namespace Opc.Ua
         /// <summary>
         /// Returns the type info for the provided value.
         /// </summary>
-        [Obsolete("Use TypeInfo property on Variant value directly")]
-        public static TypeInfo Construct(Variant value)
-        {
-            return value.TypeInfo;
-        }
-
-        /// <summary>
-        /// Returns the type info for the provided value.
-        /// </summary>
         /// <param name="value">The value.</param>
         /// <returns><see cref="TypeInfo"/> instance storing information about
         /// the <paramref name="value"/> type.</returns>

@@ -194,49 +194,6 @@ namespace Opc.Ua
             m_inner.Numeric = value.IsEmpty ? 0 : (uint)value.GetHashCode();
         }
 
-        /// <summary>
-        /// Creates a new node with a String id.
-        /// </summary>
-        /// <param name="text">The string id of this new node</param>
-        [Obsolete("Use NodeId.Parse instead. This will be removed soon.")]
-        public NodeId(string text)
-        {
-            this = Parse(text);
-        }
-
-        /// <summary>
-        /// Initializes a node identifier with a namespace index.
-        /// Throws an exception if the identifier type is not supported.
-        /// </summary>
-        /// <param name="value">The identifier</param>
-        /// <param name="namespaceIndex">The index of the namespace that
-        /// qualifies the node</param>
-        [Obsolete("Use concrete constructor with typed identifier values instead.")]
-        [JsonConstructor]
-        public NodeId(object? value, ushort namespaceIndex)
-        {
-            switch (value)
-            {
-                case uint:
-                    this = SetIdentifier(IdType.Numeric, value);
-                    break;
-                case null or string:
-                    this = SetIdentifier(IdType.String, value!);
-                    break;
-                case Guid:
-                    this = SetIdentifier(IdType.Guid, value);
-                    break;
-                case ByteString:
-                    this = SetIdentifier(IdType.Opaque, value);
-                    break;
-                default:
-                    throw new ArgumentException(
-                        "Identifier type not supported.",
-                        nameof(value));
-            }
-            m_inner.NamespaceIdx = namespaceIndex;
-        }
-
         private NodeId(object? identifier, Inner inner)
         {
             m_identifier = identifier;
@@ -734,24 +691,6 @@ namespace Opc.Ua
             return true;
         }
 #endif
-
-        /// <summary>
-        /// Converts an identifier and a namespaceUri to a local NodeId using the namespaceTable.
-        /// </summary>
-        /// <param name="identifier">The identifier for the node.</param>
-        /// <param name="namespaceUri">The URI to look up.</param>
-        /// <param name="namespaceTable">The table to use for the URI lookup.</param>
-        /// <returns>A local NodeId</returns>
-        /// <exception cref="ServiceResultException">Thrown when the namespace cannot be found</exception>
-        [Obsolete("Use typed NodeId.Create() method instead.")]
-        public static NodeId Create(
-            object identifier,
-            string namespaceUri,
-            NamespaceTable namespaceTable)
-        {
-            int index = GetNamespaceIndex(namespaceUri, namespaceTable);
-            return new NodeId(identifier, (ushort)index);
-        }
 
         /// <summary>
         /// Converts a string identifier and a namespaceUri to a local NodeId using the namespaceTable.
@@ -1281,16 +1220,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Updates the namespace index.
-        /// </summary>
-        [Obsolete("NodeId is a readonly struct You must store the returned value. " +
-            "Use WithNamespaceIndex to use clearer semantics.")]
-        public NodeId SetNamespaceIndex(ushort value)
-        {
-            return WithNamespaceIndex(value);
-        }
-
-        /// <summary>
         /// Updates the identifier.
         /// </summary>
         [Pure]
@@ -1324,26 +1253,6 @@ namespace Opc.Ua
         public NodeId WithIdentifier(Guid value)
         {
             return new NodeId(value, NamespaceIndex);
-        }
-
-        /// <summary>
-        /// Updates the identifier.
-        /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("NodeId is a readonly struct You must store the returned value. " +
-            "Better create NodeId with typed identifier values instead.")]
-        internal NodeId SetIdentifier(IdType idType, object value)
-        {
-            return value switch
-            {
-                uint numeric => WithIdentifier(numeric),
-                ByteString bytes => WithIdentifier(bytes),
-                string str => WithIdentifier(str),
-                Guid guid => WithIdentifier(guid),
-                null => new NodeId(idType),
-                _ => throw ServiceResultException.Unexpected(
-                    $"Unexpected value type {value.GetType()}.")
-            };
         }
 
         /// <inheritdoc/>
@@ -1768,25 +1677,6 @@ namespace Opc.Ua
         /// </summary>
         internal Guid GuidIdentifier =>
             m_identifier == null ? Guid.Empty : (Guid)m_identifier;
-
-        /// <summary>
-        /// The node identifier.
-        /// </summary>
-        /// <remarks>
-        /// Returns the Id in its native format, i.e. UInt, GUID, String etc.
-        /// </remarks>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("Use TryGetValue<T> to get strongly typed identifier values or " +
-            "consider using IdentifierAsString if you want to stringify the identifier.")]
-        public object Identifier => IdType switch
-        {
-            IdType.Numeric => NumericIdentifier,
-            IdType.String => StringIdentifier,
-            IdType.Guid => GuidIdentifier,
-            IdType.Opaque => OpaqueIdentifier,
-            _ => throw ServiceResultException.Unexpected(
-                $"Unexpected IdType value {IdType}.")
-        };
 
         /// <summary>
         /// Returns a string version of just the identifier

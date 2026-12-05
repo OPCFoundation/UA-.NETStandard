@@ -90,18 +90,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         }
 
         [Test]
-        public void ObsoleteStatusCodeConstructorWinsOverVariantConversion()
-        {
-            // TODO: Remove this compatibility test when the obsolete constructor is removed.
-#pragma warning disable CS0618 // Regression coverage for the obsolete compatibility constructor.
-            var dv = new DataValue(StatusCodes.BadUnexpectedError);
-#pragma warning restore CS0618
-
-            Assert.That(dv.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
-            Assert.That(dv.WrappedValue.IsNull, Is.True);
-        }
-
-        [Test]
         public void ConstructorWithIntLiteralWrapsInVariant()
         {
             var dv = new DataValue(42);
@@ -573,16 +561,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         }
 
         [Test]
-        public void ValueGetterReturnsBoxedObject()
-        {
-            var dv = new DataValue(new Variant(42));
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            Assert.That(dv.Value, Is.EqualTo(42));
-#pragma warning restore CS0618 // Type or member is obsolete
-        }
-
-        [Test]
         public void ConstructorFromBoxedObjectVariantSetsWrappedValue()
         {
             // The legacy [Obsolete] object Value setter has been removed; verify the
@@ -739,92 +717,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         }
 
         [Test]
-        public void GetValueOrDefaultReturnsValueForGoodStatus()
-        {
-            var dv = new DataValue(new Variant(42));
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            int result = dv.GetValueOrDefault<int>();
-#pragma warning restore CS0618 // Type or member is obsolete
-
-            Assert.That(result, Is.EqualTo(42));
-        }
-
-        [Test]
-        public void GetValueOrDefaultReturnsDefaultForBadStatus()
-        {
-            var dv = new DataValue(new Variant(42), StatusCodes.Bad);
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            int result = dv.GetValueOrDefault<int>();
-#pragma warning restore CS0618 // Type or member is obsolete
-
-            Assert.That(result, Is.Zero);
-        }
-
-        [Test]
-        public void GetValueOrDefaultReturnsDefaultStringForBadStatus()
-        {
-            var dv = new DataValue(new Variant("hello"), StatusCodes.Bad);
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            string? result = dv.GetValueOrDefault<string>();
-#pragma warning restore CS0618 // Type or member is obsolete
-
-            Assert.That(result, Is.Null);
-        }
-
-        [Test]
-        public void GetValueOrDefaultThrowsOnTypeMismatch()
-        {
-            // Use Argument (IEncodeable) as target type which cannot be cast from an int variant
-            var dv = new DataValue(new Variant(42));
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            Assert.That(dv.GetValueOrDefault<Argument>,
-                Throws.TypeOf<ServiceResultException>());
-#pragma warning restore CS0618 // Type or member is obsolete
-        }
-
-        [Test]
-        public void GetValueOrDefaultNullValueForValueTypeThrows()
-        {
-            var dv = new DataValue();
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            Assert.That(dv.GetValueOrDefault<int>,
-                Throws.TypeOf<ServiceResultException>());
-#pragma warning restore CS0618 // Type or member is obsolete
-        }
-
-        [Test]
-        public void GetValueOrDefaultNullValueForReferenceTypeReturnsDefault()
-        {
-            var dv = new DataValue();
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            string? result = dv.GetValueOrDefault<string>();
-#pragma warning restore CS0618 // Type or member is obsolete
-
-            Assert.That(result, Is.Null);
-        }
-
-        [Test]
-        public void GetValueOrDefaultWithExtensionObjectExtractsEncodeable()
-        {
-            var arg = new Argument("test", new NodeId(1), -1, "desc");
-            var ext = new ExtensionObject(arg);
-            var dv = new DataValue(new Variant(ext));
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            Argument result = dv.GetValueOrDefault<Argument>()!;
-#pragma warning restore CS0618 // Type or member is obsolete
-
-            Assert.That(result, Is.Not.Null);
-            Assert.That(result.Name, Is.EqualTo("test"));
-        }
-
-        [Test]
         public void GetValueGenericReturnsValueForGoodStatus()
         {
             var dv = new DataValue(new Variant(42));
@@ -965,30 +857,6 @@ namespace Opc.Ua.Types.Tests.BuiltIn
 
             Assert.That(clone, Is.EqualTo(original));
             Assert.That(clone, Is.EqualTo(original));
-        }
-
-        [Test]
-        public void GetValueOrDefaultWithBoolType()
-        {
-            var dv = new DataValue(new Variant(true));
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            bool result = dv.GetValueOrDefault<bool>();
-#pragma warning restore CS0618 // Type or member is obsolete
-
-            Assert.That(result, Is.True);
-        }
-
-        [Test]
-        public void GetValueOrDefaultWithDoubleType()
-        {
-            var dv = new DataValue(new Variant(3.14));
-
-#pragma warning disable CS0618 // Type or member is obsolete
-            double result = dv.GetValueOrDefault<double>();
-#pragma warning restore CS0618 // Type or member is obsolete
-
-            Assert.That(result, Is.EqualTo(3.14));
         }
 
         [Test]

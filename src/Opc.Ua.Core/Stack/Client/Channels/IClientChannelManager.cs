@@ -71,9 +71,8 @@ namespace Opc.Ua
         /// Acquire a managed channel for an endpoint and atomically bind a
         /// participant produced by <paramref name="participantFactory"/>.
         /// The factory is invoked exactly once with the freshly-acquired
-        /// lease; this closes the window between channel acquisition and
-        /// participant binding that the placeholder + RebindParticipant
-        /// pattern leaves open.
+        /// lease, so there is no window between channel acquisition and
+        /// participant binding.
         /// </summary>
         /// <param name="endpoint">The configured endpoint to connect to.</param>
         /// <param name="participantFactory">Factory invoked with the new managed-channel lease.</param>
@@ -154,24 +153,6 @@ namespace Opc.Ua
         /// or an empty list if none are registered.
         /// </returns>
         IReadOnlyList<ManagedChannelDiagnostic> GetChannelDiagnostics();
-
-        /// <summary>
-        /// Replace the participant currently bound to the supplied
-        /// managed-channel lease. Used by session factories that
-        /// acquire a channel before the participant (e.g. a Session)
-        /// has been constructed. The new participant takes over
-        /// reactivation callbacks from the next reconnect cycle
-        /// onward.
-        /// </summary>
-        /// <param name="channel">A lease previously returned by
-        /// <see cref="GetAsync(IReconnectParticipant, CancellationToken)"/>.</param>
-        /// <param name="participant">The participant that should
-        /// receive subsequent reactivation callbacks.</param>
-        [Obsolete("Use GetAsync(ConfiguredEndpoint, Func<IManagedTransportChannel, IReconnectParticipant>, " +
-            "ITransportWaitingConnection?, CancellationToken) to bind a participant atomically.")]
-        void RebindParticipant(
-            IManagedTransportChannel channel,
-            IReconnectParticipant participant);
 
         /// <summary>
         /// Update the client certificate used for newly opened (or

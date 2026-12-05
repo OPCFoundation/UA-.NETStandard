@@ -90,34 +90,6 @@ namespace Opc.Ua
             }
         }
 
-        /// <summary>
-        /// Atomically replace the participant associated with this
-        /// lease. Retained for the obsolete
-        /// <see cref="IClientChannelManager.RebindParticipant"/>
-        /// compatibility path.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="participant"/> is <c>null</c>.</exception>
-        internal void SwapParticipant(IReconnectParticipant participant)
-        {
-            if (participant == null)
-            {
-                throw new ArgumentNullException(nameof(participant));
-            }
-
-            ChannelEntry entry = Entry;
-            string previousId;
-            lock (m_participantLock)
-            {
-                previousId = m_participant.Id;
-                m_participant = participant;
-            }
-
-            int refCount = entry.RefCount;
-            int participantCount = entry.ParticipantCount;
-            entry.OwnerManager.OnEntryParticipantDetached(entry, previousId, refCount, participantCount);
-            entry.OwnerManager.OnEntryParticipantAttached(entry, participant.Id, refCount, participantCount);
-        }
-
         internal bool IsActive => Interlocked.CompareExchange(ref m_active, 0, 0) == 1;
 
         internal IManagedTransportChannel CreateReactivationView(CancellationToken ct)

@@ -42,34 +42,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Creates an unattached instance of a browser.
-        /// </summary>
-        [Obsolete("Use constructor with ISessionClient or ITelemetryContext.")]
-        public Browser(BrowserOptions? options = null)
-        {
-            m_logger = m_telemetry.CreateLogger<Browser>();
-            State = options ?? new BrowserOptions();
-        }
-
-        /// <summary>
-        /// Creates a copy of a browser.
-        /// </summary>
-        [Obsolete("Use the constructor that accepts BrowserOptions instead.")]
-        public Browser(Browser template)
-        {
-            if (template == null)
-            {
-                throw new ArgumentNullException(nameof(template));
-            }
-            m_logger = template.m_logger;
-            m_telemetry = template.m_telemetry;
-            State = template.State;
-            Session = template.Session;
-            ContinueUntilDone = template.ContinueUntilDone;
-            TimeProvider = template.TimeProvider;
-        }
-
-        /// <summary>
         /// Browwser state
         /// </summary>
         public BrowserOptions State { get; private set; }
@@ -212,15 +184,6 @@ namespace Opc.Ua.Client
         /// The clock that measures <see cref="BrowserOptions.MaxBrowseDuration"/>.
         /// </summary>
         internal TimeProvider TimeProvider { get; set; } = TimeProvider.System;
-
-        /// <summary>
-        /// Browses the specified node.
-        /// </summary>
-        [Obsolete("Use BrowseAsync(NodeId) instead.")]
-        public ArrayOf<ReferenceDescription> Browse(NodeId nodeId)
-        {
-            return BrowseAsync(nodeId).AsTask().GetAwaiter().GetResult();
-        }
 
         /// <summary>
         /// Browses the specified node.

@@ -167,13 +167,13 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void AddEndpoint_AfterStartService_ThrowsBadInvalidState()
+        public async Task AddEndpoint_AfterStartService_ThrowsBadInvalidState()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
 
             // Start with an empty config so no listeners are opened.
-            manager.StartService(new ReverseConnectClientConfiguration());
+            await manager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false);
 
             Assert.That(
                 () => manager.AddEndpoint(new Uri("opc.tcp://localhost:54321/")),
@@ -215,12 +215,12 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void AddEndpointWithConfig_AfterStartService_ThrowsBadInvalidState()
+        public async Task AddEndpointWithConfig_AfterStartService_ThrowsBadInvalidState()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
 
-            manager.StartService(new ReverseConnectClientConfiguration());
+            await manager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false);
 
             Assert.That(
                 () => manager.AddEndpoint(new Uri("opc.tcp://localhost:54324/"), null),
@@ -230,18 +230,18 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void StartServiceClientConfig_NullConfig_ThrowsArgumentNullException()
+        public async Task StartServiceClientConfig_NullConfig_ThrowsArgumentNullException()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
 
             Assert.That(
-                () => manager.StartService((ReverseConnectClientConfiguration)null!),
+                async () => await manager.StartServiceAsync((ReverseConnectClientConfiguration)null!).ConfigureAwait(false),
                 Throws.ArgumentNullException);
         }
 
         [Test]
-        public void StartServiceClientConfig_EmptyConfig_Succeeds()
+        public async Task StartServiceClientConfig_EmptyConfig_Succeeds()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
@@ -249,20 +249,20 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             // StartService with an empty configuration (no endpoints to open)
             // should succeed without trying to bind any network port.
             Assert.That(
-                () => manager.StartService(new ReverseConnectClientConfiguration()),
+                async () => await manager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false),
                 Throws.Nothing);
         }
 
         [Test]
-        public void StartServiceClientConfig_CalledTwice_ThrowsBadInvalidState()
+        public async Task StartServiceClientConfig_CalledTwice_ThrowsBadInvalidState()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
 
-            manager.StartService(new ReverseConnectClientConfiguration());
+            await manager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false);
 
             Assert.That(
-                () => manager.StartService(new ReverseConnectClientConfiguration()),
+                async () => await manager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>()
                       .With.Property(nameof(ServiceResultException.StatusCode))
                            .EqualTo(StatusCodes.BadInvalidState));
@@ -270,7 +270,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
 
         [TestCase("not a uri")]
         [TestCase("opc.tcp:///reverse")]
-        public void StartServiceClientConfigInvalidEndpointThrowsBadTcpEndpointUrlInvalid(
+        public async Task StartServiceClientConfigInvalidEndpointThrowsBadTcpEndpointUrlInvalid(
             string endpointUrl)
         {
             ITelemetryContext telemetry = CreateTelemetry();
@@ -287,33 +287,33 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 })
             };
 
-            ServiceResultException exception = Assert.Throws<ServiceResultException>(
-                () => manager.StartService(configuration))!;
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await manager.StartServiceAsync(configuration).ConfigureAwait(false)).ConfigureAwait(false))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadTcpEndpointUrlInvalid));
             Assert.That(exception.Message, Does.Contain(endpointUrl));
         }
 
         [Test]
-        public void StartServiceClientConfigOccupiedPortThrowsBadNoCommunication()
+        public async Task StartServiceClientConfigOccupiedPortThrowsBadNoCommunication()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             Uri listenerUrl = CreateListenerUri();
             using var firstManager = new ReverseConnectManager(telemetry);
             firstManager.AddEndpoint(listenerUrl);
-            firstManager.StartService(new ReverseConnectClientConfiguration());
+            await firstManager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false);
             using var secondManager = new ReverseConnectManager(telemetry);
             secondManager.AddEndpoint(listenerUrl);
 
-            ServiceResultException exception = Assert.Throws<ServiceResultException>(
-                () => secondManager.StartService(new ReverseConnectClientConfiguration()))!;
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await secondManager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false)).ConfigureAwait(false))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadNoCommunication));
             Assert.That(exception.Message, Does.Contain(listenerUrl.ToString()));
         }
 
         [Test]
-        public void StartServiceClientConfigMultipleOccupiedPortsReportsAllEndpoints()
+        public async Task StartServiceClientConfigMultipleOccupiedPortsReportsAllEndpoints()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             Uri firstUrl = CreateListenerUri();
@@ -325,13 +325,13 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             using var occupyingManager = new ReverseConnectManager(telemetry);
             occupyingManager.AddEndpoint(firstUrl);
             occupyingManager.AddEndpoint(secondUrl);
-            occupyingManager.StartService(new ReverseConnectClientConfiguration());
+            await occupyingManager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false);
             using var failingManager = new ReverseConnectManager(telemetry);
             failingManager.AddEndpoint(firstUrl);
             failingManager.AddEndpoint(secondUrl);
 
-            ServiceResultException exception = Assert.Throws<ServiceResultException>(
-                () => failingManager.StartService(new ReverseConnectClientConfiguration()))!;
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await failingManager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false)).ConfigureAwait(false))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadNoCommunication));
             Assert.That(exception.Message, Does.Contain(firstUrl.ToString()));
@@ -340,7 +340,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void StartServiceClientConfigCreationFailureClosesStagedListeners()
+        public async Task StartServiceClientConfigCreationFailureClosesStagedListeners()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             var listener = new Mock<ITransportListener>();
@@ -374,8 +374,8 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 })
             };
 
-            ServiceResultException exception = Assert.Throws<ServiceResultException>(
-                () => manager.StartService(configuration))!;
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await manager.StartServiceAsync(configuration).ConfigureAwait(false)).ConfigureAwait(false))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadProtocolVersionUnsupported));
             listener.Verify(
@@ -384,44 +384,44 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void StartServiceAppConfig_NullConfig_ThrowsArgumentNullException()
+        public async Task StartServiceAppConfig_NullConfig_ThrowsArgumentNullException()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
 
             Assert.That(
-                () => manager.StartService((ApplicationConfiguration)null!),
+                async () => await manager.StartServiceAsync((ApplicationConfiguration)null!).ConfigureAwait(false),
                 Throws.ArgumentNullException);
         }
 
         [Test]
-        public void StartServiceAppConfig_ValidEmptyConfig_Succeeds()
+        public async Task StartServiceAppConfig_ValidEmptyConfig_Succeeds()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
             ApplicationConfiguration cfg = CreateAppConfig(telemetry);
 
-            Assert.That(() => manager.StartService(cfg), Throws.Nothing);
+            Assert.That(async () => await manager.StartServiceAsync(cfg).ConfigureAwait(false), Throws.Nothing);
         }
 
         [Test]
-        public void StartServiceAppConfig_CalledTwice_ThrowsBadInvalidState()
+        public async Task StartServiceAppConfig_CalledTwice_ThrowsBadInvalidState()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
             ApplicationConfiguration cfg = CreateAppConfig(telemetry);
 
-            manager.StartService(cfg);
+            await manager.StartServiceAsync(cfg).ConfigureAwait(false);
 
             Assert.That(
-                () => manager.StartService(cfg),
+                async () => await manager.StartServiceAsync(cfg).ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>()
                       .With.Property(nameof(ServiceResultException.StatusCode))
                            .EqualTo(StatusCodes.BadInvalidState));
         }
 
         [Test]
-        public void StartServiceAppConfigInvalidEndpointThrowsBadTcpEndpointUrlInvalid()
+        public async Task StartServiceAppConfigInvalidEndpointThrowsBadTcpEndpointUrlInvalid()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
@@ -436,30 +436,30 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                     }
                 });
 
-            ServiceResultException exception = Assert.Throws<ServiceResultException>(
-                () => manager.StartService(configuration))!;
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await manager.StartServiceAsync(configuration).ConfigureAwait(false)).ConfigureAwait(false))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadTcpEndpointUrlInvalid));
             Assert.That(
-                () => manager.StartService(new ReverseConnectClientConfiguration()),
+                async () => await manager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false),
                 Throws.Nothing);
         }
 
         [Test]
-        public void StartServiceAppConfigFailureRollsBackOpenedListeners()
+        public async Task StartServiceAppConfigFailureRollsBackOpenedListeners()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             Uri occupiedUrl = CreateListenerUri();
             using var firstManager = new ReverseConnectManager(telemetry);
             firstManager.AddEndpoint(occupiedUrl);
-            firstManager.StartService(new ReverseConnectClientConfiguration());
+            await firstManager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false);
             Uri availableUrl = CreateListenerUri();
             using var failingManager = new ReverseConnectManager(telemetry);
             failingManager.AddEndpoint(availableUrl);
             failingManager.AddEndpoint(occupiedUrl);
 
-            ServiceResultException exception = Assert.Throws<ServiceResultException>(
-                () => failingManager.StartService(CreateAppConfig(telemetry)))!;
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await failingManager.StartServiceAsync(CreateAppConfig(telemetry)).ConfigureAwait(false)).ConfigureAwait(false))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadNoCommunication));
             Assert.That(exception.Message, Does.Contain(occupiedUrl.ToString()));
@@ -467,12 +467,12 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             using var retryManager = new ReverseConnectManager(telemetry);
             retryManager.AddEndpoint(availableUrl);
             Assert.That(
-                () => retryManager.StartService(new ReverseConnectClientConfiguration()),
+                async () => await retryManager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false),
                 Throws.Nothing);
         }
 
         [Test]
-        public void StartServiceAppConfigWatcherFailureDoesNotBindListener()
+        public async Task StartServiceAppConfigWatcherFailureDoesNotBindListener()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             Uri listenerUrl = CreateListenerUri();
@@ -487,20 +487,20 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 .GetProperty(nameof(ApplicationConfiguration.SourceFilePath))!
                 .SetValue(configuration, sourceFilePath);
 
-            ServiceResultException exception = Assert.Throws<ServiceResultException>(
-                () => failingManager.StartService(configuration))!;
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await failingManager.StartServiceAsync(configuration).ConfigureAwait(false)).ConfigureAwait(false))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
 
             using var retryManager = new ReverseConnectManager(telemetry);
             retryManager.AddEndpoint(listenerUrl);
             Assert.That(
-                () => retryManager.StartService(new ReverseConnectClientConfiguration()),
+                async () => await retryManager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false),
                 Throws.Nothing);
         }
 
         [Test]
-        public void DisposeAfterStartWithSourceFileDisposesWatcher()
+        public async Task DisposeAfterStartWithSourceFileDisposesWatcher()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             string sourceFilePath = Path.GetTempFileName();
@@ -512,7 +512,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                     .GetProperty(nameof(ApplicationConfiguration.SourceFilePath))!
                     .SetValue(configuration, sourceFilePath);
 
-                Assert.That(() => manager.StartService(configuration), Throws.Nothing);
+                Assert.That(async () => await manager.StartServiceAsync(configuration).ConfigureAwait(false), Throws.Nothing);
             }
             finally
             {
@@ -527,7 +527,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             using var manager = new ReverseConnectManager(telemetry);
 
             Assert.That(
-                () => manager.RegisterWaitingConnection(
+                () => manager.RegisterWaitingConnectionAsync(
                     null!,
                     null,
                     (_, _) => { },
@@ -536,33 +536,33 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void RegisterWaitingConnection_ValidArgs_ReturnsNonZeroHashCode()
+        public async Task RegisterWaitingConnection_ValidArgs_ReturnsNonZeroHashCode()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
             var uri = new Uri("opc.tcp://localhost:54325/");
 
-            int hashCode = manager.RegisterWaitingConnection(
+            int hashCode = await manager.RegisterWaitingConnectionAsync(
                 uri,
                 null,
                 (_, _) => { },
-                ReverseConnectManager.ReverseConnectStrategy.Once);
+                ReverseConnectManager.ReverseConnectStrategy.Once).ConfigureAwait(false);
 
             Assert.That(hashCode, Is.Not.Zero);
         }
 
         [Test]
-        public void RegisterAndUnregisterWaitingConnection_RoundTrip()
+        public async Task RegisterAndUnregisterWaitingConnection_RoundTrip()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
             var uri = new Uri("opc.tcp://localhost:54326/");
 
-            int hashCode = manager.RegisterWaitingConnection(
+            int hashCode = await manager.RegisterWaitingConnectionAsync(
                 uri,
                 "urn:server:test",
                 (_, _) => { },
-                ReverseConnectManager.ReverseConnectStrategy.Always);
+                ReverseConnectManager.ReverseConnectStrategy.Always).ConfigureAwait(false);
 
             // Unregistering a known hash should not throw.
             Assert.That(() => manager.UnregisterWaitingConnection(hashCode), Throws.Nothing);
@@ -578,18 +578,18 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             ReverseConnectManager.ReverseConnectStrategy.AnyOnce)]
         [TestCase(ReverseConnectManager.ReverseConnectStrategy.Always,
             ReverseConnectManager.ReverseConnectStrategy.Always)]
-        public void RegisterWaitingConnection_UndefinedStrategy_DefaultsToOnce(
+        public async Task RegisterWaitingConnection_UndefinedStrategy_DefaultsToOnce(
             ReverseConnectManager.ReverseConnectStrategy requested,
             ReverseConnectManager.ReverseConnectStrategy expected)
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
 
-            manager.RegisterWaitingConnection(
+            await manager.RegisterWaitingConnectionAsync(
                 new Uri("opc.tcp://localhost:54329/"),
                 null,
                 (_, _) => { },
-                requested);
+                requested).ConfigureAwait(false);
 
             FieldInfo registrationsField = typeof(ReverseConnectManager).GetField(
                 "m_registrations",
@@ -653,31 +653,31 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void RegisterWaitingConnection_MultipleRegistrations_AllReturnDistinctHashCodes()
+        public async Task RegisterWaitingConnection_MultipleRegistrations_AllReturnDistinctHashCodes()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
             var uri = new Uri("opc.tcp://localhost:54327/");
 
-            int hc1 = manager.RegisterWaitingConnection(
-                uri, null, (_, _) => { }, ReverseConnectManager.ReverseConnectStrategy.Once);
-            int hc2 = manager.RegisterWaitingConnection(
-                uri, null, (_, _) => { }, ReverseConnectManager.ReverseConnectStrategy.AnyOnce);
+            int hc1 = await manager.RegisterWaitingConnectionAsync(
+                uri, null, (_, _) => { }, ReverseConnectManager.ReverseConnectStrategy.Once).ConfigureAwait(false);
+            int hc2 = await manager.RegisterWaitingConnectionAsync(
+                uri, null, (_, _) => { }, ReverseConnectManager.ReverseConnectStrategy.AnyOnce).ConfigureAwait(false);
 
             Assert.That(hc1, Is.Not.EqualTo(hc2));
         }
 
         [Test]
-        public void ClearWaitingConnections_RemovesAll()
+        public async Task ClearWaitingConnections_RemovesAll()
         {
             ITelemetryContext telemetry = CreateTelemetry();
             using var manager = new ReverseConnectManager(telemetry);
             var uri = new Uri("opc.tcp://localhost:54328/");
 
-            manager.RegisterWaitingConnection(
-                uri, null, (_, _) => { }, ReverseConnectManager.ReverseConnectStrategy.Once);
-            manager.RegisterWaitingConnection(
-                uri, null, (_, _) => { }, ReverseConnectManager.ReverseConnectStrategy.Always);
+            await manager.RegisterWaitingConnectionAsync(
+                uri, null, (_, _) => { }, ReverseConnectManager.ReverseConnectStrategy.Once).ConfigureAwait(false);
+            await manager.RegisterWaitingConnectionAsync(
+                uri, null, (_, _) => { }, ReverseConnectManager.ReverseConnectStrategy.Always).ConfigureAwait(false);
 
             Assert.That(manager.ClearWaitingConnections, Throws.Nothing);
         }
@@ -708,13 +708,13 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void Dispose_CanBeCalledAfterStartService()
+        public async Task Dispose_CanBeCalledAfterStartService()
         {
             ITelemetryContext telemetry = CreateTelemetry();
 #pragma warning disable CA2000 // Intentionally testing Dispose() directly — not using `using`
             var manager = new ReverseConnectManager(telemetry);
 #pragma warning restore CA2000
-            manager.StartService(new ReverseConnectClientConfiguration());
+            await manager.StartServiceAsync(new ReverseConnectClientConfiguration()).ConfigureAwait(false);
             Assert.That(manager.Dispose, Throws.Nothing);
         }
 
