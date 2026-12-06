@@ -14,7 +14,7 @@ namespace Opc.Ua.Server
     /// binary-compatible.
     /// </summary>
     /// <remarks>
-    /// Primary consumer: <see cref="ConfigurationNodeManager"/> needs the
+    /// Primary consumer: <see cref="ServerConfigurationService"/> needs the
     /// endpoints to enforce OPC UA Part 12 §7.10.7 — a <c>DeleteCertificate</c>
     /// that would remove a certificate still referenced by an
     /// <c>EndpointDescription</c> must be rejected when <c>ApplyChanges</c>

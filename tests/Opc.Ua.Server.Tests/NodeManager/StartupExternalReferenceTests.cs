@@ -241,7 +241,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IMasterNodeManager>(new MasterNodeManager(
-                    server, configuration, null, [m_manager.Object]));
+                    server, configuration, [m_manager.Object]));
             }
 
             /// <summary>The preconstructed instance retained for exact cleanup assertions.</summary>

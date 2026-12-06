@@ -126,9 +126,9 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(server.TryGetNodeManager(), Is.Null);
                 Assert.That(server.TryGetEventManager(), Is.Null);
                 Assert.That(server.TryGetSubscriptionManager(), Is.Null);
-                Assert.That(server.TryGetDiagnosticsNodeManager(), Is.Null);
-                Assert.That(server.TryGetCoreNodeManager(), Is.Null);
-                Assert.That(server.TryGetConfigurationNodeManager(), Is.Null);
+                Assert.That(server.TryGetServerNodeManager(), Is.Null);
+                Assert.That(server.TryGetDiagnostics(), Is.Null);
+                Assert.That(server.TryGetCapabilities(), Is.Null);
                 Assert.That(server.TryGetAggregateManager(), Is.Null);
                 Assert.That(server.TryGetServerObject(), Is.Null);
                 Assert.That(data.ServerObject, Is.Null, "created late in startup, so not guarded");
@@ -159,8 +159,9 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(server.TryGetNodeManager(), Is.Null);
                     Assert.That(server.TryGetSessionManager(), Is.Null);
                     Assert.That(server.TryGetSubscriptionManager(), Is.Null);
-                    Assert.That(server.TryGetDiagnosticsNodeManager(), Is.Null);
-                    Assert.That(server.TryGetConfigurationNodeManager(), Is.Null);
+                    Assert.That(server.TryGetServerNodeManager(), Is.Null);
+                    Assert.That(server.TryGetDiagnostics(), Is.Null);
+                    Assert.That(server.TryGetCapabilities(), Is.Null);
                     Assert.That(((IServerContext)staging).TryGetServerObject(), Is.Null);
                 });
 

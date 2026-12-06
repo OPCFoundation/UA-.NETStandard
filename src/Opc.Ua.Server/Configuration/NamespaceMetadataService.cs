@@ -2,38 +2,46 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Namespace-metadata surface of <see cref="ConfigurationNodeManager"/>: the
-    /// <see cref="IConfigurationNodeManager"/> members for looking up and creating
-    /// <see cref="NamespaceMetadataState"/> nodes under <c>Server/Namespaces</c> and the
-    /// <see cref="DefaultPermissionsChanged"/> notification. The behaviour lives in
-    /// <see cref="NamespaceMetadataRegistry"/>; the manager satisfies its
-    /// <see cref="INamespaceMetadataHost"/> contract with the inherited public members plus
-    /// the <c>Server/Namespaces</c> lookup below. It also answers synchronous and asynchronous
-    /// metadata lookups (<see cref="INamespaceMetadataSnapshot"/>, <see cref="INamespaceMetadataSource"/>)
-    /// for <see cref="NamespaceDefaultPermissionReader"/>.
+    /// The namespace metadata of the server, hosted by the server node manager that owns
+    /// <c>Server/Namespaces</c>: lookup and creation of <see cref="NamespaceMetadataState"/> nodes and
+    /// the <see cref="DefaultPermissionsChanged"/> notification. The behaviour lives in
+    /// <see cref="NamespaceMetadataRegistry"/>; this service also answers the synchronous and
+    /// asynchronous metadata lookups (<see cref="INamespaceMetadataSnapshot"/>,
+    /// <see cref="INamespaceMetadataSource"/>) of <see cref="NamespaceDefaultPermissionReader"/>.
     /// </summary>
-    public partial class ConfigurationNodeManager :
+    public sealed class NamespaceMetadataService :
+        INamespaceMetadataService,
         INamespaceMetadataHost,
         INamespaceMetadataSnapshot,
         INamespaceMetadataSource,
         INamespaceDefaultPermissionCacheProvider
     {
+        /// <summary>
+        /// Creates the namespace metadata of the server whose <c>Server/Namespaces</c> node is owned
+        /// by <paramref name="host"/>.
+        /// </summary>
+        internal NamespaceMetadataService(AsyncCustomNodeManager host, ILogger logger)
+        {
+            m_host = host;
+            m_registry = new NamespaceMetadataRegistry(this, logger);
+        }
+
         /// <inheritdoc/>
         NamespaceDefaultPermissionCache INamespaceDefaultPermissionCacheProvider.DefaultPermissionCache
-            => m_namespaceMetadata.DefaultPermissionCache;
+            => m_registry.DefaultPermissionCache;
 
         /// <inheritdoc/>
         public event EventHandler? DefaultPermissionsChanged
         {
-            add => m_namespaceMetadata.DefaultPermissionsChanged += value;
-            remove => m_namespaceMetadata.DefaultPermissionsChanged -= value;
+            add => m_registry.DefaultPermissionsChanged += value;
+            remove => m_registry.DefaultPermissionsChanged -= value;
         }
 
         /// <inheritdoc/>
@@ -47,7 +55,7 @@ namespace Opc.Ua.Server
             string namespaceUri,
             CancellationToken cancellationToken = default)
         {
-            return m_namespaceMetadata.GetAsync(namespaceUri, cancellationToken);
+            return m_registry.GetAsync(namespaceUri, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -61,7 +69,7 @@ namespace Opc.Ua.Server
             ushort namespaceIndex,
             CancellationToken cancellationToken = default)
         {
-            return m_namespaceMetadata.GetAsync(namespaceIndex, cancellationToken);
+            return m_registry.GetAsync(namespaceIndex, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -69,52 +77,34 @@ namespace Opc.Ua.Server
             string namespaceUri,
             CancellationToken cancellationToken = default)
         {
-            return m_namespaceMetadata.CreateAsync(namespaceUri, cancellationToken);
+            return m_registry.CreateAsync(namespaceUri, cancellationToken);
         }
 
-        /// <inheritdoc/>
-        /// <remarks>
-        /// Another node manager links its <see cref="NamespaceMetadataState"/>
-        /// to <c>Server/Namespaces</c> this way, which raises no
-        /// <c>StateChanged</c> event, so the metadata lookup cache is dropped.
-        /// </remarks>
-        public override async ValueTask AddReferencesAsync(
-            IDictionary<NodeId, IList<IReference>> references,
-            CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Starts tracking the metadata nodes under <c>Server/Namespaces</c>.
+        /// </summary>
+        internal void Attach(ISystemContext context)
         {
-            await base.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
-
-            if (references != null && references.ContainsKey(ObjectIds.Server_Namespaces))
-            {
-                m_namespaceMetadata.Invalidate();
-                await m_namespaceMetadata.PrimeReferencesAsync(cancellationToken).ConfigureAwait(false);
-            }
+            m_registry.Attach(context);
         }
 
-        /// <inheritdoc/>
-        public override async ValueTask<ServiceResult> DeleteReferenceAsync(
-            NodeHandle sourceHandle,
-            NodeId referenceTypeId,
-            bool isInverse,
-            ExpandedNodeId targetId,
-            bool deleteBidirectional,
-            CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Stops tracking the metadata nodes.
+        /// </summary>
+        internal void Detach()
         {
-            ServiceResult result = await base.DeleteReferenceAsync(
-                sourceHandle,
-                referenceTypeId,
-                isInverse,
-                targetId,
-                deleteBidirectional,
-                cancellationToken).ConfigureAwait(false);
+            m_registry.Detach();
+        }
 
-            if (ServiceResult.IsGood(result))
-            {
-                m_namespaceMetadata.Invalidate();
-                await m_namespaceMetadata.PrimeReferencesAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            return result;
+        /// <summary>
+        /// Drops the metadata lookup cache after a reference of <c>Server/Namespaces</c> changed
+        /// without a <c>StateChanged</c> event, e.g. when another node manager links its
+        /// <see cref="NamespaceMetadataState"/> there, and re-reads the references.
+        /// </summary>
+        internal ValueTask ReferencesChangedAsync(CancellationToken cancellationToken)
+        {
+            m_registry.Invalidate();
+            return m_registry.PrimeReferencesAsync(cancellationToken);
         }
 
         /// <summary>
@@ -125,7 +115,7 @@ namespace Opc.Ua.Server
             string namespaceUri,
             CancellationToken cancellationToken = default)
         {
-            return m_namespaceMetadata.GetNodeAsync(namespaceUri, cancellationToken);
+            return m_registry.GetNodeAsync(namespaceUri, cancellationToken);
         }
 
         /// <summary>
@@ -140,7 +130,7 @@ namespace Opc.Ua.Server
             string namespaceUri,
             CancellationToken cancellationToken = default)
         {
-            return m_namespaceMetadata.GetOrCreateNodeAsync(namespaceUri, cancellationToken);
+            return m_registry.GetOrCreateNodeAsync(namespaceUri, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -148,7 +138,7 @@ namespace Opc.Ua.Server
             ushort namespaceIndex,
             CancellationToken cancellationToken)
         {
-            return m_namespaceMetadata.GetNodeAsync(namespaceIndex, cancellationToken);
+            return m_registry.GetNodeAsync(namespaceIndex, cancellationToken);
         }
 
         /// <inheritdoc/>
@@ -156,13 +146,28 @@ namespace Opc.Ua.Server
             ushort namespaceIndex,
             out NamespaceMetadataNode? state)
         {
-            return m_namespaceMetadata.TryGetSnapshot(namespaceIndex, out state);
+            return m_registry.TryGetSnapshot(namespaceIndex, out state);
         }
+
+        /// <inheritdoc/>
+        ServerSystemContext INamespaceMetadataHost.SystemContext => m_host.SystemContext;
+
+        /// <inheritdoc/>
+        ushort INamespaceMetadataHost.NamespaceIndex => m_host.NamespaceIndex;
 
         /// <inheritdoc/>
         NamespacesState? INamespaceMetadataHost.FindServerNamespacesNode()
         {
-            return FindPredefinedNode<NamespacesState>(ObjectIds.Server_Namespaces);
+            return m_host.FindPredefinedNode<NamespacesState>(ObjectIds.Server_Namespaces);
         }
+
+        /// <inheritdoc/>
+        ValueTask INamespaceMetadataHost.AddPredefinedNodeAsync(NodeState node, CancellationToken cancellationToken)
+        {
+            return m_host.AddPredefinedNodeAsync(node, cancellationToken);
+        }
+
+        private readonly AsyncCustomNodeManager m_host;
+        private readonly NamespaceMetadataRegistry m_registry;
     }
 }

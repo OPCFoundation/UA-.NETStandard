@@ -73,10 +73,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 conformance.Register(retainedContributor);
                 await conformance.PublishAsync(timeout.Token).ConfigureAwait(false);
 
-                BaseVariableState publishedUnits = server.CurrentInstance.DiagnosticsNodeManager
+                BaseVariableState publishedUnits = server.CurrentInstance.ServerNodeManager
                     .FindPredefinedNode<BaseVariableState>(
                         VariableIds.Server_ServerCapabilities_ConformanceUnits);
-                BaseVariableState publishedProfiles = server.CurrentInstance.DiagnosticsNodeManager
+                BaseVariableState publishedProfiles = server.CurrentInstance.ServerNodeManager
                     .FindPredefinedNode<BaseVariableState>(
                         VariableIds.Server_ServerCapabilities_ServerProfileArray);
                 Assert.That(

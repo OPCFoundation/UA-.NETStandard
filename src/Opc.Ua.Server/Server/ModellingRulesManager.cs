@@ -75,7 +75,7 @@ namespace Opc.Ua.Server
                 m_modellingRules[modellingRuleId] = modellingRuleName;
             }
 
-            await m_server.DiagnosticsNodeManager.AddModellingRuleAsync(modellingRuleId, modellingRuleName, cancellationToken)
+            await m_server.Capabilities.AddModellingRuleAsync(modellingRuleId, modellingRuleName, cancellationToken)
                 .ConfigureAwait(false);
         }
 

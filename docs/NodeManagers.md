@@ -20,12 +20,12 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Master node manager](#master-node-manager)
     - [Service dispatch: route once](#service-dispatch-route-once)
     - [Implementer contract](#implementer-contract)
-  - [Core node manager](#core-node-manager)
-  - [Diagnostics and configuration node manager](#diagnostics-and-configuration-node-manager)
+  - [Server node manager](#server-node-manager)
+  - [Services hosted by the server node manager](#services-hosted-by-the-server-node-manager)
   - [Managers supplied by server features](#managers-supplied-by-server-features)
   - [Runtime lifecycle provider](#runtime-lifecycle-provider)
     - [Why the lifecycle provider exists](#why-the-lifecycle-provider-exists)
-- [Core vs custom node managers](#core-vs-custom-node-managers)
+- [Server vs custom node managers](#server-vs-custom-node-managers)
   - [Storage and data structures](#storage-and-data-structures)
   - [Extensibility](#extensibility)
   - [Operational behaviour](#operational-behaviour)
@@ -199,10 +199,11 @@ their constructors, so namespace indexes and callback keys are already final.
 The shared registration policy survives factory rebasing/replacement and runs
 before predefined-node indexing, including during import and hydration. Shared
 model namespaces must be declared up front; loading a new shared namespace at
-runtime requires a coordinated layout revision. Built-in core, diagnostics and
-configuration namespaces retain their replica-local role.
+runtime requires a coordinated layout revision. The built-in namespaces of the
+server node manager (namespace 0 and the diagnostics namespace) retain their
+replica-local role.
 
-Every `StandardServer` creates a `MasterNodeManager` and asks the server's `IMainNodeManagerFactory` for the main managers that are always present. The default `MainNodeManagerFactory` creates one `ConfigurationNodeManager` and one `CoreNodeManager`; application-provided managers from `AddNodeManager` or derived-server overrides are appended after those built-ins.
+Every `StandardServer` creates a `MasterNodeManager`, which asks the server's `IMainNodeManagerFactory` for the one system manager that is always present: `CreateServerNodeManager()` returns the `IServerNodeManager` that owns namespace 0. The default `MainNodeManagerFactory` creates a `ServerNodeManager`; application-provided managers from `AddNodeManager` or derived-server overrides are appended after it. There is no separate core, configuration or diagnostics node manager.
 
 ### Master node manager
 
@@ -222,7 +223,7 @@ shorter values are valid, while exceeding any dimension returns
 `BadNodeAttributesInvalid` without registering the node. Zero denotes an
 unknown maximum; null and empty arrays remain valid for compatible array types.
 
-The master node manager builds a routing table keyed by namespace index. During construction it ensures the configured dynamic namespace URI is present, registers the configuration/diagnostics manager first, registers the core node manager second, and then registers application managers. For a service request, the dispatcher uses the `NodeId.NamespaceIndex` to find the candidate manager list and asks each candidate for a handle until one returns one; that manager owns the node for the request. If no explicit route exists for the namespace, it falls back to the core node manager. A namespace route is a candidate list, not a single-owner map, but every operation ends up with exactly one owner (see [Service dispatch: route once](#service-dispatch-route-once)).
+The master node manager builds a routing table keyed by namespace index. During construction it registers the server node manager first, routes namespace 0 to it, and then registers application managers. For a service request, the dispatcher uses the `NodeId.NamespaceIndex` to find the candidate manager list and resolves each operation to exactly one owner (see [Service dispatch: route once](#service-dispatch-route-once)). No built-in manager serves a namespace without an explicit route; such NodeIds normally fail with `BadNodeIdUnknown`. A namespace route is a candidate list, not a single-owner map.
 
 Multiple managers can serve the same namespace. `RegisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager)` appends a manager to the namespace route instead of replacing the existing route; the routing table also preserves manager order during lifecycle replacement. This is important for namespace 0 and for generated or runtime models that add nodes in namespaces already used by another manager.
 
@@ -270,13 +271,13 @@ only in a newer routing view cannot replace the request's pinned owner. Owners o
 managed routing tables are trusted as external proxy owners: the override must manage their lifetime and must
 not return stale instances already retired through the lifecycle API.
 
-A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager`, or answer them from `GetManagerHandleAsync` as the core fallback does, to receive those operations.
+A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to receive those operations.
 
 #### Service dispatch: route once
 
 Read, Write, Call, HistoryRead, HistoryUpdate and CreateMonitoredItems (data items) are dispatched in four steps:
 
-1. **Validate and route.** Each request item is validated, then its node is resolved once: the lookup override, then the namespace's managers in order (skipping managers that are not ready), then the core fallback for unknown namespaces. The result is the owning manager and the handle it returned from `GetManagerHandleAsync`. For an `AsyncCustomNodeManager` whose node is in memory the routing resolves the `NodeState` itself without allocating a `NodeHandle`: the operation then has `Node` set and `Handle` `null`. Call routes by `ObjectId`, HistoryUpdate by the details' `NodeId`, CreateMonitoredItems by `ItemToMonitor.NodeId`. An item no manager resolves is answered `Bad_NodeIdUnknown` and never reaches a manager.
+1. **Validate and route.** Each request item is validated, then its node is resolved once: the lookup override, then the namespace's managers in order (skipping managers that are not ready). The result is the owning manager and the handle it returned from `GetManagerHandleAsync`. For an `AsyncCustomNodeManager` whose node is in memory the routing resolves the `NodeState` itself without allocating a `NodeHandle`: the operation then has `Node` set and `Handle` `null`. Call routes by `ObjectId`, HistoryUpdate by the details' `NodeId`, CreateMonitoredItems by `ItemToMonitor.NodeId`. An item no manager resolves is answered `Bad_NodeIdUnknown` and never reaches a manager.
 2. **Check permissions.** For client requests (a session, user identity or secure channel is present) the dispatcher checks RolePermissions, AccessRestrictions and the service's access level on the resolved owner and handle, fail-closed: no handle or no metadata is `Bad_NodeIdUnknown`. Denied items get their error (and audit event, for Write) and are never passed to a manager. Internal calls without a session, identity or channel are not checked.
 3. **Partition and run.** The routed items are grouped by owner into one pooled array, request order kept within an owner. Each owner receives one `ReadOnlyMemory<…Operation>` slice. A single owner is awaited directly; several owners run concurrently and the dispatcher waits for all of them. If a manager throws, the others still finish before the service faults; CreateMonitoredItems instead maps a manager's failure to an error on that manager's items.
 4. **Collate.** Managers write results straight into the response arrays by request index, so the response is already in request order. The dispatcher then applies timestamps, diagnostics and audit as before. For Read it charges the response budget once for all returned values and fails with `Bad_ResponseTooLarge` when the limit is exceeded.
@@ -344,15 +345,18 @@ The master node manager also merges references across managers. Each manager rec
 
 At runtime, the same reference handling is used for lifecycle-managed managers. A prepared manager builds its address space while hidden from client routing, the master adds its external references during commit, and rollback/removal removes the cross-manager references that were added for that generation.
 
-### Core node manager
+### Server node manager
 
-`CoreNodeManager` is the always-present manager for the core address-space infrastructure. The default master-node-manager constructor registers it for namespace index 0 and for the built-in server namespace route, and it also uses it as the fallback when a namespace has no explicit route. `CoreNodeManager` derives from `AsyncCustomNodeManager`, implements `ICoreNodeManager`, and uses sampling groups for monitored items.
+`ServerNodeManager` is the always-present manager for the standard server address space. It is the single owner of namespace 0 and of the server's diagnostics namespace (`http://opcfoundation.org/UA/Diagnostics`): it loads the namespace-0 nodes, binds the namespace-0 methods it implements (`LockServer`, `SetSubscriptionDurable`, `GetMonitoredItems`, `ResendData`, `ConditionRefresh`) and the well-known OPC UA Part 17 alias-name methods, and hosts the server features as typed services (see [below](#services-hosted-by-the-server-node-manager)). It derives from `AsyncCustomNodeManager` and implements `IServerNodeManager`.
 
-The master identifies its core and configuration/diagnostics roles by their
-system slots, not by positions in the manager enumeration. Its typed accessors
-return the corresponding slot's current generation, or null when that slot is
-withdrawn. Configuration and diagnostics share a slot; diagnostics retains
-priority over core routing during initialization.
+The master routes namespace 0 to the server node manager whatever namespaces it declares. No built-in manager serves the server's own ApplicationUri namespace (index 1) or any other namespace without a route: a NodeId in such a namespace fails with `BadNodeIdUnknown` unless an application manager claims it. Applications that put nodes in the ApplicationUri namespace must register a manager for it.
+
+The master identifies the server node manager by its system slot, not by its
+position in the manager enumeration. `IMasterNodeManager.ServerNodeManager`
+returns the slot's current generation, or null when that slot is withdrawn.
+`IServerInternal.ServerNodeManager` returns the same manager, and
+`IServerInternal.Diagnostics`, `.Capabilities`, `.ServerConfiguration` and
+`.NamespaceMetadata` return its services.
 
 `AsyncCustomNodeManager.Dispose()` stops admission to gate-backed operations and
 starts cleanup without blocking on outstanding work. `DisposeAsync()` also waits
@@ -386,23 +390,24 @@ configuration work that can call back into the server. Session-closing
 notifications and the address space remain available until accepted user
 deactivations and deferred configuration effects complete.
 
-The core manager owns and imports built-in nodes that other server components need to expose as part of the standard server address space. It is also the target for nodes loaded by the diagnostics/configuration manager from generated model output: `DiagnosticsNodeManager.CreateAddressSpaceAsync` loads predefined diagnostics/configuration nodes and then imports them into the core manager with `ImportNodesAsync(..., isInternal: true)`. When application nodes are imported with `isInternal: false`, the core manager updates the diagnostics manager so diagnostics metadata stays in sync.
+The server node manager owns every namespace-0 node; there is no separate import step. Other managers attach their nodes to namespace-0 nodes through external references (`MasterNodeManager.CreateExternalReference`, or `MasterNodeManager.AddReferencesAsync` at runtime), and a manager that adds nodes to namespace 0 or the diagnostics namespace does so through the server node manager's `AddPredefinedNodeAsync`.
 
-### Diagnostics and configuration node manager
+### Services hosted by the server node manager
 
-The default configuration and diagnostics manager is a single object.
-`MainNodeManagerFactory.CreateConfigurationNodeManager` creates a
-`ConfigurationNodeManager`, which derives from `DiagnosticsNodeManager` and
-implements `IConfigurationNodeManager`. The master's diagnostics and
-configuration accessors resolve the current configuration system slot.
-During server binding, `ServerInternalData.SetNodeManager` stores those
-accessors' current values and the current core manager. With the default
-factory, the stored diagnostics and configuration references identify the
-same `ConfigurationNodeManager` through different interfaces.
+The server features that live on namespace-0 nodes are not node managers. The server node manager hosts them as typed services, reached through the `IServerNodeManager` properties and through the matching `IServerInternal` accessors:
 
-As a diagnostics manager, it loads the standard diagnostics and server-support nodes generated for the stack, manages session and subscription diagnostics, diagnostics enable/disable state, aggregate functions, event notifier updates, and the well-known OPC UA Part 17 alias-name methods that dispatch through the server-wide alias-name registry. It registers namespace URIs for the OPC UA namespace and the diagnostics namespace.
+| Service | `IServerNodeManager` / `IServerInternal` property | Concrete type | Responsibility |
+| :--- | :--- | :--- | :--- |
+| `IServerDiagnostics` | `Diagnostics` | `ServerDiagnosticsService` | Part 5 §6.3.3-§6.3.6 server, session and subscription diagnostics, the diagnostics enable/disable state and the diagnostics scan |
+| `IServerCapabilitiesRegistry` | `Capabilities` | `ServerCapabilitiesService` | aggregate functions, modelling rules, conformance units, history capabilities and the `Server` object `EventNotifier` |
+| `IServerConfigurationService` | `ServerConfiguration` (nullable) | `ServerConfigurationService` | the OPC UA Part 12 ServerConfiguration nodes, push configuration and certificate alarms |
+| `INamespaceMetadataService` | `NamespaceMetadata` (nullable) | `NamespaceMetadataService` | the `Server/Namespaces` metadata objects and namespace default permissions |
 
-As a configuration manager, the same instance hosts the OPC UA Part 12 ServerConfiguration nodes, but it does not implement push configuration itself. It composes one internal `ServerPushConfiguration` engine, which owns the push state (certificate groups and stores, transaction coordination, pending regenerated keys, the key generator) and binds the ServerConfiguration methods to its components: `ServerCertificatePush` (the certificate methods and slot bookkeeping), `PushConfigurationApplyChanges` (`ApplyChanges`, `CancelChanges`, `ResetToServerDefaults` and the deferred post-`ApplyChanges` effects), `PushConfigurationTrustMaterial` (the §7.10.9 TrustList effects and the trust-material enforcement pump) and `KeyCredentialPushBinder`. The components reach the shared state through the internal `IServerPushContext`. `ApplicationConfigurationPushBinding` composes its own engine, with `ManagedApplicationPush` for the managed application's effects, instead of a whole configuration node manager. The node manager keeps the certificate alarms (`ConfigurationNodeManager.CertificateAlarms.cs`) and namespace metadata (`.NamespaceMetadata.cs`), and delegates them to the internal `CertificateAlarmScheduler` and `NamespaceMetadataRegistry` collaborators.
+`MainNodeManagerFactory.CreateServerNodeManager` creates the `ServerNodeManager` with the factory's `PushConfigurationDependencies` (the defaults when none are supplied) and `AliasNameServerOptions`. A `ServerNodeManager` constructed without `PushConfigurationDependencies` hosts no server configuration, and `ServerConfiguration` is `null`. During server binding, `ServerInternalData.SetNodeManager` stores the master's current server node manager and its four services in the `IServerInternal` accessors.
+
+To change how the standard address space behaves, subclass `ServerNodeManager` and return the subclass from a custom `IMainNodeManagerFactory.CreateServerNodeManager` (the reference server's `ReferenceServerSystemNodeManager` does this). To use a feature, call the service, for example `server.Diagnostics.SetDiagnosticsEnabledAsync(...)`, `server.Capabilities.AddAggregateFunctionAsync(...)` or `server.NamespaceMetadata?.GetNamespaceMetadataStateAsync(...)`.
+
+`ServerConfigurationService` binds the OPC UA Part 12 ServerConfiguration nodes, but it does not implement push configuration itself. It composes one internal `ServerPushConfiguration` engine, which owns the push state (certificate groups and stores, transaction coordination, pending regenerated keys, the key generator) and binds the ServerConfiguration methods to its components: `ServerCertificatePush` (the certificate methods and slot bookkeeping), `PushConfigurationApplyChanges` (`ApplyChanges`, `CancelChanges`, `ResetToServerDefaults` and the deferred post-`ApplyChanges` effects), `PushConfigurationTrustMaterial` (the §7.10.9 TrustList effects and the trust-material enforcement pump) and `KeyCredentialPushBinder`. The components reach the shared state through the internal `IServerPushContext`. `ApplicationConfigurationPushBinding` composes its own engine, with `ManagedApplicationPush` for the managed application's effects, instead of a whole server node manager. The service keeps the certificate alarms (`ServerConfigurationService.CertificateAlarms.cs`) and delegates their scheduling to the internal `CertificateAlarmScheduler`; `NamespaceMetadataService` delegates to the internal `NamespaceMetadataRegistry`.
 
 ### Managers supplied by server features
 
@@ -424,20 +429,20 @@ closes; the client must start a new Browse to continue. See [Reload modes](#relo
 [Continuation points](#continuation-points). If you do not need runtime changes, register the
 manager as a normal startup factory and ignore the provider.
 
-## Core vs custom node managers
+## Server vs custom node managers
 
-`CoreNodeManager` is the built-in owner of core server nodes. It derives from
+`ServerNodeManager` is the built-in owner of the namespace-0 server nodes. It derives from
 `AsyncCustomNodeManager` and therefore shares its NodeState-based service,
 monitoring, and synchronization infrastructure. For application models, prefer
 source-generated managers or an application-owned `AsyncCustomNodeManager`.
 
 ### Storage and data structures
 
-| Concern | CoreNodeManager / AsyncCustomNodeManager |
+| Concern | ServerNodeManager / AsyncCustomNodeManager |
 | :--- | :--- |
 | Nodes | `NodeState` instances indexed by `PredefinedNodes` |
 | Service handles | Validated `NodeHandle` objects |
-| Namespace ownership | Core owns built-in routes; application managers declare their namespaces |
+| Namespace ownership | The server node manager owns namespace 0 and the diagnostics namespace; application managers declare their namespaces |
 | Synchronization | Awaitable manager operations and privately synchronized node state |
 
 The manager does not expose a node's internal lock. Follow the
@@ -448,9 +453,8 @@ The manager does not expose a node's internal lock. Follow the
 
 Use the generated `Configure` partial and fluent callbacks for model behavior.
 For specialized services, use `AsyncCustomNodeManager`'s asynchronous extension
-points. The core manager is server infrastructure, not the preferred home for
-application business logic. Its `ImportNodesAsync` adds predefined nodes and
-updates diagnostics where required.
+points. The server node manager is server infrastructure, not the preferred
+home for application business logic.
 
 ### Operational behaviour
 
@@ -458,7 +462,7 @@ updates diagnostics where required.
 
 The async manager takes the node from each routed operation (see the
 [implementer contract](#implementer-contract)) and delegates attribute access to
-`NodeState.ReadAttributeAsync` / `WriteAttributeAsync`. Core inherits that path.
+`NodeState.ReadAttributeAsync` / `WriteAttributeAsync`. The server node manager inherits that path.
 Type/rank checks, access checks, audit reporting, and
 semantic-change notifications remain part of the manager service path; directly
 mutating a node value is not a replacement for a client Write service call.
@@ -514,13 +518,13 @@ session until resumed, released, or expired.
 
 **When to use it.** Reach for this capability when a well-known instance node's concrete type is a *runtime* decision — for example modelling `Server.ServerRedundancy` as `TransparentRedundancyType` vs `NonTransparentRedundancyType` from configuration, and changing that mode live (see `Opc.Ua.Redundancy.Server.ServerRedundancyController`). It is the right tool whenever you would otherwise mutate a node's `TypeDefinitionId` in place and hand-build the subtype-specific children.
 
-**When not to use it.** If you only need to re-index an already-reparented replacement of the *same* type (e.g. promoting a passive nodeset node to a typed proxy), the lighter `ReplacePredefinedNode(nodeId, node)` index-only swap is sufficient — this is what `RoleStateBinding` and the `ConfigurationNodeManager` passive→typed promotion do today. If you are *creating* a new node subtree, use `AddNodeAsync` / `AddPredefinedNodeAsync` or the fluent `CreateInstance<TState>(...)` builder instead.
+**When not to use it.** If you only need to re-index an already-reparented replacement of the *same* type (e.g. promoting a passive nodeset node to a typed proxy), the lighter `ReplacePredefinedNode(nodeId, node)` index-only swap is sufficient — this is what `RoleStateBinding` and the `ServerConfigurationService` passive→typed promotion do today. If you are *creating* a new node subtree, use `AddNodeAsync` / `AddPredefinedNodeAsync` or the fluent `CreateInstance<TState>(...)` builder instead.
 
 Create the replacement with the generated `CreateInstanceOf<Type>` factory, then hand it to the capability:
 
 ```csharp
-// server.DiagnosticsNodeManager (or any AsyncCustomNodeManager) exposes the capability.
-if (server.DiagnosticsNodeManager is IPredefinedNodeSubtypeReplacer replacer)
+// server.ServerNodeManager (or any AsyncCustomNodeManager) exposes the capability.
+if (server.ServerNodeManager is IPredefinedNodeSubtypeReplacer replacer)
 {
     ISystemContext context = server.DefaultSystemContext;
     ServerObjectState serverObject = server.ServerObject;
@@ -549,8 +553,9 @@ The operation is deliberately exposed as a capability interface method rather th
 
 ### Monitoring and subscriptions
 
-Core uses the async manager's `IMonitoredItemManager` infrastructure with
-sampling groups enabled. Application `AsyncCustomNodeManager` instances can use
+The server node manager uses the async manager's `IMonitoredItemManager`
+infrastructure without sampling groups; its diagnostics service samples the
+diagnostics variables itself. Application `AsyncCustomNodeManager` instances can use
 change-triggered monitoring or opt into sampling groups. Both manager bases
 support filter validation, event subscriptions, condition refresh, and role checks.
 See [monitoring selection](AsyncServerSupport.md#monitored-item-manager-selection)
@@ -713,7 +718,7 @@ failure.** Never await the barrier while holding a gate its callbacks need.
 
 ### History
 
-Core inherits the async manager's history dispatch rather than maintaining a
+The server node manager inherits the async manager's history dispatch rather than maintaining a
 separate `ILocalNode` history path. Advertising history access does not itself
 provide storage: configure the appropriate historian provider and node handlers.
 See [Historical Access](HistoricalAccess.md) for provider contracts, read/update
@@ -722,7 +727,7 @@ operations, and capability advertisement.
 ### Security
 
 Both manager bases participate in access-level, attribute-write, and role-permission
-checks. Core uses the async base's implementation. Application callbacks must
+checks. The server node manager uses the async base's implementation. Application callbacks must
 preserve those service checks and enforce any additional data-source permissions.
 See [role-based user management](RoleBasedUserManagement.md).
 
@@ -885,7 +890,7 @@ registrations change while the server is running.
 
 For how to author a NodeManager, see [source-generated NodeManagers](#source-generated-node-managers),
 [runtime NodeSets](RuntimeNodeSets.md), and
-[Core vs custom node managers](#core-vs-custom-node-managers).
+[Server vs custom node managers](#server-vs-custom-node-managers).
 
 There are several ways a NodeManager originates and is added to a server, shown in the following
 table.
@@ -924,7 +929,7 @@ The reference server uses this path for its reference model, optional file syste
 registered application models.
 
 Construct the master with
-`new MasterNodeManager(server, configuration, dynamicNamespaceUri, initialFactories)`.
+`new MasterNodeManager(server, configuration, initialFactories)`.
 Its read-only `InitialFactories` exposes the same configured factory list.
 Before constructing system managers, cold bootstrap reserves the URI strings declared by those
 factories' `NamespacesUris` in configuration order. Repeated declarations reuse their indexes.
@@ -1207,7 +1212,7 @@ system roles. This dependency ordering is not a single atomic remove-all swap: a
 cleanup keeps the live system services it needs. No new lifecycle mutation is admitted between
 the two transactions.
 
-A failed producer, subscription, or session shutdown stage leaves the system roles, core
+A failed producer, subscription, or session shutdown stage leaves the system role
 and sessions intact for retry; physical retirement cannot run ahead of an unfinished consumer
 shutdown. Application registrations do not wait for that retry. Once lifecycle preparation has
 completed, the failed stop still withdraws them in a separate application-only stage, and the
@@ -1309,7 +1314,7 @@ follow a durable application decision.
 Each committed addition, replacement or removal appears in `LifecycleResult.ChangedSlots`, in
 change order. Replacement advances the generation of the slot. The provider's `Slots` property
 lists the slots of live application NodeManagers, including those composed before startup. It
-excludes the protected diagnostics, configuration and core managers. A control plane can remove those application managers or, if they implement
+excludes the protected server node manager. A control plane can remove those application managers or, if they implement
 `INodeManagerReloadParticipant`, reload them.
 
 Use `server.NodeManagerLifecycle` directly, or resolve `INodeManagerLifecycle` from
@@ -1702,12 +1707,12 @@ items before disposing the target.
 
 An unresolved item has no bound manager or node handle: `IMonitoredItem.NodeManager` and
 `IMonitoredItem.ManagerHandle` are nullable. Its subscription owns its identity and queues,
-and its original stable slot owns recovery; the Core manager is not a parking owner.
+and its original stable slot owns recovery; the server node manager is not a parking owner.
 Stack service dispatch handles unresolved modification, monitoring-mode changes and deletion
 locally rather than manufacturing a source binding.
 Unresolved modification uses the server configuration's sampling and queue limits and the
 item's retained type/range metadata. Source-specific validation hooks resume only after adoption;
-Core-manager overrides do not supply policy for an item without a source.
+Server-node-manager overrides do not supply policy for an item without a source.
 
 An item restored before its source manager exists belongs to a server-local unresolved slot.
 Adding a matching manager or notifying the host of matching nodes can adopt that item without
@@ -2319,7 +2324,7 @@ object from its namespace, so when the BrowseName name is a namespace URI
 registered in the server's `NamespaceArray`, only that namespace is
 treated as unknown and all other namespaces are unaffected. Because no
 `NamespaceMetadataState` exists for such a namespace,
-`IConfigurationNodeManager.GetNamespaceMetadataStateAsync` and
+`INamespaceMetadataService.GetNamespaceMetadataStateAsync` and
 `CreateNamespaceMetadataStateAsync` return `null` for it; callers of
 `CreateNamespaceMetadataStateAsync` must treat `null` as "metadata is
 provided, or may be provided, by another object" and leave that object
@@ -2330,7 +2335,7 @@ as is.
 Attaching a child to an object owned by another node manager is not
 enough to make it browseable through the master node manager. This is
 common for namespace metadata because `Server/Namespaces` is a namespace
-0 object owned by the configuration node manager, while the metadata
+0 object owned by the server node manager, while the metadata
 object may be created by another manager. Register the link as a
 cross-manager reference with `AddReferencesAsync` when the owner differs.
 `NamespaceMetadataPublisher` does this check automatically for metadata
@@ -2994,7 +2999,7 @@ supported and runs before the new async create-complete hook.
 
 Anything a NodeSet can declare, `Configure` can declare identically —
 including references whose target is owned by **another** node manager,
-such as the ns=0 `Objects` folder managed by the `CoreNodeManager`.
+such as the ns=0 `Objects` folder managed by the `ServerNodeManager`.
 Write the inverse reference on your node; after the `Configure`
 partials return, the manager re-runs its reverse-reference pass
 (`FluentNodeManagerBase.CompleteConfigureAsync`) and publishes the

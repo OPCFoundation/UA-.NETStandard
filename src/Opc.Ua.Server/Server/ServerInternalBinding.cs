@@ -72,30 +72,30 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The diagnostics node manager, or <see langword="null"/> when it is not bound.
+        /// The server node manager, or <see langword="null"/> when it is not bound.
         /// </summary>
-        public static IDiagnosticsNodeManager? TryGetDiagnosticsNodeManager(this IServerInternal server)
+        public static IServerNodeManager? TryGetServerNodeManager(this IServerInternal server)
         {
             IServerInternal serving = Serving(server);
-            return serving is ServerInternalData data ? data.BoundDiagnosticsNodeManager : serving.DiagnosticsNodeManager;
+            return serving is ServerInternalData data ? data.BoundServerNodeManager : serving.ServerNodeManager;
         }
 
         /// <summary>
-        /// The core node manager, or <see langword="null"/> when it is not bound.
+        /// The server diagnostics service, or <see langword="null"/> when it is not bound.
         /// </summary>
-        public static ICoreNodeManager? TryGetCoreNodeManager(this IServerInternal server)
+        public static IServerDiagnostics? TryGetDiagnostics(this IServerInternal server)
         {
             IServerInternal serving = Serving(server);
-            return serving is ServerInternalData data ? data.BoundCoreNodeManager : serving.CoreNodeManager;
+            return serving is ServerInternalData data ? data.BoundDiagnostics : serving.Diagnostics;
         }
 
         /// <summary>
-        /// The configuration node manager, or <see langword="null"/> when it is not bound.
+        /// The server capabilities registry, or <see langword="null"/> when it is not bound.
         /// </summary>
-        public static IConfigurationNodeManager? TryGetConfigurationNodeManager(this IServerInternal server)
+        public static IServerCapabilitiesRegistry? TryGetCapabilities(this IServerInternal server)
         {
             IServerInternal serving = Serving(server);
-            return serving is ServerInternalData data ? data.BoundConfigurationNodeManager : serving.ConfigurationNodeManager;
+            return serving is ServerInternalData data ? data.BoundCapabilities : serving.Capabilities;
         }
 
         /// <summary>

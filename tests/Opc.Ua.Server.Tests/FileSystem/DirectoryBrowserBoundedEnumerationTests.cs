@@ -113,10 +113,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
                         new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), string.Empty));
                 });
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(new Mock<IConfigurationNodeManager>().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(new Mock<ICoreNodeManager>().Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(new Mock<IServerNodeManager>().Object);
             m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             m_server.Object.TypeTree.AddReferenceSubtype(
                 ReferenceTypeIds.References, NodeId.Null, new QualifiedName(BrowseNames.References));
@@ -128,7 +126,6 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 {
                     ServerConfiguration = new ServerConfiguration { MaxBrowseContinuationPoints = 10 }
                 },
-                null,
                 m_manager);
             var points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
             var session = new Mock<ISession>();
@@ -1039,10 +1036,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
             if (releaseContinuationFirst)
             {
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(m_server.Object.NodeManager.ConfigurationNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(m_server.Object.CoreNodeManager);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(m_server.Object.NodeManager.ServerNodeManager!);
                 m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 routingOwner = new MasterNodeManager(
                     m_server.Object,
@@ -1286,10 +1281,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
                         new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), string.Empty));
                 });
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(new Mock<IConfigurationNodeManager>().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(new Mock<ICoreNodeManager>().Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(new Mock<IServerNodeManager>().Object);
             m_server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             m_server.Object.TypeTree.AddReferenceSubtype(
                 ReferenceTypeIds.References, NodeId.Null, new QualifiedName(BrowseNames.References));
@@ -1301,7 +1294,6 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 {
                     ServerConfiguration = new ServerConfiguration { MaxBrowseContinuationPoints = 10 }
                 },
-                null,
                 m_manager);
             var points = new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null);
             var session = new Mock<ISession>();

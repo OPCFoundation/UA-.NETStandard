@@ -327,7 +327,7 @@ namespace Opc.Ua.Aot.Tests
                     observations.DelegateContext = context;
                     observations.DelegateCancellationCanBeCanceled = ct.CanBeCanceled;
                     HistoryServerCapabilitiesState history = await context
-                        .FindNodeManagers<IDiagnosticsNodeManager>().Single()
+                        .FindNodeManagers<IServerNodeManager>().Single().Capabilities
                         .GetDefaultHistoryCapabilitiesAsync(ct).ConfigureAwait(false) ??
                         throw new InvalidOperationException("History capabilities were not initialized.");
                     observations.HistoryLimitAtDelegate = history.MaxReturnDataValues!.Value;
@@ -556,7 +556,7 @@ namespace Opc.Ua.Aot.Tests
             {
                 observations.StartupCalls++;
                 HistoryServerCapabilitiesState history = await server
-                    .FindNodeManagers<IDiagnosticsNodeManager>().Single()
+                    .FindNodeManagers<IServerNodeManager>().Single().Capabilities
                     .GetDefaultHistoryCapabilitiesAsync(cancellationToken).ConfigureAwait(false) ??
                     throw new InvalidOperationException("History capabilities were not initialized.");
                 history.MaxReturnDataValues!.Value = 67;

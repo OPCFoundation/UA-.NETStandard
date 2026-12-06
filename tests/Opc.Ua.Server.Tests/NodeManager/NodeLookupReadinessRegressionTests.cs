@@ -37,10 +37,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerGeneration generation = table.Generations.CreateAddition(manager.Object);
                 generation.ReadinessPending = true;
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager!);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(server.Object.CoreNodeManager);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(server.Object.NodeManager.ServerNodeManager!);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var master = new MasterNodeManager(
                     server.Object,

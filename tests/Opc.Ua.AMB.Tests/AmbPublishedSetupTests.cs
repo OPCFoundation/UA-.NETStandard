@@ -204,11 +204,11 @@ namespace Opc.Ua.AMB.Tests
         /// </summary>
         private static void AssertExternalReferenceCount(ReferenceFaultServer server, int expected)
         {
-            var core = (CoreNodeManager)server.Master.CoreNodeManager!;
+            IServerNodeManager system = server.Master.ServerNodeManager!;
             foreach (NodeId parent in new[] { Ua.ObjectIds.ObjectsFolder, Ua.ObjectIds.Locations })
             {
                 var references = new List<IReference>();
-                core.FindPredefinedNode<NodeState>(parent)!
+                system.FindPredefinedNode<NodeState>(parent)!
                     .GetReferences(server.CurrentInstance.DefaultSystemContext, references);
                 NodeId target = parent == Ua.ObjectIds.ObjectsFolder
                     ? server.Master.FirstTarget
@@ -272,7 +272,7 @@ namespace Opc.Ua.AMB.Tests
         private sealed class ReferenceFaultMaster : MasterNodeManager
         {
             public ReferenceFaultMaster(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, dynamicNamespaceUri: null)
+                : base(server, configuration)
             {
             }
 

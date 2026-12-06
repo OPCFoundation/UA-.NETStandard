@@ -224,7 +224,7 @@ namespace Opc.Ua.Server
                 m_factories[aggregateId] = factory;
             }
 
-            await m_server.DiagnosticsNodeManager.AddAggregateFunctionAsync(aggregateId, aggregateName, true, cancellationToken).ConfigureAwait(false);
+            await m_server.Capabilities.AddAggregateFunctionAsync(aggregateId, aggregateName, true, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

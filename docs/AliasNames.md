@@ -109,10 +109,10 @@ registries. The opt-in
 `RefreshAliasNodesOnChange` separately defaults to `true`, keeping the
 browse view current whenever materialization is enabled.
 
-When enabled, the normal `ConfigurationNodeManager` materializes
-registered standard-category aliases and their declared optional
-capabilities after the standard nodes have loaded. No server or
-diagnostics-node-manager subclass is needed. The same setting applies
+When enabled, the `ServerNodeManager` (the single owner of namespace 0)
+materializes registered standard-category aliases and their declared
+optional capabilities after the standard nodes have loaded. No server or
+server-node-manager subclass is needed. The same setting applies
 to stores for `Topics`; their targets must be `PublishedDataSetType`
 instances. Omit `ConfigureAliasNames(...)` when only method-based
 lookup is needed.
@@ -124,7 +124,7 @@ Only initial materialization uses this immediate retry.
 
 When a client calls `Aliases.FindAlias` (`i=23476`),
 `TagVariables.FindAlias` (`i=23485`) or `Topics.FindAlias` (`i=23494`),
-`DiagnosticsNodeManager`'s late binder routes the call through the
+`ServerNodeManager`'s late binder routes the call through the
 registry to the matching store.
 
 Direct `IAliasNameStoreRegistry` registration remains available for
@@ -220,21 +220,21 @@ alias hierarchy materialized as real nodes.
 
 Both materialization paths — `AliasNameNodeManager` for
 application-defined namespaces and
-`DiagnosticsNodeManager.MaterializeRegisteredAliasNameNodesAsync` for
+`ServerNodeManager.MaterializeRegisteredAliasNameNodesAsync` for
 the standard well-known nodes — run the same shared walker
 (`AliasNameNodeMaterializer`), so they produce structurally identical
 Part 17 trees and every fix lands in both at once.
 
 For the standard DI server, `ConfigureAliasNames(options =>
 options.MaterializeAliasNodes = true)` makes the normal
-`ConfigurationNodeManager` invoke that helper. Its default is `false`,
+`ServerNodeManager` invoke that helper. Its default is `false`,
 independent of the custom `AliasNameNodeManagerOptions` default of
 `true`. Metadata, resource, and alias configuration use the
 `DependencyInjectionStandardServer` hooks; a non-DI custom
 `AddServer<TServer>()` rejects these DI-only settings rather than
 silently ignoring them.
 
-`DiagnosticsNodeManager.MaterializeRegisteredAliasNameNodesAsync`
+`ServerNodeManager.MaterializeRegisteredAliasNameNodesAsync`
 materializes every registered store. For each alias, it creates an
 `AliasNameType` instance whose BrowseName is the alias name. It adds
 `AliasFor` references to the alias targets and inverse `HasAlias`
@@ -253,7 +253,7 @@ The pass is idempotent and creates category nodes only when their NodeId lies
 in the diagnostics namespace. If a descriptor points elsewhere, the manager
 skips that category with a warning rather than claiming IDs owned by another
 manager or the standard NodeSet.
-Custom diagnostics-node-manager implementations can still call the
+Custom `ServerNodeManager` subclasses can still call the
 helper from an overridden `CreateAddressSpaceAsync`, after `base` has
 loaded the standard categories:
 
@@ -343,7 +343,8 @@ Two things the caller controls:
   preserve it.
 
 `Quickstarts.ReferenceServer` applies these rules in
-`ReferenceServerConfigurationNodeManager`. The manager creates
+`ReferenceServerSystemNodeManager`, a `ServerNodeManager` subclass. The
+manager creates
 `PublishedDataSet` instances and seeds the `Topics` aliases in the same
 component. An alias therefore cannot target a dataset that the manager did
 not create. `ReferenceServer.ConfigureAliasNameStore` seeds the nested
@@ -492,7 +493,7 @@ monitored-item variant. Disposal is idempotent and never throws.
   A reserved ID is available if a server chooses to expose a node; it does
   not require the server to create that node. The source generator therefore
   emits no parent-to-instance mapping or `MethodIds` constant for these
-  children. `DiagnosticsNodeManager.ReservedChildIds` supplies nine method
+  children. `AliasNameReservedChildIds` supplies nine method
   IDs and the two missing `LastChange` IDs explicitly, each traceable to its
   registry row. The argument properties have generated `VariableIds`
   constants, which the implementation uses to reference them.

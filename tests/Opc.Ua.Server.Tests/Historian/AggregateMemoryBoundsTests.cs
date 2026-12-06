@@ -601,7 +601,11 @@ namespace Opc.Ua.Server.Tests.Historian
                 server.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceUris));
                 server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
                 server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
-                server.Setup(s => s.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
+                var capabilities = new Mock<IServerCapabilitiesRegistry>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.Setup(s => s.Capabilities).Returns(capabilities.Object);
+                server.Setup(s => s.ServerNodeManager).Returns(serverNodeManager.Object);
+                server.Setup(s => s.Capabilities).Returns(capabilities.Object);
                 AggregateManager = new AggregateManager(server.Object);
                 server.Setup(s => s.AggregateManager).Returns(AggregateManager);
                 ContinuationPoints = new SessionContinuationPoints(

@@ -1353,7 +1353,7 @@ namespace Opc.Ua.Gds.Tests
             // Wait for the server-side deferred apply (250 ms grace +
             // generous safety margin for CI) to complete its channel
             // teardown. The fix for #3562 schedules this fan-out via
-            // ConfigurationNodeManager.ScheduleDeferredApplyChanges.
+            // PushConfigurationApplyChanges.ScheduleDeferredApplyChanges.
             await Task.Delay(TimeSpan.FromMilliseconds(1500)).ConfigureAwait(false);
 
             // The stale session is bound to a SecureChannel whose
@@ -1814,7 +1814,7 @@ namespace Opc.Ua.Gds.Tests
         /// Calls ApplyChanges on the push client. After the fix for
         /// issue #3562 the server schedules channel teardown to run
         /// AFTER the method response has been flushed (see
-        /// <c>ConfigurationNodeManager.ScheduleDeferredApplyChanges</c>),
+        /// <c>PushConfigurationApplyChanges.ScheduleDeferredApplyChanges</c>),
         /// so the happy path is for this call to return cleanly. Any
         /// transport-level failure is still tolerated for resilience
         /// because:

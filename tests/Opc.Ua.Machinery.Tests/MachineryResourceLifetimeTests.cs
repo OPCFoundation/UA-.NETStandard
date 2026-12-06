@@ -274,7 +274,6 @@ namespace Opc.Ua.Machinery.Tests
             server.SetupGet(value => value.Factory).Returns(EncodeableFactory.Create());
             server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(value => value.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
-            server.SetupGet(value => value.CoreNodeManager).Returns(Mock.Of<ICoreNodeManager>());
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             return server;
         }

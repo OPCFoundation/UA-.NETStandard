@@ -156,7 +156,7 @@ namespace Opc.Ua.Features.Tests
 
             // Server-side mutation: add an alias directly via the in-memory
             // store. This bumps the LastChange version which the
-            // DiagnosticsNodeManager publishes through Aliases.LastChange.
+            // ServerNodeManager publishes through Aliases.LastChange.
             var provider = (IAliasNameStoreRegistryProvider)m_server.CurrentInstance;
             IAliasNameStore store = provider.AliasNameStoreRegistry
                 .GetStoreForCategory(ObjectIds.Aliases)

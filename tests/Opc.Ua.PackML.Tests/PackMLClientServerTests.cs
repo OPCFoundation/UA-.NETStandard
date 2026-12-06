@@ -1744,9 +1744,9 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(localSource.ReferenceExists(
                 Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId), Is.False);
 
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState externalSource = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState externalSource = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
             await m_composed.AddReferenceFromNodeAsync(
                 target, localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, ct).ConfigureAwait(false);
@@ -2557,11 +2557,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             LifecycleResult? committed = null;
@@ -2781,11 +2781,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             ServerObjectState serverObject = m_manager.Server.ServerObject;
             NodeId folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
@@ -3132,11 +3132,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: true);
 
@@ -3176,11 +3176,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var originalFactory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges originalPreparation = await lifecycle.PrepareAsync(
@@ -3220,11 +3220,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
@@ -3257,11 +3257,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
@@ -3299,11 +3299,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
@@ -3344,9 +3344,9 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
@@ -3386,11 +3386,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
@@ -3435,11 +3435,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
@@ -3493,11 +3493,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
@@ -3577,11 +3577,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(
                 failFirstUnit: false,
@@ -3690,11 +3690,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(
                 failFirstUnit: false,
@@ -4599,11 +4599,11 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            var core = m_manager.Server.NodeManager.CoreNodeManager as CoreNodeManager
-                ?? throw new InvalidOperationException("The core node manager is unavailable.");
-            NodeState objects = core.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
+            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+                ?? throw new InvalidOperationException("The server node manager is unavailable.");
+            NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            NodeState enumeration = core.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
+            NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
             var factory = new PreparedPackMLManagerFactory(failFirstUnit: false);
             await using IPreparedChanges prepared = await lifecycle.PrepareAsync(
@@ -5048,7 +5048,8 @@ namespace Opc.Ua.PackML.Tests
             /// Gets or sets a callback observing a failed reference deletion before its failure is returned.
             /// </summary>
             public Func<ExpandedNodeId, InvalidOperationException, CancellationToken, ValueTask>?
-                ReferenceDeleteFailedAsync { get; set; }
+                ReferenceDeleteFailedAsync
+            { get; set; }
 
             /// <summary>
             /// Gets or sets a callback observing a successfully applied reference deletion.

@@ -433,14 +433,21 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public IMasterNodeManager NodeManager => m_server.NodeManager;
 
-            /// <inheritdoc/>
-            public ICoreNodeManager CoreNodeManager => m_server.CoreNodeManager;
 
             /// <inheritdoc/>
-            public IDiagnosticsNodeManager DiagnosticsNodeManager => m_server.DiagnosticsNodeManager;
+            public IServerNodeManager ServerNodeManager => m_server.ServerNodeManager;
 
             /// <inheritdoc/>
-            public IConfigurationNodeManager ConfigurationNodeManager => m_server.ConfigurationNodeManager;
+            public IServerDiagnostics Diagnostics => m_server.Diagnostics;
+
+            /// <inheritdoc/>
+            public IServerCapabilitiesRegistry Capabilities => m_server.Capabilities;
+
+            /// <inheritdoc/>
+            public IServerConfigurationService? ServerConfiguration => m_server.ServerConfiguration;
+
+            /// <inheritdoc/>
+            public INamespaceMetadataService? NamespaceMetadata => m_server.NamespaceMetadata;
 
             /// <inheritdoc/>
             public EventManager EventManager => m_server.EventManager;

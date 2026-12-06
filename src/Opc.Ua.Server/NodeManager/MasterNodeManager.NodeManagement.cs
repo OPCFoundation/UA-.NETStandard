@@ -1449,7 +1449,9 @@ namespace Opc.Ua.Server
             ushort namespaceIndex,
             CancellationToken cancellationToken)
         {
-            if (ConfigurationNodeManager == null ||
+            // the defaults apply without namespace metadata too: the reader then returns none and the
+            // server-wide NamespaceDefaultRolePermissions still decide.
+            if (ServerNodeManager is not { } serverNodeManager ||
                 (context.Session == null && context.UserIdentity == null && context.ChannelContext == null))
             {
                 return StatusCodes.Good;

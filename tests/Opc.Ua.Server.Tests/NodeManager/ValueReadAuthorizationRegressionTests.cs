@@ -533,13 +533,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.Server.SetupGet(value => value.MessageContext).Returns(ServiceMessageContext.CreateEmpty(telemetry));
             harness.Server.SetupGet(value => value.IdentityRegistry)
                 .Returns(new ServerIdentityRegistry(new AnonymousAuthenticator()));
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
+            var diagnostics = new Mock<IServerDiagnostics>();
             diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(), It.IsAny<SessionDiagnosticsDataType>(),
                     It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<SessionSecurityDiagnosticsDataType>(),
                     It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<NodeId>(new NodeId("https-session", 1)));
-            harness.Server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+            harness.Server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager.Object);
+            harness.Server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
             var configuration = new ApplicationConfiguration
             {
                 ServerConfiguration = new ServerConfiguration

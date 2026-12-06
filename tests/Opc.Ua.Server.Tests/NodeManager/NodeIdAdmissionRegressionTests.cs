@@ -53,9 +53,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var master = new Mock<IMasterNodeManager>();
                 Mock<IDynamicNodeManagerHost> recovery = master.As<IDynamicNodeManagerHost>();
                 NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager).Slot.BindHost(recovery.Object);
-                master.SetupGet(value => value.ConfigurationNodeManager)
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager);
-                master.SetupGet(value => value.CoreNodeManager).Returns(server.Object.CoreNodeManager);
+                master.SetupGet(value => value.ServerNodeManager)
+                    .Returns(server.Object.NodeManager.ServerNodeManager);
                 server.SetupGet(value => value.NodeManager).Returns(master.Object);
                 recovery.Setup(value => value.ResolveUnresolvedSourcesAsync(
                         It.IsAny<IAsyncNodeManager>(), It.IsAny<IReadOnlyCollection<NodeId>>(),

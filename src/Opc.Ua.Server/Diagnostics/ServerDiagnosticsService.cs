@@ -4,149 +4,76 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Server
 {
-    /// <inheritdoc/>
-    public partial class DiagnosticsNodeManager : AsyncCustomNodeManager, IDiagnosticsNodeManager
+    /// <summary>
+    /// The server, session and subscription diagnostics of OPC UA Part 5 §6.3.3-§6.3.6, hosted
+    /// by the <see cref="ServerNodeManager"/> that owns their nodes: the ServerDiagnosticsSummary,
+    /// the SessionsDiagnosticsSummary, the session, session security and subscription diagnostics
+    /// arrays and objects, the periodic diagnostics scan and the sampling of the namespace 0
+    /// variables that need it. The service owns no nodes; it creates and deletes them through the
+    /// server node manager (<see cref="IServerNodeManagerHost"/>).
+    /// </summary>
+    [SuppressMessage(
+        "Design",
+        "CA1001:Types that own disposable fields should be disposable",
+        Justification = "The hosting ServerNodeManager owns the lifetime: it stops the timers on Dispose and " +
+            "disposes the transition semaphore through ExitFinalTransition when it is disposed asynchronously.")]
+    public sealed class ServerDiagnosticsService : IServerDiagnostics
     {
         /// <summary>
-        /// Initializes the node manager.
+        /// Creates the diagnostics of the server whose diagnostics nodes are owned by
+        /// <paramref name="host"/>.
         /// </summary>
-        public DiagnosticsNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-            : this(
-                  server,
-                  configuration,
-                  server.Telemetry.CreateLogger<DiagnosticsNodeManager>(),
-                  timeProvider: null)
-        {
-        }
-
-        /// <summary>
-        /// Initializes the node manager.
-        /// </summary>
-        public DiagnosticsNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            ILogger logger)
-            : this(server, configuration, logger, timeProvider: null)
-        {
-        }
-
-        /// <summary>
-        /// Initializes the node manager with an explicit
-        /// <see cref="TimeProvider"/>.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The application configuration.</param>
-        /// <param name="logger">The logger.</param>
+        /// <param name="host">The server node manager.</param>
         /// <param name="timeProvider">
-        /// Optional <see cref="TimeProvider"/> used by the diagnostics-scan
-        /// and sampling timers and for the scan-throttle wall-clock checks.
-        /// When <c>null</c>, the time provider exposed by the server
-        /// (via <see cref="ITimeProviderProvider"/>) is used, falling back
-        /// to <see cref="TimeProvider.System"/>.
+        /// The <see cref="TimeProvider"/> used by the diagnostics-scan and sampling timers and
+        /// for the scan-throttle wall-clock checks.
         /// </param>
-        public DiagnosticsNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            ILogger logger,
-            TimeProvider? timeProvider)
-            : base(server, configuration, logger)
+        /// <param name="logger">The logger.</param>
+        internal ServerDiagnosticsService(
+            IServerNodeManagerHost host,
+            TimeProvider timeProvider,
+            ILogger logger)
         {
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
-            AliasRoot = "Core";
-
-            string[] namespaceUris =
-            [
-                Ua.Namespaces.OpcUa,
-                Ua.Namespaces.OpcUa + "Diagnostics"
-            ];
-            SetNamespaces(namespaceUris);
-
-            m_namespaceIndex = Server.NamespaceUris.GetIndexOrAppend(namespaceUris[1]);
-
-            // counter identifiers in the diagnostics namespace rather than
-            // the first one, which is the OPC UA namespace this manager only
-            // reads. Session and subscription diagnostics come and go under
-            // repeating browse names, so browse paths would collide.
-            NodeIdFactory = NodeIdFactory
-                .WithMode(NodeIdAssignmentMode.Counter)
-                .WithDefaultNamespaceIndex(m_namespaceIndex);
+            m_host = host;
+            m_timeProvider = timeProvider;
+            m_logger = logger;
             m_sessions = [];
             m_subscriptions = [];
             DiagnosticsEnabled = true;
             m_doScanBusy = false;
             m_sampledItems = [];
             m_minimumSamplingInterval = 100;
-            m_durableSubscriptionsEnabled = configuration.ServerConfiguration?
-                .DurableSubscriptionsEnabled ??
-                false;
         }
 
         /// <summary>
-        /// An overrideable version of the Dispose.
+        /// Stops the diagnostics scan and the sampling for good when the host is disposed.
         /// </summary>
-        protected override void Dispose(bool disposing)
+        internal void Dispose()
         {
-            if (disposing)
+            lock (m_diagnosticsLock)
             {
-                lock (m_diagnosticsLock)
-                {
-                    m_diagnosticsDisposed = true;
-                    m_diagnosticsScanTimer?.Dispose();
-                    m_diagnosticsScanTimer = null;
-                    m_samplingTimer?.Dispose();
-                    m_samplingTimer = null;
-                    m_sampledItems.Clear();
-                }
-
-                // OPC UA Part 17 — unsubscribe from the alias-name
-                // registry so the registry does not hold a stale handler
-                // reference into a disposed manager.
-                UnwireStandardAliasMethods();
+                m_diagnosticsDisposed = true;
+                m_diagnosticsScanTimer?.Dispose();
+                m_diagnosticsScanTimer = null;
+                m_samplingTimer?.Dispose();
+                m_samplingTimer = null;
+                m_sampledItems.Clear();
             }
-
-            base.Dispose(disposing);
         }
 
         /// <summary>
-        /// Tracks a diagnostics operation and acquires address-space access unless the node manager is stopping.
+        /// Stops the sampling when the host is disposed asynchronously.
         /// </summary>
-        private async ValueTask<NodeManagerOperation> EnterDiagnosticsOperationAsync(CancellationToken ct)
-        {
-            NodeManagerOperation operation = BeginNodeManagerOperation();
-            bool acquired = false;
-            try
-            {
-                await m_modifyAddressSpaceSemaphoreSlim.WaitAsync(ct).ConfigureAwait(false);
-                acquired = true;
-                ThrowIfNodeManagerStopping();
-                return operation;
-            }
-            catch
-            {
-                if (acquired)
-                {
-                    m_modifyAddressSpaceSemaphoreSlim.Release();
-                }
-                operation.Dispose();
-                throw;
-            }
-        }
-
-        /// <inheritdoc/>
-        protected override async ValueTask DisposeAsyncCore()
+        internal void StopSampling()
         {
             lock (m_diagnosticsLock)
             {
@@ -154,506 +81,25 @@ namespace Opc.Ua.Server
                 m_samplingTimer = null;
                 m_sampledItems.Clear();
             }
-            if (m_aliasRefresh != null)
-            {
-                await m_aliasRefresh.DisposeAsync().ConfigureAwait(false);
-            }
-            await m_diagnosticsTransitionSemaphore.WaitAsync().ConfigureAwait(false);
-            try
-            {
-                await m_modifyAddressSpaceSemaphoreSlim.WaitAsync().ConfigureAwait(false);
-                try
-                {
-                    m_historyCapabilities = null;
-                }
-                finally
-                {
-                    m_modifyAddressSpaceSemaphoreSlim.Release();
-                    m_modifyAddressSpaceSemaphoreSlim.Dispose();
-                }
-            }
-            finally
-            {
-                m_diagnosticsTransitionSemaphore.Release();
-                m_diagnosticsTransitionSemaphore.Dispose();
-            }
-            await base.DisposeAsyncCore().ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Does any initialization required before the address space can be used.
+        /// Waits for a running enable or disable transition before the host tears down; the
+        /// host calls <see cref="ExitFinalTransition"/> when it is done.
         /// </summary>
-        /// <remarks>
-        /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the CoreNodeManager and
-        /// should have a reference to the root folder node(s) exposed by this node manager.
-        /// </remarks>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        internal Task EnterFinalTransitionAsync()
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-
-            // The nodes are loaded by the DiagnosticsNodeManager from the
-            // output by the Source Generator. These nodes are added to the CoreNodeManager
-            // via the ImportNodes() method.
-            await Server.CoreNodeManager.ImportNodesAsync(
-                SystemContext,
-                PredefinedNodes.Values,
-                true,
-                cancellationToken).ConfigureAwait(false);
-
-            // OPC UA Part 17 — wire the standard well-known Aliases /
-            // TagVariables / Topics methods through the server-wide
-            // IAliasNameStoreRegistry. See DiagnosticsNodeManager.AliasNames.cs.
-            WireStandardAliasMethods();
+            return m_diagnosticsTransitionSemaphore.WaitAsync();
         }
 
         /// <summary>
-        /// Called when a client sets a subscription as durable.
+        /// Ends the teardown started by <see cref="EnterFinalTransitionAsync"/>; no transition
+        /// can start afterwards.
         /// </summary>
-        protected ServiceResult OnSetSubscriptionDurable(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            uint subscriptionId,
-            uint lifetimeInHours,
-            ref uint revisedLifetimeInHours)
+        internal void ExitFinalTransition()
         {
-            return Server.SubscriptionManager.SetSubscriptionDurable(
-                context,
-                subscriptionId,
-                lifetimeInHours,
-                out revisedLifetimeInHours);
-        }
-
-        /// <summary>
-        /// Called when a client gets the monitored items of a subscription.
-        /// </summary>
-        protected ServiceResult OnGetMonitoredItems(
-            ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
-        {
-            if (inputArguments.Count != 1)
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
-            if (!inputArguments[0].TryGetValue(out uint subscriptionId))
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
-            if (!Server.SubscriptionManager.TryGetSubscription(subscriptionId, out ISubscription? subscription))
-            {
-                return StatusCodes.BadSubscriptionIdInvalid;
-            }
-
-            if (context is not ISessionSystemContext session ||
-                subscription.SessionId.IsNull ||
-                !subscription.SessionId.Equals(session.SessionId))
-            {
-                // user tries to access subscription of different session
-                return StatusCodes.BadUserAccessDenied;
-            }
-
-            subscription.GetMonitoredItems(
-                out ArrayOf<uint> serverHandles,
-                out ArrayOf<uint> clientHandles);
-
-            outputArguments[0] = serverHandles;
-            outputArguments[1] = clientHandles;
-
-            return ServiceResult.Good;
-        }
-
-        /// <summary>
-        /// Called when a client initiates resending of all data monitored items in a Subscription.
-        /// </summary>
-        protected ServiceResult OnResendData(
-            ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
-        {
-            if (inputArguments.Count != 1)
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
-            if (!inputArguments[0].TryGetValue(out uint subscriptionId))
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
-            if (!Server.SubscriptionManager.TryGetSubscription(subscriptionId, out ISubscription? subscription))
-            {
-                return StatusCodes.BadSubscriptionIdInvalid;
-            }
-
-            if (context is not ServerSystemContext session ||
-                (subscription.SessionId != null! && !subscription.SessionId.Equals(session.SessionId)))
-            {
-                // user tries to access subscription of different session
-                return StatusCodes.BadUserAccessDenied;
-            }
-
-            subscription.ResendData(session.OperationContext!);
-
-            return ServiceResult.Good;
-        }
-
-        /// <summary>
-        /// Called when a client locks the server.
-        /// </summary>
-        public ServiceResult OnLockServer(
-            ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
-        {
-            var systemContext = context as ServerSystemContext;
-
-            if (m_serverLockHolder != null! && !m_serverLockHolder.IsNull && !m_serverLockHolder.Equals(systemContext?.SessionId))
-            {
-                return StatusCodes.BadSessionIdInvalid;
-            }
-
-            m_serverLockHolder = systemContext?.SessionId ?? NodeId.Null;
-
-            return ServiceResult.Good;
-        }
-
-        /// <summary>
-        /// Called when a client locks the server.
-        /// </summary>
-        protected ServiceResult OnUnlockServer(
-            ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
-        {
-            var systemContext = context as ServerSystemContext;
-
-            if (m_serverLockHolder != null! && !m_serverLockHolder.IsNull && !m_serverLockHolder.Equals(systemContext?.SessionId))
-            {
-                return StatusCodes.BadSessionIdInvalid;
-            }
-
-            m_serverLockHolder = default;
-
-            return ServiceResult.Good;
-        }
-
-        /// <summary>
-        /// Loads a node set from a file or resource and adds them to the set of predefined nodes.
-        /// </summary>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
-        {
-            NodeStateCollection nodes = new NodeStateCollection().AddOpcUa(context);
-
-            AddSdkImplementedOptionalChildren(context, nodes);
-
-            return new ValueTask<NodeStateCollection>(nodes);
-        }
-
-        /// <summary>
-        /// Programmatically adds Optional children of the well-known
-        /// singletons that this SDK implements. Hook for subclasses that
-        /// override <see cref="LoadPredefinedNodesAsync"/> — call after the
-        /// base collection is built to preserve SDK-visible behaviour.
-        /// </summary>
-        protected virtual void AddSdkImplementedOptionalChildren(
-            ISystemContext context,
-            NodeStateCollection nodes)
-        {
-            foreach (NodeState node in nodes)
-            {
-                switch (node)
-                {
-                    case ServerObjectState serverObject:
-                        AddServerSdkOptionalChildren(context, serverObject);
-                        break;
-                    case HistoryServerCapabilitiesState historyCaps:
-                        AddHistoryCapabilitiesSdkOptionalChildren(context, historyCaps);
-                        break;
-                    case RoleState roleState:
-                        AddWellKnownRoleSdkOptionalChildren(context, roleState);
-                        break;
-                    case NamespaceMetadataState metadataState:
-                        AddOpcUaNamespaceMetadataSdkOptionalChildren(context, metadataState);
-                        break;
-                    case AliasNameCategoryState aliasCategory:
-                        AddAliasNameCategorySdkOptionalChildren(context, aliasCategory);
-                        break;
-                }
-            }
-        }
-
-        private void AddServerSdkOptionalChildren(
-            ISystemContext context,
-            ServerObjectState serverObject)
-        {
-            serverObject
-                .AddGetMonitoredItems(context)
-                .AddResendData(context)
-                .AddSetSubscriptionDurable(context,
-                    m_durableSubscriptionsEnabled,
-                    _ => { })
-                .AddNamespaces(context)
-                .AddUrisVersion(context)
-                .AddEstimatedReturnTime(context)
-                .AddRequestServerStateChange(context)
-                .AddLocalTime(context);
-
-            if (serverObject.ServerCapabilities != null)
-            {
-                AddServerCapabilitiesSdkOptionalChildren(
-                    context, serverObject.ServerCapabilities);
-            }
-            // The base ServerRedundancyType only declares the optional
-            // RedundantServerArray. The mode-specific subtype
-            // (TransparentRedundancyType / NonTransparentRedundancyType) and
-            // its generated children (CurrentServerId / ServerUriArray) are
-            // materialised from the configured RedundancySupport mode at
-            // server startup by Opc.Ua.Redundancy.Server, which promotes this
-            // node to the correct subtype while preserving the well-known
-            // RedundantServerArray NodeId assigned here.
-            serverObject.ServerRedundancy?.AddRedundantServerArray(context);
-        }
-
-        private static void AddServerCapabilitiesSdkOptionalChildren(
-            ISystemContext context,
-            ServerCapabilitiesState serverCapabilities)
-        {
-            serverCapabilities
-                .AddMaxArrayLength(context)
-                .AddMaxStringLength(context)
-                .AddMaxByteStringLength(context)
-                .AddMaxSessions(context)
-                .AddMaxSubscriptions(context)
-                .AddMaxMonitoredItems(context)
-                .AddMaxSubscriptionsPerSession(context)
-                .AddMaxMonitoredItemsPerSubscription(context)
-                .AddMaxSelectClauseParameters(context)
-                .AddMaxWhereClauseParameters(context)
-                .AddMaxMonitoredItemsQueueSize(context)
-                .AddConformanceUnits(context)
-                .AddRoleSet(context)
-                .AddOperationLimits(context)
-                .OperationLimits!
-                    .AddMaxNodesPerRead(context)
-                    .AddMaxNodesPerHistoryReadData(context)
-                    .AddMaxNodesPerHistoryReadEvents(context)
-                    .AddMaxNodesPerWrite(context)
-                    .AddMaxNodesPerHistoryUpdateData(context)
-                    .AddMaxNodesPerHistoryUpdateEvents(context)
-                    .AddMaxNodesPerMethodCall(context)
-                    .AddMaxNodesPerBrowse(context)
-                    .AddMaxNodesPerRegisterNodes(context)
-                    .AddMaxNodesPerTranslateBrowsePathsToNodeIds(context)
-                    .AddMaxNodesPerNodeManagement(context)
-                    .AddMaxMonitoredItemsPerCall(context);
-        }
-
-        private static void AddHistoryCapabilitiesSdkOptionalChildren(
-            ISystemContext context,
-            HistoryServerCapabilitiesState historyCaps)
-        {
-            historyCaps.AddServerTimestampSupported(context);
-        }
-
-        private static void AddOpcUaNamespaceMetadataSdkOptionalChildren(
-            ISystemContext context,
-            NamespaceMetadataState metadataState)
-        {
-            if (metadataState.NodeId.IdType != IdType.Numeric ||
-                metadataState.NodeId.NamespaceIndex != 0 ||
-                !metadataState.NodeId.TryGetValue(out uint numericId) ||
-                numericId != Objects.OPCUANamespaceMetadata)
-            {
-                return;
-            }
-            metadataState
-                .AddDefaultRolePermissions(context)
-                .AddDefaultUserRolePermissions(context)
-                .AddDefaultAccessRestrictions(context);
-        }
-
-        private static void AddAliasNameCategorySdkOptionalChildren(
-            ISystemContext context,
-            AliasNameCategoryState category)
-        {
-            if (category.NodeId.IdType != IdType.Numeric ||
-                category.NodeId.NamespaceIndex != 0 ||
-                !category.NodeId.TryGetValue(out uint numericId) ||
-                numericId != Objects.Aliases)
-            {
-                return;
-            }
-            category.AddLastChange(context);
-        }
-
-        /// <summary>
-        /// Programmatically re-adds the Optional RoleType children for the
-        /// six modifiable well-known roles (Observer, Operator, Engineer,
-        /// Supervisor, ConfigureAdmin, SecurityAdmin)
-        /// so <see cref="RoleStateBinding"/> finds them and
-        /// can wire OnCallAsync delegates and OnWriteValue handlers.
-        /// </summary>
-        /// <remarks>
-        /// <para>
-        /// The three immutable roles (Anonymous, AuthenticatedUser,
-        /// TrustedApplication) do not have well-known instance NodeIds for
-        /// the Optional methods/properties.
-        /// </para>
-        /// </remarks>
-        private static void AddWellKnownRoleSdkOptionalChildren(
-            ISystemContext context,
-            RoleState roleState)
-        {
-            if (roleState.NodeId.IdType != IdType.Numeric ||
-                roleState.NodeId.NamespaceIndex != 0 ||
-                !roleState.NodeId.TryGetValue(out uint numericId))
-            {
-                return;
-            }
-            switch (numericId)
-            {
-                case Objects.WellKnownRole_Observer:
-                case Objects.WellKnownRole_Operator:
-                case Objects.WellKnownRole_Engineer:
-                case Objects.WellKnownRole_Supervisor:
-                case Objects.WellKnownRole_ConfigureAdmin:
-                case Objects.WellKnownRole_SecurityAdmin:
-                    AddWellKnownRoleChildren(context, roleState);
-                    break;
-            }
-        }
-
-        private static void AddWellKnownRoleChildren(
-            ISystemContext context,
-            RoleState role)
-        {
-            role
-                .AddApplications(context)
-                .AddApplicationsExclude(context)
-                .AddEndpoints(context)
-                .AddEndpointsExclude(context)
-                .AddCustomConfiguration(context)
-                .AddAddIdentity(context)
-                .AddRemoveIdentity(context)
-                .AddAddApplication(context)
-                .AddRemoveApplication(context)
-                .AddAddEndpoint(context)
-                .AddRemoveEndpoint(context);
-        }
-
-        /// <summary>
-        /// Replaces the generic node with a node specific to the model.
-        /// </summary>
-        protected override async ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState predefinedNode,
-            CancellationToken cancellationToken = default)
-        {
-            if (predefinedNode is not BaseObjectState passiveNode)
-            {
-                if (predefinedNode is not MethodState passiveMethod)
-                {
-                    return predefinedNode;
-                }
-
-                if (passiveMethod.NodeId == MethodIds.ConditionType_ConditionRefresh)
-                {
-                    var activeNode = (ConditionRefreshMethodState)passiveMethod;
-
-                    activeNode.OnCall = OnConditionRefresh;
-                }
-                else if (passiveMethod.NodeId == MethodIds.ConditionType_ConditionRefresh2)
-                {
-                    var activeNode = (ConditionRefresh2MethodState)passiveMethod;
-
-                    activeNode.OnCall = OnConditionRefresh2;
-                }
-                else if (passiveMethod.NodeId == MethodIds.Server_SetSubscriptionDurable)
-                {
-                    var activeNode = (SetSubscriptionDurableMethodState)passiveMethod;
-                    if (m_durableSubscriptionsEnabled)
-                    {
-                        activeNode.OnCall = OnSetSubscriptionDurable;
-                    }
-                }
-                else if (passiveMethod.NodeId == MethodIds.Server_GetMonitoredItems)
-                {
-                    var activeNode = (GetMonitoredItemsMethodState)passiveMethod;
-                    activeNode.OnCallMethod = OnGetMonitoredItems;
-                }
-                else if (passiveMethod.NodeId == MethodIds.Server_ResendData)
-                {
-                    var activeNode = (ResendDataMethodState)passiveMethod;
-                    activeNode.OnCallMethod = OnResendData;
-                }
-
-                return predefinedNode;
-            }
-
-            NodeId typeId = passiveNode.TypeDefinitionId;
-
-            if (!IsNodeIdInNamespace(typeId) || !typeId.TryGetValue(out uint numericId))
-            {
-                return predefinedNode;
-            }
-
-            switch (numericId)
-            {
-                case ObjectTypes.ServerType:
-                    // add the server object as the root notifier.
-                    await AddRootNotifierAsync(passiveNode, cancellationToken).ConfigureAwait(false);
-                    return passiveNode;
-            }
-
-            return predefinedNode;
-        }
-
-        /// <summary>
-        /// Handles a request to refresh conditions for a subscription.
-        /// </summary>
-        protected ServiceResult OnConditionRefresh(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            uint subscriptionId)
-        {
-            ServerSystemContext systemContext = context as ServerSystemContext ?? SystemContext;
-
-            Server.ConditionRefresh(systemContext.OperationContext!, subscriptionId);
-
-            return ServiceResult.Good;
-        }
-
-        /// <summary>
-        /// Handles a request to refresh conditions for a subscription and specific monitored item.
-        /// </summary>
-        protected ServiceResult OnConditionRefresh2(
-            ISystemContext context,
-            MethodState method,
-            NodeId objectId,
-            uint subscriptionId,
-            uint monitoredItemId)
-        {
-            ServerSystemContext systemContext = context as ServerSystemContext ?? SystemContext;
-
-            Server.ConditionRefresh2(
-                systemContext.OperationContext!,
-                subscriptionId,
-                monitoredItemId);
-
-            return ServiceResult.Good;
+            m_diagnosticsTransitionSemaphore.Release();
+            m_diagnosticsTransitionSemaphore.Dispose();
         }
 
         /// <summary>
@@ -741,7 +187,7 @@ namespace Opc.Ua.Server
             bool enabled,
             CancellationToken cancellationToken = default)
         {
-            using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
+            using ServerNodeManager.HostOperation nodeOperation = m_host.BeginOperation();
 
             // Transitions are serialized for their whole duration, including the removal of the
             // dynamic nodes, so that an enable cannot restore nodes that a still running disable
@@ -761,7 +207,7 @@ namespace Opc.Ua.Server
         {
             var nodesToDelete = new List<NodeState>();
 
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(CancellationToken.None)
+            using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(CancellationToken.None)
                 .ConfigureAwait(false);
             try
             {
@@ -770,7 +216,7 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                ServerDiagnosticsState diagnosticsNode = FindPredefinedNode<ServerDiagnosticsState>(
+                ServerDiagnosticsState diagnosticsNode = m_host.FindPredefinedNode<ServerDiagnosticsState>(
                     ObjectIds.Server_ServerDiagnostics);
 
                 SessionDiagnosticsData[] sessions;
@@ -795,7 +241,7 @@ namespace Opc.Ua.Server
                             m_serverDiagnostics.Value = null!;
                             m_serverDiagnostics.Error = StatusCodes.BadNotReadable;
                             m_serverDiagnostics.Timestamp = DateTime.UtcNow;
-                            m_serverDiagnostics.ChangesComplete(SystemContext);
+                            m_serverDiagnostics.ChangesComplete(m_host.SystemContext);
                         }
 
                         SetDiagnosticsArrayStatus(diagnosticsNode, StatusCodes.BadNotReadable);
@@ -803,7 +249,7 @@ namespace Opc.Ua.Server
 
                     // remove the dynamic nodes but keep the registrations so that the
                     // nodes can be restored when the collection is enabled again.
-                    SessionsDiagnosticsSummaryState? sessionsSummary = FindPredefinedNode<SessionsDiagnosticsSummaryState>(
+                    SessionsDiagnosticsSummaryState? sessionsSummary = m_host.FindPredefinedNode<SessionsDiagnosticsSummaryState>(
                         ObjectIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary);
                     for (int ii = 0; ii < sessions.Length; ii++)
                     {
@@ -866,14 +312,14 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
+                m_host.ExitAddressSpace();
             }
 
             // deleted outside the address space lock like DeleteSessionDiagnosticsAsync does,
             // but still inside the transition.
             for (int ii = 0; ii < nodesToDelete.Count; ii++)
             {
-                await DeleteNodeAsync(context, nodesToDelete[ii].NodeId, CancellationToken.None).ConfigureAwait(false);
+                await m_host.DeleteNodeAsync(context, nodesToDelete[ii].NodeId, CancellationToken.None).ConfigureAwait(false);
             }
         }
 
@@ -899,7 +345,7 @@ namespace Opc.Ua.Server
                 samplingIntervals.Value = good ? [] : default;
                 samplingIntervals.StatusCode = statusCode;
                 samplingIntervals.Timestamp = now;
-                samplingIntervals.ClearChangeMasks(SystemContext, false);
+                samplingIntervals.ClearChangeMasks(m_host.SystemContext, false);
             }
 
             if (diagnosticsNode.SubscriptionDiagnosticsArray is { } subscriptions)
@@ -907,7 +353,7 @@ namespace Opc.Ua.Server
                 subscriptions.Value = good ? [] : default;
                 subscriptions.StatusCode = statusCode;
                 subscriptions.Timestamp = now;
-                subscriptions.ClearChangeMasks(SystemContext, false);
+                subscriptions.ClearChangeMasks(m_host.SystemContext, false);
             }
 
             if (diagnosticsNode.SessionsDiagnosticsSummary?.SessionDiagnosticsArray is { } sessions)
@@ -915,7 +361,7 @@ namespace Opc.Ua.Server
                 sessions.Value = good ? [] : default;
                 sessions.StatusCode = statusCode;
                 sessions.Timestamp = now;
-                sessions.ClearChangeMasks(SystemContext, false);
+                sessions.ClearChangeMasks(m_host.SystemContext, false);
             }
 
             if (diagnosticsNode.SessionsDiagnosticsSummary?.SessionSecurityDiagnosticsArray is { } sessionSecurity)
@@ -923,7 +369,7 @@ namespace Opc.Ua.Server
                 sessionSecurity.Value = good ? [] : default;
                 sessionSecurity.StatusCode = statusCode;
                 sessionSecurity.Timestamp = now;
-                sessionSecurity.ClearChangeMasks(SystemContext, false);
+                sessionSecurity.ClearChangeMasks(m_host.SystemContext, false);
             }
         }
 
@@ -934,12 +380,12 @@ namespace Opc.Ua.Server
             NodeValueSimpleEventHandler updateCallback,
             CancellationToken cancellationToken)
         {
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
+            using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(cancellationToken)
                 .ConfigureAwait(false);
             try
             {
                 // get the node.
-                ServerDiagnosticsSummaryState diagnosticsNode = FindPredefinedNode<ServerDiagnosticsSummaryState>(
+                ServerDiagnosticsSummaryState diagnosticsNode = m_host.FindPredefinedNode<ServerDiagnosticsSummaryState>(
                     VariableIds.Server_ServerDiagnostics_ServerDiagnosticsSummary);
 
                 // wrap diagnostics in a thread safe object.
@@ -961,7 +407,7 @@ namespace Opc.Ua.Server
                 m_serverDiagnosticsCallback = updateCallback;
 
                 // set up handler for session diagnostics array.
-                SessionDiagnosticsArrayState array1 = FindPredefinedNode<SessionDiagnosticsArrayState>(
+                SessionDiagnosticsArrayState array1 = m_host.FindPredefinedNode<SessionDiagnosticsArrayState>(
                     VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionDiagnosticsArray);
 
                 if (array1 != null)
@@ -972,7 +418,7 @@ namespace Opc.Ua.Server
                 }
 
                 // set up handler for session security diagnostics array.
-                SessionSecurityDiagnosticsArrayState array2 = FindPredefinedNode<SessionSecurityDiagnosticsArrayState>(
+                SessionSecurityDiagnosticsArrayState array2 = m_host.FindPredefinedNode<SessionSecurityDiagnosticsArrayState>(
                     VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityDiagnosticsArray);
 
                 if (array2 != null)
@@ -983,7 +429,7 @@ namespace Opc.Ua.Server
                 }
 
                 // set up handler for subscription security diagnostics array.
-                SubscriptionDiagnosticsArrayState array3 = FindPredefinedNode<SubscriptionDiagnosticsArrayState>(
+                SubscriptionDiagnosticsArrayState array3 = m_host.FindPredefinedNode<SubscriptionDiagnosticsArrayState>(
                     VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
 
                 if (array3 != null)
@@ -998,7 +444,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
+                m_host.ExitAddressSpace();
             }
         }
 
@@ -1013,7 +459,7 @@ namespace Opc.Ua.Server
         {
             NodeId nodeId = default;
 
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
+            using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(cancellationToken)
                 .ConfigureAwait(false);
             SessionDiagnosticsObjectState? tempSessionNode = null;
             try
@@ -1026,15 +472,15 @@ namespace Opc.Ua.Server
                 // of a session restored from another replica of a redundant server set.
                 // The children still get ids from the factory; an id that is already in
                 // use (or not in this manager's namespace) is replaced by a new one.
-                ServerSystemContext createContext = SystemContext;
+                ServerSystemContext createContext = m_host.SystemContext;
                 NodeId requestedId = diagnostics.SessionId;
                 if (!requestedId.IsNull &&
-                    requestedId.NamespaceIndex == m_namespaceIndex &&
+                    requestedId.NamespaceIndex == m_host.DiagnosticsNamespaceIndex &&
                     !IsSessionIdInUse(requestedId))
                 {
-                    createContext = SystemContext.Copy();
+                    createContext = m_host.SystemContext.Copy();
                     createContext.NodeIdFactory = new RequestedRootNodeIdFactory(
-                        SystemContext.NodeIdFactory,
+                        m_host.SystemContext.NodeIdFactory,
                         sessionNode,
                         requestedId);
                 }
@@ -1042,7 +488,7 @@ namespace Opc.Ua.Server
                 if (DiagnosticsEnabled)
                 {
                     // create a new instance and assign ids.
-                    nodeId = await CreateNodeAsync(
+                    nodeId = await m_host.CreateNodeAsync(
                         createContext,
                         default,
                         ReferenceTypeIds.HasComponent,
@@ -1096,7 +542,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
+                m_host.ExitAddressSpace();
             }
 
             return nodeId;
@@ -1108,7 +554,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private bool IsSessionIdInUse(NodeId nodeId)
         {
-            if (PredefinedNodes.ContainsKey(nodeId))
+            if (m_host.ContainsPredefinedNode(nodeId))
             {
                 return true;
             }
@@ -1161,7 +607,7 @@ namespace Opc.Ua.Server
         {
             // initialize diagnostics node.
             var diagnosticsNode =
-                sessionNode.CreateChild(SystemContext, QualifiedName.From(BrowseNames.SessionDiagnostics)) as
+                sessionNode.CreateChild(m_host.SystemContext, QualifiedName.From(BrowseNames.SessionDiagnostics)) as
                 SessionDiagnosticsVariableState;
 
             // wrap diagnostics in a thread safe object.
@@ -1179,7 +625,7 @@ namespace Opc.Ua.Server
             // initialize security diagnostics node.
             var securityDiagnosticsNode =
                 sessionNode.CreateChild(
-                    SystemContext,
+                    m_host.SystemContext,
                     QualifiedName.From(BrowseNames.SessionSecurityDiagnostics)) as
                 SessionSecurityDiagnosticsState;
 
@@ -1219,7 +665,7 @@ namespace Opc.Ua.Server
                 ObjectIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary);
 
             // add reference from session summary object.
-            SessionsDiagnosticsSummaryState summary = FindPredefinedNode<SessionsDiagnosticsSummaryState>(
+            SessionsDiagnosticsSummaryState summary = m_host.FindPredefinedNode<SessionsDiagnosticsSummaryState>(
                 ObjectIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary);
 
             summary?.AddReference(ReferenceTypeIds.HasComponent, false, sessionNode.NodeId);
@@ -1242,10 +688,10 @@ namespace Opc.Ua.Server
             {
                 ReferenceTypeId = ReferenceTypeIds.HasComponent
             };
-            sessionNode.Create(SystemContext, default, sessionData.Summary.BrowseName, default, true);
+            sessionNode.Create(m_host.SystemContext, default, sessionData.Summary.BrowseName, default, true);
             sessionNode.NodeId = nodeId;
 
-            await AddPredefinedNodeAsync(sessionNode, cancellationToken).ConfigureAwait(false);
+            await m_host.AddPredefinedNodeAsync(sessionNode, cancellationToken).ConfigureAwait(false);
             LinkSessionDiagnostics(sessionNode);
 
             return CreateSessionDiagnosticsData(
@@ -1262,7 +708,7 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken = default)
         {
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
+            using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(cancellationToken)
                 .ConfigureAwait(false);
             try
             {
@@ -1281,17 +727,14 @@ namespace Opc.Ua.Server
                 }
 
                 // release the server lock if it is being held.
-                if (m_serverLockHolder == nodeId)
-                {
-                    m_serverLockHolder = default;
-                }
+                m_host.ReleaseServerLock(nodeId);
             }
             finally
             {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
+                m_host.ExitAddressSpace();
             }
 
-            await DeleteNodeAsync(SystemContext, nodeId, cancellationToken).ConfigureAwait(false);
+            await m_host.DeleteNodeAsync(m_host.SystemContext, nodeId, cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
@@ -1303,7 +746,7 @@ namespace Opc.Ua.Server
         {
             NodeId nodeId = default;
 
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
+            using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(cancellationToken)
                 .ConfigureAwait(false);
             SubscriptionDiagnosticsState? tempDiagnosticsNode = null;
             try
@@ -1316,8 +759,8 @@ namespace Opc.Ua.Server
                 if (DiagnosticsEnabled)
                 {
                     // create a new instance and assign ids.
-                    nodeId = await CreateNodeAsync(
-                        SystemContext,
+                    nodeId = await m_host.CreateNodeAsync(
+                        m_host.SystemContext,
                         default,
                         ReferenceTypeIds.HasComponent,
                         browseName,
@@ -1330,8 +773,8 @@ namespace Opc.Ua.Server
                     // address space while the collection is disabled; assign the ids so
                     // that the node can be added when the collection is enabled.
                     diagnosticsNode.ReferenceTypeId = ReferenceTypeIds.HasComponent;
-                    diagnosticsNode.Create(SystemContext, default, browseName, default, true);
-                    SystemContext.AssignInstanceNodeId(diagnosticsNode);
+                    diagnosticsNode.Create(m_host.SystemContext, default, browseName, default, true);
+                    m_host.SystemContext.AssignInstanceNodeId(diagnosticsNode);
                     nodeId = diagnosticsNode.NodeId;
                 }
                 tempDiagnosticsNode = null; // ownership transferred to the subscription registration
@@ -1358,7 +801,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
+                m_host.ExitAddressSpace();
             }
 
             return nodeId;
@@ -1397,7 +840,7 @@ namespace Opc.Ua.Server
                     OnReadUserRolePermissions(context, currentNode, ownerSessionId, ref value);
 
             var children = new List<BaseInstanceState>();
-            node.GetChildren(SystemContext, children);
+            node.GetChildren(m_host.SystemContext, children);
             foreach (BaseInstanceState child in children)
             {
                 SetDiagnosticsPermissions(child, ownerSessionId);
@@ -1419,7 +862,7 @@ namespace Opc.Ua.Server
                 VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
 
             // add reference from subscription array.
-            SubscriptionDiagnosticsArrayState? array = FindPredefinedNode<SubscriptionDiagnosticsArrayState>(
+            SubscriptionDiagnosticsArrayState? array = m_host.FindPredefinedNode<SubscriptionDiagnosticsArrayState>(
                 VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
 
             array?.AddReference(ReferenceTypeIds.HasComponent, false, diagnosticsNode.NodeId);
@@ -1427,7 +870,7 @@ namespace Opc.Ua.Server
             if (!diagnostics.SessionId.IsNull)
             {
                 // add reference to session subscription array.
-                SessionDiagnosticsObjectState? sessionNode = FindPredefinedNode<SessionDiagnosticsObjectState>(
+                SessionDiagnosticsObjectState? sessionNode = m_host.FindPredefinedNode<SessionDiagnosticsObjectState>(
                     diagnostics.SessionId);
                 SubscriptionDiagnosticsArrayState? sessionArray = GetSessionSubscriptionDiagnosticsArray(sessionNode);
                 if (sessionArray != null)
@@ -1447,7 +890,7 @@ namespace Opc.Ua.Server
             return sessionNode == null
                 ? null
                 : (SubscriptionDiagnosticsArrayState?)sessionNode.CreateChild(
-                    SystemContext,
+                    m_host.SystemContext,
                     QualifiedName.From(BrowseNames.SubscriptionDiagnosticsArray))!;
         }
 
@@ -1457,14 +900,14 @@ namespace Opc.Ua.Server
             NodeId newSessionId)
         {
             SubscriptionDiagnosticsState? diagnosticsNode =
-                FindPredefinedNode<SubscriptionDiagnosticsState>(diagnosticsNodeId);
+                m_host.FindPredefinedNode<SubscriptionDiagnosticsState>(diagnosticsNodeId);
             if (diagnosticsNode == null)
             {
                 return;
             }
 
             SessionDiagnosticsObjectState? oldSession =
-                FindPredefinedNode<SessionDiagnosticsObjectState>(oldSessionId);
+                m_host.FindPredefinedNode<SessionDiagnosticsObjectState>(oldSessionId);
             SubscriptionDiagnosticsArrayState? oldArray = GetSessionSubscriptionDiagnosticsArray(oldSession);
             if (oldArray != null)
             {
@@ -1476,7 +919,7 @@ namespace Opc.Ua.Server
             }
 
             SessionDiagnosticsObjectState? newSession =
-                FindPredefinedNode<SessionDiagnosticsObjectState>(newSessionId);
+                m_host.FindPredefinedNode<SessionDiagnosticsObjectState>(newSessionId);
             SubscriptionDiagnosticsArrayState? newArray = GetSessionSubscriptionDiagnosticsArray(newSession);
             newArray?.AddReference(ReferenceTypeIds.HasComponent, false, diagnosticsNodeId);
             if (newArray != null)
@@ -1500,10 +943,10 @@ namespace Opc.Ua.Server
             {
                 ReferenceTypeId = ReferenceTypeIds.HasComponent
             };
-            diagnosticsNode.Create(SystemContext, default, previousNode.BrowseName, default, true);
+            diagnosticsNode.Create(m_host.SystemContext, default, previousNode.BrowseName, default, true);
             diagnosticsNode.NodeId = previousNode.NodeId;
 
-            await AddPredefinedNodeAsync(diagnosticsNode, cancellationToken).ConfigureAwait(false);
+            await m_host.AddPredefinedNodeAsync(diagnosticsNode, cancellationToken).ConfigureAwait(false);
             LinkSubscriptionDiagnostics(diagnosticsNode, subscriptionData.Diagnostics);
 
             return CreateSubscriptionDiagnosticsData(
@@ -1518,7 +961,7 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken = default)
         {
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
+            using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(cancellationToken)
                 .ConfigureAwait(false);
             try
             {
@@ -1538,397 +981,11 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
+                m_host.ExitAddressSpace();
             }
 
-            await DeleteNodeAsync(SystemContext, nodeId, cancellationToken).ConfigureAwait(false);
+            await m_host.DeleteNodeAsync(m_host.SystemContext, nodeId, cancellationToken).ConfigureAwait(false);
         }
-
-        /// <inheritdoc/>
-        public async ValueTask<HistoryServerCapabilitiesState> GetDefaultHistoryCapabilitiesAsync(CancellationToken cancellationToken = default)
-        {
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
-                .ConfigureAwait(false);
-            try
-            {
-                // search the Node in PredefinedNodes.
-                HistoryServerCapabilitiesState historyServerCapabilitiesNode
-                    = m_historyCapabilities ??
-                        FindPredefinedNode<HistoryServerCapabilitiesState>(
-                            ObjectIds.HistoryServerCapabilities);
-
-                if (historyServerCapabilitiesNode == null)
-                {
-                    // create new node if not found.
-                    historyServerCapabilitiesNode = new HistoryServerCapabilitiesState(null);
-
-                    _ = await CreateNodeAsync(
-                        SystemContext,
-                        default,
-                        ReferenceTypeIds.HasComponent,
-                        QualifiedName.From(BrowseNames.HistoryServerCapabilities),
-                        historyServerCapabilitiesNode,
-                        cancellationToken).ConfigureAwait(false);
-
-                    historyServerCapabilitiesNode.MaxReturnDataValues!.Value = 0;
-                    historyServerCapabilitiesNode.MaxReturnEventValues!.Value = 0;
-
-                    ServerCapabilitiesState parent = FindPredefinedNode<ServerCapabilitiesState>(
-                        ObjectIds.Server_ServerCapabilities);
-
-                    if (parent != null)
-                    {
-                        parent.AddReference(
-                            ReferenceTypeIds.HasComponent,
-                            false,
-                            historyServerCapabilitiesNode.NodeId);
-                        historyServerCapabilitiesNode.AddReference(
-                            ReferenceTypeIds.HasComponent,
-                            true,
-                            parent.NodeId);
-                    }
-
-                    await AddPredefinedNodeAsync(historyServerCapabilitiesNode, cancellationToken).ConfigureAwait(false);
-                }
-
-                // Overlay the registered-historian rollup onto the
-                // capabilities node so the values reflect what the
-                // installed providers actually advertise. Runs whether
-                // the node was found in the predefined nodeset or
-                // freshly created above.
-                Historian.HistorianNodeCapabilities? rolled = await RollUpHistorianCapabilitiesAsync(cancellationToken)
-                    .ConfigureAwait(false);
-                if (rolled != null)
-                {
-                    historyServerCapabilitiesNode.AccessHistoryDataCapability!.Value =
-                        rolled.ReadRawData ||
-                        rolled.ReadModifiedData ||
-                        rolled.ReadAtTime ||
-                        rolled.ReadProcessedData ||
-                        rolled.ReadStructuredData ||
-                        rolled.ReadModifiedStructuredData ||
-                        rolled.ReadAtTimeStructuredData;
-                    historyServerCapabilitiesNode.AccessHistoryEventsCapability!.Value =
-                        rolled.ReadEventHistory;
-                    historyServerCapabilitiesNode.MaxReturnDataValues!.Value =
-                        rolled.MaxReturnDataValues;
-                    historyServerCapabilitiesNode.MaxReturnEventValues!.Value =
-                        rolled.MaxReturnEventValues;
-                    historyServerCapabilitiesNode.ReplaceDataCapability!.Value = rolled.ReplaceData;
-                    historyServerCapabilitiesNode.UpdateDataCapability!.Value = rolled.UpdateData;
-                    historyServerCapabilitiesNode.InsertAnnotationCapability!.Value = rolled.InsertAnnotation;
-                    historyServerCapabilitiesNode.InsertDataCapability!.Value = rolled.InsertData;
-                    historyServerCapabilitiesNode.DeleteRawCapability!.Value = rolled.DeleteRaw;
-                    historyServerCapabilitiesNode.DeleteAtTimeCapability!.Value = rolled.DeleteAtTime;
-                    historyServerCapabilitiesNode.InsertEventCapability!.Value = rolled.InsertEvent;
-                    historyServerCapabilitiesNode.ReplaceEventCapability!.Value = rolled.ReplaceEvent;
-                    historyServerCapabilitiesNode.UpdateEventCapability!.Value = rolled.UpdateEvent;
-                    historyServerCapabilitiesNode.DeleteEventCapability!.Value = rolled.DeleteEvent;
-                    historyServerCapabilitiesNode.ServerTimestampSupported!.Value = rolled.ServerTimestampSupported;
-                }
-
-                m_historyCapabilities = historyServerCapabilitiesNode;
-                return m_historyCapabilities;
-            }
-            finally
-            {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
-            }
-        }
-
-        /// <inheritdoc/>
-        public virtual async ValueTask UpdateServerEventNotifierAsync(CancellationToken cancellationToken = default)
-        {
-            // Refresh the server-wide capability object first.
-            _ = await GetDefaultHistoryCapabilitiesAsync(cancellationToken)
-                .ConfigureAwait(false);
-            Historian.HistorianNodeCapabilities? serverHistory = null;
-            if (Server is Historian.IHistorianRegistryProvider registry)
-            {
-                Historian.IHistorianProvider? provider =
-                    registry.HistorianRegistry.Resolve(ObjectIds.Server);
-                if (provider != null &&
-                    await provider.IsHistorizingAsync(
-                        ObjectIds.Server,
-                        cancellationToken).ConfigureAwait(false))
-                {
-                    serverHistory = await provider.GetCapabilitiesAsync(
-                        ObjectIds.Server,
-                        cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
-                .ConfigureAwait(false);
-            try
-            {
-                // Find the Server object
-                ServerObjectState serverObject = FindPredefinedNode<ServerObjectState>(
-                    ObjectIds.Server);
-
-                if (serverObject != null)
-                {
-                    // Update EventNotifier based on history capabilities
-                    byte eventNotifier = serverObject.EventNotifier;
-
-                    // EventNotifier history bits describe historical events,
-                    // not historical variable data.
-                    if (serverHistory?.ReadEventHistory == true)
-                    {
-                        eventNotifier |= EventNotifiers.HistoryRead;
-                    }
-                    else
-                    {
-                        eventNotifier = (byte)(eventNotifier & ~EventNotifiers.HistoryRead);
-                    }
-
-                    // Set HistoryWrite bit if history update capabilities are enabled
-                    if (serverHistory?.SupportsAnyEventUpdate == true)
-                    {
-                        eventNotifier |= EventNotifiers.HistoryWrite;
-                    }
-                    else
-                    {
-                        eventNotifier = (byte)(eventNotifier & ~EventNotifiers.HistoryWrite);
-                    }
-
-                    serverObject.EventNotifier = eventNotifier;
-                }
-            }
-            finally
-            {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
-            }
-        }
-
-        /// <inheritdoc/>
-        public async ValueTask AddAggregateFunctionAsync(
-            NodeId aggregateId,
-            string aggregateName,
-            bool isHistorical,
-            CancellationToken cancellationToken = default)
-        {
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
-                .ConfigureAwait(false);
-            try
-            {
-                var state = new FolderState(null)
-                {
-                    SymbolicName = aggregateName,
-                    ReferenceTypeId = ReferenceTypeIds.HasComponent,
-                    TypeDefinitionId = ObjectTypeIds.AggregateFunctionType,
-                    NodeId = aggregateId,
-                    BrowseName = new QualifiedName(aggregateName, aggregateId.NamespaceIndex)
-                };
-                state.DisplayName = LocalizedText.From(state.BrowseName.Name!);
-                state.WriteMask = AttributeWriteMask.None;
-                state.UserWriteMask = AttributeWriteMask.None;
-                state.EventNotifier = EventNotifiers.None;
-
-                NodeState folder = FindPredefinedNode<BaseObjectState>(
-                    ObjectIds.Server_ServerCapabilities_AggregateFunctions);
-
-                if (folder != null)
-                {
-                    folder.AddReference(ReferenceTypeIds.Organizes, false, state.NodeId);
-                    state.AddReference(ReferenceTypeIds.Organizes, true, folder.NodeId);
-                }
-
-                if (isHistorical)
-                {
-                    folder = FindPredefinedNode<BaseObjectState>(
-                        ObjectIds.HistoryServerCapabilities_AggregateFunctions);
-
-                    if (folder != null)
-                    {
-                        folder.AddReference(ReferenceTypeIds.Organizes, false, state.NodeId);
-                        state.AddReference(ReferenceTypeIds.Organizes, true, folder.NodeId);
-                    }
-                }
-
-                await AddPredefinedNodeAsync(state, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
-            }
-        }
-
-        /// <inheritdoc/>
-        public async ValueTask AddModellingRuleAsync(
-            NodeId modellingRuleId,
-            string modellingRuleName,
-            CancellationToken cancellationToken = default)
-        {
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
-                .ConfigureAwait(false);
-            try
-            {
-                var state = new FolderState(null)
-                {
-                    SymbolicName = modellingRuleName,
-                    ReferenceTypeId = ReferenceTypeIds.HasComponent,
-                    TypeDefinitionId = ObjectTypeIds.ModellingRuleType,
-                    NodeId = modellingRuleId,
-                    BrowseName = new QualifiedName(modellingRuleName, modellingRuleId.NamespaceIndex)
-                };
-                state.DisplayName = LocalizedText.From(state.BrowseName.Name!);
-                state.WriteMask = AttributeWriteMask.None;
-                state.UserWriteMask = AttributeWriteMask.None;
-                state.EventNotifier = EventNotifiers.None;
-
-                NodeState folder = FindPredefinedNode<BaseObjectState>(
-                    ObjectIds.Server_ServerCapabilities_ModellingRules);
-
-                if (folder != null)
-                {
-                    folder.AddReference(ReferenceTypeIds.Organizes, false, state.NodeId);
-                    state.AddReference(ReferenceTypeIds.Organizes, true, folder.NodeId);
-                }
-
-                await AddPredefinedNodeAsync(state, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
-            }
-        }
-
-        /// <inheritdoc/>
-        public ValueTask PublishConformanceUnitsAsync(
-            ArrayOf<QualifiedName> conformanceUnits,
-            ArrayOf<string> serverProfiles,
-            CancellationToken cancellationToken = default)
-        {
-            return PublishConformanceUnitsAsync(conformanceUnits, serverProfiles,
-                ReadConformanceImage(null), cancellationToken);
-        }
-
-        /// <summary>
-        /// Refreshes the diagnostics values for the routing image observed by the catalog publisher.
-        /// </summary>
-        internal async ValueTask PublishConformanceUnitsAsync(
-            ArrayOf<QualifiedName> conformanceUnits,
-            ArrayOf<string> serverProfiles,
-            ConformanceUnitsManager.ConformanceReadImage? image,
-            CancellationToken cancellationToken)
-        {
-            using NodeManagerOperation nodeOperation = await EnterDiagnosticsOperationAsync(cancellationToken)
-                .ConfigureAwait(false);
-            try
-            {
-                if (!ReferenceEquals(image, ReadConformanceImage(null)))
-                {
-                    return;
-                }
-                BaseVariableState? conformanceUnitsNode = FindPredefinedNode<BaseVariableState>(
-                    VariableIds.Server_ServerCapabilities_ConformanceUnits);
-
-                if (conformanceUnitsNode != null)
-                {
-                    conformanceUnitsNode.OnSimpleReadValue = ReadConformanceValue;
-                }
-
-                BaseVariableState? profileArrayNode = FindPredefinedNode<BaseVariableState>(
-                    VariableIds.Server_ServerCapabilities_ServerProfileArray);
-
-                // The profiles the server declares itself (from configuration)
-                // are taken from the first publish on and always kept. The
-                // contributed ones are replaced on every publish, so a profile
-                // no contributor reports any more disappears.
-                if (profileArrayNode is not null && m_declaredServerProfiles is null)
-                {
-                    var declared = new List<string>();
-                    if (profileArrayNode.Value.TryGetValue(out ArrayOf<string> existing))
-                    {
-                        foreach (string profile in existing)
-                        {
-                            if (!string.IsNullOrEmpty(profile) && !declared.Contains(profile))
-                            {
-                                declared.Add(profile);
-                            }
-                        }
-                    }
-                    m_declaredServerProfiles = declared;
-                }
-
-                var catalog = new ConformanceUnitsManager.ConformanceReadImage(this, conformanceUnits, serverProfiles);
-                if (image is null)
-                {
-                    Volatile.Write(ref m_initialConformanceRefresh, catalog);
-                }
-                else
-                {
-                    ConformanceRefresh refresh = m_conformanceRefreshes.GetValue(
-                        image, static key => new ConformanceRefresh(key));
-                    Volatile.Write(ref refresh.Catalog, catalog);
-                }
-                if (conformanceUnitsNode is not null)
-                {
-                    conformanceUnitsNode.Value = Variant.From(conformanceUnits);
-                    conformanceUnitsNode.ClearChangeMasks(SystemContext, false);
-                }
-                if (profileArrayNode is not null)
-                {
-                    profileArrayNode.OnSimpleReadValue = ReadConformanceValue;
-                    profileArrayNode.Value = Variant.From(MergeDeclaredProfiles(serverProfiles));
-                    profileArrayNode.ClearChangeMasks(SystemContext, false);
-                }
-            }
-            finally
-            {
-                m_modifyAddressSpaceSemaphoreSlim.Release();
-            }
-        }
-
-        private ConformanceUnitsManager.ConformanceReadImage? ReadConformanceImage(OperationContext? context)
-        {
-            return (Server.TryGetNodeManager() as INodeManagerReadImageSource)
-                ?.GetReadImage(context, this) as ConformanceUnitsManager.ConformanceReadImage;
-        }
-
-        private ServiceResult ReadConformanceValue(ISystemContext context, NodeState node, ref Variant value)
-        {
-            ConformanceUnitsManager.ConformanceReadImage? image = ReadConformanceImage(
-                (context as ServerSystemContext)?.OperationContext);
-            if (image is null)
-            {
-                image = Volatile.Read(ref m_initialConformanceRefresh);
-            }
-            else if (m_conformanceRefreshes.TryGetValue(image, out ConformanceRefresh? refresh))
-            {
-                image = Volatile.Read(ref refresh.Catalog);
-            }
-            if (image is not null)
-            {
-                value = node.NodeId == VariableIds.Server_ServerCapabilities_ConformanceUnits
-                    ? Variant.From(image.Units)
-                    : Variant.From(MergeDeclaredProfiles(image.Profiles));
-            }
-            return ServiceResult.Good;
-        }
-
-        private ArrayOf<string> MergeDeclaredProfiles(ArrayOf<string> serverProfiles)
-        {
-            var merged = new List<string>(m_declaredServerProfiles ?? []);
-            foreach (string profile in serverProfiles)
-            {
-                if (!string.IsNullOrEmpty(profile) && !merged.Contains(profile))
-                {
-                    merged.Add(profile);
-                }
-            }
-            return merged.ToArrayOf();
-        }
-
-        private sealed class ConformanceRefresh(ConformanceUnitsManager.ConformanceReadImage catalog)
-        {
-            internal ConformanceUnitsManager.ConformanceReadImage Catalog = catalog;
-        }
-
-        private readonly ConditionalWeakTable<ConformanceUnitsManager.ConformanceReadImage, ConformanceRefresh>
-            m_conformanceRefreshes = new();
-        private ConformanceUnitsManager.ConformanceReadImage? m_initialConformanceRefresh;
 
         /// <summary>
         /// Updates the server diagnostics summary structure.
@@ -1939,7 +996,7 @@ namespace Opc.Ua.Server
             Variant value = default;
 
             ServiceResult result = m_serverDiagnosticsCallback!(
-                SystemContext,
+                m_host.SystemContext,
                 m_serverDiagnostics!.Variable,
                 ref value);
 
@@ -1971,7 +1028,7 @@ namespace Opc.Ua.Server
             m_serverDiagnostics.Timestamp = DateTime.UtcNow;
 
             // notify any monitored items.
-            m_serverDiagnostics.ChangesComplete(SystemContext);
+            m_serverDiagnostics.ChangesComplete(m_host.SystemContext);
 
             return true;
         }
@@ -1989,7 +1046,7 @@ namespace Opc.Ua.Server
             Variant value = default;
 
             ServiceResult result = diagnostics.UpdateCallback(
-                SystemContext,
+                m_host.SystemContext,
                 diagnostics.Value.Variable,
                 ref value);
 
@@ -2028,7 +1085,7 @@ namespace Opc.Ua.Server
             diagnostics.Value.Timestamp = DateTime.UtcNow;
 
             // notify any monitored items.
-            diagnostics.Value.ChangesComplete(SystemContext);
+            diagnostics.Value.ChangesComplete(m_host.SystemContext);
 
             return true;
         }
@@ -2046,7 +1103,7 @@ namespace Opc.Ua.Server
             Variant value = default;
 
             ServiceResult result = diagnostics.SecurityUpdateCallback(
-                SystemContext,
+                m_host.SystemContext,
                 diagnostics.SecurityValue.Variable,
                 ref value);
 
@@ -2085,7 +1142,7 @@ namespace Opc.Ua.Server
             diagnostics.SecurityValue.Timestamp = DateTime.UtcNow;
 
             // notify any monitored items.
-            diagnostics.SecurityValue.ChangesComplete(SystemContext);
+            diagnostics.SecurityValue.ChangesComplete(m_host.SystemContext);
 
             return true;
         }
@@ -2103,7 +1160,7 @@ namespace Opc.Ua.Server
             Variant value = default;
 
             ServiceResult result = diagnostics.UpdateCallback(
-                SystemContext,
+                m_host.SystemContext,
                 diagnostics.Value.Variable,
                 ref value);
 
@@ -2142,7 +1199,7 @@ namespace Opc.Ua.Server
             diagnostics.Value.Timestamp = DateTime.UtcNow;
 
             // notify any monitored items.
-            diagnostics.Value.ChangesComplete(SystemContext);
+            diagnostics.Value.ChangesComplete(m_host.SystemContext);
 
             return true;
         }
@@ -2169,7 +1226,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Set custom role permissions for desired node
         /// </summary>
-        protected ServiceResult OnReadUserRolePermissions(
+        internal ServiceResult OnReadUserRolePermissions(
             ISystemContext context,
             NodeState node,
             ref ArrayOf<RolePermissionType> value)
@@ -2242,7 +1299,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Does a scan before the diagnostics are read.
         /// </summary>
-        protected void OnBeforeReadDiagnostics(
+        internal void OnBeforeReadDiagnostics(
             ISystemContext context,
             BaseVariableValue variable,
             NodeState component)
@@ -2268,7 +1325,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Does a scan before the diagnostics are read.
         /// </summary>
-        protected ServiceResult OnReadDiagnosticsArray(
+        internal ServiceResult OnReadDiagnosticsArray(
             ISystemContext context,
             NodeState node,
             ref Variant value)
@@ -2413,7 +1470,7 @@ namespace Opc.Ua.Server
                         }
 
                         // check of the session diagnostics array node needs to be updated.
-                        SessionDiagnosticsArrayState sessionsNode = FindPredefinedNode<SessionDiagnosticsArrayState>(
+                        SessionDiagnosticsArrayState sessionsNode = m_host.FindPredefinedNode<SessionDiagnosticsArrayState>(
                             VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionDiagnosticsArray);
 
                         if (sessionsNode != null &&
@@ -2423,7 +1480,7 @@ namespace Opc.Ua.Server
                                 sessionsChanged))
                         {
                             sessionsNode.Value = sessionArray;
-                            sessionsNode.ClearChangeMasks(SystemContext, false);
+                            sessionsNode.ClearChangeMasks(m_host.SystemContext, false);
                         }
 
                         bool sessionsSecurityChanged = alwaysUpdateArrays != null;
@@ -2445,7 +1502,7 @@ namespace Opc.Ua.Server
 
                         // check of the array node needs to be updated.
                         SessionSecurityDiagnosticsArrayState sessionsSecurityNode
-                            = FindPredefinedNode<SessionSecurityDiagnosticsArrayState>(
+                            = m_host.FindPredefinedNode<SessionSecurityDiagnosticsArrayState>(
                             VariableIds
                                 .Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityDiagnosticsArray);
 
@@ -2457,7 +1514,7 @@ namespace Opc.Ua.Server
                             )
                         {
                             sessionsSecurityNode.Value = sessionSecurityArray;
-                            sessionsSecurityNode.ClearChangeMasks(SystemContext, false);
+                            sessionsSecurityNode.ClearChangeMasks(m_host.SystemContext, false);
                         }
 
                         bool subscriptionsChanged = alwaysUpdateArrays != null;
@@ -2479,7 +1536,7 @@ namespace Opc.Ua.Server
 
                         // check of the subscription node needs to be updated.
                         SubscriptionDiagnosticsArrayState subscriptionsNode
-                            = FindPredefinedNode<SubscriptionDiagnosticsArrayState>(
+                            = m_host.FindPredefinedNode<SubscriptionDiagnosticsArrayState>(
                             VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
 
                         if (subscriptionsNode != null &&
@@ -2489,7 +1546,7 @@ namespace Opc.Ua.Server
                                 subscriptionsChanged))
                         {
                             subscriptionsNode.Value = subscriptionArray;
-                            subscriptionsNode.ClearChangeMasks(SystemContext, false);
+                            subscriptionsNode.ClearChangeMasks(m_host.SystemContext, false);
                         }
 
                         for (int ii = 0; ii < sessions.Length; ii++)
@@ -2522,7 +1579,7 @@ namespace Opc.Ua.Server
                             // update session subscription array.
                             subscriptionsNode = (SubscriptionDiagnosticsArrayState?)
                                 diagnostics.Summary.CreateChild(
-                                    SystemContext,
+                                    m_host.SystemContext,
                                     QualifiedName.From(BrowseNames.SubscriptionDiagnosticsArray))!;
 
                             if (subscriptionsNode != null &&
@@ -2532,7 +1589,7 @@ namespace Opc.Ua.Server
                                     subscriptionsChanged))
                             {
                                 subscriptionsNode.Value = [.. subscriptionDiagnosticsArray];
-                                subscriptionsNode.ClearChangeMasks(SystemContext, false);
+                                subscriptionsNode.ClearChangeMasks(m_host.SystemContext, false);
                             }
                         }
                     }
@@ -2549,25 +1606,11 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Validates the view description passed to a browse request (throws on error).
+        /// Called by the host after creating a MonitoredItem.
         /// </summary>
-        protected override void ValidateViewDescription(
-            ServerSystemContext context,
-            ViewDescription view)
-        {
-            // always accept all views so the root nodes appear in the view, but
-            // still reject inconsistent timestamp/version parameters.
-            ViewDescriptionValidator.ValidateParameters(view);
-        }
-
-        /// <summary>
-        /// Called after creating a MonitoredItem.
-        /// </summary>
-        /// <param name="context">The context.</param>
         /// <param name="handle">The handle for the node.</param>
         /// <param name="monitoredItem">The monitored item.</param>
-        protected override void OnMonitoredItemCreated(
-            ServerSystemContext context,
+        internal void OnMonitoredItemCreated(
             NodeHandle handle,
             ISampledDataChangeMonitoredItem monitoredItem)
         {
@@ -2592,17 +1635,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Called after deleting a MonitoredItem.
+        /// Called by the host after deleting a MonitoredItem.
         /// </summary>
-        /// <param name="context">The context.</param>
         /// <param name="handle">The handle for the node.</param>
         /// <param name="monitoredItem">The monitored item.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        protected override ValueTask OnMonitoredItemDeletedAsync(
-            ServerSystemContext context,
+        internal void OnMonitoredItemDeleted(
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            CancellationToken cancellationToken = default)
+            ISampledDataChangeMonitoredItem monitoredItem)
         {
             // check if diagnostics collection needs to be turned off.
             if (IsDiagnosticsNode(handle.Node) &&
@@ -2619,26 +1658,18 @@ namespace Opc.Ua.Server
             {
                 DeleteSampledItem(monitoredItem);
             }
-
-            return new ValueTask();
         }
 
         /// <summary>
-        /// Called after changing the MonitoringMode for a MonitoredItem.
+        /// Called by the host after changing the MonitoringMode for a MonitoredItem.
         /// </summary>
-        /// <param name="context">The context.</param>
         /// <param name="handle">The handle for the node.</param>
-        /// <param name="monitoredItem">The monitored item.</param>
         /// <param name="previousMode">The previous monitoring mode.</param>
         /// <param name="monitoringMode">The current monitoring mode.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        protected override ValueTask OnMonitoringModeChangedAsync(
-            ServerSystemContext context,
+        internal void OnMonitoringModeChanged(
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
             MonitoringMode previousMode,
-            MonitoringMode monitoringMode,
-            CancellationToken cancellationToken = default)
+            MonitoringMode monitoringMode)
         {
             if (IsDiagnosticsNode(handle.Node) &&
                 UpdateDiagnosticsMonitoring(previousMode, monitoringMode) &&
@@ -2646,7 +1677,6 @@ namespace Opc.Ua.Server
             {
                 DoScan(true);
             }
-            return default;
         }
 
         /// <summary>
@@ -2816,7 +1846,7 @@ namespace Opc.Ua.Server
                         var value = new DataValue();
 
                         ServiceResult error = handle.Node.ReadAttribute(
-                            SystemContext,
+                            m_host.SystemContext,
                             monitoredItem.AttributeId,
                             monitoredItem.IndexRange,
                             monitoredItem.DataEncoding,
@@ -2840,7 +1870,8 @@ namespace Opc.Ua.Server
             }
         }
 
-        private readonly SemaphoreSlim m_modifyAddressSpaceSemaphoreSlim = new(1, 1);
+        private readonly IServerNodeManagerHost m_host;
+        private readonly ILogger m_logger;
         private readonly SemaphoreSlim m_diagnosticsTransitionSemaphore = new(1, 1);
         private readonly Lock m_diagnosticsLock = new();
 
@@ -2849,7 +1880,6 @@ namespace Opc.Ua.Server
         /// </summary>
         private readonly Lock m_diagnosticsCollectionLock = new();
         private readonly TimeProvider m_timeProvider;
-        private readonly ushort m_namespaceIndex;
         private ITimer? m_diagnosticsScanTimer;
         private int m_diagnosticsMonitoringCount;
 
@@ -2858,7 +1888,6 @@ namespace Opc.Ua.Server
         /// </summary>
         private bool m_diagnosticsDisposed;
         private bool m_doScanBusy;
-        private readonly bool m_durableSubscriptionsEnabled;
         private long m_lastDiagnosticsScanTimestamp;
 
         /// <summary>
@@ -2869,207 +1898,9 @@ namespace Opc.Ua.Server
         private NodeValueSimpleEventHandler? m_serverDiagnosticsCallback;
         private readonly List<SessionDiagnosticsData> m_sessions;
         private readonly List<SubscriptionDiagnosticsData> m_subscriptions;
-        private NodeId m_serverLockHolder;
         private ITimer? m_samplingTimer;
         private readonly ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> m_sampledItems;
         private readonly double m_minimumSamplingInterval;
-        private HistoryServerCapabilitiesState? m_historyCapabilities;
-        private List<string>? m_declaredServerProfiles;
-
-        /// <summary>
-        /// Aggregates the per-node capabilities advertised by every
-        /// registered historian provider into a single union view used
-        /// to populate the server-wide <c>HistoryServerCapabilities</c>
-        /// flags.
-        /// </summary>
-        private async ValueTask<Historian.HistorianNodeCapabilities?> RollUpHistorianCapabilitiesAsync(
-            CancellationToken cancellationToken)
-        {
-            if (Server is not Historian.IHistorianRegistryProvider registry)
-            {
-                return null;
-            }
-
-            ArrayOf<Historian.IHistorianProvider> providers =
-                registry.HistorianRegistry.Providers;
-            if (providers.Count == 0)
-            {
-                return null;
-            }
-
-            var rolled = new Historian.HistorianNodeCapabilities
-            {
-                ReadRawData = false,
-                ReadModifiedData = false,
-                ReadAtTime = false,
-                ReadProcessedData = false
-            };
-            bool readRawData = false;
-            bool readModifiedData = false;
-            bool readAtTime = false;
-            bool readProcessedData = false;
-            bool insertData = false;
-            bool replaceData = false;
-            bool updateData = false;
-            bool deleteRaw = false;
-            bool deleteAtTime = false;
-            bool insertAnnotation = false;
-            bool readEventHistory = false;
-            bool insertEvent = false;
-            bool replaceEvent = false;
-            bool updateEvent = false;
-            bool deleteEvent = false;
-            bool readStructuredData = false;
-            bool readModifiedStructuredData = false;
-            bool readAtTimeStructuredData = false;
-            bool insertStructuredData = false;
-            bool replaceStructuredData = false;
-            bool updateStructuredData = false;
-            bool deleteStructuredData = false;
-            uint maxReturnDataValues = 0;
-            uint maxReturnEventValues = 0;
-            bool serverTimestampSupported = false;
-            bool portableResumeTokens = false;
-
-            for (int providerIndex = 0;
-                providerIndex < providers.Count;
-                providerIndex++)
-            {
-                Historian.IHistorianProvider provider =
-                    providers[providerIndex];
-                Historian.HistorianNodeCapabilities caps;
-                try
-                {
-                    caps = await provider.GetCapabilitiesAsync(NodeId.Null, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception exception) when (
-                    exception is NotSupportedException or
-                        InvalidOperationException)
-                {
-                    m_logger.HistorianCapabilityRollupFailed(
-                        provider.GetType().FullName ??
-                        provider.GetType().Name,
-                        exception);
-                    continue;
-                }
-
-                bool hasData = provider is Historian.IHistorianDataProvider;
-                bool hasModified =
-                    provider is Historian.IHistorianModifiedProvider;
-                bool hasAtTime =
-                    provider is Historian.IHistorianAtTimeProvider ||
-                    hasData;
-                bool hasProcessed =
-                    provider is Historian.IHistorianProcessedProvider ||
-                    hasData;
-                bool hasAnnotations =
-                    provider is Historian.IHistorianAnnotationProvider;
-                bool hasEvents =
-                    provider is Historian.IHistorianEventProvider;
-                bool hasStructured =
-                    provider is Historian.IHistorianStructuredDataProvider;
-
-                readRawData |= hasData && caps.ReadRawData;
-                readModifiedData |= hasModified && caps.ReadModifiedData;
-                readAtTime |= hasAtTime && caps.ReadAtTime;
-                readProcessedData |= hasProcessed && caps.ReadProcessedData;
-                insertData |= hasData && caps.InsertData;
-                replaceData |= hasData && caps.ReplaceData;
-                updateData |= hasData && caps.UpdateData;
-                deleteRaw |= hasData && caps.DeleteRaw;
-                deleteAtTime |= hasData && caps.DeleteAtTime;
-                insertAnnotation |= hasAnnotations && caps.InsertAnnotation;
-                readEventHistory |= hasEvents && caps.ReadEventHistory;
-                insertEvent |= hasEvents && caps.InsertEvent;
-                replaceEvent |= hasEvents && caps.ReplaceEvent;
-                updateEvent |= hasEvents && caps.UpdateEvent;
-                deleteEvent |= hasEvents && caps.DeleteEvent;
-                readStructuredData |=
-                    hasStructured && hasData && caps.ReadStructuredData;
-                readModifiedStructuredData |=
-                    hasStructured &&
-                    hasModified &&
-                    caps.ReadModifiedStructuredData;
-                readAtTimeStructuredData |=
-                    hasStructured &&
-                    hasAtTime &&
-                    caps.ReadAtTimeStructuredData;
-                insertStructuredData |=
-                    hasStructured && caps.InsertStructuredData;
-                replaceStructuredData |=
-                    hasStructured && caps.ReplaceStructuredData;
-                updateStructuredData |=
-                    hasStructured && caps.UpdateStructuredData;
-                deleteStructuredData |=
-                    hasStructured && caps.DeleteStructuredData;
-                if ((hasData &&
-                    (caps.ReadRawData ||
-                        caps.ReadModifiedData ||
-                        caps.ReadAtTime ||
-                        caps.ReadProcessedData)) ||
-                    (hasStructured &&
-                        (caps.ReadStructuredData ||
-                            caps.ReadModifiedStructuredData ||
-                            caps.ReadAtTimeStructuredData)))
-                {
-                    maxReturnDataValues = MergeHistorianLimit(
-                        maxReturnDataValues,
-                        caps.MaxReturnDataValues);
-                }
-                if (hasEvents && caps.ReadEventHistory)
-                {
-                    maxReturnEventValues = MergeHistorianLimit(
-                        maxReturnEventValues,
-                        caps.MaxReturnEventValues);
-                }
-                serverTimestampSupported |=
-                    (hasData || hasStructured) &&
-                    caps.ServerTimestampSupported;
-                portableResumeTokens |=
-                    provider is Historian.IHistorianProviderIdentity &&
-                    caps.PortableResumeTokens;
-            }
-
-            return rolled with
-            {
-                ReadRawData = readRawData,
-                ReadModifiedData = readModifiedData,
-                ReadAtTime = readAtTime,
-                ReadProcessedData = readProcessedData,
-                InsertData = insertData,
-                ReplaceData = replaceData,
-                UpdateData = updateData,
-                DeleteRaw = deleteRaw,
-                DeleteAtTime = deleteAtTime,
-                InsertAnnotation = insertAnnotation,
-                ReadEventHistory = readEventHistory,
-                InsertEvent = insertEvent,
-                ReplaceEvent = replaceEvent,
-                UpdateEvent = updateEvent,
-                DeleteEvent = deleteEvent,
-                ReadStructuredData = readStructuredData,
-                ReadModifiedStructuredData = readModifiedStructuredData,
-                ReadAtTimeStructuredData = readAtTimeStructuredData,
-                InsertStructuredData = insertStructuredData,
-                ReplaceStructuredData = replaceStructuredData,
-                UpdateStructuredData = updateStructuredData,
-                DeleteStructuredData = deleteStructuredData,
-                MaxReturnDataValues = maxReturnDataValues,
-                MaxReturnEventValues = maxReturnEventValues,
-                ServerTimestampSupported = serverTimestampSupported,
-                PortableResumeTokens = portableResumeTokens
-            };
-        }
-
-        private static uint MergeHistorianLimit(uint current, uint candidate)
-        {
-            if (candidate == 0)
-            {
-                return current;
-            }
-            return current == 0 ? candidate : Math.Min(current, candidate);
-        }
 
         private static readonly NodeId[] s_kWellKnownRoles =
         [
@@ -3083,30 +1914,5 @@ namespace Opc.Ua.Server
             ObjectIds.WellKnownRole_SecurityAdmin,
             ObjectIds.WellKnownRole_Supervisor
         ];
-    }
-
-    /// <summary>
-    /// Source-generated log messages for DiagnosticsNodeManager.
-    /// </summary>
-    internal static partial class DiagnosticsNodeManagerLog
-    {
-        /// <summary>
-        /// Logs an unexpected exception while scanning server diagnostics.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.DiagnosticsNodeManager + 0, Level = LogLevel.Error,
-            Message = "Unexpected error during diagnostics scan.")]
-        public static partial void UnexpectedErrorDuringDiagnosticsScan(this ILogger logger, Exception ex);
-
-        /// <summary>
-        /// Logs a provider skipped while aggregating historian capabilities.
-        /// </summary>
-        [LoggerMessage(
-            EventId = ServerEventIds.DiagnosticsNodeManager + 1,
-            Level = LogLevel.Warning,
-            Message = "Historian capability rollup skipped provider {ProviderType}.")]
-        public static partial void HistorianCapabilityRollupFailed(
-            this ILogger logger,
-            string providerType,
-            Exception exception);
     }
 }
