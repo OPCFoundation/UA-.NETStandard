@@ -12,7 +12,7 @@ namespace Opc.Ua.Server
     /// <c>ConfigurationFile</c> (an <c>ApplicationConfigurationFileType</c>)
     /// on the <c>ServerConfiguration</c> Object. It abstracts reading,
     /// validating and atomically applying the application configuration so the
-    /// <see cref="ConfigurationNodeManager"/> can expose the standard
+    /// <see cref="ServerConfigurationService"/> can expose the standard
     /// <c>FileType</c> read/update flow (Open, Read, Write, Close,
     /// CloseAndUpdate, ConfirmUpdate) without knowing where or how the
     /// configuration is persisted.

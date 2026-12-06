@@ -270,13 +270,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             };
 
             var server = new Mock<IServerInternal>();
-            var coreNodeManager = new Mock<ICoreNodeManager>();
-            coreNodeManager.Setup(m => m.ImportNodesAsync(
-                It.IsAny<ISystemContext>(),
-                It.IsAny<IList<NodeState>>(),
-                It.IsAny<bool>(),
-                It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask());
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager.Setup(m => m.RemoveReferencesAsync(
                 It.IsAny<List<LocalReference>>(),
@@ -288,7 +281,6 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.ServerUris).Returns(serverUris);
             server.Setup(s => s.TypeTree).Returns(typeTree);
             server.Setup(s => s.MessageContext).Returns(messageContext);
-            server.Setup(s => s.CoreNodeManager).Returns(coreNodeManager.Object);
             server.Setup(s => s.NodeManager).Returns(masterNodeManager.Object);
             server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
 
@@ -299,11 +291,13 @@ namespace Opc.Ua.Server.Tests.Redundancy
             {
                 ServerConfiguration = new ServerConfiguration()
             };
-            var manager = new DiagnosticsNodeManager(server.Object, configuration, NullLogger.Instance);
+            var manager = new ServerNodeManager(server.Object, configuration, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             server.Setup(s => s.ServerObject).Returns(serverObject);
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(manager);
+            server.Setup(s => s.ServerNodeManager).Returns(manager);
+            server.Setup(s => s.Diagnostics).Returns(manager.Diagnostics);
+            server.Setup(s => s.Capabilities).Returns(manager.Capabilities);
             server.Setup(s => s.FindNodeManagers<IPredefinedNodeSubtypeReplacer>()).Returns([manager]);
             return new LoadedDiagnosticsServer(server, manager);
         }
@@ -312,7 +306,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         {
             public LoadedDiagnosticsServer(
                 Mock<IServerInternal> server,
-                DiagnosticsNodeManager manager)
+                ServerNodeManager manager)
             {
                 Server = server;
                 Manager = manager;
@@ -320,7 +314,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             public Mock<IServerInternal> Server { get; }
 
-            public DiagnosticsNodeManager Manager { get; }
+            public ServerNodeManager Manager { get; }
 
             public void Dispose()
             {

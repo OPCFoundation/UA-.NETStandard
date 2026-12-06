@@ -262,7 +262,8 @@ a durable secret store before calling `WithKeyCredentialPush()`.
 
 The standard folder remains in namespace 0. Created and restored credential
 instances use a nonstandard namespace owned by the binding node manager
-(the diagnostics namespace for `ConfigurationNodeManager`), so their
+(the diagnostics namespace of the `ServerNodeManager` that owns namespace 0
+and hosts the `ServerConfigurationService`), so their
 properties and methods are addressable through Read, Browse, and Call.
 Descendant NodeIds are allocated per instance through the configured factory,
 so creating another credential does not alias an existing credential's properties.
@@ -291,7 +292,8 @@ retains the standard clear-secret-over-encrypted-channel mode. Supplying a
 policy never causes ciphertext to be stored as if it were a plaintext secret.
 
 For direct construction, the original constructor remains available and
-`ConfigurationNodeManager.BindKeyCredentialPushAsync` supplies the server's
+`IServerConfigurationService.BindKeyCredentialPushAsync` (reached through
+`server.ServerConfiguration`) supplies the server's
 registry. A standalone caller can instead pass an `ICertificateRegistry`
 and `ISecurityPolicyRegistry` to the additional constructor. Temporary decode
 buffers are cleared; the credential record handed to a custom store remains

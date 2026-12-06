@@ -545,7 +545,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             // per-server transaction state (OPC 10000-12 §§7.10.2-7.10.11).
             // A shared singleton would let two servers created from one
             // container corrupt each other's transactions, so no default is
-            // registered - each server's ConfigurationNodeManager owns its own.
+            // registered - each server's ServerConfigurationService owns its own.
             IOpcUaServerBuilder builder = CreateBuilder();
             using ServiceProvider sp = builder.Services.BuildServiceProvider();
 

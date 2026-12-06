@@ -13,13 +13,13 @@ namespace Opc.Ua.Server.Tests
     /// <summary>
     /// Direct unit tests of <see cref="PushConfigurationTransactionCoordinator"/>,
     /// independent of the address-space / method-call plumbing exercised by
-    /// <see cref="ConfigurationNodeManagerPushTests"/>. Uses distinct,
+    /// <see cref="ServerConfigurationServicePushTests"/>. Uses distinct,
     /// deterministic Session NodeIds (unlike the shared-fixture push tests,
     /// which all resolve to <see cref="NodeId.Null"/>) so cross-Session
     /// ownership behavior can be verified precisely.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [Parallelizable(ParallelScope.None)]
     public class PushConfigurationTransactionCoordinatorTests
     {

@@ -594,7 +594,6 @@ namespace Opc.Ua.Server.Tests
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             Mock<IServerInternal> server = CreateServer(telemetry, queueFactory);
-            server.Setup(value => value.CoreNodeManager).Returns(new Mock<ICoreNodeManager>().Object);
             using MonitoredItem item = CreateItem(server);
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
@@ -838,7 +837,6 @@ namespace Opc.Ua.Server.Tests
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             Mock<IServerInternal> server = CreateServer(telemetry, queueFactory);
-            server.Setup(s => s.CoreNodeManager).Returns(new Mock<ICoreNodeManager>().Object);
             using MonitoredItem item = CreateItem(server);
             var lifecycle = (IMonitoredItemGenerationBinding)item;
             NodeManagerSlot slot = GetBoundGeneration(item).Slot;
@@ -969,7 +967,14 @@ namespace Opc.Ua.Server.Tests
             server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
             server.Setup(s => s.MonitoredItemQueueFactory).Returns(queueFactory);
             server.Setup(s => s.SubscriptionStore).Returns(new Mock<ISubscriptionStore>().Object);
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
+            var diagnostics = new Mock<IServerDiagnostics>();
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(m => m.Diagnostics).Returns(diagnostics.Object);
+            serverNodeManager.Setup(m => m.Capabilities).Returns(capabilities.Object);
+            server.Setup(s => s.ServerNodeManager).Returns(serverNodeManager.Object);
+            server.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
+            server.Setup(s => s.Capabilities).Returns(capabilities.Object);
             return server;
         }
 

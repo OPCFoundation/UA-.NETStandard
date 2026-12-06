@@ -144,9 +144,9 @@ namespace Opc.Ua.Vision.Server
                 NodeState? declaration = manager.FindPredefinedNode<NodeState>(type);
                 if (declaration == null &&
                     type.NamespaceIndex == 0 &&
-                    manager.Server.CoreNodeManager is AsyncCustomNodeManager core)
+                    manager.Server.ServerNodeManager is AsyncCustomNodeManager system)
                 {
-                    declaration = core.FindPredefinedNode<NodeState>(type);
+                    declaration = system.FindPredefinedNode<NodeState>(type);
                 }
                 BaseInstanceState? child = declaration?.FindChild(manager.SystemContext, name);
                 if (child != null)

@@ -23,7 +23,7 @@ namespace Opc.Ua.Server.Tests
     /// Verifies certificate requests, pending-key recovery, and active-certificate use by configuration methods.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
     public sealed class PushCertificateRequestRegressionTests
     {
@@ -69,7 +69,8 @@ namespace Opc.Ua.Server.Tests
                 await store.AddAsync(m_issuer).ConfigureAwait(false);
             }
             await m_fixture.StartAsync().ConfigureAwait(false);
-            m_manager = (ConfigurationNodeManager)m_fixture.Server.CurrentInstance.ConfigurationNodeManager;
+            m_manager = (ServerNodeManager)m_fixture.Server.CurrentInstance.ServerNodeManager;
+            m_configuration = m_manager.ServerConfiguration!;
             m_node = m_manager.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
             m_context = CreateAdminContext();
         }
@@ -125,7 +126,7 @@ namespace Opc.Ua.Server.Tests
             ServiceResult applied = await m_node.ApplyChanges!.OnCallMethod2Async!(
                 m_context, m_node.ApplyChanges, m_node.NodeId, [], [], CancellationToken.None).ConfigureAwait(false);
             Assert.That(applied.StatusCode, Is.EqualTo(StatusCodes.Good));
-            await m_manager.DrainPendingApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            await m_configuration.DrainPendingApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
             using CertificateEntry entry = m_fixture.Server.CertificateManager!.AcquireApplicationCertificateByType(type)!;
             Assert.That(entry!.Certificate.RawData, Is.EqualTo(certificate.RawData));
             Assert.That(entry.Certificate.HasPrivateKey, Is.True);
@@ -224,7 +225,7 @@ namespace Opc.Ua.Server.Tests
             ServiceResult applied = await m_node.ApplyChanges!.OnCallMethod2Async!(
                 m_context, m_node.ApplyChanges, m_node.NodeId, [], [], CancellationToken.None).ConfigureAwait(false);
             Assert.That(applied.StatusCode, Is.EqualTo(StatusCodes.Good));
-            await m_manager.DrainPendingApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            await m_configuration.DrainPendingApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
             using CertificateEntry after = m_fixture.Server.CertificateManager.AcquireApplicationCertificateByType(type)!;
             Assert.That(after!.Certificate.RawData, Is.EqualTo(signed.RawData));
             Assert.That(after.Certificate.HasPrivateKey, Is.True);
@@ -262,13 +263,13 @@ namespace Opc.Ua.Server.Tests
         public async Task CancelledMatchingUploadRestoresOnlyAnUnreplacedPendingKeyAsync(
             [Values] bool replaceDuringUpload)
         {
-            var originalStore = (IPeekablePendingCertificateKeyStore)m_manager.PushConfiguration.PendingKeyStore;
+            var originalStore = (IPeekablePendingCertificateKeyStore)m_configuration.PushConfiguration.PendingKeyStore;
             using var cancellation = new CancellationTokenSource();
             using Certificate replacement = DefaultCertificateFactory.Instance
                 .CreateCertificate("CN=Newer Pending Signing Request").CreateForRSA();
             var store = new CancelAfterMatchingClaimStore(
                 originalStore!, cancellation, (replaceDuringUpload ? replacement : null)!);
-            m_manager.PushConfiguration.PendingKeyStore = store;
+            m_configuration.PushConfiguration.PendingKeyStore = store;
             try
             {
                 NodeId group = ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup;
@@ -313,7 +314,7 @@ namespace Opc.Ua.Server.Tests
             }
             finally
             {
-                m_manager.PushConfiguration.PendingKeyStore = originalStore;
+                m_configuration.PushConfiguration.PendingKeyStore = originalStore;
             }
         }
 
@@ -470,7 +471,7 @@ namespace Opc.Ua.Server.Tests
             ServiceResult result = await m_node.ApplyChanges!.OnCallMethod2Async!(
                 m_context, m_node.ApplyChanges, m_node.NodeId, [], [], CancellationToken.None).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(failLater ? StatusCodes.BadInternalError : StatusCodes.Good));
-            await m_manager.DrainPendingApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            await m_configuration.DrainPendingApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
             using Certificate pending = (await store.TryPeekMatchingAsync(pendingContext, signed).ConfigureAwait(false))!;
             Assert.That(pending is not null, Is.EqualTo(failLater));
             if (failLater)
@@ -497,7 +498,7 @@ namespace Opc.Ua.Server.Tests
         {
             using var store = new InMemoryKeyCredentialStore();
             var subject = new KeyCredentialPushSubject(store);
-            await m_manager.BindKeyCredentialPushAsync(subject).ConfigureAwait(false);
+            await m_configuration.BindKeyCredentialPushAsync(subject).ConfigureAwait(false);
             KeyCredentialConfigurationFolderState folder = m_manager.FindPredefinedNode<KeyCredentialConfigurationFolderState>(
                 KeyCredentialPushSubject.StandardConfigurationFolderNodeId);
             CreateCredentialMethodStateResult created = await folder.CreateCredential!.OnCallAsync!(
@@ -596,7 +597,7 @@ namespace Opc.Ua.Server.Tests
             ServiceResult result = await m_node.ApplyChanges!.OnCallMethod2Async!(
                 m_context, m_node.ApplyChanges, m_node.NodeId, [], [], CancellationToken.None).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
-            await m_manager.DrainPendingApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            await m_configuration.DrainPendingApplyChangesAsync(CancellationToken.None).ConfigureAwait(false);
         }
 
         private PendingCertificateKeyContext PendingContext(bool https = false)
@@ -615,17 +616,17 @@ namespace Opc.Ua.Server.Tests
 
         private IPendingCertificateKeyStore GetPendingStore()
         {
-            return m_manager.PushConfiguration.PendingKeyStore;
+            return m_configuration.PushConfiguration.PendingKeyStore;
         }
 
         private void SetPendingStore(IPendingCertificateKeyStore store)
         {
-            m_manager.PushConfiguration.PendingKeyStore = store;
+            m_configuration.PushConfiguration.PendingKeyStore = store;
         }
 
         private IPushConfigurationTransactionCoordinator GetCoordinator()
         {
-            return m_manager.PushConfiguration.Coordinator;
+            return m_configuration.PushConfiguration.Coordinator;
         }
 
         private sealed class LegacyPendingKeyStore(IPendingCertificateKeyStore inner) : IPendingCertificateKeyStore
@@ -763,9 +764,14 @@ namespace Opc.Ua.Server.Tests
 
 
         /// <summary>
+        /// Owns namespace 0 and the configuration nodes the tests look up.
+        /// </summary>
+        private ServerNodeManager m_manager;
+
+        /// <summary>
         /// Coordinates certificate installation and exposes the pending-key store used by the server.
         /// </summary>
-        private ConfigurationNodeManager m_manager;
+        private ServerConfigurationService m_configuration;
 
         /// <summary>
         /// Provides the push-configuration methods invoked by the tests.

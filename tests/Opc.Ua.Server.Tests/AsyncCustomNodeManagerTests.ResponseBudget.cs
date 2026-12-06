@@ -399,14 +399,14 @@ namespace Opc.Ua.Server.Tests
         private MasterNodeManager CreateDispatcher(ITestNodeManager manager)
         {
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
-            var core = new Mock<ICoreNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(value => value.NamespaceMetadata)
+                .Returns(CreateUnrestrictedNamespaceMetadata().Object);
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(CreateUnrestrictedConfigurationNodeManager().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(core.Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             m_mockServer.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
-            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, null, manager);
+            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, manager);
             m_mockServer.Setup(server => server.NodeManager).Returns(dispatcher);
             return dispatcher;
         }

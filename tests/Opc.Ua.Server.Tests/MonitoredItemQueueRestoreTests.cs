@@ -416,7 +416,7 @@ namespace Opc.Ua.Server.Tests
                 serverMock.Setup(s => s.MainNodeManagerFactory)
                     .Returns(fixture.Server.CurrentInstance.MainNodeManagerFactory);
                 serverMock.Setup(s => s.SubscriptionStore).Returns((ISubscriptionStore)null!);
-                manager = new MasterNodeManager(serverMock.Object, fixture.Config, (string?)null);
+                manager = new MasterNodeManager(serverMock.Object, fixture.Config);
                 var owner = new MasterNodeManagerFixture(fixture, serverMock, manager, telemetry);
                 transferred = true;
                 return owner;

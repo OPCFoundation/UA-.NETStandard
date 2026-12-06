@@ -30,15 +30,11 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceUris));
             server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             var nodeManagerFactory = new Mock<IMainNodeManagerFactory>();
-            var configurationNodeManager = new Mock<IConfigurationNodeManager>();
-            configurationNodeManager.Setup(n => n.NamespaceUris).Returns([]);
-            var coreNodeManager = new Mock<ICoreNodeManager>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(n => n.NamespaceUris).Returns([]);
             nodeManagerFactory
-                .Setup(f => f.CreateConfigurationNodeManager())
-                .Returns(configurationNodeManager.Object);
-            nodeManagerFactory
-                .Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(coreNodeManager.Object);
+                .Setup(f => f.CreateServerNodeManager())
+                .Returns(serverNodeManager.Object);
             server.Setup(s => s.MainNodeManagerFactory).Returns(nodeManagerFactory.Object);
             var manager = new MasterNodeManager(
                 server.Object,
@@ -48,8 +44,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     {
                         MaxBrowseContinuationPoints = 10
                     }
-                },
-                (string?)null);
+                });
             ArrayOf<NodeId> input =
             [
                 new NodeId("Temperature", 2),

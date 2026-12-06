@@ -124,7 +124,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                     }
                     IServerContext context = await started.Task.ConfigureAwait(false);
                     Assert.That(context.CurrentState, Is.EqualTo(ServerState.Running));
-                    Assert.That(context.FindNodeManagers<IDiagnosticsNodeManager>().Count(), Is.EqualTo(1));
+                    Assert.That(context.FindNodeManagers<IServerNodeManager>().Count(), Is.EqualTo(1));
 
                     var expectedEndpoint = new Uri(Utils.ReplaceLocalhost(serverUrl));
                     ITransportWaitingConnection discoveryConnection =

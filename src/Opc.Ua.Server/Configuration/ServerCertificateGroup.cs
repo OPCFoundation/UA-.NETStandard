@@ -8,7 +8,7 @@ namespace Opc.Ua.Server
     /// <c>ServerConfiguration.CertificateGroups</c> (OPC 10000-12 §7.8.4): the
     /// group node, the certificate types it accepts, the application
     /// certificates occupying its slots and the stores its TrustList serves.
-    /// Shared by <see cref="ConfigurationNodeManager"/> and its collaborators.
+    /// Shared by <see cref="ServerConfigurationService"/> and its collaborators.
     /// </summary>
     internal sealed class ServerCertificateGroup
     {

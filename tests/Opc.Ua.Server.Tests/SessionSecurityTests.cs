@@ -51,7 +51,7 @@ namespace Opc.Ua.Server.Tests
                 .Callback<Action<ServerDiagnosticsSummaryDataType>>(
                     update => update(serverDiagnostics));
 
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
+            var diagnostics = new Mock<IServerDiagnostics>();
             diagnostics
                 .Setup(d => d.CreateSessionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
@@ -67,7 +67,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<NodeId>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
-            m_server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            m_server.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
             m_server.Setup(s => s.DefaultSystemContext).Returns(
                 new ServerSystemContext(m_server.Object));
         }

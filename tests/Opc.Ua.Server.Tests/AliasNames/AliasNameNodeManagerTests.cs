@@ -522,7 +522,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
         {
             // Aliases present in the store BEFORE the address space is
             // built become browsable AliasNameType nodes (Part 17 §6.2) —
-            // the same materialization DiagnosticsNodeManager applies to
+            // the same materialization ServerNodeManager applies to
             // the standard well-known categories.
             var categoryId = new NodeId("MyCategory", 1);
             var target = new ExpandedNodeId("Tgt", 1);

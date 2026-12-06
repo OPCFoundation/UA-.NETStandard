@@ -48,16 +48,23 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                 ServerConfiguration = new ServerConfiguration(),
                 SecurityConfiguration = new SecurityConfiguration()
             };
-            m_manager = new ConfigurationNodeManager(server.Object, configuration);
+            m_manager = new ServerNodeManager(
+                server.Object,
+                configuration,
+                server.Object.Telemetry.CreateLogger<ServerNodeManager>(),
+                timeProvider: null,
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies());
             m_customManager = new CredentialNodeManager(server.Object, configuration);
-            var core = new Mock<ICoreNodeManager>();
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(m_manager);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
+            factory.Setup(value => value.CreateServerNodeManager()).Returns(m_manager);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-            server.SetupGet(value => value.ConfigurationNodeManager).Returns(m_manager);
-            server.SetupGet(value => value.CoreNodeManager).Returns(core.Object);
-            m_master = new MasterNodeManager(server.Object, configuration, null, [m_customManager]);
+            server.SetupGet(value => value.ServerNodeManager).Returns(m_manager);
+            server.SetupGet(value => value.Diagnostics).Returns(m_manager.Diagnostics);
+            server.SetupGet(value => value.Capabilities).Returns(m_manager.Capabilities);
+            server.SetupGet(value => value.ServerConfiguration).Returns(m_manager.ServerConfiguration);
+            server.SetupGet(value => value.NamespaceMetadata).Returns(m_manager.NamespaceMetadata);
+            m_master = new MasterNodeManager(server.Object, configuration, m_customManager);
             server.SetupGet(value => value.NodeManager).Returns(m_master);
 
             m_folder = new KeyCredentialConfigurationFolderState(null)
@@ -202,7 +209,7 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                 "restored-credential",
                 new Server.KeyCredential([9, 7, 5, 3], DateTime.MaxValue),
                 CancellationToken.None).ConfigureAwait(false);
-            await m_manager.BindKeyCredentialPushAsync(new KeyCredentialPushSubject(m_store))
+            await m_manager.ServerConfiguration!.BindKeyCredentialPushAsync(new KeyCredentialPushSubject(m_store))
                 .ConfigureAwait(false);
             using OperationContext context = CreateAdminContext();
 
@@ -309,7 +316,7 @@ namespace Opc.Ua.Server.Tests.KeyCredential
             var subject = new KeyCredentialPushSubject(m_store);
             if (!customFolder)
             {
-                await m_manager.BindKeyCredentialPushAsync(subject).ConfigureAwait(false);
+                await m_manager.ServerConfiguration!.BindKeyCredentialPushAsync(subject).ConfigureAwait(false);
                 return m_manager;
             }
 
@@ -356,7 +363,7 @@ namespace Opc.Ua.Server.Tests.KeyCredential
         }
 
         private MonitoredItemQueueFactory m_queueFactory = null!;
-        private ConfigurationNodeManager m_manager = null!;
+        private ServerNodeManager m_manager = null!;
         private CredentialNodeManager m_customManager = null!;
         private MasterNodeManager m_master = null!;
         private KeyCredentialConfigurationFolderState m_folder = null!;

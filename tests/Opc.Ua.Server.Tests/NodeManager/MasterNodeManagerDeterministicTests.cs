@@ -181,8 +181,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 () => new MasterNodeManager(
                     null!,
-                    m_fixture.Config,
-                    (string?)null),
+                    m_fixture.Config),
                 Throws.TypeOf<ArgumentNullException>()
                     .With.Property("ParamName").EqualTo("server"));
         }
@@ -193,22 +192,22 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 () => new MasterNodeManager(
                     m_server.CurrentInstance,
-                    null!,
-                    (string?)null),
+                    null!),
                 Throws.TypeOf<ArgumentNullException>()
                     .With.Property("ParamName").EqualTo("configuration"));
         }
 
         [Test]
-        public void Constructor_NoAdditionalManagers_RegistersConfigurationAndCore()
+        public void ConstructorWithoutAdditionalManagersRegistersOnlyServerNodeManager()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
 
-            Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(2));
+            Assert.That(sut.AsyncNodeManagers, Has.Count.EqualTo(1));
+            Assert.That(sut.AsyncNodeManagers[0], Is.SameAs(sut.ServerNodeManager));
         }
 
         /// <summary>
-        /// Cleanup callbacks after routing withdrawal must see an unresolved node rather than index a missing core.
+        /// Cleanup callbacks after routing withdrawal must see an unresolved node rather than index a missing system manager.
         /// </summary>
         [TestCase((ushort)0)]
         [TestCase(ushort.MaxValue)]
@@ -233,8 +232,8 @@ namespace Opc.Ua.Server.Tests
             using (MasterNodeManager first = CreateMasterNodeManager())
             using (MasterNodeManager second = CreateMasterNodeManager())
             {
-                ServerSystemContext firstContext = ((CoreNodeManager)first.CoreNodeManager!).SystemContext;
-                ServerSystemContext secondContext = ((CoreNodeManager)second.CoreNodeManager!).SystemContext;
+                ServerSystemContext firstContext = ((AsyncCustomNodeManager)first.ServerNodeManager!).SystemContext;
+                ServerSystemContext secondContext = ((AsyncCustomNodeManager)second.ServerNodeManager!).SystemContext;
                 Assert.Multiple(() =>
                 {
                     Assert.That(firstContext.TypeTable, Is.Not.SameAs(originalTypes));

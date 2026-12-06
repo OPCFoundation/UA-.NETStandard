@@ -2027,7 +2027,7 @@ namespace Opc.Ua.Server
         /// <item>a declaration in a model this manager loaded is in its
         /// <c>PredefinedNodes</c>, so the collision check sees it;</item>
         /// <item>a declaration in namespace 0 - every standard
-        /// <c>Opc.Ua.*State</c> - belongs to the <c>CoreNodeManager</c>, so
+        /// <c>Opc.Ua.*State</c> - belongs to the server node manager, so
         /// the collision check cannot see it and
         /// <see cref="HasStandardDeclarationNodeId"/> is the only thing that
         /// catches it.</item>
@@ -3901,7 +3901,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the CoreNodeManager and
+        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (<see cref="ServerNodeManager"/>) and
         /// should have a reference to the root folder node(s) exposed by this node manager.
         /// </remarks>
         public virtual ValueTask CreateAddressSpaceAsync(
@@ -4207,7 +4207,7 @@ namespace Opc.Ua.Server
         /// <para>
         /// A subtree materialised from a standard <c>Opc.Ua.*State</c> keeps
         /// that type's declaration ids. They live in namespace 0, so they
-        /// belong to the <c>CoreNodeManager</c> and
+        /// belong to the server node manager and
         /// <see cref="HasDeclarationNodeIdCollision"/> - which looks in this
         /// manager's <c>PredefinedNodes</c> - structurally cannot see them.
         /// This is the only thing that catches them, on the root as much as
@@ -4359,7 +4359,7 @@ namespace Opc.Ua.Server
             if (Server is INodeIdFactoryProvider { NodeIdFactory: INodeIdFactoryPolicy policy })
             {
                 policy.ValidateRegistration(
-                    SystemContext, activeNode, this is IDiagnosticsNodeManager or ICoreNodeManager);
+                    SystemContext, activeNode, this is IServerNodeManager);
             }
 
             // assign a default value to any variable in namespace 0

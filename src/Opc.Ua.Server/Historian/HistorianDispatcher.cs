@@ -3117,7 +3117,7 @@ namespace Opc.Ua.Server.Historian
             HistorianPage<HistoricalDataValue> page = await data.ReadRawAsync(
                 opContext, pageRequest, token, cancellationToken).ConfigureAwait(false);
 
-            List<DataValue> filled = FillRawPage(systemContext, result, page, nodeToRead, timestampsToReturn);
+            ArrayOf<DataValue> filled = FillRawPage(systemContext, result, page, nodeToRead, timestampsToReturn);
 
             bool resumeAtStart = false;
             if (responseBytes >= 0)
@@ -3192,7 +3192,7 @@ namespace Opc.Ua.Server.Historian
                 }
             }
 
-            List<DataValue> values = filled;
+            ArrayOf<DataValue> values = filled;
             bool hasMore = resumeAtStart || !page.NextToken.IsEmpty;
 
             HistorianContinuationState? initialState = null;
@@ -3298,7 +3298,7 @@ namespace Opc.Ua.Server.Historian
             /// Counts the leading values whose encoded size fits
             /// <paramref name="responseBytes"/> and returns their size.
             /// </summary>
-            public (int Count, long Bytes) CountValuesThatFit(List<DataValue> values, long responseBytes)
+            public (int Count, long Bytes) CountValuesThatFit(ArrayOf<DataValue> values, long responseBytes)
             {
                 long bytes = 0;
                 for (int ii = 0; ii < values.Count; ii++)
@@ -3445,26 +3445,6 @@ namespace Opc.Ua.Server.Historian
 
             private long m_length;
             private long m_position;
-        }
-
-        private static List<DataValue> FillRawPage(
-            ServerSystemContext systemContext,
-            HistoryReadResult result,
-            HistorianPage<HistoricalDataValue> page,
-            HistoryReadValueId nodeToRead,
-            TimestampsToReturn timestampsToReturn)
-        {
-            var values = new List<DataValue>(page.Values.Count);
-            foreach (HistoricalDataValue v in page.Values)
-            {
-                values.Add(v.Value);
-            }
-            return FillHistoryData(
-                systemContext,
-                result,
-                values,
-                nodeToRead,
-                timestampsToReturn);
         }
 
         // TODO: Remove this suppression when CA2000 recognizes the documented ownership transfer.
@@ -3899,27 +3879,63 @@ namespace Opc.Ua.Server.Historian
             };
         }
 
-        private static List<DataValue> FillHistoryData(
+        private static void FillHistoryData(
             ISystemContext systemContext,
             HistoryReadResult result,
             ArrayOf<DataValue> values,
             HistoryReadValueId nodeToRead,
             TimestampsToReturn timestampsToReturn)
         {
-            var filtered = new List<DataValue>(values.Count);
-            foreach (DataValue v in values)
+            ReadOnlySpan<DataValue> source = values.Span;
+            var filtered = new DataValue[source.Length];
+            for (int i = 0; i < source.Length; i++)
             {
-                DataValue clone = ApplyTimestampFilter(v, timestampsToReturn);
-                clone = ApplyIndexRange(clone, nodeToRead.ParsedIndexRange);
-                clone = ApplyEncoding(
-                    systemContext,
-                    clone,
-                    nodeToRead.DataEncoding);
-                filtered.Add(clone);
+                filtered[i] = FilterHistoryValue(
+                    systemContext, source[i], nodeToRead, timestampsToReturn);
             }
-            var data = new HistoryData { DataValues = filtered };
-            result.HistoryData = new ExtensionObject(data);
+            SetHistoryData(result, filtered);
+        }
+
+        /// <summary>
+        /// Fills the result with the values of a raw page. The values are filtered straight
+        /// into the array the response carries, so a value is copied once per page.
+        /// </summary>
+        private static ArrayOf<DataValue> FillRawPage(
+            ServerSystemContext systemContext,
+            HistoryReadResult result,
+            HistorianPage<HistoricalDataValue> page,
+            HistoryReadValueId nodeToRead,
+            TimestampsToReturn timestampsToReturn)
+        {
+            ReadOnlySpan<HistoricalDataValue> source = page.Values.Span;
+            var filtered = new DataValue[source.Length];
+            for (int i = 0; i < source.Length; i++)
+            {
+                filtered[i] = FilterHistoryValue(
+                    systemContext, source[i].Value, nodeToRead, timestampsToReturn);
+            }
+            SetHistoryData(result, filtered);
             return filtered;
+        }
+
+        private static DataValue FilterHistoryValue(
+            ISystemContext systemContext,
+            DataValue value,
+            HistoryReadValueId nodeToRead,
+            TimestampsToReturn timestampsToReturn)
+        {
+            DataValue clone = ApplyTimestampFilter(value, timestampsToReturn);
+            clone = ApplyIndexRange(clone, nodeToRead.ParsedIndexRange);
+            return ApplyEncoding(
+                systemContext,
+                clone,
+                nodeToRead.DataEncoding);
+        }
+
+        private static void SetHistoryData(HistoryReadResult result, DataValue[] values)
+        {
+            var data = new HistoryData { DataValues = values };
+            result.HistoryData = new ExtensionObject(data);
         }
 
         private static void FillHistoryModifiedData(

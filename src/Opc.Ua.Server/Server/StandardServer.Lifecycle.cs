@@ -429,12 +429,12 @@ namespace Opc.Ua.Server
 
                 // Surface the live transport listener registry through the
                 // ITransportListenerRegistryProvider so consumers such as
-                // ConfigurationNodeManager can drive post-response channel
+                // ServerConfigurationService can drive post-response channel
                 // cuts after ApplyChanges (OPC UA Part 12 §7.10.9).
                 m_server.m_serverInternal.SetTransportListenerRegistry(m_server.TransportListeners.AsReadOnly());
 
                 // Surface the advertised endpoints through the
-                // IServerEndpointRegistryProvider so ConfigurationNodeManager can
+                // IServerEndpointRegistryProvider so ServerConfigurationService can
                 // reject deleting a certificate still referenced by an
                 // EndpointDescription (OPC UA Part 12 §7.10.7).
                 m_server.m_serverInternal.SetServerEndpoints(m_server.GetEndpoints());
@@ -448,7 +448,7 @@ namespace Opc.Ua.Server
                 // TrustList-staleness alarm monitoring now that the server is
                 // running and the subscription/event infrastructure is ready, so
                 // alarm transition events can be reported safely.
-                m_server.m_serverInternal.ConfigurationNodeManager?
+                m_server.m_serverInternal.ServerConfiguration?
                     .StartAlarmMonitoring(kCertificateAlarmMonitoringInterval);
 
                 m_server.m_configurationReload.Start(configuration);
