@@ -1801,7 +1801,10 @@ namespace Opc.Ua.Server.Historian.InMemory
             {
                 cap = Math.Min(cap, remainingValues);
             }
-            var output = new RawPageBuffer((int)Math.Min(cap, kMaxValuesPerPage));
+            // A page holds at most the archive's values plus the two bounds, so a short
+            // archive does not allocate the full page limit.
+            var output = new RawPageBuffer(
+                (int)Math.Min(Math.Min(cap, kMaxValuesPerPage), (uint)archive.Raw.Count + 2));
             HistoricalValueKey lastEmitted = default;
 
             if (windowMin == windowMax)
@@ -3422,12 +3425,24 @@ namespace Opc.Ua.Server.Historian.InMemory
                 m_values[Count++] = value;
             }
 
+            /// <summary>
+            /// Hands a full buffer to the page without a copy. A partly filled buffer is
+            /// copied to an array of its length, so the page does not keep the unused
+            /// capacity alive.
+            /// </summary>
             public static implicit operator ArrayOf<HistoricalDataValue>(RawPageBuffer buffer)
             {
-                return buffer.Count == 0
-                    ? []
-                    : new ArrayOf<HistoricalDataValue>(
-                        new ReadOnlyMemory<HistoricalDataValue>(buffer.m_values, 0, buffer.Count));
+                if (buffer.Count == 0)
+                {
+                    return [];
+                }
+                if (buffer.Count == buffer.m_values.Length)
+                {
+                    return new ArrayOf<HistoricalDataValue>(
+                        new ReadOnlyMemory<HistoricalDataValue>(buffer.m_values));
+                }
+                return new ArrayOf<HistoricalDataValue>(
+                    new ReadOnlyMemory<HistoricalDataValue>(buffer.m_values.AsSpan(0, buffer.Count).ToArray()));
             }
 
             private HistoricalDataValue[] m_values;
