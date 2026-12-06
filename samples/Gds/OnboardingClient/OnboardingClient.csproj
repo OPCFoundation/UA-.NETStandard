@@ -18,8 +18,7 @@
     <ProjectReference Include="..\..\..\src\Opc.Ua.Gds.Fdo\Opc.Ua.Gds.Fdo.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(EnableFdoOnboarding)' != 'true'">
-    <Compile Remove="FdoEnrollment.cs" />
-    <Compile Remove="FdoDeviceEnrollmentSetup.cs" />
+    <Compile Remove="Fdo*.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Opc.Ua.Configuration\Opc.Ua.Configuration.csproj" />

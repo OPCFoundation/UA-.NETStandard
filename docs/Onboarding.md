@@ -1433,10 +1433,13 @@ issuer, URI and approval checks.
 
 [Part 21 §7.4.2](https://reference.opcfoundation.org/specs/OPC-10000-21/v1.05.04/7.4.2)
 describes an FDO Owner supplying the DCA credential through `fdo.csr`.
-The opt-in, preview-only `OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo` package
-(it stays on a `-preview` version while `Fdo` itself is a prerelease) connects the
+The opt-in `OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo` package connects the
 FDO Owner and Device enrollment callbacks to OPC UA onboarding on .NET 10 and
-.NET 11. The base GDS packages do not depend on FDO. The `Fdo` library handles
+.NET 11. While it depends on prerelease `Fdo`, the adapter stays on the preview
+channel even when base GDS ships a stable release.
+The base GDS packages, including their .NET Framework 4.8 targets, do not depend
+on FDO. The FDO library's .NET Standard 2.1 asset is not compatible with .NET
+Framework 4.8. The `Fdo` library handles
 TO0/TO1/TO2, ownership vouchers, service-info negotiation, protocol
 authentication, protected exchange and credential replacement.
 
@@ -1481,7 +1484,7 @@ For device-only enrollment against running FDO roles, see the
 
 #### Select the FDO protocol
 
-The opt-in adapter uses `Fdo` `0.2.0-preview`. FDO 2.0 (wire version 200)
+The opt-in adapter uses `Fdo` `0.2.1-preview`. FDO 2.0 (wire version 200)
 remains the default and uses the paired `fdo.csr` exchange described above.
 To use FDO 1.1 (wire version 101), provision a complete 1.1 Device credential
 and voucher and configure each FDO role for version 101. Do not retry under a
@@ -1501,12 +1504,24 @@ key and enrollment CA before confirming it. The Owner commits the exact
 receipt after authenticating `Done`, before returning `Done2` to the HTTP
 host. The Device installs the leaf only after authenticating `Done2`.
 
-The standalone sample client still uses version 200. Its GUID, manufacturer
-key hash and voucher secret inputs are not a complete version-101 Device
-credential. The 1.1 adapter takes the credential returned by Device
-Initialize or supported host-authorized credential recovery; it does not
-import initial credentials from those CLI fields. The 1.1 mode does not
-support credential replacement, EPID, or peers without `opcua.dca`.
+For an already provisioned Device, use `Fdo11InstalledDeviceEnrollment` with a
+host implementation of `IFdo11InitialProvisioningProvider`. The provider opens
+the authorized, still-installed initial record by ID and reopens its ECDSA
+attestation and opaque HMAC handles. Hold the record and key binding through the
+lease until enrollment finishes. Supply the original CBOR voucher-header tag and
+leaf-first certificate array, plus the independently provisioned wire-order
+Device GUID and encoded Manufacturer key digest. A GUID, key digest and secret
+alone cannot reconstruct a version-101 credential. See the [Fdo import
+contract](https://github.com/marcschier/fdo/blob/v0.2.1-preview/docs/Fdo11InitialCredentialImport.md).
+
+Import runs before TO1 and does not manufacture, modify or replace the FDO
+credential. Rendezvous must be allowed both by the host and by an installed
+Device-applicable directive. The host separately admits an Owner address
+matching a TO1 candidate; the Device authenticates the redirect signature
+against the voucher-proven Owner during TO2, before it sends its proof or
+CSR. Keep the original HTTPS name for TLS and pin the connection to the
+admitted IP. This path does not use direct bypass and does not support
+credential replacement, EPID, or peers without `opcua.dca`.
 
 #### Configure a single-host deployment
 
@@ -1528,7 +1543,8 @@ writers, fence expired owners, and return success only after durable publication
 To qualify the deployment, run the Owner and Rendezvous separately from the
 Device, with HTTPS and provisioned credentials. Verify that the exact leaf
 persisted with the retained key opens a fresh encrypted OPC UA connection
-and that `GetManagers` succeeds. Repeat with a withheld `DoneAck20` and a
+and that `GetManagers` succeeds. Repeat with a withheld `Done2` (1.1) or
+`DoneAck20` (2.0) and a
 restart between credential persistence and activation. Verify that neither
 case causes a new issuance automatically. The local demo does not qualify
 this deployment or establish independent FDO interoperability.

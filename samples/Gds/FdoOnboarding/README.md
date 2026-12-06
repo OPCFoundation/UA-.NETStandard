@@ -49,8 +49,8 @@ Use a new state directory for each run. Omit the option or pass
 `--fdoVersion 2.0` to use FDO 2.0. The sample never retries with a different
 version. `--replace` is available only in the 2.0 mode.
 
-If NuGet.org is inaccessible, put the verified `Fdo.0.2.0-preview.nupkg`
-from the [GitHub release](https://github.com/marcschier/fdo/releases/tag/v0.2.0-preview)
+If NuGet.org is inaccessible, put the verified `Fdo.0.2.1-preview.nupkg`
+from the [GitHub release](https://github.com/marcschier/fdo/releases/tag/v0.2.1-preview)
 in a private local folder. Compare its SHA-256 with the release asset
 digest before restoring. Pass `-p:RestoreAdditionalProjectSources="$feed"`
 on the `dotnet run` or `dotnet build` command, where `$feed` is that folder.
@@ -73,10 +73,13 @@ projects that consume `Fdo` transitively.
    checks its own trust configuration and the committed receipt before allowing
    `GetManagers`. Enrollment does not replace the device's OPC UA peer trust.
 
-In 1.1 mode, both roles instead use a paired `opcua.dca` ServiceInfo module
-and the authenticated `Done` and `Done2` messages. The demo uses separate
-on-disk Owner receipts and Device journal records. It does not claim
-interoperability with a 1.1 peer that does not implement that module.
+In 1.1 mode, synthetic manufacturing first writes the installed record under
+`initial-provisioning`. The Device then reopens both handles and imports that
+record without repeating DI. The separate Rendezvous and Owner listeners
+serve the paired `opcua.dca` exchange. The Owner commits its receipt before
+sending `Done2`; the Device authenticates `Done2`, installs the DCA leaf,
+and verifies that the encrypted `GetManagers` call presents that exact leaf.
+This is a paired demonstration, not independent FDO 1.1 qualification.
 
 ## Try replacing the FDO credential
 
