@@ -125,7 +125,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(x, Is.EqualTo(1.0));
             }
             Record("Bound");
-            var data = new Mock<IDataChangeMonitoredItem2>();
+            var data = new Mock<ISampledDataChangeMonitoredItem>();
             data.SetupGet(i => i.Id).Returns(10u);
             var events = new Mock<IEventMonitoredItem>();
             events.SetupGet(i => i.Id).Returns(20u);

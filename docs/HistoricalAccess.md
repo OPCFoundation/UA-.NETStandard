@@ -617,7 +617,7 @@ queues an error notification under the same queue-size rules, and continues
 with later live values.
 
 Custom monitored-item implementations can preserve the same ordering by
-implementing `IInitialValueMonitoredItem`.
+implementing the initial-value members of `ISampledDataChangeMonitoredItem`.
 
 [Part 4, 7.22.4](https://reference.opcfoundation.org/specs/OPC-10000-4/7.22.4)
 allows past start times and server revision; it does not require

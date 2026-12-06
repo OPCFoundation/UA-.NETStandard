@@ -38,7 +38,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var subscription = new Mock<ISubscription>();
                 subscription.SetupGet(value => value.Session).Returns(session.Object);
                 subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-                using var monitoredItem = new MonitoredItem(
+                using var monitoredItem = new DataChangeMonitoredItem(
                     server.Object, manager, new NodeHandle(), 1, 2,
                     new ReadValueId { NodeId = nodeId, AttributeId = Attributes.DisplayName },
                     DiagnosticsMasks.None, TimestampsToReturn.Both, MonitoringMode.Reporting, 3,

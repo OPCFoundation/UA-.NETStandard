@@ -241,7 +241,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             protected override ValueTask<InitialValueReadResult> ReadInitialValueAsync(
                 ServerSystemContext context,
                 NodeHandle handle,
-                IDataChangeMonitoredItem2 monitoredItem,
+                ISampledDataChangeMonitoredItem monitoredItem,
                 MonitoringFilter? filter,
                 CancellationToken cancellationToken = default)
             {

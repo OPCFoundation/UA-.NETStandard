@@ -4,29 +4,98 @@
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Keeps subscription membership on the exact generation currently bound to an item.
+    /// The internal plumbing of the server's own monitored items: keeps subscription
+    /// membership on the exact generation currently bound to an item, restores transfer
+    /// and queue state, and re-checks notification authorization.
     /// </summary>
-    internal interface IMonitoredItemGenerationBinding
+    /// <remarks>
+    /// The members take internal types, which a public interface cannot carry, so a
+    /// caller that holds an <see cref="IMonitoredItem"/> reaches them through
+    /// <see cref="MonitoredItemBinding.TryGet"/>. Items of other implementations (custom
+    /// node managers, test doubles) do not implement it and take the compatibility paths.
+    /// The lifecycle flags (<see cref="IMonitoredItem.IsSourceUnavailable"/>,
+    /// <see cref="IMonitoredItem.IsDeleted"/>, ...) are on <see cref="IMonitoredItem"/>.
+    /// </remarks>
+    internal interface IMonitoredItemGenerationBinding : IMonitoredItem
     {
         /// <summary>
-        /// Gets whether the item has no usable source or requires client-side recreation.
+        /// Gets the non-owning identity of the generation currently bound to the item.
         /// </summary>
-        bool IsSourceUnavailable { get; }
+        NodeManagerGenerationReference? Generation { get; }
 
         /// <summary>
-        /// Gets whether the source node has been reported lost.
+        /// Whether the item is bound to the given generation.
         /// </summary>
-        bool IsDeleted { get; }
+        bool IsBoundToGeneration(NodeManagerGeneration generation);
 
         /// <summary>
-        /// Gets whether the client must create a new item instead of rebinding this one.
+        /// Signals the subscription once the generation finished its readiness phase and the
+        /// item has something pending.
         /// </summary>
-        bool IsTerminal { get; }
+        void CompleteReadiness(NodeManagerGeneration generation);
 
         /// <summary>
-        /// Gets whether the client has disposed the item and released its queues.
+        /// Clears the queued notifications when the identity or permissions of the session
+        /// changed since they were queued.
         /// </summary>
-        bool IsDisposed { get; }
+        void EnsureNotificationAuthorization();
+
+        /// <summary>
+        /// Restores the resend-data trigger to the value captured before transfer preparation.
+        /// </summary>
+        /// <param name="resendData">The original resend-data trigger state.</param>
+        void RestoreResendDataTrigger(bool resendData);
+
+        /// <summary>
+        /// Keeps the restored queue contents once every stored subscription was restored.
+        /// </summary>
+        void CommitQueueRestore();
+
+        /// <summary>
+        /// Drops the staged restore of the queues, keeping the stored contents.
+        /// </summary>
+        void AbortQueueRestore();
+
+        /// <summary>
+        /// Modifies an unresolved or terminal item from the source metadata captured when it
+        /// was last bound.
+        /// </summary>
+        (ServiceResult? Error, MonitoringFilterResult? FilterResult) ModifyUnresolvedAttributes(
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn,
+            MonitoredItemModifyRequest request,
+            ServerConfiguration configuration);
+
+        /// <summary>
+        /// Marks the source deleted when the owning monitored node still binds the item.
+        /// </summary>
+        bool TryMarkDeletedSource(
+            NodeManagerGenerationReference generation,
+            MonitoredNode2 owner,
+            MonitoredNode2.NodeBinding binding,
+            uint itemId,
+            bool isEvent,
+            out long sourceRevision,
+            out NodeManagerGenerationReference? sourceGeneration);
+
+        /// <summary>
+        /// Queues the lost node status prepared by <see cref="TryMarkDeletedSource"/>.
+        /// </summary>
+        void QueueDeletedSourceStatus(
+            long sourceRevision,
+            NodeManagerGenerationReference? sourceGeneration,
+            MonitoredNode2 owner,
+            MonitoredNode2.NodeBinding binding);
+
+        /// <summary>
+        /// Binds a source resolved before native registration.
+        /// </summary>
+        bool TryBindSource(
+            long sourceRevision,
+            IAsyncNodeManager nodeManager,
+            object managerHandle,
+            NodeManagerGeneration sourceGeneration,
+            out long boundRevision);
 
         /// <summary>
         /// Delays disposal until every retained generation binding has been released.
@@ -37,11 +106,6 @@ namespace Opc.Ua.Server
         /// Completes one deferred disposal lease after its generation binding is released.
         /// </summary>
         void CompleteDeferredDisposal();
-
-        /// <summary>
-        /// Gets whether subscription removal or disposal permanently forbids further adoption.
-        /// </summary>
-        bool IsRemoved { get; }
 
         /// <summary>
         /// Gets the revision of the item's native source binding.
@@ -129,4 +193,82 @@ namespace Opc.Ua.Server
         NodeHandle? Handle,
         long Revision,
         NodeManagerGenerationReference? ReleasedGeneration);
+}
+
+namespace Opc.Ua.Server
+{
+    /// <summary>
+    /// The single entry point from a public <see cref="IMonitoredItem"/> to the internal
+    /// plumbing of the server's own monitored items.
+    /// </summary>
+    internal static class MonitoredItemBinding
+    {
+        /// <summary>
+        /// Gets the internal plumbing of a server monitored item.
+        /// </summary>
+        /// <remarks>
+        /// The one type test that stays: the plumbing takes internal types, which the public
+        /// <see cref="IMonitoredItem"/> cannot carry. Items of other implementations return
+        /// false and take the compatibility paths.
+        /// </remarks>
+        public static bool TryGet(
+            IMonitoredItem? monitoredItem,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IMonitoredItemGenerationBinding? binding)
+        {
+            binding = monitoredItem as IMonitoredItemGenerationBinding;
+            return binding != null;
+        }
+
+        /// <summary>
+        /// Gets the internal plumbing of a server monitored item, or null for an item of
+        /// another implementation.
+        /// </summary>
+        public static IMonitoredItemGenerationBinding? Find(IMonitoredItem? monitoredItem)
+        {
+            TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding);
+            return binding;
+        }
+
+        /// <summary>
+        /// Whether the item is a server monitored item whose source was released. Only such
+        /// an item takes the detached shortcuts of the service dispatcher. An item of
+        /// another implementation reaches its owning node manager whatever its
+        /// <see cref="IMonitoredItem.IsSourceUnavailable"/> says, so that owner still sees
+        /// the modify, mode change, transfer and delete callbacks.
+        /// </summary>
+        public static bool IsDetached(
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] IMonitoredItem? monitoredItem)
+        {
+            return IsDetached(monitoredItem, out _);
+        }
+
+        /// <summary>
+        /// Whether the item is a server monitored item whose source was released, and if so
+        /// its internal plumbing.
+        /// </summary>
+        public static bool IsDetached(
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] IMonitoredItem? monitoredItem,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IMonitoredItemGenerationBinding? binding)
+        {
+            if (TryGet(monitoredItem, out binding) && binding.IsSourceUnavailable)
+            {
+                return true;
+            }
+            binding = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Gets the internal plumbing of an item the caller knows to be a server monitored
+        /// item, because it was created or bound by the server itself.
+        /// </summary>
+        /// <exception cref="System.InvalidOperationException">The item is of another implementation.</exception>
+        public static IMonitoredItemGenerationBinding Get(IMonitoredItem monitoredItem)
+        {
+            return TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding)
+                ? binding
+                : throw new System.InvalidOperationException(
+                    "The monitored item is not a server monitored item.");
+        }
+    }
 }

@@ -19,7 +19,7 @@ namespace Opc.Ua.Server
     /// permission check, filtered retain, the queue (overflow, size) and the
     /// <see cref="EventFieldList"/> with the item's client handle.
     /// </remarks>
-    public partial class MonitoredItem
+    public sealed partial class EventMonitoredItem
     {
         /// <summary>
         /// Returns the key of the group of items that can share the evaluation of an event
@@ -54,10 +54,10 @@ namespace Opc.Ua.Server
         /// the items of the group <paramref name="key"/>.
         /// </summary>
         /// <remarks>
-        /// The evaluation is offered to this class's implementation of
-        /// <see cref="QueueEvent(IFilterTarget, bool)"/> for the duration of the call, so a
-        /// derived item that overrides how events are queued still sees every event, and
-        /// uses the evaluation only when it hands the same event on to this class. An item
+        /// The evaluation is offered to <see cref="QueueEvent(IFilterTarget, bool)"/> for the
+        /// duration of the call, in a scope that only this item can take, and only for this
+        /// event. The event goes through the same queueing path as an event queued directly,
+        /// so the shared evaluation changes the cost of the call, not its result. An item
         /// whose filter or session locales changed since the event was grouped evaluates
         /// the event itself.
         /// </remarks>
@@ -108,7 +108,7 @@ namespace Opc.Ua.Server
         private readonly struct SharedEventScope
         {
             public SharedEventScope(
-                MonitoredItem item,
+                EventMonitoredItem item,
                 IFilterTarget instance,
                 SharedEventFilterKey key,
                 SharedEventEvaluation evaluation)
@@ -119,7 +119,7 @@ namespace Opc.Ua.Server
                 Evaluation = evaluation;
             }
 
-            public MonitoredItem? Item { get; }
+            public EventMonitoredItem? Item { get; }
 
             public IFilterTarget? Instance { get; }
 
@@ -132,19 +132,9 @@ namespace Opc.Ua.Server
         private static SharedEventScope t_sharedEvent;
 
         /// <summary>
-        /// This item's source admission, carried through virtual queue calls while its lock is held.
+        /// This item's source admission, carried into the QueueEvent call while its lock is held.
         /// </summary>
         private NodeManagerGeneration? m_admittedSourceGeneration;
-
-        /// <summary>
-        /// This item's source-emission admission, carried through virtual value queue calls while its lock is held.
-        /// </summary>
-        private MasterNodeManager.SourceEmissionAdmission? m_admittedSourceEmission;
-
-        /// <summary>
-        /// Indicates that the current virtual value queue call carries an initial value.
-        /// </summary>
-        private bool m_admittedInitialValue;
 
         private SharedEventFilterKey? m_sharedEventFilterKey;
 
@@ -317,7 +307,7 @@ namespace Opc.Ua.Server
             /// node gave it before the evaluation was shared.
             /// </remarks>
             public Variant[] GetEventFields(
-                MonitoredItem item,
+                EventMonitoredItem item,
                 FilterContext context,
                 EventFilter filter,
                 IFilterTarget instance)

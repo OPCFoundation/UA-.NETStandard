@@ -16,7 +16,7 @@ namespace Opc.Ua.Server
         /// </summary>
         (ServiceResult Result, bool Changed) ReleaseSource(
             ServerSystemContext context,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             long sourceRevision,
             Action<ISystemContext, NodeHandle> removeNodeFromComponentCache);
 
@@ -26,7 +26,7 @@ namespace Opc.Ua.Server
         (ServiceResult Result, bool Changed) AdoptSource(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             Func<ISystemContext, NodeHandle, NodeState, NodeState> addNodeToComponentCache,
             Action<ISystemContext, NodeHandle> removeNodeFromComponentCache,
             long sourceRevision,

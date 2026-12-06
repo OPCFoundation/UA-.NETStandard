@@ -71,7 +71,7 @@ namespace Opc.Ua.Server.Tests
             alarm.SetLimitState(systemContext, desiredState);
 
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
             CanSendFilteredAlarm(monitoredItem, GetFilterContext(telemetry), filter, alarm, pass, telemetry);
         }
 
@@ -97,7 +97,7 @@ namespace Opc.Ua.Server.Tests
 
             EventFilter filter = GetHighOnlyEventFilter(addClauses: !pass, telemetry);
 
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
             CanSendFilteredAlarm(monitoredItem, context, filter, alarm, pass, telemetry);
         }
 
@@ -113,7 +113,7 @@ namespace Opc.Ua.Server.Tests
             IFilterContext context = GetFilterContext(telemetry);
 
             EventFilter filter = GetHighOnlyEventFilter(addClauses: !pass, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
             CanSendFilteredAlarm(monitoredItem, context, filter, certificateType, pass, telemetry);
         }
 
@@ -132,7 +132,7 @@ namespace Opc.Ua.Server.Tests
             alarm.SetLimitState(GetSystemContext(telemetry), LimitAlarmStates.Inactive);
 
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             CanSendFilteredAlarm(monitoredItem, GetFilterContext(telemetry), filter, alarm, expected: false, telemetry);
         }
@@ -152,7 +152,7 @@ namespace Opc.Ua.Server.Tests
             IFilterContext filterContext = GetFilterContext(telemetry);
 
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             SystemContext systemContext = GetSystemContext(telemetry);
             alarm.SetLimitState(systemContext, LimitAlarmStates.Inactive);
@@ -191,7 +191,7 @@ namespace Opc.Ua.Server.Tests
                 telemetry: telemetry);
 
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             SystemContext systemContext = GetSystemContext(telemetry);
             IFilterContext filterContext = GetFilterContext(telemetry);
@@ -227,7 +227,7 @@ namespace Opc.Ua.Server.Tests
                 telemetry: telemetry);
 
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             SystemContext systemContext = GetSystemContext(telemetry);
             IFilterContext filterContext = GetFilterContext(telemetry);
@@ -295,7 +295,7 @@ namespace Opc.Ua.Server.Tests
             };
             _ = filter.Validate(filterContext);
 
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             // 16 States in Table B.3
 
@@ -432,7 +432,7 @@ namespace Opc.Ua.Server.Tests
             SystemContext systemContext = GetSystemContext(telemetry);
             IFilterContext filterContext = GetFilterContext(telemetry);
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             alarm.SetLimitState(systemContext, LimitAlarmStates.High);
             alarm.Retain!.Value = true;
@@ -471,7 +471,7 @@ namespace Opc.Ua.Server.Tests
             SystemContext systemContext = GetSystemContext(telemetry);
             IFilterContext filterContext = GetFilterContext(telemetry);
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             alarm.SetLimitState(systemContext, LimitAlarmStates.High);
             alarm.Retain!.Value = true;
@@ -604,7 +604,7 @@ namespace Opc.Ua.Server.Tests
             SystemContext systemContext = GetSystemContext(telemetry);
             IFilterContext filterContext = GetFilterContext(telemetry);
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             alarm.SetLimitState(systemContext, LimitAlarmStates.High);
             alarm.Retain!.Value = true;
@@ -657,7 +657,7 @@ namespace Opc.Ua.Server.Tests
             SystemContext systemContext = GetSystemContext(telemetry);
             IFilterContext filterContext = GetFilterContext(telemetry);
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             alarm.SetLimitState(systemContext, LimitAlarmStates.High);
             alarm.Retain!.Value = true;
@@ -706,7 +706,7 @@ namespace Opc.Ua.Server.Tests
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
 
             IStoredMonitoredItem stored;
-            using (TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry))
+            using (EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry))
             {
                 alarm.SetLimitState(systemContext, LimitAlarmStates.High);
                 alarm.Retain!.Value = true;
@@ -718,7 +718,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(stored.FilteredRetainConditionIds.IsNull, Is.False);
             Assert.That(stored.FilteredRetainConditionIds.Count, Is.EqualTo(1));
 
-            using TestableMonitoredItem restored = RestoreMonitoredItem(stored, telemetry);
+            using EventMonitoredItem restored = RestoreMonitoredItem(stored, telemetry);
 
             alarm.SetLimitState(systemContext, LimitAlarmStates.Inactive);
             alarm.Retain.Value = false;
@@ -735,7 +735,7 @@ namespace Opc.Ua.Server.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
 
             EventFilter filter = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(filter, telemetry);
 
             Assert.That(
                 monitoredItem.ToStorableMonitoredItem().FilteredRetainConditionIds.IsNull,
@@ -765,8 +765,8 @@ namespace Opc.Ua.Server.Tests
             // one client only wants High alarms, the other wants every event.
             EventFilter highOnly = GetRetainEventFilter(GetHighOnlyFilter(), telemetry);
             EventFilter everything = GetRetainEventFilter(new ContentFilter(), telemetry);
-            using TestableMonitoredItem highOnlyItem = CreateMonitoredItem(highOnly, telemetry);
-            using TestableMonitoredItem everythingItem = CreateMonitoredItem(everything, telemetry);
+            using EventMonitoredItem highOnlyItem = CreateMonitoredItem(highOnly, telemetry);
+            using EventMonitoredItem everythingItem = CreateMonitoredItem(everything, telemetry);
 
             alarm.SetLimitState(systemContext, LimitAlarmStates.High);
             alarm.Retain!.Value = true;
@@ -818,11 +818,11 @@ namespace Opc.Ua.Server.Tests
             SystemContext systemContext = GetSystemContext(telemetry);
 
             // two clients with an equal High-only filter and one that wants every event.
-            using TestableMonitoredItem tracking = CreateMonitoredItem(
+            using EventMonitoredItem tracking = CreateMonitoredItem(
                 GetRetainEventFilter(GetHighOnlyFilter(), telemetry), telemetry, id: 11);
-            using TestableMonitoredItem fresh = CreateMonitoredItem(
+            using EventMonitoredItem fresh = CreateMonitoredItem(
                 GetRetainEventFilter(GetHighOnlyFilter(), telemetry), telemetry, id: 12);
-            using TestableMonitoredItem everything = CreateMonitoredItem(
+            using EventMonitoredItem everything = CreateMonitoredItem(
                 GetRetainEventFilter(new ContentFilter(), telemetry), telemetry, id: 13);
 
             var nodeManager = new Mock<IAsyncNodeManager>();
@@ -872,7 +872,7 @@ namespace Opc.Ua.Server.Tests
 
             SystemContext systemContext = GetSystemContext(telemetry);
             EventFilter highOnly = GetRetainEventFilter(GetHighOnlyFilter(), telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(highOnly, telemetry);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(highOnly, telemetry);
 
             alarm.SetLimitState(systemContext, LimitAlarmStates.High);
             alarm.Retain!.Value = true;
@@ -904,7 +904,7 @@ namespace Opc.Ua.Server.Tests
                 telemetry);
             SystemContext systemContext = GetSystemContext(telemetry);
             EventFilter highOnly = GetHighOnlyEventFilter(addClauses: true, telemetry);
-            using TestableMonitoredItem monitoredItem =
+            using EventMonitoredItem monitoredItem =
                 CreateMonitoredItem(highOnly, telemetry, queueSize: 2);
 
             alarm.SetLimitState(systemContext, LimitAlarmStates.High);
@@ -1006,7 +1006,7 @@ namespace Opc.Ua.Server.Tests
                 filterRetainValue: true,
                 telemetry: telemetry);
             SystemContext systemContext = GetSystemContext(telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(
                 GetRetainEventFilter(GetHighOnlyFilter(), telemetry),
                 telemetry);
 
@@ -1037,7 +1037,7 @@ namespace Opc.Ua.Server.Tests
                 filterRetainValue: true,
                 telemetry: telemetry);
             SystemContext systemContext = GetSystemContext(telemetry);
-            using TestableMonitoredItem monitoredItem = CreateMonitoredItem(
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(
                 GetRetainEventFilter(GetHighOnlyFilter(), telemetry),
                 telemetry);
 
@@ -1099,7 +1099,7 @@ namespace Opc.Ua.Server.Tests
         private static bool PublishRetainAt(MonitoredItem monitoredItem, int index)
         {
             var notifications = new Queue<QueuedEvent>();
-            _ = monitoredItem.Publish(new OperationContext(monitoredItem), notifications, 10);
+            _ = monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), notifications, 10);
 
             Assert.That(notifications, Has.Count.EqualTo(1));
             Assert.That(
@@ -1162,7 +1162,7 @@ namespace Opc.Ua.Server.Tests
         private static bool PublishRetain(MonitoredItem monitoredItem)
         {
             var notifications = new Queue<QueuedEvent>();
-            _ = monitoredItem.Publish(new OperationContext(monitoredItem), notifications, 10);
+            _ = monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), notifications, 10);
 
             Assert.That(notifications, Has.Count.EqualTo(1));
             QueuedEvent fields = notifications.Dequeue();
@@ -1194,7 +1194,7 @@ namespace Opc.Ua.Server.Tests
         /// Retain = false - the "Retain sent" column of Part 9 Table B.3.
         /// </summary>
         private void CanSendFilteredAlarm(
-            TestableMonitoredItem monitoredItem,
+            EventMonitoredItem monitoredItem,
             IFilterContext context,
             EventFilter filter,
             BaseObjectState alarm,
@@ -1459,13 +1459,13 @@ namespace Opc.Ua.Server.Tests
             return m_filterContext;
         }
 
-        private TestableMonitoredItem CreateMonitoredItem(
+        private EventMonitoredItem CreateMonitoredItem(
             MonitoringFilter filter,
             ITelemetryContext telemetry,
             uint queueSize = 10,
             uint id = 2)
         {
-            return new TestableMonitoredItem(
+            return new EventMonitoredItem(
                 CreateServer(telemetry),
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -1478,18 +1478,16 @@ namespace Opc.Ua.Server.Tests
                 3,
                 filter,
                 filter,
-                null!,
                 1000.0,
                 queueSize,
-                false,
-                1000);
+                false);
         }
 
-        private TestableMonitoredItem RestoreMonitoredItem(
+        private EventMonitoredItem RestoreMonitoredItem(
             IStoredMonitoredItem storedMonitoredItem,
             ITelemetryContext telemetry)
         {
-            return new TestableMonitoredItem(
+            return new EventMonitoredItem(
                 CreateServer(telemetry),
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -1516,78 +1514,31 @@ namespace Opc.Ua.Server.Tests
 
             return serverMock.Object;
         }
+    }
 
-        /// <summary>
-        /// Exposes the protected filtered retain evaluation so the suite does not have to
-        /// reach for it by reflection, where a signature change would compile cleanly and
-        /// only fail at run time.
-        /// </summary>
-        private sealed class TestableMonitoredItem : MonitoredItem
+    /// <summary>
+    /// Calls the internal filtered retain evaluation of an event item directly, so a
+    /// signature change fails the build instead of a reflection call at run time.
+    /// </summary>
+    internal static class FilterRetainTestExtensions
+    {
+        public static bool CanSendFilteredAlarmForTest(
+            this EventMonitoredItem item,
+            IFilterContext context,
+            EventFilter filter,
+            IFilterTarget instance)
         {
-            public TestableMonitoredItem(
-                IServerInternal server,
-                IAsyncNodeManager nodeManager,
-                object managerHandle,
-                uint subscriptionId,
-                uint id,
-                ReadValueId itemToMonitor,
-                DiagnosticsMasks diagnosticsMasks,
-                TimestampsToReturn timestampsToReturn,
-                MonitoringMode monitoringMode,
-                uint clientHandle,
-                MonitoringFilter originalFilter,
-                MonitoringFilter filterToUse,
-                Range range,
-                double samplingInterval,
-                uint queueSize,
-                bool discardOldest,
-                double sourceSamplingInterval)
-                : base(
-                    server,
-                    nodeManager,
-                    managerHandle,
-                    subscriptionId,
-                    id,
-                    itemToMonitor,
-                    diagnosticsMasks,
-                    timestampsToReturn,
-                    monitoringMode,
-                    clientHandle,
-                    originalFilter,
-                    filterToUse,
-                    range,
-                    samplingInterval,
-                    queueSize,
-                    discardOldest,
-                    sourceSamplingInterval)
-            {
-            }
+            return item.CanSendFilteredAlarm(context, filter, instance, out _);
+        }
 
-            public TestableMonitoredItem(
-                IServerInternal server,
-                IAsyncNodeManager nodeManager,
-                object managerHandle,
-                IStoredMonitoredItem storedMonitoredItem)
-                : base(server, nodeManager, managerHandle, storedMonitoredItem)
-            {
-            }
-
-            public bool CanSendFilteredAlarmForTest(
-                IFilterContext context,
-                EventFilter filter,
-                IFilterTarget instance)
-            {
-                return CanSendFilteredAlarm(context, filter, instance, out _);
-            }
-
-            public bool CanSendFilteredAlarmForTest(
-                IFilterContext context,
-                EventFilter filter,
-                IFilterTarget instance,
-                out bool overrideRetain)
-            {
-                return CanSendFilteredAlarm(context, filter, instance, out overrideRetain);
-            }
+        public static bool CanSendFilteredAlarmForTest(
+            this EventMonitoredItem item,
+            IFilterContext context,
+            EventFilter filter,
+            IFilterTarget instance,
+            out bool overrideRetain)
+        {
+            return item.CanSendFilteredAlarm(context, filter, instance, out overrideRetain);
         }
     }
 }

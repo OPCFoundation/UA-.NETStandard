@@ -905,7 +905,7 @@ namespace Opc.Ua.Server
                     m_timeProvider.GetUtcNow().UtcDateTime);
             }
 
-            if (item is MonitoredItem concreteItem)
+            if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? concreteItem))
             {
                 concreteItem.QueueValueIfCurrent(context, value, error, sourceEmission: sourceEmission);
             }

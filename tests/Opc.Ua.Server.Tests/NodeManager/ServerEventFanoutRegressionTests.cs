@@ -75,7 +75,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var occurrence = new BaseEventState(null);
                 occurrence.Initialize(manager.SystemContext, root, EventSeverity.Medium,
                     new LocalizedText("forwarded-before"));
-                ServiceResult permission = await manager.ValidateEventRolePermissionsAsync(item, occurrence)
+                ServiceResult permission = await manager.ValidateEventRolePermissionsAsync(item.AsEvent(), occurrence)
                     .ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(permission), Is.True, $"Event permission: {permission}");
                 await root.ReportEventAsync(manager.SystemContext, occurrence).ConfigureAwait(false);
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 Assert.That(item.ItemsInQueue, Is.EqualTo(1));
                 var notifications = new Queue<QueuedEvent>();
-                _ = item.Publish(context, notifications, 10);
+                _ = item.AsEvent().Publish(context, notifications, 10);
                 Assert.That(notifications, Has.Count.EqualTo(1));
                 Assert.That(notifications.Dequeue().EventFields[0].TryGetValue(out LocalizedText message), Is.True);
                 Assert.That(message.Text, Is.EqualTo("forwarded-before"));
@@ -133,7 +133,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await root.ReportEventAsync(manager.SystemContext, rejected).ConfigureAwait(false);
                     await monitored.WaitForPendingNotificationsAsync(CancellationToken.None)
                         .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                    _ = item.Publish(context, notifications, 10);
+                    _ = item.AsEvent().Publish(context, notifications, 10);
                     Assert.That(notifications, Is.Empty);
                 }
                 await drain.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -375,7 +375,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var occurrence = new BaseEventState(null);
                 occurrence.Initialize(manager.SystemContext, root, EventSeverity.Medium,
                     new LocalizedText("forwarded-before"));
-                ServiceResult permission = await manager.ValidateEventRolePermissionsAsync(item, occurrence)
+                ServiceResult permission = await manager.ValidateEventRolePermissionsAsync(item.AsEvent(), occurrence)
                     .ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(permission), Is.True, $"Event permission: {permission}");
                 await root.ReportEventAsync(manager.SystemContext, occurrence).ConfigureAwait(false);
@@ -387,7 +387,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     $"Event logs: {string.Join("; ", logs.Records.Select(record =>
                         record.Exception?.ToString() ?? record.Message))}");
                 var notifications = new Queue<QueuedEvent>();
-                _ = item.Publish(context, notifications, 10);
+                _ = item.AsEvent().Publish(context, notifications, 10);
                 Assert.That(notifications, Has.Count.EqualTo(1));
                 Assert.That(notifications.Dequeue().EventFields[0].TryGetValue(out LocalizedText message), Is.True);
                 Assert.That(message.Text, Is.EqualTo("forwarded-before"));
@@ -417,7 +417,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await root.ReportEventAsync(manager.SystemContext, rejected).ConfigureAwait(false);
                     await monitored.WaitForPendingNotificationsAsync(CancellationToken.None)
                         .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                    _ = item.Publish(context, notifications, 10);
+                    _ = item.AsEvent().Publish(context, notifications, 10);
                     Assert.That(notifications, Is.Empty);
                 }
                 await drain.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);

@@ -146,7 +146,7 @@ namespace Opc.Ua.Server.Tests.Programs
                 var deniedValues = new ConcurrentQueue<DataValue>();
                 var adminValues = new ConcurrentQueue<DataValue>();
                 await using var monitored = new MonitoredNode2(owner, server.Object, variable);
-                Mock<IDataChangeMonitoredItem2> denied = CreateDiagnosticReceiver(
+                Mock<ISampledDataChangeMonitoredItem> denied = CreateDiagnosticReceiver(
                     server.Object, 1, false, deniedValues);
                 monitored.Add(denied.Object);
                 monitored.Add(CreateDiagnosticReceiver(server.Object, 2, true, adminValues).Object);
@@ -192,7 +192,7 @@ namespace Opc.Ua.Server.Tests.Programs
         /// <summary>
         /// Models separate real-session identities with encrypted subscriber endpoints.
         /// </summary>
-        private static Mock<IDataChangeMonitoredItem2> CreateDiagnosticReceiver(
+        private static Mock<ISampledDataChangeMonitoredItem> CreateDiagnosticReceiver(
             IServerInternal server, uint id, bool securityAdmin, ConcurrentQueue<DataValue> values)
         {
             var identity = new RoleBasedIdentity(new UserIdentity("reader", [1]),
@@ -205,7 +205,7 @@ namespace Opc.Ua.Server.Tests.Programs
                 SecurityMode = MessageSecurityMode.SignAndEncrypt,
                 TransportProfileUri = Profiles.UaTcpTransport
             });
-            var item = new Mock<IDataChangeMonitoredItem2>();
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(id);
             item.SetupGet(value => value.Session).Returns(session.Object);
             item.SetupGet(value => value.EffectiveIdentity).Returns(identity);

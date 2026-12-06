@@ -322,7 +322,7 @@ namespace Opc.Ua.Server
                     queuedValue = sampledValue;
                     queuedError = readError;
                 }
-                if (item is MonitoredItem concreteItem)
+                if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? concreteItem))
                 {
                     concreteItem.QueueValueIfCurrent(context, queuedValue, queuedError, ignoreFilters: true);
                 }
@@ -385,17 +385,6 @@ namespace Opc.Ua.Server
                 m_maxQueueSize,
                 m_maxDurableQueueSize);
 
-            if (originalFilter is EventFilter)
-            {
-                // update limits for event filters.
-                if (revisedQueueSize == 0)
-                {
-                    revisedQueueSize = int.MaxValue;
-                }
-
-                samplingInterval = 0;
-            }
-
             // check if the queue size was not specified.
             if (revisedQueueSize == 0)
             {
@@ -403,7 +392,7 @@ namespace Opc.Ua.Server
             }
 
             // create monitored item.
-            var monitoredItem = new MonitoredItem(
+            var monitoredItem = new DataChangeMonitoredItem(
                 m_server,
                 m_nodeManager,
                 managerHandle,
@@ -420,7 +409,7 @@ namespace Opc.Ua.Server
                 samplingInterval,
                 revisedQueueSize,
                 itemToCreate.RequestedParameters.DiscardOldest,
-                originalFilter is EventFilter ? 0 : sourceSamplingInterval ?? minimumSamplingInterval,
+                sourceSamplingInterval ?? minimumSamplingInterval,
                 createDurable);
 
             // the node manager reads and queues the initial value after creating the
@@ -443,7 +432,7 @@ namespace Opc.Ua.Server
             IUserIdentity savedOwnerIdentity)
         {
             // create monitored item.
-            ISampledDataChangeMonitoredItem monitoredItem = new MonitoredItem(
+            ISampledDataChangeMonitoredItem monitoredItem = new DataChangeMonitoredItem(
                 m_server,
                 m_nodeManager,
                 managerHandle,
