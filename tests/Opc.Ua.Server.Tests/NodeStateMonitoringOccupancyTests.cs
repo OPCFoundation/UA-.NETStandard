@@ -63,7 +63,7 @@ namespace Opc.Ua.Server.Tests
             };
 
             (Mock<IAsyncNodeManager> nodeManagerMock, Mock<IServerInternal> serverMock) = CreateMinimalMocks();
-            Mock<IDataChangeMonitoredItem2> itemMock = CreateDataChangeItemMock(10u);
+            Mock<ISampledDataChangeMonitoredItem> itemMock = CreateDataChangeItemMock(10u);
 
             m_rows.Add(BuildRow("Before", node));
             Assert.That(node.OnStateChangedAsync, Is.Null, "OnStateChangedAsync must be null before monitoring.");
@@ -75,7 +75,7 @@ namespace Opc.Ua.Server.Tests
             m_rows.Add(BuildRow("DataChangeAdded", node));
             Assert.That(TotalBehaviorNonNull(node), Is.EqualTo(1));
             Assert.That(node.OnStateChangedAsync, Is.Not.Null,
-                "MonitoredNode2.Add(IDataChangeMonitoredItem2) must install OnStateChangedAsync.");
+                "MonitoredNode2.Add(ISampledDataChangeMonitoredItem) must install OnStateChangedAsync.");
             Assert.That(node.OnReportEventAsync, Is.Null,
                 "OnReportEventAsync must remain null for data-change-only monitoring.");
 
@@ -136,7 +136,7 @@ namespace Opc.Ua.Server.Tests
             };
 
             (Mock<IAsyncNodeManager> nodeManagerMock, Mock<IServerInternal> serverMock) = CreateMinimalMocks();
-            Mock<IDataChangeMonitoredItem2> dataItemMock = CreateDataChangeItemMock(30u);
+            Mock<ISampledDataChangeMonitoredItem> dataItemMock = CreateDataChangeItemMock(30u);
             Mock<IEventMonitoredItem> eventItemMock = CreateEventItemMock(31u);
 
             using var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
@@ -182,7 +182,7 @@ namespace Opc.Ua.Server.Tests
             LocalizedText descriptionBefore = node.Description;
 
             (Mock<IAsyncNodeManager> nodeManagerMock, Mock<IServerInternal> serverMock) = CreateMinimalMocks();
-            Mock<IDataChangeMonitoredItem2> itemMock = CreateDataChangeItemMock(40u);
+            Mock<ISampledDataChangeMonitoredItem> itemMock = CreateDataChangeItemMock(40u);
 
             using var monitoredNode = new MonitoredNode2(nodeManagerMock.Object, serverMock.Object, node);
             monitoredNode.Add(itemMock.Object);
@@ -231,9 +231,9 @@ namespace Opc.Ua.Server.Tests
             return (new Mock<IAsyncNodeManager>(), new Mock<IServerInternal>());
         }
 
-        private static Mock<IDataChangeMonitoredItem2> CreateDataChangeItemMock(uint id)
+        private static Mock<ISampledDataChangeMonitoredItem> CreateDataChangeItemMock(uint id)
         {
-            var mock = new Mock<IDataChangeMonitoredItem2>();
+            var mock = new Mock<ISampledDataChangeMonitoredItem>();
             mock.Setup(m => m.Id).Returns(id);
             return mock;
         }

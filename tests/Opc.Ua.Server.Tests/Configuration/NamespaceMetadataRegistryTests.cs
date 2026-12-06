@@ -1439,7 +1439,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Creates an independent subscriber retaining its own endpoint and received values.
         /// </summary>
-        private static Mock<IDataChangeMonitoredItem2> CreateNamespaceReceiver(
+        private static Mock<ISampledDataChangeMonitoredItem> CreateNamespaceReceiver(
             uint id, MessageSecurityMode mode, ConcurrentQueue<DataValue> values)
         {
             var identity = new Mock<IUserIdentity>();
@@ -1452,7 +1452,7 @@ namespace Opc.Ua.Server.Tests
                 SecurityMode = mode,
                 TransportProfileUri = Profiles.UaTcpTransport
             });
-            var item = new Mock<IDataChangeMonitoredItem2>();
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(id);
             item.SetupGet(value => value.Session).Returns(session.Object);
             item.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);

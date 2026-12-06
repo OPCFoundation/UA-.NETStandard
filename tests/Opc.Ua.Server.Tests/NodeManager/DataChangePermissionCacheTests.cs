@@ -365,7 +365,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             private readonly Mock<IServerInternal> m_server;
             private readonly MonitoredItemQueueFactory m_queues;
-            private readonly Mock<IDataChangeMonitoredItem2> m_item = new();
+            private readonly Mock<ISampledDataChangeMonitoredItem> m_item = new();
             private readonly List<StatusCode> m_statuses = [];
             private readonly Lock m_statusesLock = new();
             private readonly IUserIdentity m_identity;

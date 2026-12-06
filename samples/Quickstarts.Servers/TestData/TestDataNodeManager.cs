@@ -442,7 +442,7 @@ namespace TestData
         /// </summary>
         private static bool SystemScanRequired(
             MonitoredNode2 monitoredNode,
-            IDataChangeMonitoredItem2 monitoredItem)
+            ISampledDataChangeMonitoredItem monitoredItem)
         {
             // ingore other types of monitored items.
             if (monitoredItem == null)

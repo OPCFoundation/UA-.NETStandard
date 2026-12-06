@@ -173,7 +173,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
                     }
                 };
                 var delivered = new TaskCompletionSource<DataValue>(TaskCreationOptions.RunContinuationsAsynchronously);
-                Mock<IDataChangeMonitoredItem2> item = DatasetSecurityItem(1, variable, operation, () => delivered);
+                Mock<ISampledDataChangeMonitoredItem> item = DatasetSecurityItem(1, variable, operation, () => delivered);
                 await using var monitored = new MonitoredNode2(owner, server.Object, variable);
                 monitored.Add(item.Object);
                 Task publication = binding.RefreshAsync(reporter).AsTask();
@@ -259,11 +259,11 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 var lateDelivery = new TaskCompletionSource<DataValue>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
-                Mock<IDataChangeMonitoredItem2> deniedItem = DatasetSecurityItem(
+                Mock<ISampledDataChangeMonitoredItem> deniedItem = DatasetSecurityItem(
                     1, variable, deniedOperation, () => deniedDelivery);
-                Mock<IDataChangeMonitoredItem2> allowedItem = DatasetSecurityItem(
+                Mock<ISampledDataChangeMonitoredItem> allowedItem = DatasetSecurityItem(
                     2, variable, allowedOperation, () => allowedDelivery);
-                Mock<IDataChangeMonitoredItem2> lateItem = DatasetSecurityItem(
+                Mock<ISampledDataChangeMonitoredItem> lateItem = DatasetSecurityItem(
                     3, variable, lateOperation, () => lateDelivery);
                 await using var monitored = new MonitoredNode2(owner, server.Object, variable);
                 monitored.Add(deniedItem.Object);
@@ -292,11 +292,11 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
                 }
                 AssertDatasetSecurityValue(updated[2], storage, member, revision);
                 Assert.That(deniedItem.Invocations.Count(value =>
-                    value.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue)), Is.EqualTo(2));
+                    value.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)), Is.EqualTo(2));
                 Assert.That(allowedItem.Invocations.Count(value =>
-                    value.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue)), Is.EqualTo(2));
+                    value.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)), Is.EqualTo(2));
                 Assert.That(lateItem.Invocations.Count(value =>
-                    value.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue)), Is.EqualTo(1));
+                    value.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)), Is.EqualTo(1));
             }
         }
 
@@ -682,8 +682,8 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             string member,
             int revision)
         {
-            Assert.That(created, Is.InstanceOf<MonitoredItem>());
-            var item = (MonitoredItem)created!;
+            Assert.That(created, Is.InstanceOf<DataChangeMonitoredItem>());
+            var item = (DataChangeMonitoredItem)created!;
             var subscription = new Mock<ISubscription>();
             subscription.SetupGet(value => value.Session).Returns(operation.Session);
             subscription.SetupGet(value => value.EffectiveIdentity).Returns(operation.UserIdentity);
@@ -698,13 +698,13 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
         /// <summary>
         /// Records the actual subscriber-specific deliveries produced by MonitoredNode2.
         /// </summary>
-        private static Mock<IDataChangeMonitoredItem2> DatasetSecurityItem(
+        private static Mock<ISampledDataChangeMonitoredItem> DatasetSecurityItem(
             uint id,
             BaseVariableState variable,
             OperationContext operation,
             Func<TaskCompletionSource<DataValue>> delivery)
         {
-            var item = new Mock<IDataChangeMonitoredItem2>();
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(id);
             item.SetupGet(value => value.NodeId).Returns(variable.NodeId);
             item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);

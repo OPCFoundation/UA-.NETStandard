@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace Opc.Ua.Server
 {
-    public partial class MonitoredItem
+    public sealed partial class DataChangeMonitoredItem
     {
         /// <inheritdoc/>
         public ValueTask WaitForValuePublicationAsync(
@@ -46,7 +46,6 @@ namespace Opc.Ua.Server
                         return;
                     }
                     if (AttributeId != Attributes.Value ||
-                        (MonitoredItemType & MonitoredItemTypeMask.DataChange) == 0 ||
                         AggregateFilter != null ||
                         m_subscription is not Subscription subscription)
                     {

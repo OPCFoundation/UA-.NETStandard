@@ -1357,7 +1357,7 @@ namespace Opc.Ua.Server.Tests
         public async Task DeleteMonitoredItemsAsyncDetachedItemReturnsGoodAsync()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             var itemsToDelete = new List<IMonitoredItem> { item };
             var errors = new List<ServiceResult> { ServiceResult.Good };
 
@@ -1455,7 +1455,7 @@ namespace Opc.Ua.Server.Tests
         public async Task ModifyMonitoredItemsAsyncDetachedItemUpdatesParametersAndKeepsBadDataAsync()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
             Assert.That(item.IsReadyToPublish, Is.True);
             var request = new MonitoredItemModifyRequest
@@ -1500,7 +1500,7 @@ namespace Opc.Ua.Server.Tests
         public async Task ModifyMonitoredItemsAsyncDetachedItemNegativeIntervalUsesPublishingIntervalAsync()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             var subscription = new Mock<ISubscription>();
             subscription.SetupGet(value => value.PublishingInterval).Returns(750);
             item.SubscriptionCallback = subscription.Object;
@@ -1536,7 +1536,7 @@ namespace Opc.Ua.Server.Tests
         public async Task ModifyMonitoredItemsAsyncDetachedItemWithFilterReportsUnsupportedFilterAsync()
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
             var request = new MonitoredItemModifyRequest
             {
@@ -1586,7 +1586,7 @@ namespace Opc.Ua.Server.Tests
                 Value = new Variant(new ExtensionObject(euRange))
             });
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem(
+            using var item = CreateDetachedMonitoredItem(
                 managerHandle: new NodeHandle(variable.NodeId, variable));
             ((IMonitoredItemGenerationBinding)item).Invalidate(terminal: false);
 
@@ -1674,7 +1674,7 @@ namespace Opc.Ua.Server.Tests
         public async Task SetMonitoringModeAsyncUnboundItemReportsOnlyConfirmedNodeLossAsync(bool lost)
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem(MonitoringMode.Disabled);
+            using var item = CreateDetachedMonitoredItem(MonitoringMode.Disabled);
             var binding = (IMonitoredItemGenerationBinding)item;
             if (lost)
             {
@@ -1746,7 +1746,7 @@ namespace Opc.Ua.Server.Tests
         public async Task TransferMonitoredItemsAsyncUnboundItemReportsOnlyConfirmedNodeLossAsync(bool lost)
         {
             using MasterNodeManager sut = CreateMasterNodeManager();
-            using MonitoredItem item = CreateDetachedMonitoredItem();
+            using var item = CreateDetachedMonitoredItem();
             var binding = (IMonitoredItemGenerationBinding)item;
             if (lost)
             {
@@ -1851,8 +1851,8 @@ namespace Opc.Ua.Server.Tests
                 m_server.CurrentInstance,
                 m_fixture.Config,
                 additionalAsyncManagers: [owner.Object, laterOwner.Object]);
-            using MonitoredItem item = CreateMonitoredItem(owner.Object, sourceSession.Object, 2, 3, 42);
-            using MonitoredItem laterItem = CreateMonitoredItem(laterOwner.Object, sourceSession.Object, 4, 5, 84);
+            using var item = CreateMonitoredItem(owner.Object, sourceSession.Object, 2, 3, 42);
+            using DataChangeMonitoredItem laterItem = CreateMonitoredItem(laterOwner.Object, sourceSession.Object, 4, 5, 84);
 
             var failedErrors = new List<ServiceResult> { null!, null! };
             using var failedContext = new OperationContext(destinationSession.Object, DiagnosticsMasks.None);
@@ -1957,8 +1957,8 @@ namespace Opc.Ua.Server.Tests
                 m_server.CurrentInstance,
                 m_fixture.Config,
                 additionalAsyncManagers: [firstOwner.Object, secondOwner.Object]);
-            using MonitoredItem firstItem = CreateMonitoredItem(firstOwner.Object, sourceSession.Object, 6, 7, 126);
-            using MonitoredItem secondItem = CreateMonitoredItem(secondOwner.Object, sourceSession.Object, 8, 9, 168);
+            using DataChangeMonitoredItem firstItem = CreateMonitoredItem(firstOwner.Object, sourceSession.Object, 6, 7, 126);
+            using DataChangeMonitoredItem secondItem = CreateMonitoredItem(secondOwner.Object, sourceSession.Object, 8, 9, 168);
             var errors = new List<ServiceResult> { null!, null! };
 
             await sut.TransferMonitoredItemsAsync(
@@ -2004,11 +2004,11 @@ namespace Opc.Ua.Server.Tests
                 });
         }
 
-        private MonitoredItem CreateDetachedMonitoredItem(
+        private DataChangeMonitoredItem CreateDetachedMonitoredItem(
             MonitoringMode monitoringMode = MonitoringMode.Reporting,
             NodeHandle? managerHandle = null)
         {
-            var monitoredItem = new MonitoredItem(
+            var monitoredItem = new DataChangeMonitoredItem(
                 m_server.CurrentInstance,
                 new Mock<IAsyncNodeManager>().Object,
                 managerHandle ?? new NodeHandle(),
@@ -2034,14 +2034,14 @@ namespace Opc.Ua.Server.Tests
             return monitoredItem;
         }
 
-        private MonitoredItem CreateMonitoredItem(
+        private DataChangeMonitoredItem CreateMonitoredItem(
             IAsyncNodeManager nodeManager,
             ISession session,
             uint id,
             uint clientHandle,
             int value)
         {
-            var monitoredItem = new MonitoredItem(
+            var monitoredItem = new DataChangeMonitoredItem(
                 m_server.CurrentInstance,
                 nodeManager,
                 new NodeHandle(),
@@ -2076,7 +2076,7 @@ namespace Opc.Ua.Server.Tests
             var notifications = new Queue<MonitoredItemNotification>();
             var diagnostics = new Queue<DiagnosticInfo>();
             using var context = new OperationContext(item);
-            item.Publish(
+            item.AsData().Publish(
                 context,
                 notifications,
                 diagnostics,

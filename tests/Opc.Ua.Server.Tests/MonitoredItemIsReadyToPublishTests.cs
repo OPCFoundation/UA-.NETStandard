@@ -20,7 +20,7 @@ namespace Opc.Ua.Server.Tests
         public void IsReadyToPublish_NotReady_ReturnsFalse()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry);
 
             // Default state: not ready
             Assert.That(item.IsReadyToPublish, Is.False);
@@ -30,10 +30,10 @@ namespace Opc.Ua.Server.Tests
         public void IsReadyToPublish_Ready_ReturnsTrue()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry);
 
             // Queue a value to make it ready
-            item.QueueValue(new DataValue(new Variant(1)), null);
+            item.AsData().QueueValue(new DataValue(new Variant(1)), null);
 
             Assert.That(item.IsReadyToPublish, Is.True);
         }
@@ -42,8 +42,8 @@ namespace Opc.Ua.Server.Tests
         public void IsReadyToPublish_Disabled_ReturnsFalse()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry);
-            item.QueueValue(new DataValue(new Variant(1)), null);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry);
+            item.AsData().QueueValue(new DataValue(new Variant(1)), null);
 
             item.SetMonitoringMode(MonitoringMode.Disabled);
 
@@ -54,8 +54,8 @@ namespace Opc.Ua.Server.Tests
         public void IsReadyToPublish_SamplingMode_ReturnsFalse()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry);
-            item.QueueValue(new DataValue(new Variant(1)), null);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry);
+            item.AsData().QueueValue(new DataValue(new Variant(1)), null);
 
             item.SetMonitoringMode(MonitoringMode.Sampling);
 
@@ -66,8 +66,8 @@ namespace Opc.Ua.Server.Tests
         public void IsReadyToPublish_SamplingModeWithTrigger_ReturnsTrue()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry);
-            item.QueueValue(new DataValue(new Variant(1)), null);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry);
+            item.AsData().QueueValue(new DataValue(new Variant(1)), null);
             item.SetMonitoringMode(MonitoringMode.Sampling);
 
             // Triggering requires m_readyToPublish to be true, which it is after QueueValue
@@ -104,7 +104,7 @@ namespace Opc.Ua.Server.Tests
                 AggregateConfiguration = new AggregateConfiguration()
             };
 
-            using MonitoredItem item = CreateMonitoredItem(
+            using DataChangeMonitoredItem item = CreateMonitoredItem(
                 telemetry,
                 filterToUse: filter,
                 serverMock: serverMockWrapper);
@@ -120,10 +120,10 @@ namespace Opc.Ua.Server.Tests
 
             // Create item with sourceSamplingInterval = 0
             // logic: if (m_sourceSamplingInterval == 0) { check timestamp }
-            using MonitoredItem item = CreateMonitoredItem(telemetry, sourceSamplingInterval: 0);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry, sourceSamplingInterval: 0);
 
             // First queue a value so m_readyToPublish = true
-            item.QueueValue(new DataValue(new Variant(1)), null);
+            item.AsData().QueueValue(new DataValue(new Variant(1)), null);
 
             // Set a large sampling interval so m_nextSamplingTime is in future
             item.SetSamplingInterval(5000);
@@ -136,9 +136,9 @@ namespace Opc.Ua.Server.Tests
         public void IsReadyToPublish_WaitSourceSamplingInterval_Expired_ReturnsTrue()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem item = CreateMonitoredItem(telemetry, sourceSamplingInterval: 0);
+            using DataChangeMonitoredItem item = CreateMonitoredItem(telemetry, sourceSamplingInterval: 0);
 
-            item.QueueValue(new DataValue(new Variant(1)), null);
+            item.AsData().QueueValue(new DataValue(new Variant(1)), null);
 
             // Set sampling interval to 0.
             // Logic: m_nextSamplingTime = 0.
@@ -187,7 +187,7 @@ namespace Opc.Ua.Server.Tests
             return new ServerMockWrapper { Mock = serverMock, QueueFactory = queueFactory };
         }
 
-        private static MonitoredItem CreateMonitoredItem(
+        private static DataChangeMonitoredItem CreateMonitoredItem(
             ITelemetryContext telemetry,
             double samplingInterval = 1000.0,
             double sourceSamplingInterval = 1000,
@@ -204,7 +204,7 @@ namespace Opc.Ua.Server.Tests
             // Create ReadValueId with NodeId for aggregation
             var readValueId = new ReadValueId { NodeId = new NodeId(1) };
 
-            return new MonitoredItem(
+            return new DataChangeMonitoredItem(
                 serverMock.Mock.Object,
                 nodeMangerMock.Object,
                 null!,           // managerHandle

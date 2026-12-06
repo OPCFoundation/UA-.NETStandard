@@ -67,7 +67,7 @@ namespace Opc.Ua.Server.Tests
                     AggregateConfiguration = new AggregateConfiguration(),
                     PrimeInitialValue = false
                 };
-                using var item = new MonitoredItem(
+                using var item = new DataChangeMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     null!,
@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests
                     AggregateConfiguration = new AggregateConfiguration(),
                     PrimeInitialValue = false
                 };
-                using var item = new MonitoredItem(
+                using var item = new DataChangeMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     null!,

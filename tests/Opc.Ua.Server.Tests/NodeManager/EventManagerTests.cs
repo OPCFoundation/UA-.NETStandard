@@ -295,7 +295,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             for (int ii = 0; ii < 3; ii++)
             {
-                ((MonitoredItem)item).QueueEvent(new EventFieldList
+                ((MonitoredItem)item).AsEvent().QueueEvent(new EventFieldList
                 {
                     ClientHandle = 42,
                     EventFields = [new Variant("event" + ii)]
@@ -303,7 +303,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             var notifications = new Queue<QueuedEvent>();
-            ((MonitoredItem)item).Publish(NewContext(), notifications, 100);
+            ((MonitoredItem)item).AsEvent().Publish(NewContext(), notifications, 100);
 
             // an overflowing queue would drop events and append an
             // EventQueueOverflowEvent, so compare the exact payloads.
@@ -374,7 +374,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             for (int ii = 1; ii < 3; ii++)
             {
-                item.QueueEvent(new EventFieldList
+                item.AsEvent().QueueEvent(new EventFieldList
                 {
                     ClientHandle = 42,
                     EventFields = [new Variant("event" + ii)]
@@ -382,7 +382,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             var notifications = new Queue<QueuedEvent>();
-            item.Publish(NewContext(), notifications, 100);
+            item.AsEvent().Publish(NewContext(), notifications, 100);
 
             Assert.That(
                 notifications.Select(n => n.EventFields[0].GetString()),

@@ -104,11 +104,11 @@ namespace Opc.Ua.Server.Tests
             ];
 
             MonitoredNode2 monitoredNode = CreateMonitoredNode(serverNode, splitEvents);
-            var shared = new List<MonitoredItem>();
-            var alone = new List<MonitoredItem>();
+            var shared = new List<EventMonitoredItem>();
+            var alone = new List<EventMonitoredItem>();
             for (int ii = 0; ii < specs.Length; ii++)
             {
-                MonitoredItem item = CreateItem((uint)(ii + 1), specs[ii].Filter(), specs[ii].Locales);
+                EventMonitoredItem item = CreateItem((uint)(ii + 1), specs[ii].Filter(), specs[ii].Locales);
                 monitoredNode.Add((IEventMonitoredItem)item);
                 shared.Add(item);
                 alone.Add(CreateItem((uint)(ii + 1), specs[ii].Filter(), specs[ii].Locales));
@@ -119,7 +119,7 @@ namespace Opc.Ua.Server.Tests
                 InstanceStateSnapshot snapshot = CreateEvent(severity);
                 await monitoredNode.OnReportEventAsync(m_systemContext, monitoredNode.Node, snapshot)
                     .ConfigureAwait(false);
-                foreach (MonitoredItem item in alone)
+                foreach (EventMonitoredItem item in alone)
                 {
                     item.QueueEvent(snapshot);
                 }
@@ -171,24 +171,28 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// An item type that overrides how events are queued sees every event and still
-        /// gets the fields of per item evaluation.
+        /// Interface-only event providers receive each event and evaluate their own fields.
         /// </summary>
         [Test]
-        public async Task DerivedItemThatOverridesQueueEventSeesEveryEventAsync()
+        public async Task InterfaceEventProvidersSeeEveryEventAsync()
         {
             MonitoredNode2 monitoredNode = CreateMonitoredNode(true);
-            var derived = new List<CountingMonitoredItem>();
+            var providers = new List<Mock<IEventMonitoredItem>>();
+            var providerItems = new List<EventMonitoredItem>();
             for (uint ii = 1; ii <= 3; ii++)
             {
-                var item = new CountingMonitoredItem(this, ii, CreateFilter(SelectA(), 500));
-                m_disposables.Add(item);
-                monitoredNode.Add((IEventMonitoredItem)item);
-                derived.Add(item);
+                EventMonitoredItem item = CreateItem(ii, CreateFilter(SelectA(), 500), null);
+                var provider = new Mock<IEventMonitoredItem>();
+                provider.SetupGet(value => value.Id).Returns(ii);
+                provider.Setup(value => value.QueueEvent(It.IsAny<IFilterTarget>()))
+                    .Callback<IFilterTarget>(item.QueueEvent);
+                monitoredNode.Add(provider.Object);
+                providers.Add(provider);
+                providerItems.Add(item);
             }
-            MonitoredItem plain = CreateItem(4, CreateFilter(SelectA(), 500), null);
+            EventMonitoredItem plain = CreateItem(4, CreateFilter(SelectA(), 500), null);
             monitoredNode.Add((IEventMonitoredItem)plain);
-            MonitoredItem alone = CreateItem(5, CreateFilter(SelectA(), 500), null);
+            EventMonitoredItem alone = CreateItem(5, CreateFilter(SelectA(), 500), null);
 
             for (int ii = 0; ii < 2; ii++)
             {
@@ -201,7 +205,7 @@ namespace Opc.Ua.Server.Tests
 
             List<QueuedEvent> expected = Publish(alone);
             Assert.That(expected, Has.Count.EqualTo(2));
-            foreach (MonitoredItem item in derived.Cast<MonitoredItem>().Append(plain))
+            foreach (EventMonitoredItem item in providerItems.Append(plain))
             {
                 List<QueuedEvent> actual = Publish(item);
                 Assert.That(actual, Has.Count.EqualTo(2));
@@ -212,11 +216,14 @@ namespace Opc.Ua.Server.Tests
                         Is.EqualTo(expected[jj].EventFields.ToArray()));
                 }
             }
-            Assert.That(derived.Select(item => item.Queued), Is.All.EqualTo(2));
+            foreach (Mock<IEventMonitoredItem> provider in providers)
+            {
+                provider.Verify(value => value.QueueEvent(It.IsAny<IFilterTarget>()), Times.Exactly(2));
+            }
         }
 
         /// <summary>
-        /// Event consumers carry admission into virtual queues without installing an ambient source.
+        /// Event consumers carry admission through authorization without installing an ambient source.
         /// </summary>
         [TestCase(false, false)]
         [TestCase(true, false)]
@@ -224,24 +231,30 @@ namespace Opc.Ua.Server.Tests
         public async Task EventDeliveryKeepsItsAdmissionWithoutAmbientSourceAsync(bool serverNode, bool rebind)
         {
             MonitoredNode2 monitored = CreateMonitoredNode(serverNode);
-            var item = new CountingMonitoredItem(
-                this, 1, CreateFilter(SelectA(), null), monitored.NodeManager, monitored.Node.NodeId);
+            EventMonitoredItem item = CreateCountedItem(
+                1, CreateFilter(SelectA(), null), monitored.NodeManager, monitored.Node.NodeId);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([monitored.NodeManager]);
-            bool ambientDuringQueue = false;
-            item.BeforeQueue = _ =>
-            {
-                ambientDuringQueue = NodeManager.DeterministicServerMock.HasImplicitEventSource(
-                    m_server, monitored.NodeManager);
-                NodeManagerGeneration generation = master.Generations.GetOrCreate(monitored.NodeManager);
-                generation.Gate.Retire();
-                if (rebind)
+            bool ambientDuringAuthorization = false;
+            int authorizationCalls = 0;
+            Mock.Get(monitored.NodeManager).Setup(manager => manager.ValidateEventRolePermissionsAsync(
+                    It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
+                .Returns((IEventMonitoredItem _, IFilterTarget _, CancellationToken _) =>
                 {
-                    NodeManagerGeneration replacement = master.Generations.CreateReplacement(
-                        generation, new Mock<IAsyncNodeManager>().Object);
-                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
-                }
-            };
+                    authorizationCalls++;
+                    ambientDuringAuthorization = NodeManager.DeterministicServerMock.HasImplicitEventSource(
+                        m_server, monitored.NodeManager);
+                    NodeManagerGeneration generation = master.Generations.GetOrCreate(monitored.NodeManager);
+                    generation.Gate.Retire();
+                    if (rebind)
+                    {
+                        NodeManagerGeneration replacement = master.Generations.CreateReplacement(
+                            generation, new Mock<IAsyncNodeManager>().Object);
+                        ((IMonitoredItemGenerationBinding)item).BindSource(
+                            replacement.NodeManager, new NodeHandle());
+                    }
+                    return new ValueTask<ServiceResult>(ServiceResult.Good);
+                });
             monitored.Add((IEventMonitoredItem)item);
 
             await monitored.OnReportEventAsync(m_systemContext, monitored.Node, CreateEvent(EventSeverity.High))
@@ -250,8 +263,8 @@ namespace Opc.Ua.Server.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(ambientDuringQueue, Is.False);
-                Assert.That(item.Queued, Is.EqualTo(1));
+                Assert.That(ambientDuringAuthorization, Is.False);
+                Assert.That(authorizationCalls, Is.EqualTo(1));
                 Assert.That(Publish(item), Has.Count.EqualTo(rebind ? 0 : 1));
                 Assert.That(master.Generations.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
             });
@@ -271,7 +284,7 @@ namespace Opc.Ua.Server.Tests
                 "urn:tests:root-event-source");
             MonitoredNode2 monitored = CreateMonitoredNode(true);
             using MasterNodeManager master = CreateMaster([source, monitored.NodeManager]);
-            var item = new CountingMonitoredItem(this, 1, CreateFilter(SelectA(), null), monitored.NodeManager);
+            var item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
             monitored.Add((IEventMonitoredItem)item);
             var root = new BaseObjectState(null)
@@ -319,7 +332,7 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(ambient, Is.False);
-                Assert.That(item.Queued, Is.EqualTo(1));
+                Assert.That(item.ItemsInQueue, Is.EqualTo(1));
                 Assert.That(Publish(item), Has.Count.EqualTo(1));
                 Assert.That(generation.Gate.ActiveCount, Is.Zero);
             });
@@ -335,8 +348,7 @@ namespace Opc.Ua.Server.Tests
         {
             var source = new Mock<IAsyncNodeManager>();
             MonitoredNode2 monitored = CreateMonitoredNode(true);
-            var item = new CountingMonitoredItem(
-                this, 1, CreateFilter(SelectA(), 500), monitored.NodeManager);
+            var item = CreateCountedItem(1, CreateFilter(SelectA(), 500), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
             NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
@@ -377,8 +389,6 @@ namespace Opc.Ua.Server.Tests
             {
                 Assert.That(ambient, Is.False);
                 Assert.That(Publish(item), Has.Count.EqualTo(2));
-                Assert.That(item.OneArgumentCalls, Is.EqualTo(1));
-                Assert.That(item.Queued, Is.EqualTo(3));
                 Assert.That(escaped.Id, Is.EqualTo(item.Id));
                 Assert.That(escaped.ManagerHandle, Is.SameAs(item.ManagerHandle));
                 Assert.That(escaped.NodeManager, Is.SameAs(item.NodeManager));
@@ -394,7 +404,7 @@ namespace Opc.Ua.Server.Tests
         {
             var source = new Mock<IAsyncNodeManager>();
             MonitoredNode2 monitored = CreateMonitoredNode(true);
-            var item = new CountingMonitoredItem(this, 1, CreateFilter(SelectA(), null), monitored.NodeManager);
+            var item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
             NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
@@ -429,7 +439,6 @@ namespace Opc.Ua.Server.Tests
             {
                 Assert.That(nextCallbackRan, Is.True);
                 Assert.That(Publish(item), Has.Count.EqualTo(2));
-                Assert.That(item.Queued, Is.EqualTo(2));
                 Assert.That(generation.Gate.ActiveCount, Is.Zero);
             });
         }
@@ -444,7 +453,7 @@ namespace Opc.Ua.Server.Tests
             var foreign = new Mock<IAsyncNodeManager>();
             using MasterNodeManager master = CreateMaster([owner.Object, foreign.Object]);
             IEventMonitoredItem item;
-            CountingMonitoredItem? concrete = null;
+            EventMonitoredItem? concrete = null;
             Mock<IEventMonitoredItem>? external = null;
             if (provider)
             {
@@ -455,8 +464,7 @@ namespace Opc.Ua.Server.Tests
             }
             else
             {
-                concrete = new CountingMonitoredItem(
-                    this, 1, CreateFilter(SelectA(), null), owner.Object, new NodeId("ordinary", 1));
+                concrete = CreateCountedItem(1, CreateFilter(SelectA(), null), owner.Object, new NodeId("ordinary", 1));
                 m_disposables.Add(concrete);
                 item = concrete;
             }
@@ -492,7 +500,7 @@ namespace Opc.Ua.Server.Tests
             }
             else
             {
-                Assert.That(concrete!.Queued, Is.EqualTo(2));
+                Assert.That(concrete!.ItemsInQueue, Is.EqualTo(2));
                 Assert.That(Publish(concrete), Has.Count.EqualTo(2));
             }
             Assert.That(master.Generations.GetOrCreate(owner.Object).Gate.ActiveCount, Is.Zero);
@@ -507,7 +515,7 @@ namespace Opc.Ua.Server.Tests
         public async Task RefreshTargetRejectsChangedAuthorizationAsync(bool transfer)
         {
             MonitoredNode2 monitored = CreateMonitoredNode(true);
-            var item = new CountingMonitoredItem(this, 1, CreateFilter(SelectA(), null), monitored.NodeManager);
+            var item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
             var session = new Mock<ISession>();
             bool stale = false;
@@ -546,112 +554,10 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(attempted, Is.True);
-                Assert.That(item.Queued, Is.EqualTo(1));
+                Assert.That(item.ItemsInQueue, Is.EqualTo(1));
                 Assert.That(Publish(item), Has.Count.EqualTo(1));
                 Assert.That(master.Generations.GetOrCreate(monitored.NodeManager).Gate.ActiveCount, Is.Zero);
             });
-        }
-
-        /// <summary>
-        /// An overridable delivery cannot lend its source admission to another item's nested queue call.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void AdmittedVirtualEventCallCannotLendItsSourceToAnotherItem(bool preselectedFields)
-        {
-            InstanceStateSnapshot snapshot = CreateEvent(EventSeverity.High);
-            EventFilter filter = CreateFilter(SelectA(), null);
-            MonitoredItem reference = CreateItem(3, filter, null);
-            reference.QueueEvent(snapshot);
-            QueuedEvent fields = Publish(reference)[0];
-            var source = new Mock<IAsyncNodeManager>();
-            var unrelatedSource = new Mock<IAsyncNodeManager>();
-            var parent = new CountingMonitoredItem(this, 1, filter, source.Object);
-            var nested = new CountingMonitoredItem(this, 2, filter, unrelatedSource.Object);
-            m_disposables.Add(parent);
-            m_disposables.Add(nested);
-            parent.BeforeQueue = instance =>
-            {
-                if (preselectedFields)
-                {
-                    nested.QueueEvent(fields);
-                }
-                else
-                {
-                    nested.QueueEvent(instance);
-                }
-            };
-            using MasterNodeManager master = CreateMaster([source.Object, unrelatedSource.Object]);
-            Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                m_server, source.Object, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
-            using (admission)
-            {
-                master.Generations.GetOrCreate(source.Object).Gate.Retire();
-                master.Generations.GetOrCreate(unrelatedSource.Object).Gate.Retire();
-
-                parent.QueueSharedEvent(snapshot, parent.GetSharedEventFilterKey()!,
-                    new MonitoredItem.SharedEventEvaluation(), admission?.Generation);
-            }
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(Publish(parent), Has.Count.EqualTo(1));
-                Assert.That(Publish(nested), Is.Empty);
-            });
-        }
-
-        /// <summary>
-        /// Independent work with a captured execution context cannot borrow an item's in-progress delivery.
-        /// </summary>
-        [Test]
-        public async Task EscapedQueueCallCannotBorrowAnotherThreadsItemAdmissionAsync()
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            using var release = new ManualResetEventSlim();
-            InstanceStateSnapshot snapshot = CreateEvent(EventSeverity.High);
-            EventFilter filter = CreateFilter(SelectA(), null);
-            MonitoredItem reference = CreateItem(2, filter, null);
-            reference.QueueEvent(snapshot);
-            QueuedEvent fields = Publish(reference)[0];
-            var source = new Mock<IAsyncNodeManager>();
-            var item = new CountingMonitoredItem(this, 1, filter, source.Object);
-            m_disposables.Add(item);
-            using MasterNodeManager master = CreateMaster([source.Object]);
-            var entered = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
-            item.BeforeQueue = _ =>
-            {
-                entered.TrySetResult(Task.Run(() => item.QueueEvent(fields)));
-                if (!release.Wait(TimeSpan.FromSeconds(30)))
-                {
-                    throw new TimeoutException("The admitted virtual delivery was not released.");
-                }
-            };
-            Task delivery = Task.Run(() =>
-            {
-                Assert.That(MasterNodeManager.TryCaptureSourceEmission(
-                    m_server, source.Object, out MasterNodeManager.SourceEmissionAdmission? admission), Is.True);
-                using (admission)
-                {
-                    master.Generations.GetOrCreate(source.Object).Gate.Retire();
-                    item.QueueSharedEvent(snapshot, item.GetSharedEventFilterKey()!,
-                        new MonitoredItem.SharedEventEvaluation(), admission?.Generation);
-                }
-            });
-            Task? escaped = null;
-            try
-            {
-                escaped = await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                await escaped.WaitAsync(timeout.Token).ConfigureAwait(false);
-                Assert.That(delivery.IsCompleted, Is.False,
-                    "The unrelated queue call must return without waiting for the admitted item's lock.");
-            }
-            finally
-            {
-                release.Set();
-                await Task.WhenAll(delivery, escaped ?? Task.CompletedTask)
-                    .WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            }
-            Assert.That(Publish(item), Has.Count.EqualTo(1));
         }
 
         /// <summary>
@@ -663,10 +569,10 @@ namespace Opc.Ua.Server.Tests
         {
             MonitoredNode2 monitoredNode = CreateMonitoredNode(true);
             string[] locales = ["de-DE"];
-            MonitoredItem changing = CreateItemWithLocales(1, CreateFilter(SelectA(), null), () => locales);
-            MonitoredItem staying = CreateItem(2, CreateFilter(SelectA(), null), ["de-DE"]);
-            monitoredNode.Add((IEventMonitoredItem)changing);
-            monitoredNode.Add((IEventMonitoredItem)staying);
+            EventMonitoredItem changing = CreateItemWithLocales(1, CreateFilter(SelectA(), null), () => locales);
+            EventMonitoredItem staying = CreateItem(2, CreateFilter(SelectA(), null), ["de-DE"]);
+            monitoredNode.Add(changing);
+            monitoredNode.Add(staying);
 
             await monitoredNode.OnReportEventAsync(
                 m_systemContext, monitoredNode.Node, CreateEvent(EventSeverity.High)).ConfigureAwait(false);
@@ -724,15 +630,15 @@ namespace Opc.Ua.Server.Tests
                 items.Add(item);
             }
 
-            var representatives = new List<MonitoredItem.SharedEventFilterKey>();
+            var representatives = new List<EventMonitoredItem.SharedEventFilterKey>();
             for (int ii = 0; ii < 3; ii++)
             {
                 await monitoredNode.OnReportEventAsync(
                     m_systemContext, monitoredNode.Node, CreateEvent(EventSeverity.High)).ConfigureAwait(false);
                 await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
 
-                MonitoredItem.SharedEventFilterKey[] keys =
-                    [.. items.Select(item => item.GetSharedEventFilterKey()!)];
+                EventMonitoredItem.SharedEventFilterKey[] keys =
+                    [.. items.Select(item => item.AsEvent().GetSharedEventFilterKey()!)];
                 for (int jj = 1; jj < keys.Length; jj++)
                 {
                     Assert.That(keys[jj].Filter, Is.Not.SameAs(keys[0].Filter), "equal, not shared filters");
@@ -758,13 +664,13 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void KeysCompareFiltersAndLocalesByValue()
         {
-            var key = new MonitoredItem.SharedEventFilterKey(CreateFilter(SelectA(), 500), ["de-DE", "en-US"]);
+            var key = new EventMonitoredItem.SharedEventFilterKey(CreateFilter(SelectA(), 500), ["de-DE", "en-US"]);
 
-            var equal = new MonitoredItem.SharedEventFilterKey(CreateFilter(SelectA(), 500), ["de-DE", "en-US"]);
+            var equal = new EventMonitoredItem.SharedEventFilterKey(CreateFilter(SelectA(), 500), ["de-DE", "en-US"]);
             Assert.That(key, Is.EqualTo(equal));
             Assert.That(key.GetHashCode(), Is.EqualTo(equal.GetHashCode()));
 
-            MonitoredItem.SharedEventFilterKey[] different =
+            EventMonitoredItem.SharedEventFilterKey[] different =
             [
                 new(CreateFilter(SelectA(), 500), null),
                 new(CreateFilter(SelectA(), 500), []),
@@ -773,13 +679,13 @@ namespace Opc.Ua.Server.Tests
                 new(CreateFilter(SelectA(), 600), ["de-DE", "en-US"]),
                 new(CreateFilter(SelectB(), 500), ["de-DE", "en-US"])
             ];
-            foreach (MonitoredItem.SharedEventFilterKey other in different)
+            foreach (EventMonitoredItem.SharedEventFilterKey other in different)
             {
                 Assert.That(key, Is.Not.EqualTo(other));
                 Assert.That(other, Is.Not.EqualTo(key));
             }
 
-            var noLocales = new MonitoredItem.SharedEventFilterKey(CreateFilter(SelectA(), 500), null);
+            var noLocales = new EventMonitoredItem.SharedEventFilterKey(CreateFilter(SelectA(), 500), null);
             Assert.That(noLocales, Is.EqualTo(different[0]));
         }
 
@@ -791,17 +697,17 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ItemThatNoLongerMatchesTheGroupEvaluatesTheEventItself()
         {
-            MonitoredItem other = CreateItem(1, CreateFilter(SelectB(), null), null);
+            var other = CreateItem(1, CreateFilter(SelectB(), null), null);
             MonitoredItem item = CreateItem(2, CreateFilter(SelectA(), null), null);
-            MonitoredItem alone = CreateItem(3, CreateFilter(SelectA(), null), null);
-            MonitoredItem.SharedEventFilterKey otherKey = other.GetSharedEventFilterKey()!;
-            var evaluation = new MonitoredItem.SharedEventEvaluation();
+            var alone = CreateItem(3, CreateFilter(SelectA(), null), null);
+            EventMonitoredItem.SharedEventFilterKey otherKey = other.AsEvent().GetSharedEventFilterKey()!;
+            var evaluation = new EventMonitoredItem.SharedEventEvaluation();
             InstanceStateSnapshot snapshot = CreateEvent(EventSeverity.High);
 
             // the evaluation now holds the fields of the other item's select clauses.
-            other.QueueSharedEvent(snapshot, otherKey, evaluation);
-            item.QueueSharedEvent(snapshot, otherKey, evaluation);
-            alone.QueueEvent(snapshot);
+            other.AsEvent().QueueSharedEvent(snapshot, otherKey, evaluation);
+            item.AsEvent().QueueSharedEvent(snapshot, otherKey, evaluation);
+            alone.AsEvent().QueueEvent(snapshot);
 
             List<QueuedEvent> expected = Publish(alone);
             List<QueuedEvent> actual = Publish(item);
@@ -818,7 +724,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void LookedUpKeysAdoptTheRepresentativeOfTheHeldKey()
         {
-            MonitoredItem.SharedEventFilterKey[] keys =
+            EventMonitoredItem.SharedEventFilterKey[] keys =
             [
                 new(CreateFilter(SelectA(), 500), null),
                 new(CreateFilter(SelectA(), 500), null),
@@ -827,7 +733,7 @@ namespace Opc.Ua.Server.Tests
 
             foreach (int[] order in new[] { new[] { 0, 1, 2 }, new[] { 2, 0, 1 }, new[] { 1, 2, 0 } })
             {
-                var groups = new Dictionary<MonitoredItem.SharedEventFilterKey, int>();
+                var groups = new Dictionary<EventMonitoredItem.SharedEventFilterKey, int>();
                 foreach (int index in order)
                 {
                     if (!groups.TryGetValue(keys[index], out int count))
@@ -853,7 +759,7 @@ namespace Opc.Ua.Server.Tests
         private static List<QueuedEvent> Publish(MonitoredItem item)
         {
             var notifications = new Queue<QueuedEvent>();
-            _ = item.Publish(new OperationContext(item), notifications, 100);
+            _ = item.AsEvent().Publish(new OperationContext(item), notifications, 100);
             return [.. notifications];
         }
 
@@ -865,7 +771,7 @@ namespace Opc.Ua.Server.Tests
                 null,
                 RequestType.Publish,
                 RequestLifetime.None);
-            _ = item.Publish(context, notifications, 100);
+            _ = item.AsEvent().Publish(context, notifications, 100);
             return [.. notifications];
         }
 
@@ -1005,14 +911,14 @@ namespace Opc.Ua.Server.Tests
             return monitoredNode;
         }
 
-        private MonitoredItem CreateItem(uint id, EventFilter filter, string[]? locales)
+        private EventMonitoredItem CreateItem(uint id, EventFilter filter, string[]? locales)
         {
             return CreateItemWithLocales(id, filter, locales == null ? null : () => locales);
         }
 
-        private MonitoredItem CreateItemWithLocales(uint id, EventFilter filter, Func<string[]>? locales)
+        private EventMonitoredItem CreateItemWithLocales(uint id, EventFilter filter, Func<string[]>? locales)
         {
-            var item = new MonitoredItem(
+            var item = TestMonitoredItems.CreateEvent(
                 m_server,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -1189,67 +1095,30 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// An item that overrides how events are queued and hands them on to the base class.
+        /// Creates an event item whose queue the test counts.
         /// </summary>
-        private sealed class CountingMonitoredItem : MonitoredItem
+        private EventMonitoredItem CreateCountedItem(
+            uint id,
+            EventFilter filter,
+            IAsyncNodeManager? nodeManager = null,
+            NodeId nodeId = default)
         {
-            private int m_queued;
-
-            public CountingMonitoredItem(
-                SharedEventEvaluationTests fixture,
-                uint id,
-                EventFilter filter,
-                IAsyncNodeManager? nodeManager = null,
-                NodeId nodeId = default)
-                : base(
-                    fixture.m_server,
-                    nodeManager ?? new Mock<IAsyncNodeManager>().Object,
-                    null!,
-                    1,
-                    id,
-                    EventItemToMonitor(nodeId),
-                    DiagnosticsMasks.All,
-                    TimestampsToReturn.Server,
-                    MonitoringMode.Reporting,
-                    id + 100,
-                    filter,
-                    filter,
-                    null,
-                    1000.0,
-                    100,
-                    true,
-                    1000)
-            {
-            }
-
-            public int Queued => Volatile.Read(ref m_queued);
-
-            /// <summary>
-            /// Gets the number of calls through the one-argument virtual queue entry point.
-            /// </summary>
-            public int OneArgumentCalls => Volatile.Read(ref m_oneArgumentCalls);
-
-            /// <summary>
-            /// Gets or sets the nested call exercised before forwarding to the base queue implementation.
-            /// </summary>
-            public Action<IFilterTarget>? BeforeQueue { get; set; }
-
-            /// <inheritdoc/>
-            public override void QueueEvent(IFilterTarget instance)
-            {
-                Interlocked.Increment(ref m_oneArgumentCalls);
-                base.QueueEvent(instance);
-            }
-
-            public override void QueueEvent(IFilterTarget instance, bool bypassFilter)
-            {
-                Interlocked.Increment(ref m_queued);
-                BeforeQueue?.Invoke(instance);
-                base.QueueEvent(instance, bypassFilter);
-            }
-
-            /// <summary>The one-argument virtual entry count.</summary>
-            private int m_oneArgumentCalls;
+            return new EventMonitoredItem(
+                m_server,
+                nodeManager ?? new Mock<IAsyncNodeManager>().Object,
+                null!,
+                1,
+                id,
+                EventItemToMonitor(nodeId),
+                DiagnosticsMasks.All,
+                TimestampsToReturn.Server,
+                MonitoringMode.Reporting,
+                id + 100,
+                filter,
+                filter,
+                1000.0,
+                100,
+                true);
         }
     }
 }
