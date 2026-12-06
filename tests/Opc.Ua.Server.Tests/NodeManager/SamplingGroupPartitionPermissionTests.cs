@@ -357,6 +357,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 OperationContext context,
                 double maxAge,
                 ArrayOf<ReadValueId> nodesToRead,
+                NodeOperationState[] states,
                 IList<DataValue> values,
                 IList<ServiceResult> errors,
                 CancellationToken cancellationToken = default)
@@ -366,7 +367,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
                 }
-                await base.ReadAsync(context, maxAge, nodesToRead, values, errors, cancellationToken)
+                await base.ReadAsync(context, maxAge, nodesToRead, states, values, errors, cancellationToken)
                     .ConfigureAwait(false);
             }
 

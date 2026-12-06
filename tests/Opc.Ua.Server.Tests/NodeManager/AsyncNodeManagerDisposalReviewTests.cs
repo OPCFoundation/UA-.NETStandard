@@ -401,6 +401,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             protected override async ValueTask WriteAsync(
                 ServerSystemContext context,
                 ArrayOf<WriteValue> nodesToWrite,
+                NodeOperationState[] states,
                 IList<ServiceResult> errors,
                 List<NodeHandle> nodesToValidate,
                 IDictionary<NodeId, NodeState> cache,

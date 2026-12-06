@@ -46,14 +46,17 @@ namespace Opc.Ua.Server
         ///    - removes timestamps from the DataValue if the client does not want them.
         /// </para>
         /// <para>
-        /// The node manager must ignore ReadValueId with the Processed flag set to true.
-        /// The node manager must set the Processed flag for any ReadValueId that it processes.
+        /// The node manager must ignore the operations whose <see cref="NodeOperationState.Processed"/>
+        /// flag is set in <paramref name="states"/> and must set the flag for every operation that it
+        /// processes. The state of the operation at index ii is states[ii]. The array can be longer
+        /// than the request: ignore the elements past the last operation.
         /// </para>
         /// </remarks>
         ValueTask ReadAsync(
             OperationContext context,
             double maxAge,
             ArrayOf<ReadValueId> nodesToRead,
+            NodeOperationState[] states,
             IList<DataValue> values,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default);
@@ -69,11 +72,14 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// Each node manager should only process node ids that it recognizes. If it processes a value it
-        /// must set the Processed flag in the WriteValue structure.
+        /// must set the <see cref="NodeOperationState.Processed"/> flag of the operation in
+        /// <paramref name="states"/>, and ignore the operations whose flag is already set. The array can
+        /// be longer than the request: ignore the elements past the last operation.
         /// </remarks>
         ValueTask WriteAsync(
             OperationContext context,
             ArrayOf<WriteValue> nodesToWrite,
+            NodeOperationState[] states,
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default);
     }

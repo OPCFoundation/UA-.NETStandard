@@ -316,7 +316,7 @@ namespace MemoryBuffer
                 return Decide(MonitoredItemCreateDecision.Refuse(StatusCodes.BadFilterNotAllowed));
             }
 
-            if (!itemToMonitor.ParsedIndexRange.IsNull)
+            if (!string.IsNullOrEmpty(itemToMonitor.IndexRange))
             {
                 return Decide(MonitoredItemCreateDecision.Refuse(StatusCodes.BadIndexRangeInvalid));
             }

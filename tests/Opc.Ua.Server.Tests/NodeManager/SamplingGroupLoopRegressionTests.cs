@@ -41,10 +41,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     server, [manager.Object]);
                 manager.Setup(value => value.ReadAsync(
                     It.IsAny<OperationContext>(), It.IsAny<double>(), It.IsAny<ArrayOf<ReadValueId>>(),
+                    It.IsAny<NodeOperationState[]>(),
                     It.IsAny<IList<DataValue>>(), It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
+                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
+                        IList<DataValue>,
                         IList<ServiceResult>, CancellationToken>(
-                        (_, _, _, values, _, _) => new ValueTask(ReadAsync(values)));
+                        (_, _, _, _, values, _, _) => new ValueTask(ReadAsync(values)));
                 manager.Setup(value => value.ValidateRolePermissionsAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
                     It.IsAny<CancellationToken>()))
@@ -149,12 +151,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
+                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
+                        IList<DataValue>,
                         IList<ServiceResult>, CancellationToken>(
-                        (_, _, _, values, _, ct) => new ValueTask(
+                        (_, _, _, _, values, _, ct) => new ValueTask(
                             ReadAsync(values, ct, Interlocked.Increment(ref reads) > 1)));
                 nodeManager
                     .Setup(m => m.ValidateRolePermissionsAsync(
@@ -227,12 +231,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
+                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, NodeOperationState[],
+                        IList<DataValue>,
                         IList<ServiceResult>, CancellationToken>(
-                        (_, _, _, _, _, ct) => new ValueTask(ReadAsync(ct)));
+                        (_, _, _, _, _, _, ct) => new ValueTask(ReadAsync(ct)));
 
                 using OperationContext context = CreateContext();
                 var group = new SamplingGroup(
@@ -296,6 +302,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
@@ -395,6 +402,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
@@ -651,8 +659,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             item.Setup(m => m.GetReadValueId()).Returns(() => new ReadValueId
             {
                 NodeId = new NodeId(id, 1),
-                AttributeId = Attributes.Value,
-                Handle = handle
+                AttributeId = Attributes.Value
             });
             return item;
         }

@@ -235,7 +235,7 @@ namespace Opc.Ua.Server
         private static int GetTypeMask(ReadValueId itemToMonitor)
         {
             int typeMask = MonitoredItemTypeMask.Events;
-            if (itemToMonitor != null && itemToMonitor.NodeId == Objects.Server)
+            if (itemToMonitor.NodeId == Objects.Server)
             {
                 typeMask |= MonitoredItemTypeMask.AllEvents;
             }

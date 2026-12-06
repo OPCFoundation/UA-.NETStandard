@@ -243,7 +243,6 @@ namespace Opc.Ua.Server
                 using OperationContext context = MonitoredReadAuthorization.CreateContext(
                     item,
                     DiagnosticsMasks.OperationAll);
-                ReadValueId readValueId = item.GetReadValueId();
                 DataValue sampledValue = default;
                 ServiceResult? readError = null;
                 ServiceResult permission = await m_nodeManager.ValidateRolePermissionsAsync(
@@ -264,9 +263,9 @@ namespace Opc.Ua.Server
                 {
                     (readError, sampledValue) = await source.ReadAttributeAsync(
                         new ServerSystemContext(m_server, context),
-                        readValueId.AttributeId,
-                        readValueId.ParsedIndexRange,
-                        readValueId.DataEncoding,
+                        item.AttributeId,
+                        item.IndexRange,
+                        item.DataEncoding,
                         new DataValue(default, StatusCodes.Good, DateTime.MinValue,
                             m_timeProvider.GetUtcNow().UtcDateTime),
                         cancellationToken).ConfigureAwait(false);

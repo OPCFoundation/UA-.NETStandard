@@ -191,18 +191,20 @@ namespace Opc.Ua.Server.Tests
                         It.IsAny<OperationContext>(),
                         It.IsAny<double>(),
                         It.IsAny<ArrayOf<ReadValueId>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<DataValue>>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((OperationContext context, double maxAge, ArrayOf<ReadValueId> nodesToRead,
-                        IList<DataValue> values, IList<ServiceResult> errors, CancellationToken ct) =>
+                        NodeOperationState[] states, IList<DataValue> values, IList<ServiceResult> errors,
+                        CancellationToken ct) =>
                     {
                         Interlocked.Increment(ref m_readCalls);
                         for (int ii = 0; ii < nodesToRead.Count; ii++)
                         {
-                            if (!nodesToRead[ii].Processed && nodesToRead[ii].NodeId.NamespaceIndex == NamespaceIndex)
+                            if (!states[ii].Processed && nodesToRead[ii].NodeId.NamespaceIndex == NamespaceIndex)
                             {
-                                nodesToRead[ii].Processed = true;
+                                states[ii].Processed = true;
                                 values[ii] = new DataValue(new Variant(tag));
                                 errors[ii] = ServiceResult.Good;
                             }
@@ -212,17 +214,18 @@ namespace Opc.Ua.Server.Tests
                 mock.Setup(m => m.WriteAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<ArrayOf<WriteValue>>(),
+                        It.IsAny<NodeOperationState[]>(),
                         It.IsAny<IList<ServiceResult>>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((OperationContext context, ArrayOf<WriteValue> nodesToWrite,
-                        IList<ServiceResult> errors, CancellationToken ct) =>
+                        NodeOperationState[] states, IList<ServiceResult> errors, CancellationToken ct) =>
                     {
                         Interlocked.Increment(ref m_writeCalls);
                         for (int ii = 0; ii < nodesToWrite.Count; ii++)
                         {
-                            if (!nodesToWrite[ii].Processed && nodesToWrite[ii].NodeId.NamespaceIndex == NamespaceIndex)
+                            if (!states[ii].Processed && nodesToWrite[ii].NodeId.NamespaceIndex == NamespaceIndex)
                             {
-                                nodesToWrite[ii].Processed = true;
+                                states[ii].Processed = true;
                                 errors[ii] = ServiceResult.Good;
                             }
                         }

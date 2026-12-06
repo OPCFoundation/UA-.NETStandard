@@ -231,7 +231,9 @@ namespace Opc.Ua.Server.Tests
                     DeadbandType = (uint)DeadbandType.None
                 });
                 MonitoredItemCreateRequest displayName = ValueItem(TagId(4), 2);
-                displayName.ItemToMonitor.AttributeId = Attributes.DisplayName;
+                ReadValueId displayNameItem = displayName.ItemToMonitor;
+                displayNameItem.AttributeId = Attributes.DisplayName;
+                displayName.ItemToMonitor = displayNameItem;
 
                 CreateMonitoredItemsResponse created = await CreateItemsAsync(
                     subscriptionId, filtered, displayName).ConfigureAwait(false);

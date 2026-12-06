@@ -128,7 +128,7 @@ namespace Opc.Ua.Server
                 MonitoredItemTypeMask.DataChange)
         {
             m_indexRange = itemToMonitor.IndexRange;
-            m_parsedIndexRange = itemToMonitor.ParsedIndexRange;
+            m_parsedIndexRange = ParseIndexRange(itemToMonitor.IndexRange);
             DataEncoding = itemToMonitor.DataEncoding;
             AlwaysReportUpdates = false;
 
@@ -621,26 +621,35 @@ namespace Opc.Ua.Server
         public bool AlwaysReportUpdates { get; set; }
 
         /// <summary>
-        /// Returns a description of the item being monitored.
+        /// Returns a description of the item being monitored. The parsed index range is
+        /// <see cref="IndexRange"/> and the handle is <see cref="MonitoredItem.ManagerHandle"/>.
         /// </summary>
         public ReadValueId GetReadValueId()
         {
             lock (m_lock)
             {
-                var readValueId = new ReadValueId
+                return new ReadValueId
                 {
                     NodeId = NodeId,
                     AttributeId = AttributeId,
                     IndexRange = m_indexRange,
-                    ParsedIndexRange = m_parsedIndexRange,
                     DataEncoding = DataEncoding
                 };
-                if (ManagerHandle is { } handle)
-                {
-                    readValueId.Handle = handle;
-                }
-                return readValueId;
             }
+        }
+
+        /// <summary>
+        /// Parses the index range of the item to monitor, which the node manager validated
+        /// before it created the item; an invalid range yields the empty range.
+        /// </summary>
+        private static NumericRange ParseIndexRange(string? indexRange)
+        {
+            if (string.IsNullOrEmpty(indexRange) ||
+                ServiceResult.IsBad(NumericRange.Validate(indexRange!, out NumericRange range)))
+            {
+                return default;
+            }
+            return range;
         }
 
         /// <summary>

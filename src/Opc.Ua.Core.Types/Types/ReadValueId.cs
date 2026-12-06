@@ -8,35 +8,39 @@ namespace Opc.Ua
     /// <summary>
     /// The description of a value to read.
     /// </summary>
-    public partial class ReadValueId
+    /// <remarks>
+    /// <see cref="ReadValueId"/> is a value type: it holds only the fields
+    /// sent on the wire. A server keeps the per-operation processing state
+    /// (node handle, processed flag, parsed index range) in a separate array
+    /// (see <c>Opc.Ua.Server.NodeOperationState</c>).
+    /// </remarks>
+    public partial struct ReadValueId
     {
-        /// <summary>
-        /// A handle assigned to the item during processing.
-        /// </summary>
-        public object Handle { get; set; }
-
-        /// <summary>
-        /// Whether the value has been processed.
-        /// </summary>
-        public bool Processed { get; set; }
-
-        /// <summary>
-        /// Stores the parsed form of the index range parameter.
-        /// </summary>
-        public NumericRange ParsedIndexRange { get; set; }
-
         /// <summary>
         /// Validates a read value id parameter.
         /// </summary>
-        public static ServiceResult? Validate(ReadValueId valueId)
+        /// <param name="valueId">The value to validate.</param>
+        /// <returns><c>null</c> if the value is valid, otherwise the error.</returns>
+        public static ServiceResult? Validate(in ReadValueId valueId)
         {
-            // check for null structure.
-            if (valueId == null)
-            {
-                return StatusCodes.BadStructureMissing;
-            }
+            return Validate(valueId, out _);
+        }
 
-            // null node ids are always invalid.
+        /// <summary>
+        /// Validates a read value id parameter and parses its index range.
+        /// </summary>
+        /// <param name="valueId">The value to validate.</param>
+        /// <param name="parsedIndexRange">The parsed index range, or the
+        /// empty range when none is specified or the value is invalid.</param>
+        /// <returns><c>null</c> if the value is valid, otherwise the error.</returns>
+        public static ServiceResult? Validate(
+            in ReadValueId valueId,
+            out NumericRange parsedIndexRange)
+        {
+            parsedIndexRange = default;
+
+            // null node ids are always invalid. A default (missing) element
+            // has a null node id too.
             if (valueId.NodeId.IsNull)
             {
                 return StatusCodes.BadNodeIdInvalid;
@@ -62,24 +66,19 @@ namespace Opc.Ua
                 }
             }
 
-            // initialize as empty.
-            valueId.ParsedIndexRange = default;
-
             // parse the index range if specified.
-            if (!string.IsNullOrEmpty(valueId.IndexRange))
+            string? indexRange = valueId.IndexRange;
+            if (!string.IsNullOrEmpty(indexRange))
             {
                 try
                 {
-                    valueId.ParsedIndexRange = NumericRange.Parse(valueId.IndexRange!); // IndexRange property re-read after IsNullOrEmpty
+                    parsedIndexRange = NumericRange.Parse(indexRange!);
                 }
                 catch (Exception e)
                 {
+                    parsedIndexRange = default;
                     return ServiceResult.Create(e, StatusCodes.BadIndexRangeInvalid, string.Empty);
                 }
-            }
-            else
-            {
-                valueId.ParsedIndexRange = default;
             }
 
             // passed basic validation.
