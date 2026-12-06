@@ -226,79 +226,61 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Called when a client gets the monitored items of a subscription.
         /// </summary>
-        protected ServiceResult OnGetMonitoredItems(
-            ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        protected ValueTask<GetMonitoredItemsMethodStateResult> OnGetMonitoredItems(
+            NodeCallbackContext context,
+            GetMonitoredItemsMethodState method,
+            NodeId objectId,
+            uint subscriptionId)
         {
-            if (inputArguments.Count != 1)
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
-            if (!inputArguments[0].TryGetValue(out uint subscriptionId))
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
             if (!Server.SubscriptionManager.TryGetSubscription(subscriptionId, out ISubscription? subscription))
             {
-                return StatusCodes.BadSubscriptionIdInvalid;
+                return new ValueTask<GetMonitoredItemsMethodStateResult>(StatusCodes.BadSubscriptionIdInvalid);
             }
 
-            if (context is not ISessionSystemContext session ||
+            if (context.SessionId is not NodeId sessionId ||
                 subscription.SessionId.IsNull ||
-                !subscription.SessionId.Equals(session.SessionId))
+                !subscription.SessionId.Equals(sessionId))
             {
                 // user tries to access subscription of different session
-                return StatusCodes.BadUserAccessDenied;
+                return new ValueTask<GetMonitoredItemsMethodStateResult>(StatusCodes.BadUserAccessDenied);
             }
 
             subscription.GetMonitoredItems(
                 out ArrayOf<uint> serverHandles,
                 out ArrayOf<uint> clientHandles);
 
-            outputArguments[0] = serverHandles;
-            outputArguments[1] = clientHandles;
-
-            return ServiceResult.Good;
+            return new ValueTask<GetMonitoredItemsMethodStateResult>(
+                new GetMonitoredItemsMethodStateResult
+                {
+                    ServerHandles = serverHandles,
+                    ClientHandles = clientHandles
+                });
         }
 
         /// <summary>
         /// Called when a client initiates resending of all data monitored items in a Subscription.
         /// </summary>
-        protected ServiceResult OnResendData(
-            ISystemContext context,
-            MethodState method,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments)
+        protected ValueTask<ResendDataMethodStateResult> OnResendData(
+            NodeCallbackContext context,
+            ResendDataMethodState method,
+            NodeId objectId,
+            uint subscriptionId)
         {
-            if (inputArguments.Count != 1)
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
-            if (!inputArguments[0].TryGetValue(out uint subscriptionId))
-            {
-                return StatusCodes.BadInvalidArgument;
-            }
-
             if (!Server.SubscriptionManager.TryGetSubscription(subscriptionId, out ISubscription? subscription))
             {
-                return StatusCodes.BadSubscriptionIdInvalid;
+                return new ValueTask<ResendDataMethodStateResult>(StatusCodes.BadSubscriptionIdInvalid);
             }
 
-            if (context is not ServerSystemContext session ||
+            if (context.SystemContext is not ServerSystemContext session ||
                 (subscription.SessionId != null! && !subscription.SessionId.Equals(session.SessionId)))
             {
                 // user tries to access subscription of different session
-                return StatusCodes.BadUserAccessDenied;
+                return new ValueTask<ResendDataMethodStateResult>(StatusCodes.BadUserAccessDenied);
             }
 
             subscription.ResendData(session.OperationContext!);
 
-            return ServiceResult.Good;
+            return new ValueTask<ResendDataMethodStateResult>(ServiceResult.Good);
         }
 
         /// <summary>
@@ -575,31 +557,45 @@ namespace Opc.Ua.Server
                 {
                     var activeNode = (ConditionRefreshMethodState)passiveMethod;
 
-                    activeNode.OnCall = OnConditionRefresh;
+                    activeNode.OnCall = (c, m, o, subscriptionId) =>
+                        new ValueTask<ConditionRefreshMethodStateResult>(OnConditionRefresh(c.SystemContext, m, o, subscriptionId));
                 }
                 else if (passiveMethod.NodeId == MethodIds.ConditionType_ConditionRefresh2)
                 {
                     var activeNode = (ConditionRefresh2MethodState)passiveMethod;
 
-                    activeNode.OnCall = OnConditionRefresh2;
+                    activeNode.OnCall = (c, m, o, subscriptionId, monitoredItemId) =>
+                        new ValueTask<ConditionRefresh2MethodStateResult>(
+                            OnConditionRefresh2(c.SystemContext, m, o, subscriptionId, monitoredItemId));
                 }
                 else if (passiveMethod.NodeId == MethodIds.Server_SetSubscriptionDurable)
                 {
                     var activeNode = (SetSubscriptionDurableMethodState)passiveMethod;
                     if (m_durableSubscriptionsEnabled)
                     {
-                        activeNode.OnCall = OnSetSubscriptionDurable;
+                        activeNode.OnCall = (c, m, o, subscriptionId, lifetimeInHours) =>
+                        {
+                            uint revisedLifetimeInHours = 0;
+                            ServiceResult result = OnSetSubscriptionDurable(
+                                c.SystemContext, m, o, subscriptionId, lifetimeInHours, ref revisedLifetimeInHours);
+                            return new ValueTask<SetSubscriptionDurableMethodStateResult>(
+                                new SetSubscriptionDurableMethodStateResult
+                                {
+                                    ServiceResult = result,
+                                    RevisedLifetimeInHours = revisedLifetimeInHours
+                                });
+                        };
                     }
                 }
                 else if (passiveMethod.NodeId == MethodIds.Server_GetMonitoredItems)
                 {
                     var activeNode = (GetMonitoredItemsMethodState)passiveMethod;
-                    activeNode.OnCallMethod = OnGetMonitoredItems;
+                    activeNode.OnCall = OnGetMonitoredItems;
                 }
                 else if (passiveMethod.NodeId == MethodIds.Server_ResendData)
                 {
                     var activeNode = (ResendDataMethodState)passiveMethod;
-                    activeNode.OnCallMethod = OnResendData;
+                    activeNode.OnCall = OnResendData;
                 }
 
                 return predefinedNode;

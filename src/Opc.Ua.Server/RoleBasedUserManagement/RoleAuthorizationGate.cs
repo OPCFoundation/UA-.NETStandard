@@ -108,7 +108,7 @@ namespace Opc.Ua.Server
         private static SecureChannelContext? GetChannelContext(ISystemContext? context)
         {
             // The OPC UA Server hands a SessionSystemContext (concretely a
-            // ServerSystemContext) to method-state OnCallAsync delegates.
+            // ServerSystemContext) to method-state OnCall delegates.
             // Match both base classes defensively so the
             // gate works whether the caller is the server-side method
             // dispatcher (SessionSystemContext) or a fluent address-space

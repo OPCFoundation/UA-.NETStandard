@@ -61,7 +61,7 @@ namespace Opc.Ua.PlasticsRubber.Server
             m_binding = new PlasticsRubberMethodBinding(node, context, accessPolicy);
             if (node.SendJobList != null)
             {
-                node.SendJobList.OnCallAsync = async (call, method, target, jobs, ct) =>
+                node.SendJobList.OnCall = async (call, method, target, jobs) =>
                     new SendJobListMethodStateResult
                     {
                         ServiceResult = await m_binding.ExecuteAsync(
@@ -71,13 +71,13 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 ValidateJobs(jobs, maximumJobs);
                                 return provider.SendJobsAsync(request, jobs, token);
                             },
-                            ct).ConfigureAwait(false)
+                            call.CancellationToken).ConfigureAwait(false)
                     };
                 m_binding.Track(node.SendJobList);
             }
             if (node.SendCyclicJobList != null)
             {
-                node.SendCyclicJobList.OnCallAsync = async (call, method, target, jobs, ct) =>
+                node.SendCyclicJobList.OnCall = async (call, method, target, jobs) =>
                     new SendCyclicJobListMethodStateResult
                     {
                         ServiceResult = await m_binding.ExecuteAsync(
@@ -97,7 +97,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 }
                                 return provider.SendCyclicJobsAsync(request, jobs, token);
                             },
-                            ct).ConfigureAwait(false)
+                            call.CancellationToken).ConfigureAwait(false)
                     };
                 m_binding.Track(node.SendCyclicJobList);
             }

@@ -228,12 +228,12 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
                 });
             await using var binding = new StartDeviceBinding(node, m_context, provider.Object, AllowAccess());
             MethodState start = node.StartRequest!;
-            GenericMethodCalledEventHandler2Async handler = start.OnCallMethod2Async!;
+            MethodCallHandler handler = start.OnCall!;
             Task<ServiceResult> active = handler(
-                m_context, start, node.NodeId, [], [], CancellationToken.None).AsTask();
+                new NodeCallbackContext(m_context), new MethodCall(start, node.NodeId, [], [])).AsTask();
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             Task<ServiceResult> queued = handler(
-                m_context, start, node.NodeId, [], [], CancellationToken.None).AsTask();
+                new NodeCallbackContext(m_context), new MethodCall(start, node.NodeId, [], [])).AsTask();
 
             Task firstDisposal = binding.DisposeAsync().AsTask();
             Task secondDisposal = binding.DisposeAsync().AsTask();
@@ -257,8 +257,9 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             var provider = new Mock<IStartDeviceProvider>(MockBehavior.Strict);
             await using var binding = new StartDeviceBinding(node, m_context, provider.Object, AllowAccess());
             MethodState start = node.StartRequest!;
-            ServiceResult result = await start.OnCallMethod2Async!(
-                m_context, start, new NodeId("different-device", 1), [], [], CancellationToken.None)
+            ServiceResult result = await start.OnCall!(
+                new NodeCallbackContext(m_context),
+                new MethodCall(start, new NodeId("different-device", 1), [], []))
                 .ConfigureAwait(false);
 
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
@@ -275,8 +276,11 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             var provider = new Mock<IStartDeviceProvider>(MockBehavior.Strict);
             await using var binding = new StartDeviceBinding(node, m_context, provider.Object, AllowAccess());
             PropertyState<bool> interlock = node.StartBlockedByClient!;
-            AttributeWriteResult result = await interlock.OnWriteValueAsync!(
-                m_context, interlock, new NumericRange(0), Variant.From(true), CancellationToken.None)
+            ValueWriteCallback write = ((CallbackValueSource)interlock.ValueSource).Write!;
+            AttributeWriteResult result = await write(
+                new NodeCallbackContext(m_context),
+                interlock,
+                new ValueWriteRequest(Variant.From(true), new NumericRange(0), StatusCodes.Good, default))
                 .ConfigureAwait(false);
 
             Assert.That(result.Result.StatusCode, Is.EqualTo(StatusCodes.BadIndexRangeInvalid));

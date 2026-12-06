@@ -186,9 +186,9 @@ namespace Opc.Ua.Server.Tests.Fluent
                 CreateBuilderForVariable<int>(DataTypeIds.Int32);
 
             ISystemContext? seenContext = null;
-            b.Variable<int>("Root/Var").OnRead(c =>
+            b.Variable<int>("Root/Var").OnRead((NodeCallbackContext c) =>
             {
-                seenContext = c;
+                seenContext = c.SystemContext;
                 return 7;
             });
 
@@ -209,7 +209,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             IVariableBuilder<int> tb = b.Variable<int>("Root/Var");
 
             Assert.Throws<ArgumentNullException>(() => tb.OnRead((Func<int>)null!));
-            Assert.Throws<ArgumentNullException>(() => tb.OnRead((Func<ISystemContext, int>)null!));
+            Assert.Throws<ArgumentNullException>(() => tb.OnRead((Func<NodeCallbackContext, int>)null!));
         }
 
         // -----------------------------------------------------------------
@@ -217,7 +217,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         // -----------------------------------------------------------------
 
         [Test]
-        public async Task OnReadAsyncFuncTValueRoutesThroughAsyncSlot()
+        public async Task OnReadAsyncFuncTValueInstallsCallbackSourceAsync()
         {
             (NodeManagerBuilder b, BaseDataVariableState v) =
                 CreateBuilderForVariable<int>(DataTypeIds.Int32);
@@ -230,9 +230,9 @@ namespace Opc.Ua.Server.Tests.Fluent
                 return 99;
             });
 
-            // Async-typed OnRead must register OnSimpleReadValueAsync, not the sync slot.
-            Assert.That(v.OnSimpleReadValueAsync, Is.Not.Null);
-            Assert.That(v.OnSimpleReadValue, Is.Null);
+            // Async-typed OnRead installs one callback value source with a read callback.
+            Assert.That(v.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            Assert.That(((CallbackValueSource)v.ValueSource).Read, Is.Not.Null);
 
             var dv = new DataValue();
             ServiceResult result;
@@ -286,10 +286,10 @@ namespace Opc.Ua.Server.Tests.Fluent
             double captured = double.NaN;
             b.Variable<double>("Root/Var").OnWrite(x => captured = x);
 
-            // Action<TValue> overload registers OnSimpleWriteValue (since it
-            // only needs the Variant, not the full ref-StatusCode/Timestamp
-            // payload). Confirm wiring before we verify behavior.
-            Assert.That(v.OnSimpleWriteValue, Is.Not.Null);
+            // Action<TValue> overload installs a callback value source with a write
+            // callback. Confirm wiring before we verify behavior.
+            Assert.That(v.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            Assert.That(((CallbackValueSource)v.ValueSource).Write, Is.Not.Null);
 
             var dv = new DataValue(
                 new Variant(2.5),
@@ -310,9 +310,9 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             ISystemContext? seenContext = null;
             double captured = 0;
-            b.Variable<double>("Root/Var").OnWrite((c, x) =>
+            b.Variable<double>("Root/Var").OnWrite((NodeCallbackContext c, double x) =>
             {
-                seenContext = c;
+                seenContext = c.SystemContext;
                 captured = x;
             });
 
@@ -336,7 +336,7 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             Assert.Throws<ArgumentNullException>(() => tb.OnWrite((Action<double>)null!));
             Assert.Throws<ArgumentNullException>(
-                () => tb.OnWrite((Action<ISystemContext, double>)null!));
+                () => tb.OnWrite((Action<NodeCallbackContext, double>)null!));
         }
 
         // -----------------------------------------------------------------
@@ -344,7 +344,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         // -----------------------------------------------------------------
 
         [Test]
-        public async Task OnWriteAsyncRoutesThroughAsyncSlot()
+        public async Task OnWriteAsyncInstallsCallbackSourceAsync()
         {
             (NodeManagerBuilder b, BaseDataVariableState v) =
                 CreateBuilderForVariable<double>(DataTypeIds.Double);
@@ -356,9 +356,9 @@ namespace Opc.Ua.Server.Tests.Fluent
                 await Task.Yield();
             });
 
-            // Async-typed OnWrite must register OnSimpleWriteValueAsync, not the sync slot.
-            Assert.That(v.OnSimpleWriteValueAsync, Is.Not.Null);
-            Assert.That(v.OnSimpleWriteValue, Is.Null);
+            // Async-typed OnWrite installs one callback value source with a write callback.
+            Assert.That(v.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            Assert.That(((CallbackValueSource)v.ValueSource).Write, Is.Not.Null);
 
             var dv = new DataValue(
                 new Variant(7.5),
@@ -383,7 +383,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             b.Variable<double>("Root/Var").OnWrite(
                 (c, x, ct) =>
                 {
-                    seenContext = c;
+                    seenContext = c.SystemContext;
                     seenToken = ct;
                     return default;
                 });

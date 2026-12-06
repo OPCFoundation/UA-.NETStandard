@@ -57,7 +57,7 @@ namespace Opc.Ua.ECM.Server
 
             Required(MeasurementPoint.ApplicationTag).AccessLevel = AccessLevels.CurrentReadOrWrite;
             Required(MeasurementPoint.ApplicationTag).UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-            Required(MeasurementPoint.ApplicationTag).OnSimpleWriteValueAsync = WriteApplicationTagAsync;
+            Required(MeasurementPoint.ApplicationTag).ValueSource = new CallbackValueSource(null, WriteApplicationTagAsync);
         }
 
         /// <summary>
@@ -323,12 +323,13 @@ namespace Opc.Ua.ECM.Server
                     },
                     cancellationToken: cancellationToken);
                 MethodState reset = m_statistics.ResetStatistics;
-                GenericMethodCalledEventHandler2Async? inner = reset.OnCallMethod2Async;
+                MethodCallHandler? inner = reset.OnCall;
                 if (inner != null)
                 {
-                    reset.OnCallMethod2Async = (context, method, objectId, inputs, outputs, ct) =>
+                    reset.OnCall = (context, call) =>
                         m_operations.ExecuteAsync(
-                            innerToken => inner(context, method, objectId, inputs, outputs, innerToken), ct);
+                            innerToken => inner(new NodeCallbackContext(context.SystemContext, innerToken), call),
+                            context.CancellationToken);
                 }
             }
         }
@@ -348,7 +349,7 @@ namespace Opc.Ua.ECM.Server
             {
                 if (m_statistics != null)
                 {
-                    m_statistics.ResetStatistics.OnCallMethod2Async = null;
+                    m_statistics.ResetStatistics.OnCall = null;
                 }
             });
             bool statisticsDisposed = false;
@@ -539,11 +540,13 @@ namespace Opc.Ua.ECM.Server
         /// Writes ApplicationTag through authorization and the provider before changing the published node.
         /// </summary>
         private async ValueTask<AttributeWriteResult> WriteApplicationTagAsync(
-            ISystemContext caller,
-            NodeState node,
-            Variant value,
-            CancellationToken cancellationToken)
+            NodeCallbackContext context,
+            BaseVariableState node,
+            ValueWriteRequest request)
         {
+            ISystemContext caller = context.SystemContext;
+            Variant value = request.Value;
+            CancellationToken cancellationToken = context.CancellationToken;
             if (!value.TryGetValue(out string? applicationTag) || applicationTag == null)
             {
                 return new AttributeWriteResult(StatusCodes.BadTypeMismatch);
@@ -603,10 +606,10 @@ namespace Opc.Ua.ECM.Server
         /// </summary>
         private void RemoveCallbacks()
         {
-            Required(MeasurementPoint.ApplicationTag).OnSimpleWriteValueAsync = null;
+            Required(MeasurementPoint.ApplicationTag).ValueSource = VariableValueSource.Stored;
             if (m_statistics != null)
             {
-                m_statistics.ResetStatistics.OnCallMethod2Async = null;
+                m_statistics.ResetStatistics.OnCall = null;
             }
         }
 

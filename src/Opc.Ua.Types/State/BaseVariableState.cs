@@ -390,7 +390,9 @@ namespace Opc.Ua
         /// </summary>
         /// <value>The copy policy that specifies the policies to use when handling reads and write to value.</value>
         /// <remarks>
-        /// This value is ignored if the OnReadValue or OnWriteValue event handlers are provided.
+        /// Applies to the stored value and to values of a <see cref="ValueSource"/>, unless
+        /// the source applied the index range of a read itself
+        /// (<see cref="ValueReadResult.IndexRangeApplied"/>).
         /// </remarks>
         public VariableCopyPolicy CopyPolicy { get; set; }
 
@@ -566,66 +568,21 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Raised when the Value attribute is read.
+        /// The one source of the Value attribute: <see cref="StoredValueSource"/> (the
+        /// default, the in-memory <see cref="Value"/>), a <see cref="CallbackValueSource"/>
+        /// or an <see cref="ExternalValueSource"/>.
         /// </summary>
-        public NodeValueSimpleEventHandler? OnSimpleReadValue;
-
-        /// <summary>
-        /// Raised when the Value attribute is written.
-        /// </summary>
-        public NodeValueSimpleEventHandler? OnSimpleWriteValue;
-
-        /// <summary>
-        /// Raised when the Value attribute is read.
-        /// </summary>
-        public NodeValueEventHandler? OnReadValue;
-
-        /// <summary>
-        /// Raised when the Value attribute is written.
-        /// </summary>
-        public NodeValueEventHandler? OnWriteValue;
-
-        /// <summary>
-        /// Asynchronous sibling of <see cref="OnReadValue"/>. When set, the
-        /// async path through
-        /// <see cref="ReadAttributeAsync(ISystemContext, uint, NumericRange, QualifiedName, DataValue, CancellationToken)"/>
-        /// invokes this delegate without holding the <c>lock(this)</c>
-        /// taken by the synchronous fallback — the handler owns its own
-        /// thread-safety. Has the same "I am the read source"
-        /// semantics as <see cref="OnReadValue"/>: the framework does
-        /// <em>not</em> apply post-processing such as
-        /// <see cref="ApplyIndexRangeAndDataEncoding"/> on the returned
-        /// value.
-        /// </summary>
-        public NodeValueEventHandlerAsync? OnReadValueAsync;
-
-        /// <summary>
-        /// Asynchronous sibling of <see cref="OnSimpleReadValue"/>. The
-        /// returned value is post-processed by the framework
-        /// (<see cref="ApplyIndexRangeAndDataEncoding"/> and copy policy)
-        /// just like the synchronous path.
-        /// </summary>
-        public NodeValueSimpleEventHandlerAsync? OnSimpleReadValueAsync;
-
-        /// <summary>
-        /// Asynchronous sibling of <see cref="OnWriteValue"/>. When set,
-        /// the async path through
-        /// <see cref="NodeState.WriteAttributeAsync"/>
-        /// invokes this delegate without holding <c>lock(this)</c>; on
-        /// success the framework updates the cached value, status code
-        /// and timestamp. Indexed writes merge into the cached value; if the
-        /// cache cannot represent the accepted update, it is invalidated until
-        /// a fresh read rather than storing the replacement slice as a full value.
-        /// Cache invalidation does not change the successful result returned by the handler.
-        /// </summary>
-        public NodeValueWriteEventHandlerAsync? OnWriteValueAsync;
-
-        /// <summary>
-        /// Asynchronous sibling of <see cref="OnSimpleWriteValue"/>. Index
-        /// range writes are not supported through this hook (just like
-        /// the synchronous one).
-        /// </summary>
-        public NodeValueSimpleWriteEventHandlerAsync? OnSimpleWriteValueAsync;
+        /// <remarks>
+        /// Every Value read and write resolves the source once. Access levels, the status
+        /// and timestamp write rules, the data type of written values and
+        /// <see cref="ValidateValueWrite"/> apply to every source. Assign
+        /// <see cref="VariableValueSource.Stored"/> to restore the stored value.
+        /// </remarks>
+        public VariableValueSource ValueSource
+        {
+            get => Volatile.Read(ref m_valueSource) ?? StoredValueSource.Instance;
+            set => Volatile.Write(ref m_valueSource, value is StoredValueSource ? null : value);
+        }
 
         /// <summary>
         /// Raised when the DataType attribute is read.
@@ -1299,114 +1256,24 @@ namespace Opc.Ua
         /// An instance of the <see cref="ServiceResult"/> containing the status code and diagnostic info for the operation.
         /// ServiceResult.Good if successful. Detailed error information otherwise.
         /// </returns>
-        protected override ServiceResult ReadValueAttribute(
+        protected sealed override ServiceResult ReadValueAttribute(
             ISystemContext context,
             NumericRange indexRange,
             QualifiedName dataEncoding,
             ref Variant value,
             ref DateTimeUtc sourceTimestamp)
         {
-            // check the access level for the variable.
-            if ((m_accessLevel & AccessLevels.CurrentRead) == 0)
+            ValueTask<(ServiceResult Result, DataValue Value)> pending = ReadValueAsync(
+                context, indexRange, dataEncoding, new DataValue(), CancellationToken.None);
+            if (!pending.IsCompleted)
             {
-                return StatusCodes.BadNotReadable;
+                Abandon(pending);
+                return WouldBlock();
             }
 
-            // check the user access level for the variable.
-            byte userAccessLevel = m_userAccessLevel;
-            OnReadUserAccessLevel?.Invoke(context, this, ref userAccessLevel);
-
-            if ((userAccessLevel & AccessLevels.CurrentRead) == 0)
-            {
-                return StatusCodes.BadUserAccessDenied;
-            }
-
-            // Snapshot the correlated fields together so a concurrent write cannot be
-            // observed half-applied, then release: everything below can dispatch to a
-            // caller-supplied handler, and holding the node's lock across one would give
-            // the node no fixed place in the lock order.
-            Variant snapshotValue;
-            StatusCode statusCode;
-            DateTimeUtc snapshotTimestamp;
-            lock (m_attributeLock)
-            {
-                snapshotValue = m_value;
-                statusCode = m_statusCode;
-                snapshotTimestamp = m_timestamp;
-            }
-
-            // ensure a value timestamp exists.
-            sourceTimestamp = snapshotTimestamp == DateTimeUtc.MinValue
-                ? DateTimeUtc.Now
-                : snapshotTimestamp;
-
-            value = snapshotValue;
-
-            ServiceResult result = ServiceResult.Good;
-
-            NodeValueEventHandler? onReadValue = OnReadValue;
-
-            // check if the read behavior has been overridden.
-            if (onReadValue != null)
-            {
-                result = onReadValue(
-                    context,
-                    this,
-                    indexRange,
-                    dataEncoding,
-                    ref value,
-                    ref statusCode,
-                    ref sourceTimestamp);
-
-                if (ServiceResult.IsBad(result))
-                {
-                    return result;
-                }
-
-                // return the correct status code if no errors.
-                if (ServiceResult.IsGood(result) &&
-                    !statusCode.Equals(StatusCodes.Good, StatusCodeComparison.AllBits))
-                {
-                    result = statusCode;
-                }
-
-                return result;
-            }
-
-            NodeValueSimpleEventHandler? onSimpleReadValue = OnSimpleReadValue;
-
-            // use default behavior.
-            if (onSimpleReadValue != null)
-            {
-                result = onSimpleReadValue(context, this, ref value);
-
-                if (ServiceResult.IsBad(result))
-                {
-                    return result;
-                }
-            }
-
-            // apply the index range and encoding.
-            result = ApplyIndexRangeAndDataEncoding(context, indexRange, dataEncoding, ref value);
-
-            if (ServiceResult.IsBad(result))
-            {
-                return result;
-            }
-
-            // copy returned value.
-            if (CopyPolicy is VariableCopyPolicy.CopyOnRead or VariableCopyPolicy.Always)
-            {
-                value = CoreUtils.Clone(value);
-            }
-
-            // return the correct status code if no errors.
-            if (ServiceResult.IsGood(result) &&
-                !statusCode.Equals(StatusCodes.Good, StatusCodeComparison.AllBits))
-            {
-                result = statusCode;
-            }
-
+            (ServiceResult result, DataValue read) = pending.Result;
+            value = read.WrappedValue;
+            sourceTimestamp = read.SourceTimestamp;
             return result;
         }
 
@@ -1657,7 +1524,10 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Write the value for the value attribute.
+        /// Writes the Value attribute synchronously through the same path as
+        /// <see cref="NodeState.WriteAttributeAsync"/>. A <see cref="ValueSource"/> that does not
+        /// complete synchronously fails the write with <see cref="StatusCodes.BadNotSupported"/>.
+        /// Derived variables validate writes with <see cref="ValidateValueWrite"/>.
         /// </summary>
         /// <param name="context">The context.</param>
         /// <param name="indexRange">The index range.</param>
@@ -1668,165 +1538,21 @@ namespace Opc.Ua
         /// An instance of the <see cref="ServiceResult"/> containing the status code and diagnostic info for the operation.
         /// ServiceResult.Good if successful. Detailed error information otherwise.
         /// </returns>
-        protected override ServiceResult WriteValueAttribute(
+        protected sealed override ServiceResult WriteValueAttribute(
             ISystemContext context,
             NumericRange indexRange,
             Variant value,
             StatusCode statusCode,
             DateTimeUtc sourceTimestamp)
         {
-            ServiceResult result = ServiceResult.Good;
-
-            // check the access level for the variable.
-            if ((m_accessLevel & AccessLevels.CurrentWrite) == 0)
+            ValueTask<AttributeWriteResult> pending = WriteValueAsync(
+                context, indexRange, value, statusCode, sourceTimestamp, CancellationToken.None, synchronous: true);
+            if (!pending.IsCompleted)
             {
-                return StatusCodes.BadNotWritable;
+                Abandon(pending);
+                return WouldBlock();
             }
-
-            // check the user access level for the variable.
-            byte userAccessLevel = m_userAccessLevel;
-            OnReadUserAccessLevel?.Invoke(context, this, ref userAccessLevel);
-
-            if ((userAccessLevel & AccessLevels.CurrentWrite) == 0)
-            {
-                return StatusCodes.BadUserAccessDenied;
-            }
-
-            // only the status code and timestamp the AccessLevel allows may be written.
-            ServiceResult? statusOrTimestampResult = CheckStatusAndTimestampWritable(
-                statusCode,
-                sourceTimestamp,
-                userAccessLevel);
-
-            if (statusOrTimestampResult != null)
-            {
-                return statusOrTimestampResult;
-            }
-
-            // verify the data type before any handler sees the value (Part 4 5.11.4.2).
-            ServiceResult? typeResult = CheckValueType(context, value, indexRange);
-
-            if (typeResult != null)
-            {
-                return typeResult;
-            }
-
-            NodeValueEventHandler? onWriteValue = OnWriteValue;
-
-            // check if the write behavior has been overridden.
-            if (onWriteValue != null)
-            {
-                result = onWriteValue(
-                    context,
-                    this,
-                    indexRange,
-                    default,
-                    ref value,
-                    ref statusCode,
-                    ref sourceTimestamp);
-
-                if (ServiceResult.IsBad(result))
-                {
-                    return result;
-                }
-
-                // Commit the correlated fields together so a concurrent read cannot observe
-                // the write half-applied. The handler ran outside the lock, above.
-                lock (m_attributeLock)
-                {
-                    m_value = MergeIndexRange(indexRange, value);
-                    Interlocked.Increment(ref m_valueVersion);
-                    m_statusCode = statusCode;
-                    m_timestamp = sourceTimestamp == DateTimeUtc.MinValue
-                        ? DateTimeUtc.Now
-                        : sourceTimestamp;
-                }
-
-                ChangeMasks |= NodeStateChangeMasks.Value;
-
-                return result;
-            }
-
-            // ensure the source timestamp has a valid value.
-            if (sourceTimestamp == DateTimeUtc.MinValue)
-            {
-                sourceTimestamp = DateTimeUtc.Now;
-            }
-
-            // copy passed in value.
-            if (CopyPolicy is VariableCopyPolicy.CopyOnWrite or VariableCopyPolicy.Always)
-            {
-                value = CoreUtils.Clone(value);
-            }
-
-            NodeValueSimpleEventHandler? onSimpleWriteValue = OnSimpleWriteValue;
-
-            // check for simple write value handler.
-            if (onSimpleWriteValue != null)
-            {
-                // index range writes not supported by the simple handler
-                // (Part 4 5.11.4.4: Bad_WriteNotSupported "is also used if
-                // writing of IndexRanges is not supported for a Node").
-                if (!indexRange.IsNull)
-                {
-                    return StatusCodes.BadWriteNotSupported;
-                }
-
-                result = onSimpleWriteValue(context, this, ref value);
-
-                if (ServiceResult.IsBad(result))
-                {
-                    return result;
-                }
-            }
-            else if (!indexRange.IsNull)
-            {
-                // apply the index range to the current value and commit it in one critical
-                // section, so concurrent writers of different ranges cannot lose each other's
-                // update (UpdateRange is pure and runs no callbacks).
-                bool validateMerged = IsTrimmedStringCharacterWrite(context, indexRange, value);
-                lock (m_attributeLock)
-                {
-                    Variant target = m_value;
-                    result = indexRange.UpdateRange(ref target, value);
-
-                    if (ServiceResult.IsBad(result))
-                    {
-                        return result;
-                    }
-
-                    // validated against the value it is merged into, in the same critical
-                    // section that commits it.
-                    if (validateMerged &&
-                        HasUntrimmedTrimmedStringValue(context, m_dataType, target))
-                    {
-                        return CreateUntrimmedResult();
-                    }
-
-                    m_value = target;
-                    Interlocked.Increment(ref m_valueVersion);
-                    m_statusCode = statusCode;
-                    m_timestamp = sourceTimestamp;
-                }
-
-                ChangeMasks |= NodeStateChangeMasks.Value;
-
-                return ServiceResult.Good;
-            }
-
-            // update cached values together, so a concurrent read cannot observe the write
-            // half-applied.
-            lock (m_attributeLock)
-            {
-                m_value = value;
-                Interlocked.Increment(ref m_valueVersion);
-                m_statusCode = statusCode;
-                m_timestamp = sourceTimestamp;
-            }
-
-            ChangeMasks |= NodeStateChangeMasks.Value;
-
-            return ServiceResult.Good;
+            return pending.Result.Result ?? ServiceResult.Good;
         }
 
         /// <summary>
@@ -1970,16 +1696,16 @@ namespace Opc.Ua
                 }
             }
             else if (IsTrimmedStringCharacterWrite(context, indexRange, value) &&
-                (OnWriteValue != null || OnWriteValueAsync != null))
+                m_valueSource is { HasWriter: true })
             {
                 // a slice that addresses characters inside a string element only changes
-                // part of it; a handler owns the value the slice is merged into, so the result
+                // part of it; a source owns the value the slice is merged into, so the result
                 // cannot be validated here (Part 4 5.11.4.4: Bad_WriteNotSupported "is also
                 // used if writing of IndexRanges is not supported for a Node"). Without a
-                // handler, the merged value is validated where it is committed.
+                // writing source, the merged value is validated where it is committed.
                 return ServiceResult.Create(
                     StatusCodes.BadWriteNotSupported,
-                    "Character IndexRange writes to a TrimmedString value with a write handler are not supported.");
+                    "Character IndexRange writes to a TrimmedString value with a writing value source are not supported.");
             }
 
             return null;
@@ -2245,15 +1971,10 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Asynchronous override of
-        /// <see cref="NodeState.ReadAttributeAsync(ISystemContext, uint, NumericRange, QualifiedName, DataValue, CancellationToken)"/>.
-        /// Dispatches to <see cref="OnReadValueAsync"/> or
-        /// <see cref="OnSimpleReadValueAsync"/> when set; otherwise falls
-        /// through to the synchronous read flow under <c>lock(this)</c>
-        /// (preserving today's locking semantics for code that has not
-        /// opted into async hooks).
+        /// Reads an attribute. The Value attribute resolves <see cref="ValueSource"/> once:
+        /// an asynchronous source is awaited without holding a lock on the variable.
         /// </summary>
-        public override async ValueTask<(ServiceResult Result, DataValue Value)> ReadAttributeAsync(
+        protected override ValueTask<(ServiceResult Result, DataValue Value)> ReadAttributeCoreAsync(
             ISystemContext context,
             uint attributeId,
             NumericRange indexRange,
@@ -2261,153 +1982,248 @@ namespace Opc.Ua
             DataValue seed,
             CancellationToken cancellationToken = default)
         {
-            NodeValueEventHandlerAsync? onReadValueAsync = OnReadValueAsync;
-            NodeValueSimpleEventHandlerAsync? onSimpleReadValueAsync = OnSimpleReadValueAsync;
-
-            if (attributeId != Attributes.Value ||
-                (onReadValueAsync == null && onSimpleReadValueAsync == null))
+            // Attributes other than Value, and a Value without a reading source, take the
+            // synchronous ReadAttribute path so overrides of ReadAttribute keep applying.
+            VariableValueSource? source = m_valueSource;
+            if (attributeId != Attributes.Value || source == null || !source.HasReader)
             {
-                return await base.ReadAttributeAsync(
-                    context, attributeId, indexRange, dataEncoding, seed, cancellationToken)
-                    .ConfigureAwait(false);
+                return base.ReadAttributeCoreAsync(
+                    context, attributeId, indexRange, dataEncoding, seed, cancellationToken);
             }
-            ServiceResult result;
-            Variant valueToRead;
-            DateTimeUtc sourceTimestamp;
+            return ReadValueAsync(context, indexRange, dataEncoding, seed, cancellationToken);
+        }
 
+        /// <summary>
+        /// Reads the Value attribute: checks the access levels, reads the source and
+        /// completes the value (<see cref="CompleteValueRead"/>).
+        /// </summary>
+#pragma warning disable RCS1229 // Use async/await when necessary - completes synchronously unless the source is pending
+        private ValueTask<(ServiceResult Result, DataValue Value)> ReadValueAsync(
+            ISystemContext context,
+            NumericRange indexRange,
+            QualifiedName dataEncoding,
+            DataValue seed,
+            CancellationToken cancellationToken)
+        {
+            ValueReadRequest request;
+            ValueTask<ValueReadResult> pending;
             try
             {
-                // snapshot access levels / timestamp / status code under the lock.
-                uint accessLevel;
-                byte userAccessLevel;
-                StatusCode cachedStatusCode;
-                DateTimeUtc cachedTimestamp;
-                lock (m_attributeLock)
+                ServiceResult? denied = CheckValueReadable(context);
+                if (denied != null)
                 {
-                    accessLevel = m_accessLevel;
-                    userAccessLevel = m_userAccessLevel;
-                    cachedStatusCode = m_statusCode;
-                    cachedTimestamp = m_timestamp;
+                    return new ValueTask<(ServiceResult, DataValue)>(FailRead(denied, seed));
                 }
 
-                if ((accessLevel & AccessLevels.CurrentRead) == 0)
+                request = CreateValueReadRequest(indexRange, dataEncoding);
+                VariableValueSource? source = m_valueSource;
+                if (source == null || !source.HasReader)
                 {
-                    result = StatusCodes.BadNotReadable;
-                    valueToRead = Variant.Null;
-                    sourceTimestamp = DateTimeUtc.MinValue;
+                    return new ValueTask<(ServiceResult, DataValue)>(CompleteValueRead(
+                        context, request, new ValueReadResult(request.CachedValue), seed));
                 }
-                else
+
+                pending = source.ReadAsync(new NodeCallbackContext(context, cancellationToken), this, request);
+                if (pending.IsCompletedSuccessfully)
                 {
-                    OnReadUserAccessLevel?.Invoke(context, this, ref userAccessLevel);
-
-                    if ((userAccessLevel & AccessLevels.CurrentRead) == 0)
-                    {
-                        result = StatusCodes.BadUserAccessDenied;
-                        valueToRead = Variant.Null;
-                        sourceTimestamp = DateTimeUtc.MinValue;
-                    }
-                    else if (onReadValueAsync != null)
-                    {
-                        // full async read — user owns timestamp / status code.
-                        AttributeReadResult readResult = await onReadValueAsync(
-                            context, this, indexRange, dataEncoding, cancellationToken)
-                            .ConfigureAwait(false);
-
-                        result = readResult.Result;
-                        valueToRead = readResult.Value;
-                        sourceTimestamp = readResult.SourceTimestamp == DateTimeUtc.MinValue
-                            ? DateTimeUtc.Now
-                            : readResult.SourceTimestamp;
-
-                        // mirror sync OnReadValue status-code fixup.
-                        if (ServiceResult.IsGood(result) &&
-                            !readResult.StatusCode.Equals(
-                                StatusCodes.Good, StatusCodeComparison.AllBits))
-                        {
-                            result = readResult.StatusCode;
-                        }
-                    }
-                    else
-                    {
-                        // simple async read — framework owns post-processing.
-                        AttributeSimpleReadResult simpleResult = await onSimpleReadValueAsync!(
-                            context, this, cancellationToken)
-                            .ConfigureAwait(false);
-
-                        result = simpleResult.Result;
-                        valueToRead = simpleResult.Value;
-                        sourceTimestamp = cachedTimestamp == DateTimeUtc.MinValue
-                            ? DateTimeUtc.Now
-                            : cachedTimestamp;
-
-                        if (ServiceResult.IsGood(result))
-                        {
-                            ServiceResult rangeResult = ApplyIndexRangeAndDataEncoding(
-                                context, indexRange, dataEncoding, ref valueToRead);
-
-                            if (ServiceResult.IsBad(rangeResult))
-                            {
-                                result = rangeResult;
-                            }
-                            else
-                            {
-                                if (CopyPolicy is VariableCopyPolicy.CopyOnRead or VariableCopyPolicy.Always)
-                                {
-                                    valueToRead = CoreUtils.Clone(valueToRead);
-                                }
-
-                                if (!cachedStatusCode.Equals(
-                                    StatusCodes.Good, StatusCodeComparison.AllBits))
-                                {
-                                    result = cachedStatusCode;
-                                }
-                            }
-                        }
-                    }
+                    return new ValueTask<(ServiceResult, DataValue)>(
+                        CompleteValueRead(context, request, pending.Result, seed));
                 }
             }
             catch (Exception e)
             {
-                result = ServiceResult.Create(
-                    e,
-                    StatusCodes.BadUnexpectedError,
-                    "Failed to read value attribute from node.");
-                valueToRead = Variant.Null;
-                sourceTimestamp = DateTimeUtc.MinValue;
+                return new ValueTask<(ServiceResult, DataValue)>(FailRead(ReadError(e), seed));
             }
 
-            // commit to a new DataValue, mirroring NodeState.ReadAttribute(ref DataValue).
-            StatusCode finalStatus = result != null && result != ServiceResult.Good
-                ? result.StatusCode
-                : StatusCodes.Good;
-            Variant finalValue = StatusCode.IsBad(finalStatus) ? Variant.Null : valueToRead;
+            return AwaitValueReadAsync(context, request, pending, seed);
+        }
+#pragma warning restore RCS1229
 
-            DataValue value = new DataValue(
-                finalValue,
-                finalStatus,
-                sourceTimestamp,
-                seed.ServerTimestamp)
-                .WithSourcePicoseconds(0)
-                .WithServerPicoseconds(seed.ServerPicoseconds);
-
-            return (result!, value);
+        /// <summary>
+        /// Completes a read whose source did not complete synchronously.
+        /// </summary>
+        private async ValueTask<(ServiceResult Result, DataValue Value)> AwaitValueReadAsync(
+            ISystemContext context,
+            ValueReadRequest request,
+            ValueTask<ValueReadResult> pending,
+            DataValue seed)
+        {
+            ValueReadResult result;
+            try
+            {
+                result = await pending.ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                return FailRead(ReadError(e), seed);
+            }
+            return CompleteValueRead(context, request, result, seed);
         }
 
         /// <summary>
-        /// Dispatches a Value write to the configured native asynchronous handler.
+        /// Checks whether the Value attribute may be read in the context: the CurrentRead
+        /// bits of the AccessLevel and the UserAccessLevel.
         /// </summary>
         /// <remarks>
-        /// When neither asynchronous write hook is configured, delegates to the base core. Executor-bound
-        /// Value writes then return BadNotSupported without calling synchronous write handlers or updating
-        /// the cache, including when no write handlers are configured. Unbound Value writes and non-Value
-        /// attributes retain the ordinary synchronous fallback.
+        /// A node manager that reads the values of several variables from one
+        /// <see cref="IExternalValueProvider"/> calls this method, then
+        /// <see cref="CreateValueReadRequest"/>, then the provider for all reads and
+        /// <see cref="CompleteValueRead"/> for each.
         /// </remarks>
+        /// <param name="context">The context of the read.</param>
+        /// <returns><c>null</c> if the value may be read, otherwise the error.</returns>
+        public ServiceResult? CheckValueReadable(ISystemContext context)
+        {
+            uint accessLevel;
+            byte userAccessLevel;
+            lock (m_attributeLock)
+            {
+                accessLevel = m_accessLevel;
+                userAccessLevel = m_userAccessLevel;
+            }
+
+            if ((accessLevel & AccessLevels.CurrentRead) == 0)
+            {
+                return StatusCodes.BadNotReadable;
+            }
+
+            OnReadUserAccessLevel?.Invoke(context, this, ref userAccessLevel);
+
+            if ((userAccessLevel & AccessLevels.CurrentRead) == 0)
+            {
+                return StatusCodes.BadUserAccessDenied;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Creates the request a source receives for a Value read, with a snapshot of the
+        /// stored value, status code and timestamp.
+        /// </summary>
+        /// <param name="indexRange">The index range.</param>
+        /// <param name="dataEncoding">The data encoding.</param>
+        public ValueReadRequest CreateValueReadRequest(NumericRange indexRange, QualifiedName dataEncoding)
+        {
+            lock (m_attributeLock)
+            {
+                return new ValueReadRequest(indexRange, dataEncoding, m_value, m_statusCode, m_timestamp);
+            }
+        }
+
+        /// <summary>
+        /// Completes a Value read from what the source returned: applies the index range,
+        /// the data encoding and the copy policy unless the source did, fills in the
+        /// stored status code and timestamp the source left out, and builds the value.
+        /// </summary>
+        /// <param name="context">The context of the read.</param>
+        /// <param name="request">The request passed to the source.</param>
+        /// <param name="result">What the source returned.</param>
+        /// <param name="seed">The value carrying the server timestamp.</param>
+        /// <returns>The result of the read and the value.</returns>
+        public (ServiceResult Result, DataValue Value) CompleteValueRead(
+            ISystemContext context,
+            in ValueReadRequest request,
+            in ValueReadResult result,
+            DataValue seed)
+        {
+            try
+            {
+                ServiceResult serviceResult = result.Result ?? ServiceResult.Good;
+                if (ServiceResult.IsBad(serviceResult))
+                {
+                    // a failed read keeps the source timestamp the source reported.
+                    return (serviceResult, new DataValue(
+                        Variant.Null,
+                        serviceResult.StatusCode,
+                        result.SourceTimestamp != DateTimeUtc.MinValue
+                            ? result.SourceTimestamp
+                            : seed.SourceTimestamp,
+                        seed.ServerTimestamp,
+                        0,
+                        seed.ServerPicoseconds));
+                }
+
+                Variant value = result.Value;
+                StatusCode statusCode = result.StatusCode ?? request.CachedStatusCode;
+                DateTimeUtc sourceTimestamp = result.SourceTimestamp;
+                if (sourceTimestamp == DateTimeUtc.MinValue)
+                {
+                    sourceTimestamp = request.CachedTimestamp == DateTimeUtc.MinValue
+                        ? DateTimeUtc.Now
+                        : request.CachedTimestamp;
+                }
+
+                if (!result.IndexRangeApplied)
+                {
+                    ServiceResult rangeResult = ApplyIndexRangeAndDataEncoding(
+                        context, request.IndexRange, request.DataEncoding, ref value);
+
+                    if (ServiceResult.IsBad(rangeResult))
+                    {
+                        return FailRead(rangeResult, seed);
+                    }
+
+                    if (CopyPolicy is VariableCopyPolicy.CopyOnRead or VariableCopyPolicy.Always)
+                    {
+                        value = CoreUtils.Clone(value);
+                    }
+                }
+
+                // return the correct status code if no errors.
+                if (ServiceResult.IsGood(serviceResult) &&
+                    !statusCode.Equals(StatusCodes.Good, StatusCodeComparison.AllBits))
+                {
+                    serviceResult = statusCode;
+                }
+
+                StatusCode finalStatus = serviceResult != ServiceResult.Good
+                    ? serviceResult.StatusCode
+                    : StatusCodes.Good;
+
+                return (serviceResult, new DataValue(
+                    StatusCode.IsBad(finalStatus) ? Variant.Null : value,
+                    finalStatus,
+                    sourceTimestamp,
+                    seed.ServerTimestamp,
+                    0,
+                    seed.ServerPicoseconds));
+            }
+            catch (Exception e)
+            {
+                return FailRead(ReadError(e), seed);
+            }
+        }
+
+        private static (ServiceResult Result, DataValue Value) FailRead(ServiceResult error, DataValue seed)
+        {
+            return (error, new DataValue(
+                Variant.Null,
+                error.StatusCode,
+                seed.SourceTimestamp,
+                seed.ServerTimestamp,
+                0,
+                seed.ServerPicoseconds));
+        }
+
+        private static ServiceResult ReadError(Exception e)
+        {
+            return ServiceResult.Create(
+                e,
+                StatusCodes.BadUnexpectedError,
+                "Failed to read value attribute from node.");
+        }
+
+        /// <summary>
+        /// Writes an attribute. The Value attribute resolves <see cref="ValueSource"/>
+        /// once: an asynchronous source is awaited without holding a lock on the variable.
+        /// </summary>
         /// <param name="context">The system context used to validate access and value type.</param>
         /// <param name="attributeId">The attribute to write.</param>
         /// <param name="indexRange">The elements to replace, or a null range to replace the whole value.</param>
         /// <param name="value">The replacement value and its requested status code and source timestamp.</param>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous handler.</param>
-        /// <returns>The validation, handler, or cache-commit result.</returns>
+        /// <param name="cancellationToken">The cancellation token passed to the source.</param>
+        /// <returns>The validation, source, or cache-commit result.</returns>
         protected override async ValueTask<ServiceResult> WriteAttributeCoreAsync(
             ISystemContext context,
             uint attributeId,
@@ -2432,17 +2248,17 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Writes an attribute while preserving whether the asynchronous handler owns cache publication.
+        /// Writes an attribute while preserving whether the source owns the stored value.
         /// </summary>
         /// <remarks>
-        /// Derived variables must not update cached or derived values when the handler suppresses cache updates.
+        /// Derived variables must not update cached or derived values when the source suppresses cache updates.
         /// </remarks>
         /// <param name="context">The context used for access and value validation.</param>
         /// <param name="attributeId">The attribute to write.</param>
         /// <param name="indexRange">The elements to replace, or a null range for the whole value.</param>
         /// <param name="value">The value, status and source timestamp requested by the caller.</param>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous handler.</param>
-        /// <returns>The operation result with the handler's cache-publication ownership preserved.</returns>
+        /// <param name="cancellationToken">The cancellation token passed to the source.</param>
+        /// <returns>The operation result with the source's cache-publication ownership preserved.</returns>
         protected async ValueTask<AttributeWriteResult> WriteAttributeWithResultAsync(
             ISystemContext context,
             uint attributeId,
@@ -2450,46 +2266,33 @@ namespace Opc.Ua
             DataValue value,
             CancellationToken cancellationToken = default)
         {
-            NodeValueWriteEventHandlerAsync? onWriteValueAsync = OnWriteValueAsync;
-            NodeValueSimpleWriteEventHandlerAsync? onSimpleWriteValueAsync = OnSimpleWriteValueAsync;
-            if (onSimpleWriteValueAsync != null &&
-                onWriteValueAsync == m_writeValueAsyncPolicyWithSimpleOverride)
-            {
-                onWriteValueAsync = null;
-            }
-            if (attributeId != Attributes.Value ||
-                (onWriteValueAsync == null && onSimpleWriteValueAsync == null))
+            if (attributeId != Attributes.Value)
             {
                 ServiceResult result = await base.WriteAttributeCoreAsync(
                     context, attributeId, indexRange, value, cancellationToken).ConfigureAwait(false);
                 return new AttributeWriteResult(result);
             }
 
-            return await WriteValueAttributeAsyncCore(
+            if (value.ServerTimestamp != DateTimeUtc.MinValue)
+            {
+                return new AttributeWriteResult(ServiceResult.Create(
+                    StatusCodes.BadWriteNotSupported,
+                    "Cannot write to server timestamp"));
+            }
+
+            return await WriteValueAsync(
                 context,
                 indexRange,
-                value,
-                onWriteValueAsync,
-                onSimpleWriteValueAsync,
+                value.WrappedValue,
+                value.StatusCode,
+                value.SourceTimestamp,
                 cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Installs a framework write policy that yields to a later asynchronous simple-write handler.
-        /// </summary>
-        /// <param name="handler">The framework write policy.</param>
-        internal void SetWriteValueAsyncPolicyWithSimpleOverride(NodeValueWriteEventHandlerAsync handler)
-        {
-            if (handler == null)
-            {
-                throw new ArgumentNullException(nameof(handler));
-            }
-            OnWriteValueAsync = handler;
-            m_writeValueAsyncPolicyWithSimpleOverride = handler;
-        }
-
-        /// <summary>
-        /// Validates a Value write after standard access, metadata and type checks.
+        /// Validates a Value write after the standard access, status, timestamp and data
+        /// type checks, before the value reaches the source or is stored. Runs for every
+        /// Value write, synchronous or asynchronous.
         /// </summary>
         /// <param name="context">The context used for the write.</param>
         /// <param name="indexRange">The elements to replace, or a null range for the whole value.</param>
@@ -2498,7 +2301,7 @@ namespace Opc.Ua
         /// The validation result and an optional dependent-state update run after a successful cache
         /// commit.
         /// </returns>
-        protected virtual AttributeWriteResult ValidateAsyncValueWrite(
+        protected virtual AttributeWriteResult ValidateValueWrite(
             ISystemContext context,
             NumericRange indexRange,
             Variant value)
@@ -2507,33 +2310,23 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Runs asynchronous Value validation, callback dispatch, and cache commit as one operation.
+        /// Writes the Value attribute: checks access, status, timestamp and data type,
+        /// validates (<see cref="ValidateValueWrite"/>), passes the value to the source
+        /// and stores it.
         /// </summary>
-        /// <param name="context">The system context used to validate access and value type.</param>
-        /// <param name="indexRange">The elements to replace, or a null range to replace the whole value.</param>
-        /// <param name="value">The replacement value and requested status and source timestamp.</param>
-        /// <param name="onWriteValueAsync">The full write handler captured at entry.</param>
-        /// <param name="onSimpleWriteValueAsync">The simple write handler captured at entry.</param>
-        /// <param name="cancellationToken">The token passed to the asynchronous handler.</param>
-        /// <returns>The validation, handler, or cache-commit result.</returns>
-        private async ValueTask<AttributeWriteResult> WriteValueAttributeAsyncCore(
+#pragma warning disable RCS1229 // Use async/await when necessary - completes synchronously unless the source is pending
+        private ValueTask<AttributeWriteResult> WriteValueAsync(
             ISystemContext context,
             NumericRange indexRange,
-            DataValue value,
-            NodeValueWriteEventHandlerAsync? onWriteValueAsync,
-            NodeValueSimpleWriteEventHandlerAsync? onSimpleWriteValueAsync,
-            CancellationToken cancellationToken)
+            Variant valueToWrite,
+            StatusCode statusCode,
+            DateTimeUtc sourceTimestamp,
+            CancellationToken cancellationToken,
+            bool synchronous = false)
         {
-            if (value.ServerTimestamp != DateTimeUtc.MinValue)
-            {
-                return new AttributeWriteResult(ServiceResult.Create(
-                    StatusCodes.BadWriteNotSupported,
-                    "Cannot write to server timestamp"));
-            }
-
             try
             {
-                // snapshot access levels under the lock.
+                // check the access level for the variable.
                 uint accessLevel;
                 byte userAccessLevel;
                 lock (m_attributeLock)
@@ -2544,20 +2337,20 @@ namespace Opc.Ua
 
                 if ((accessLevel & AccessLevels.CurrentWrite) == 0)
                 {
-                    return new AttributeWriteResult(StatusCodes.BadNotWritable);
+                    return new ValueTask<AttributeWriteResult>(
+                        new AttributeWriteResult(StatusCodes.BadNotWritable));
                 }
 
+                // check the user access level for the variable.
                 OnReadUserAccessLevel?.Invoke(context, this, ref userAccessLevel);
 
                 if ((userAccessLevel & AccessLevels.CurrentWrite) == 0)
                 {
-                    return new AttributeWriteResult(StatusCodes.BadUserAccessDenied);
+                    return new ValueTask<AttributeWriteResult>(
+                        new AttributeWriteResult(StatusCodes.BadUserAccessDenied));
                 }
 
-                Variant valueToWrite = value.WrappedValue;
-                StatusCode statusCode = value.StatusCode;
-                DateTimeUtc sourceTimestamp = value.SourceTimestamp;
-
+                // only the status code and timestamp the AccessLevel allows may be written.
                 ServiceResult? statusOrTimestampResult = CheckStatusAndTimestampWritable(
                     statusCode,
                     sourceTimestamp,
@@ -2565,153 +2358,267 @@ namespace Opc.Ua
 
                 if (statusOrTimestampResult != null)
                 {
-                    return new AttributeWriteResult(statusOrTimestampResult);
+                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(statusOrTimestampResult));
                 }
 
+                // verify the data type before any source sees the value (Part 4 5.11.4.2).
                 ServiceResult? typeResult = CheckValueType(context, valueToWrite, indexRange);
 
                 if (typeResult != null)
                 {
-                    return new AttributeWriteResult(typeResult);
+                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(typeResult));
                 }
 
-                AttributeWriteResult valueValidationResult = ValidateAsyncValueWrite(
-                    context, indexRange, valueToWrite);
-                if (ServiceResult.IsBad(valueValidationResult.Result))
+                AttributeWriteResult validation = ValidateValueWrite(context, indexRange, valueToWrite);
+                if (ServiceResult.IsBad(validation.Result))
                 {
-                    return valueValidationResult;
+                    return new ValueTask<AttributeWriteResult>(validation);
                 }
-                Action? afterOrdinaryCacheCommit = valueValidationResult.AfterOrdinaryCacheCommit;
 
-                if (onWriteValueAsync != null)
+                VariableValueSource? source = m_valueSource;
+                if (source == null || !source.HasWriter)
                 {
-                    AttributeWriteResult writeResult = await onWriteValueAsync(
-                        context, this, indexRange, valueToWrite, cancellationToken)
-                        .ConfigureAwait(false);
-
-                    if (ServiceResult.IsBad(writeResult.Result) || writeResult.SuppressCacheUpdate)
-                    {
-                        return writeResult;
-                    }
-
-                    if (writeResult.AfterOrdinaryCacheCommit == null)
-                    {
-                        writeResult = writeResult with { AfterOrdinaryCacheCommit = afterOrdinaryCacheCommit };
-                    }
-
-                    DateTimeUtc effectiveTimestamp = sourceTimestamp == DateTimeUtc.MinValue
-                        ? DateTimeUtc.Now
-                        : sourceTimestamp;
-
-                    if (writeResult.UseOrdinaryCacheWrite)
-                    {
-                        if (CopyPolicy is VariableCopyPolicy.CopyOnWrite or VariableCopyPolicy.Always)
-                        {
-                            valueToWrite = CoreUtils.Clone(valueToWrite);
-                        }
-                        lock (m_attributeLock)
-                        {
-                            if (!indexRange.IsNull)
-                            {
-                                Variant cachedValue = m_value;
-                                StatusCode cacheResult = indexRange.UpdateRange(ref cachedValue, valueToWrite);
-                                if (StatusCode.IsBad(cacheResult))
-                                {
-                                    return new AttributeWriteResult(new ServiceResult(cacheResult));
-                                }
-                                valueToWrite = cachedValue;
-                            }
-                            m_value = valueToWrite;
-                            Interlocked.Increment(ref m_valueVersion);
-                            m_statusCode = statusCode;
-                            m_timestamp = effectiveTimestamp;
-                            ChangeMasks |= NodeStateChangeMasks.Value;
-                        }
-                        // Complete dependent state even if cancellation arrived after the cache commit.
-                        writeResult.AfterOrdinaryCacheCommit?.Invoke();
-                        return writeResult;
-                    }
-
-                    lock (m_attributeLock)
-                    {
-                        if (!indexRange.IsNull)
-                        {
-                            Variant cachedValue = m_value;
-                            ServiceResult cacheResult = indexRange.UpdateRange(ref cachedValue, valueToWrite);
-                            if (ServiceResult.IsBad(cacheResult))
-                            {
-                                // The write already succeeded; a missing or stale local cache needs a fresh read.
-                                valueToWrite = Variant.Null;
-                                statusCode = StatusCodes.BadWaitingForInitialData;
-                                effectiveTimestamp = DateTimeUtc.MinValue;
-                            }
-                            else
-                            {
-                                valueToWrite = cachedValue;
-                            }
-                        }
-                        m_value = valueToWrite;
-                        Interlocked.Increment(ref m_valueVersion);
-                        m_statusCode = statusCode;
-                        m_timestamp = effectiveTimestamp;
-                        ChangeMasks |= NodeStateChangeMasks.Value;
-                    }
-
-                    writeResult.AfterOrdinaryCacheCommit?.Invoke();
-                    return writeResult;
+                    return new ValueTask<AttributeWriteResult>(StoreWrittenValue(
+                        context,
+                        indexRange,
+                        valueToWrite,
+                        statusCode,
+                        sourceTimestamp,
+                        validation.AfterOrdinaryCacheCommit));
                 }
 
-                // simple async write path mirrors OnSimpleWriteValue:
-                // index-range writes are not supported through this hook
-                // (Part 4 5.11.4.4: Bad_WriteNotSupported).
-                if (!indexRange.IsNull)
+                // index range writes are only passed to a source that supports them
+                // (Part 4 5.11.4.4: Bad_WriteNotSupported "is also used if writing of
+                // IndexRanges is not supported for a Node").
+                if (!indexRange.IsNull && !source.AcceptsIndexRangeWrites)
                 {
-                    return new AttributeWriteResult(StatusCodes.BadWriteNotSupported);
+                    return new ValueTask<AttributeWriteResult>(
+                        new AttributeWriteResult(StatusCodes.BadWriteNotSupported));
                 }
 
-                if (sourceTimestamp == DateTimeUtc.MinValue)
-                {
-                    sourceTimestamp = DateTimeUtc.Now;
-                }
-
+                // copy passed in value.
                 if (CopyPolicy is VariableCopyPolicy.CopyOnWrite or VariableCopyPolicy.Always)
                 {
                     valueToWrite = CoreUtils.Clone(valueToWrite);
                 }
 
-                AttributeWriteResult simpleResult = await onSimpleWriteValueAsync!(
-                    context, this, valueToWrite, cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (ServiceResult.IsBad(simpleResult.Result) || simpleResult.SuppressCacheUpdate)
+                var request = new ValueWriteRequest(valueToWrite, indexRange, statusCode, sourceTimestamp);
+                ValueTask<AttributeWriteResult> pending = source.WriteAsync(
+                    new NodeCallbackContext(context, cancellationToken), this, request);
+                if (pending.IsCompletedSuccessfully)
                 {
-                    return simpleResult;
+                    return new ValueTask<AttributeWriteResult>(
+                        CommitSourceWrite(request, pending.Result, validation.AfterOrdinaryCacheCommit));
+                }
+                if (synchronous && !pending.IsCompleted)
+                {
+                    // the synchronous caller reports Bad_NotSupported, so the pending write
+                    // must not commit later.
+                    Abandon(pending);
+                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(WouldBlock()));
+                }
+                return AwaitSourceWriteAsync(request, pending, validation.AfterOrdinaryCacheCommit);
+            }
+            catch (Exception e)
+            {
+                return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(WriteError(e)));
+            }
+        }
+#pragma warning restore RCS1229
+
+        /// <summary>
+        /// Completes a write whose source did not complete synchronously.
+        /// </summary>
+        private async ValueTask<AttributeWriteResult> AwaitSourceWriteAsync(
+            ValueWriteRequest request,
+            ValueTask<AttributeWriteResult> pending,
+            Action? afterCommit)
+        {
+            AttributeWriteResult result;
+            try
+            {
+                result = await pending.ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                return new AttributeWriteResult(WriteError(e));
+            }
+            return CommitSourceWrite(request, result, afterCommit);
+        }
+
+        /// <summary>
+        /// Stores what a source accepted, unless the source owns the stored value.
+        /// </summary>
+        private AttributeWriteResult CommitSourceWrite(
+            in ValueWriteRequest request,
+            AttributeWriteResult writeResult,
+            Action? afterCommit)
+        {
+            try
+            {
+                if (writeResult.Result == null)
+                {
+                    writeResult = writeResult with { Result = ServiceResult.Good };
                 }
 
-                if (simpleResult.AfterOrdinaryCacheCommit == null)
+                if (ServiceResult.IsBad(writeResult.Result) || writeResult.SuppressCacheUpdate)
                 {
-                    simpleResult = simpleResult with { AfterOrdinaryCacheCommit = afterOrdinaryCacheCommit };
+                    return writeResult;
+                }
+
+                afterCommit = writeResult.AfterOrdinaryCacheCommit ?? afterCommit;
+                Variant valueToWrite = writeResult.ValueToStore ?? request.Value;
+                StatusCode statusCode = writeResult.StatusCodeToStore ?? request.StatusCode;
+                NumericRange indexRange = request.IndexRange;
+                DateTimeUtc effectiveTimestamp = writeResult.TimestampToStore ?? request.SourceTimestamp;
+                if (effectiveTimestamp == DateTimeUtc.MinValue)
+                {
+                    effectiveTimestamp = DateTimeUtc.Now;
                 }
 
                 lock (m_attributeLock)
                 {
+                    if (!indexRange.IsNull)
+                    {
+                        Variant cachedValue = m_value;
+                        ServiceResult cacheResult = indexRange.UpdateRange(ref cachedValue, valueToWrite);
+                        if (ServiceResult.IsBad(cacheResult))
+                        {
+                            if (writeResult.UseOrdinaryCacheWrite)
+                            {
+                                return new AttributeWriteResult(cacheResult);
+                            }
+
+                            // The write already succeeded; a missing or stale local cache needs a fresh read.
+                            valueToWrite = Variant.Null;
+                            statusCode = StatusCodes.BadWaitingForInitialData;
+                            effectiveTimestamp = DateTimeUtc.MinValue;
+                        }
+                        else
+                        {
+                            valueToWrite = cachedValue;
+                        }
+                    }
                     m_value = valueToWrite;
+                    Interlocked.Increment(ref m_valueVersion);
+                    m_statusCode = statusCode;
+                    m_timestamp = effectiveTimestamp;
+                    ChangeMasks |= NodeStateChangeMasks.Value;
+                }
+
+                // Complete dependent state even if cancellation arrived after the cache commit.
+                afterCommit?.Invoke();
+                return writeResult;
+            }
+            catch (Exception e)
+            {
+                return new AttributeWriteResult(WriteError(e));
+            }
+        }
+
+        /// <summary>
+        /// Stores a written value in a variable without a writing source.
+        /// </summary>
+        private AttributeWriteResult StoreWrittenValue(
+            ISystemContext context,
+            NumericRange indexRange,
+            Variant value,
+            StatusCode statusCode,
+            DateTimeUtc sourceTimestamp,
+            Action? afterCommit)
+        {
+            // ensure the source timestamp has a valid value.
+            if (sourceTimestamp == DateTimeUtc.MinValue)
+            {
+                sourceTimestamp = DateTimeUtc.Now;
+            }
+
+            // copy passed in value.
+            if (CopyPolicy is VariableCopyPolicy.CopyOnWrite or VariableCopyPolicy.Always)
+            {
+                value = CoreUtils.Clone(value);
+            }
+
+            if (!indexRange.IsNull)
+            {
+                // apply the index range to the current value and commit it in one critical
+                // section, so concurrent writers of different ranges cannot lose each other's
+                // update (UpdateRange is pure and runs no callbacks).
+                bool validateMerged = IsTrimmedStringCharacterWrite(context, indexRange, value);
+                lock (m_attributeLock)
+                {
+                    Variant target = m_value;
+                    ServiceResult result = indexRange.UpdateRange(ref target, value);
+
+                    if (ServiceResult.IsBad(result))
+                    {
+                        return new AttributeWriteResult(result);
+                    }
+
+                    // validated against the value it is merged into, in the same critical
+                    // section that commits it.
+                    if (validateMerged &&
+                        HasUntrimmedTrimmedStringValue(context, m_dataType, target))
+                    {
+                        return new AttributeWriteResult(CreateUntrimmedResult());
+                    }
+
+                    m_value = target;
                     Interlocked.Increment(ref m_valueVersion);
                     m_statusCode = statusCode;
                     m_timestamp = sourceTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
                 }
-
-                simpleResult.AfterOrdinaryCacheCommit?.Invoke();
-                return simpleResult;
             }
-            catch (Exception e)
+            else
             {
-                return new AttributeWriteResult(ServiceResult.Create(
-                    e,
-                    StatusCodes.BadUnexpectedError,
-                    "Failed to write value attribute."));
+                // update cached values together, so a concurrent read cannot observe the write
+                // half-applied.
+                lock (m_attributeLock)
+                {
+                    m_value = value;
+                    Interlocked.Increment(ref m_valueVersion);
+                    m_statusCode = statusCode;
+                    m_timestamp = sourceTimestamp;
+                    ChangeMasks |= NodeStateChangeMasks.Value;
+                }
             }
+
+            afterCommit?.Invoke();
+            return new AttributeWriteResult(ServiceResult.Good);
+        }
+
+        private static ServiceResult WriteError(Exception e)
+        {
+            return ServiceResult.Create(
+                e,
+                StatusCodes.BadUnexpectedError,
+                "Failed to write value attribute.");
+        }
+
+        /// <summary>
+        /// Observes a source operation a synchronous caller abandoned, so its failure is not
+        /// unobserved.
+        /// </summary>
+        /// <typeparam name="T">The result type.</typeparam>
+        private static void Abandon<T>(ValueTask<T> pending)
+        {
+            _ = pending.AsTask().ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// The error of a synchronous read or write of a source that did not complete
+        /// synchronously.
+        /// </summary>
+        private static ServiceResult WouldBlock()
+        {
+            return ServiceResult.Create(
+                StatusCodes.BadNotSupported,
+                "The value source of the variable completes asynchronously; use the asynchronous attribute API.");
         }
 
         /// <summary>
@@ -2727,9 +2634,9 @@ namespace Opc.Ua
         private readonly Lock m_attributeLock = new();
 
         /// <summary>
-        /// Stores the framework write policy that yields to a later asynchronous simple-write handler.
+        /// The source of the value; <c>null</c> for the stored value.
         /// </summary>
-        private NodeValueWriteEventHandlerAsync? m_writeValueAsyncPolicyWithSimpleOverride;
+        private VariableValueSource? m_valueSource;
         private Variant m_value;
         private long m_valueVersion;
         private DateTimeUtc m_timestamp;
@@ -2909,6 +2816,95 @@ namespace Opc.Ua
         /// Copy the current value on write.
         /// </summary>
         protected bool CopyOnWrite => (CopyPolicy & VariableCopyPolicy.CopyOnWrite) != 0;
+
+        /// <summary>
+        /// Reads or writes the value, or a component of the value, of a variable this value
+        /// projects. The handler owns the index range, the status code and the timestamp.
+        /// </summary>
+        /// <param name="context">The context of the operation.</param>
+        /// <param name="node">The variable.</param>
+        /// <param name="indexRange">The index range.</param>
+        /// <param name="dataEncoding">The data encoding of a read.</param>
+        /// <param name="value">The value read or written.</param>
+        /// <param name="statusCode">The status code read or written.</param>
+        /// <param name="timestamp">The source timestamp read or written.</param>
+        protected delegate ServiceResult ValueHandler(
+            ISystemContext context,
+            NodeState node,
+            NumericRange indexRange,
+            QualifiedName dataEncoding,
+            ref Variant value,
+            ref StatusCode statusCode,
+            ref DateTimeUtc timestamp);
+
+        /// <summary>
+        /// Creates the value source through which this value projects a variable.
+        /// </summary>
+        /// <param name="read">Reads the value of the variable.</param>
+        /// <param name="write">Writes the value of the variable.</param>
+        protected static CallbackValueSource CreateValueSource(ValueHandler read, ValueHandler write)
+        {
+            if (read == null)
+            {
+                throw new ArgumentNullException(nameof(read));
+            }
+            if (write == null)
+            {
+                throw new ArgumentNullException(nameof(write));
+            }
+
+            return new CallbackValueSource(
+                (context, variable, request) =>
+                {
+                    Variant value = request.CachedValue;
+                    StatusCode statusCode = request.CachedStatusCode;
+                    DateTimeUtc timestamp = request.CachedTimestamp == DateTimeUtc.MinValue
+                        ? DateTimeUtc.Now
+                        : request.CachedTimestamp;
+                    ServiceResult result = read(
+                        context.SystemContext,
+                        variable,
+                        request.IndexRange,
+                        request.DataEncoding,
+                        ref value,
+                        ref statusCode,
+                        ref timestamp);
+                    return new ValueTask<ValueReadResult>(ServiceResult.IsBad(result)
+                        ? ValueReadResult.FromError(result)
+                        : new ValueReadResult(value, statusCode, timestamp)
+                        {
+                            Result = result,
+                            IndexRangeApplied = true
+                        });
+                },
+                (context, variable, request) =>
+                {
+                    Variant value = request.Value;
+                    StatusCode statusCode = request.StatusCode;
+                    DateTimeUtc timestamp = request.SourceTimestamp;
+                    ServiceResult result = write(
+                        context.SystemContext,
+                        variable,
+                        request.IndexRange,
+                        QualifiedName.Null,
+                        ref value,
+                        ref statusCode,
+                        ref timestamp);
+                    if (ServiceResult.IsBad(result))
+                    {
+                        return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(result));
+                    }
+                    return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(result)
+                    {
+                        ValueToStore = value,
+                        StatusCodeToStore = statusCode,
+                        TimestampToStore = timestamp
+                    });
+                })
+            {
+                SupportsIndexRangeWrites = true
+            };
+        }
 
         /// <summary>
         /// Sets the list of nodes which are updated when ClearChangeMasks is called.

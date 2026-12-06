@@ -42,7 +42,7 @@ namespace Opc.Ua.MachineTool.Server
             signal.ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent;
             signal.ModellingRuleId = NodeId.Null;
             State.CreateOrReplaceAnalogSignal(context, signal);
-            signal.OnReadValueAsync = ReadSignalAsync;
+            signal.ValueSource = VariableValueSource.Callback(ReadSignalAsync);
             signal.AddInstrumentRange(context, value => value.Value = (Range)definition.InstrumentRange.Clone());
             signal.AddValuePrecision(context, value => value.Value = definition.ValuePrecision);
             signal.AddDefinition(context, value => value.Value = definition.Definition);
@@ -90,14 +90,14 @@ namespace Opc.Ua.MachineTool.Server
                 });
             }
             Delta = definition.Delta;
-            State.SetTriggerSettings!.OnCallAsync = async (ctx, _, _, duration, token) =>
+            State.SetTriggerSettings!.OnCall = async (ctx, _, _, duration) =>
             {
-                await SetTriggerAsync(duration, peripheral.Request(ctx), token).ConfigureAwait(false);
+                await SetTriggerAsync(duration, peripheral.Request(ctx), ctx.CancellationToken).ConfigureAwait(false);
                 return new SetTriggerSettingsMethodStateResult { ServiceResult = ServiceResult.Good };
             };
-            State.SetDeltaCondition!.OnCallAsync = async (ctx, _, _, delta, token) =>
+            State.SetDeltaCondition!.OnCall = async (ctx, _, _, delta) =>
             {
-                await SetDeltaAsync(delta, peripheral.Request(ctx), token).ConfigureAwait(false);
+                await SetDeltaAsync(delta, peripheral.Request(ctx), ctx.CancellationToken).ConfigureAwait(false);
                 return new SetDeltaConditionMethodStateResult { ServiceResult = ServiceResult.Good };
             };
         }
@@ -300,19 +300,15 @@ namespace Opc.Ua.MachineTool.Server
         }
 
         /// <summary>
-        /// Applies freshness even during a long record transfer, reusing the stack's read-range/encoding validation.
+        /// Applies freshness even during a long record transfer; the variable applies the read range and encoding.
         /// </summary>
-        private ValueTask<AttributeReadResult> ReadSignalAsync(
-            ISystemContext context, NodeState node, NumericRange range, QualifiedName encoding,
-            CancellationToken cancellationToken)
+        private ValueTask<ValueReadResult> ReadSignalAsync(
+            NodeCallbackContext context, BaseVariableState node, ValueReadRequest request)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            context.CancellationToken.ThrowIfCancellationRequested();
             DataValue sample = Sample;
-            Variant value = sample.WrappedValue;
-            ServiceResult result = BaseVariableState.ApplyIndexRangeAndDataEncoding(
-                context, range, encoding, ref value);
-            return new ValueTask<AttributeReadResult>(
-                new AttributeReadResult(result, value, sample.StatusCode, sample.SourceTimestamp));
+            return new ValueTask<ValueReadResult>(
+                new ValueReadResult(sample.WrappedValue, sample.StatusCode, sample.SourceTimestamp));
         }
 
         /// <summary>

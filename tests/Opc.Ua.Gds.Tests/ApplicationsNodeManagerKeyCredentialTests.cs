@@ -355,15 +355,14 @@ namespace Opc.Ua.Gds.Tests
                 certificateMarker: 15);
 
             Assert.That(
-                async () => await m_service.StartRequest!.OnCallAsync!(
-                    context,
+                async () => await m_service.StartRequest!.OnCall!(
+                    new NodeCallbackContext(context),
                     m_service.StartRequest,
                     m_service.NodeId,
                     OwnerApplicationUri,
                     default,
                     SecurityPolicies.Basic256Sha256,
-                    default,
-                    CancellationToken.None).ConfigureAwait(false),
+                    default).ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
                     .EqualTo(StatusCodes.BadInvalidArgument));
@@ -389,29 +388,27 @@ namespace Opc.Ua.Gds.Tests
                 certificateMarker: 16);
 
             Assert.That(
-                async () => await m_service.StartRequest!.OnCallAsync!(
-                    context,
+                async () => await m_service.StartRequest!.OnCall!(
+                    new NodeCallbackContext(context),
                     m_service.StartRequest,
                     m_service.NodeId,
                     OwnerApplicationUri,
                     ByteString.From([1, 2, 3]),
                     null!,
-                    default,
-                    CancellationToken.None).ConfigureAwait(false),
+                    default).ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
                     .EqualTo(StatusCodes.BadInvalidArgument));
 
             Assert.That(
-                async () => await m_service.StartRequest!.OnCallAsync!(
-                    context,
+                async () => await m_service.StartRequest!.OnCall!(
+                    new NodeCallbackContext(context),
                     m_service.StartRequest,
                     m_service.NodeId,
                     OwnerApplicationUri,
                     ByteString.From([1, 2, 3]),
                     SecurityPolicies.Basic256Sha256,
-                    default,
-                    CancellationToken.None).ConfigureAwait(false),
+                    default).ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
                     .EqualTo(StatusCodes.BadSecurityPolicyRejected));
@@ -459,15 +456,14 @@ namespace Opc.Ua.Gds.Tests
             string applicationUri)
         {
             KeyCredentialStartRequestMethodStateResult result =
-                await m_service.StartRequest!.OnCallAsync!(
-                    context,
+                await m_service.StartRequest!.OnCall!(
+                    new NodeCallbackContext(context),
                     m_service.StartRequest,
                     m_service.NodeId,
                     applicationUri,
                     default,
                     null!,
-                    default,
-                    CancellationToken.None).ConfigureAwait(false);
+                    default).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
             return result.RequestId;
@@ -478,25 +474,23 @@ namespace Opc.Ua.Gds.Tests
             NodeId requestId,
             bool cancelRequest)
         {
-            return m_service.FinishRequest!.OnCallAsync!(
-                context,
+            return m_service.FinishRequest!.OnCall!(
+                new NodeCallbackContext(context),
                 m_service.FinishRequest,
                 m_service.NodeId,
                 requestId,
-                cancelRequest,
-                CancellationToken.None);
+                cancelRequest);
         }
 
         private ValueTask<KeyCredentialRevokeMethodStateResult> RevokeAsync(
             ISystemContext context,
             string credentialId)
         {
-            return m_service.Revoke!.OnCallAsync!(
-                context,
+            return m_service.Revoke!.OnCall!(
+                new NodeCallbackContext(context),
                 m_service.Revoke,
                 m_service.NodeId,
-                credentialId,
-                CancellationToken.None);
+                credentialId);
         }
 
         private ServerSystemContext CreateContext(

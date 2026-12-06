@@ -164,11 +164,11 @@ namespace Opc.Ua.Server.StateMachines
                     methodNode?.GetType().Name ?? "(not found)");
             }
 
-            if (method.OnCallMethod2 != null)
+            if (method.OnCall != null)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInvalidState,
-                    "Method '{0}' already has an OnCallMethod2 handler.",
+                    "Method '{0}' already has an OnCall handler.",
                     method.BrowseName);
             }
 

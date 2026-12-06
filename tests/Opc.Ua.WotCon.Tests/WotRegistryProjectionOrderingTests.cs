@@ -276,8 +276,8 @@ namespace Opc.Ua.WotCon.Tests
             /// <param name="modelVersion">The model version.</param>
             public async ValueTask UploadAsync(ThingModelFileState version, string title, string modelVersion)
             {
-                OpenMethodStateResult opened = await version.Open!.OnCallAsync!(
-                    m_manager.SystemContext, version.Open, version.NodeId, 6, CancellationToken.None)
+                OpenMethodStateResult opened = await version.Open!.OnCall!(
+                    new NodeCallbackContext(m_manager.SystemContext), version.Open, version.NodeId, 6)
                     .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(opened.ServiceResult), Is.True, opened.ServiceResult.ToString());
                 uint handle = opened.FileHandle;
@@ -290,12 +290,11 @@ namespace Opc.Ua.WotCon.Tests
                     new List<ServiceResult>(), new List<Variant>(), CancellationToken.None)
                     .AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(written), Is.True, written.ToString());
-                CloseMethodStateResult closed = await version.Close!.OnCallAsync!(
-                    m_manager.SystemContext,
+                CloseMethodStateResult closed = await version.Close!.OnCall!(
+                    new NodeCallbackContext(m_manager.SystemContext),
                     version.Close,
                     version.NodeId,
-                    handle,
-                    CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                    handle).AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(closed.ServiceResult), Is.True, closed.ServiceResult.ToString());
             }
 
@@ -339,13 +338,11 @@ namespace Opc.Ua.WotCon.Tests
                 NodeState parent = method.Parent ??
                     throw new InvalidOperationException("A projected method must have a parent.");
                 var output = new List<Variant>();
-                ServiceResult result = await method.OnCallMethod2Async!(
+                ServiceResult result = await method.InvokeOnCallAsync(
                     m_manager.SystemContext,
-                    method,
                     parent.NodeId,
                     input,
-                    output,
-                    CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                    output).AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
                 return output;
             }

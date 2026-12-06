@@ -144,30 +144,25 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return;
             }
-            Controller.Ready.OnReadValueAsync = async (
-                readContext,
-                variable,
-                indexRange,
-                dataEncoding,
-                cancellationToken) =>
+            Controller.Ready.ValueSource = new CallbackValueSource(async (readContext, variable, request) =>
             {
-                await RefreshSafetyStateAsync(context, cancellationToken).ConfigureAwait(false);
+                await RefreshSafetyStateAsync(context, readContext.CancellationToken).ConfigureAwait(false);
                 Variant value;
                 lock (m_lock)
                 {
                     value = new Variant(IsReadyLocked());
                 }
                 ServiceResult result = BaseVariableState.ApplyIndexRangeAndDataEncoding(
-                    readContext,
-                    indexRange,
-                    dataEncoding,
+                    readContext.SystemContext,
+                    request.IndexRange,
+                    request.DataEncoding,
                     ref value);
                 if (ServiceResult.IsBad(result))
                 {
-                    return new AttributeReadResult(result.StatusCode, value, result.StatusCode, DateTimeUtc.Now);
+                    return ValueReadResult.FromError(new ServiceResult(result.StatusCode));
                 }
-                return new AttributeReadResult(StatusCodes.Good, value, StatusCodes.Good, DateTimeUtc.Now);
-            };
+                return new ValueReadResult(value, StatusCodes.Good, DateTimeUtc.Now) { IndexRangeApplied = true };
+            });
         }
 
         /// <summary>
@@ -3145,8 +3140,9 @@ namespace Opc.Ua.RobotIntent.Server
 
             if (Controller.RequestControl is { } requestControl)
             {
-                requestControl.OnCallAsync = (ctx, method, objectId, ct) =>
+                requestControl.OnCall = (callContext, method, objectId) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
                     bool granted = RequestControl(context, SessionOf(ctx), out NodeId? owner);
                     return new ValueTask<RequestControlMethodStateResult>(new RequestControlMethodStateResult
                     {
@@ -3158,16 +3154,18 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (Controller.ReleaseControl is { } releaseControl)
             {
-                releaseControl.OnCallMethod2Async = (ctx, method, objectId, inputArguments, outputArguments, ct) =>
+                releaseControl.OnCall = (ctx, _) =>
                 {
-                    ReleaseControl(context, SessionOf(ctx));
+                    ReleaseControl(context, SessionOf(ctx.SystemContext));
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 };
             }
             if (Controller.SubmitIntent is { } submit)
             {
-                submit.OnCallAsync = async (ctx, method, objectId, intent, ct) =>
+                submit.OnCall = async (callContext, method, objectId, intent) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
+                    CancellationToken ct = callContext.CancellationToken;
                     await RefreshSafetyStateAsync(context, ct).ConfigureAwait(false);
                     IntentAdmission admission = SubmitCore(
                         context, SessionOf(ctx), ClientNameOf(ctx), intent, string.Empty);
@@ -3176,44 +3174,45 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (Controller.CancelIntent is { } cancelIntent)
             {
-                cancelIntent.OnCallAsync = (ctx, method, objectId, intentId, stopMode, ct) =>
+                cancelIntent.OnCall = (ctx, method, objectId, intentId, stopMode) =>
                     new ValueTask<CancelIntentMethodStateResult>(new CancelIntentMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
-                        Accepted = CancelIntent(context, SessionOf(ctx), intentId, stopMode)
+                        Accepted = CancelIntent(context, SessionOf(ctx.SystemContext), intentId, stopMode)
                     });
             }
             if (Controller.CancelAll is { } cancelAll)
             {
-                cancelAll.OnCallAsync = (ctx, method, objectId, stopMode, ct) =>
+                cancelAll.OnCall = (ctx, method, objectId, stopMode) =>
                     new ValueTask<CancelAllMethodStateResult>(new CancelAllMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
-                        Cancelled = CancelAll(context, SessionOf(ctx), stopMode)
+                        Cancelled = CancelAll(context, SessionOf(ctx.SystemContext), stopMode)
                     });
             }
             if (Controller.Pause is { } pause)
             {
-                pause.OnCallAsync = (ctx, method, objectId, ct) =>
+                pause.OnCall = (ctx, method, objectId) =>
                     new ValueTask<PauseMethodStateResult>(new PauseMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
-                        Accepted = Pause(context, SessionOf(ctx))
+                        Accepted = Pause(context, SessionOf(ctx.SystemContext))
                     });
             }
             if (Controller.Resume is { } resume)
             {
-                resume.OnCallAsync = (ctx, method, objectId, ct) =>
+                resume.OnCall = (ctx, method, objectId) =>
                     new ValueTask<ResumeMethodStateResult>(new ResumeMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
-                        Accepted = Resume(context, SessionOf(ctx))
+                        Accepted = Resume(context, SessionOf(ctx.SystemContext))
                     });
             }
             if (Controller.Retry is { } retry)
             {
-                retry.OnCallAsync = (ctx, method, objectId, intentId, ct) =>
+                retry.OnCall = (callContext, method, objectId, intentId) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
                     IntentAdmission admission = Retry(context, SessionOf(ctx), intentId);
                     return new ValueTask<RetryMethodStateResult>(new RetryMethodStateResult
                     {
@@ -3227,8 +3226,10 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (Controller.SubmitMission is { } submitMission)
             {
-                submitMission.OnCallAsync = async (ctx, method, objectId, mission, ct) =>
+                submitMission.OnCall = async (callContext, method, objectId, mission) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
+                    CancellationToken ct = callContext.CancellationToken;
                     MissionAdmission admission = await SubmitMissionAsync(
                         context,
                         SessionOf(ctx),
@@ -3247,8 +3248,9 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (Controller.UpdateMission is { } updateMission)
             {
-                updateMission.OnCallAsync = (ctx, method, objectId, missionId, updateId, steps, ct) =>
+                updateMission.OnCall = (callContext, method, objectId, missionId, updateId, steps) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
                     MissionUpdateOutcome outcome = UpdateMission(context, SessionOf(ctx), missionId, updateId, steps);
                     return new ValueTask<UpdateMissionMethodStateResult>(new UpdateMissionMethodStateResult
                     {
@@ -3260,17 +3262,18 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (Controller.CancelMission is { } cancelMission)
             {
-                cancelMission.OnCallAsync = (ctx, method, objectId, missionId, stopMode, ct) =>
+                cancelMission.OnCall = (ctx, method, objectId, missionId, stopMode) =>
                     new ValueTask<CancelMissionMethodStateResult>(new CancelMissionMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
-                        Accepted = CancelMission(context, SessionOf(ctx), missionId, stopMode)
+                        Accepted = CancelMission(context, SessionOf(ctx.SystemContext), missionId, stopMode)
                     });
             }
             if (Controller.OpenRealTimeChannel is { } openChannel)
             {
-                openChannel.OnCallAsync = (ctx, method, objectId, channelId, requestedLease, ct) =>
+                openChannel.OnCall = (callContext, method, objectId, channelId, requestedLease) =>
                 {
+                    ISystemContext ctx = callContext.SystemContext;
                     RealTimeLease lease = OpenRealTimeChannel(
                         context, SessionOf(ctx), channelId, requestedLease);
                     return new ValueTask<OpenRealTimeChannelMethodStateResult>(
@@ -3287,12 +3290,12 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (Controller.CloseRealTimeChannel is { } closeChannel)
             {
-                closeChannel.OnCallAsync = (ctx, method, objectId, channelId, ct) =>
+                closeChannel.OnCall = (ctx, method, objectId, channelId) =>
                     new ValueTask<CloseRealTimeChannelMethodStateResult>(
                         new CloseRealTimeChannelMethodStateResult
                         {
                             ServiceResult = ServiceResult.Good,
-                            Released = CloseRealTimeChannel(context, SessionOf(ctx), channelId)
+                            Released = CloseRealTimeChannel(context, SessionOf(ctx.SystemContext), channelId)
                         });
             }
         }

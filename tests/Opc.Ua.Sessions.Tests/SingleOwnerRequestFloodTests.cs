@@ -181,8 +181,9 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(method, Is.Not.Null, "Methods_Void not found in the reference server.");
             // waits without blocking a thread until the gate opens, and stops at once when the
             // server cancels the request
-            method!.OnCallMethod2Async = async (context, state, objectId, inputs, outputs, ct) =>
+            method!.OnCall = async (context, call) =>
             {
+                CancellationToken ct = context.CancellationToken;
                 Interlocked.Increment(ref m_entered);
                 try
                 {

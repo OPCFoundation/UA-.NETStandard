@@ -4,6 +4,7 @@
 using System;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Opc.Ua
 {
@@ -16,7 +17,9 @@ namespace Opc.Ua
         {
             base.OnAfterCreate(context, node, ct);
 
-            Respond?.OnCall = OnRespondCalled;
+            BindDefault(Respond, method => method.OnCall = (c, m, objectId, selectedResponse) =>
+                new ValueTask<DialogResponseMethodStateResult>(
+                    OnRespondCalled(c.SystemContext, m, objectId, selectedResponse)));
         }
 
         /// <summary>

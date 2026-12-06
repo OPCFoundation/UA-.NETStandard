@@ -1056,12 +1056,14 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                     ValueRank = ValueRanks.Scalar
                 }
             ];
-            method.OnCallMethod = (_, _, inputArguments, outputArguments) =>
+            method.OnCall = MethodCall.FromSync((_, call) =>
             {
+                ArrayOf<Variant> inputArguments = call.InputArguments;
+                Variant[] outputArguments = call.OutputArguments;
                 Assert.That(inputArguments[0].TryGetValue(out int input), Is.True);
                 outputArguments[0] = new Variant(input + 1);
                 return ServiceResult.Good;
-            };
+            });
             var argumentErrors = new List<ServiceResult>();
             var output = new List<Variant>();
 

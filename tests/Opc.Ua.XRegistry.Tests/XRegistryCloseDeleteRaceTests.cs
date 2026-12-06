@@ -40,14 +40,13 @@ namespace Opc.Ua.XRegistry.Tests
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
             string storeKey = created.ResourceNodeId.ToString()!;
 
-            await resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, resource.NodeId, created.FileHandle,
-                ByteString.From([1, 2, 3, 4]), CancellationToken.None).ConfigureAwait(false);
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, resource.NodeId, created.FileHandle,
+                ByteString.From([1, 2, 3, 4])).ConfigureAwait(false);
 
             // Start the commit; it parks inside the store write.
-            Task<CloseMethodStateResult> closing = resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, created.FileHandle,
-                CancellationToken.None).AsTask();
+            Task<CloseMethodStateResult> closing = resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, created.FileHandle).AsTask();
             await store.WriteEntered.ConfigureAwait(false);
 
             // Delete the resource while the commit is parked, then let the commit finish.
@@ -90,12 +89,11 @@ namespace Opc.Ua.XRegistry.Tests
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
 
             byte[] document = [1, 2, 3, 4];
-            await resource.Write!.OnCallAsync!(
-                nm.SystemContext, resource.Write, resource.NodeId, created.FileHandle,
-                ByteString.From(document), CancellationToken.None).ConfigureAwait(false);
-            CloseMethodStateResult closed = await resource.Close!.OnCallAsync!(
-                nm.SystemContext, resource.Close, resource.NodeId, created.FileHandle,
-                CancellationToken.None).ConfigureAwait(false);
+            await resource.Write!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, resource.NodeId, created.FileHandle,
+                ByteString.From(document)).ConfigureAwait(false);
+            CloseMethodStateResult closed = await resource.Close!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Close, resource.NodeId, created.FileHandle).ConfigureAwait(false);
 
             ByteString stored = await store
                 .ReadAsync(created.ResourceNodeId.ToString()!, 0, int.MaxValue)

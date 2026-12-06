@@ -4551,6 +4551,9 @@ namespace Opc.Ua
         /// <param name="dataEncoding">The data encoding.</param>
         /// <returns>
         /// </returns>
+        /// <remarks>
+        /// Runs the node middleware around the read, like <see cref="ReadAttributeAsync"/>.
+        /// </remarks>
         public virtual ServiceResult ReadAttribute(
             ISystemContext context,
             uint attributeId,
@@ -4558,6 +4561,54 @@ namespace Opc.Ua
             ref DateTimeUtc sourceTimestamp,
             NumericRange indexRange = default,
             QualifiedName dataEncoding = default)
+        {
+            AttributeMiddleware[]? middleware = Volatile.Read(ref m_middleware);
+            if (middleware == null)
+            {
+                return ReadAttributeWithoutMiddleware(
+                    context, attributeId, ref value, ref sourceTimestamp, indexRange, dataEncoding);
+            }
+
+            var access = new AttributeAccess(
+                new NodeCallbackContext(context, CancellationToken.None),
+                this,
+                attributeId,
+                indexRange,
+                dataEncoding);
+            ServiceResult result;
+            try
+            {
+                result = AttributeMiddlewarePipeline.OnReading(middleware, access) ??
+                    ReadAttributeWithoutMiddleware(
+                        context, attributeId, ref value, ref sourceTimestamp, indexRange, dataEncoding);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                result = ServiceResult.Create(e, StatusCodes.BadUnexpectedError, "Failed to read attribute.");
+            }
+            result ??= ServiceResult.Good;
+            if (ServiceResult.IsBad(result))
+            {
+                value = Variant.Null;
+            }
+            var read = new DataValue(
+                value,
+                ServiceResult.IsBad(result) ? result.StatusCode : StatusCodes.Good,
+                sourceTimestamp,
+                DateTimeUtc.MinValue);
+            AttributeMiddlewarePipeline.OnRead(middleware, access, ref read, ref result);
+            value = read.WrappedValue;
+            sourceTimestamp = read.SourceTimestamp;
+            return result;
+        }
+
+        private ServiceResult ReadAttributeWithoutMiddleware(
+            ISystemContext context,
+            uint attributeId,
+            ref Variant value,
+            ref DateTimeUtc sourceTimestamp,
+            NumericRange indexRange,
+            QualifiedName dataEncoding)
         {
             ServiceResult serviceResult;
 
@@ -4740,7 +4791,80 @@ namespace Opc.Ua
         /// the service result conveys status / diagnostic info, the data value
         /// carries the populated attribute value.
         /// </returns>
-        public virtual ValueTask<(ServiceResult Result, DataValue Value)> ReadAttributeAsync(
+        public ValueTask<(ServiceResult Result, DataValue Value)> ReadAttributeAsync(
+            ISystemContext context,
+            uint attributeId,
+            NumericRange indexRange,
+            QualifiedName dataEncoding,
+            DataValue seed,
+            CancellationToken cancellationToken = default)
+        {
+            AttributeMiddleware[]? middleware = Volatile.Read(ref m_middleware);
+            if (middleware != null)
+            {
+                return ReadAttributeWithMiddlewareAsync(
+                    middleware, context, attributeId, indexRange, dataEncoding, seed, cancellationToken);
+            }
+            return ReadAttributeCoreAsync(context, attributeId, indexRange, dataEncoding, seed, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads an attribute through the node middleware.
+        /// </summary>
+        private async ValueTask<(ServiceResult Result, DataValue Value)> ReadAttributeWithMiddlewareAsync(
+            AttributeMiddleware[] middleware,
+            ISystemContext context,
+            uint attributeId,
+            NumericRange indexRange,
+            QualifiedName dataEncoding,
+            DataValue seed,
+            CancellationToken cancellationToken)
+        {
+            var access = new AttributeAccess(
+                new NodeCallbackContext(context, cancellationToken),
+                this,
+                attributeId,
+                indexRange,
+                dataEncoding);
+            ServiceResult result;
+            DataValue value;
+            try
+            {
+                ServiceResult? denied = AttributeMiddlewarePipeline.OnReading(middleware, access);
+                if (denied != null)
+                {
+                    result = denied;
+                    value = seed.WithWrappedValue(Variant.Null).WithStatus(denied.StatusCode);
+                }
+                else
+                {
+                    (result, value) = await ReadAttributeCoreAsync(
+                        context, attributeId, indexRange, dataEncoding, seed, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                result = ServiceResult.Create(e, StatusCodes.BadUnexpectedError, "Failed to read attribute.");
+                value = seed.WithWrappedValue(Variant.Null).WithStatus(result.StatusCode);
+            }
+            result ??= ServiceResult.Good;
+            AttributeMiddlewarePipeline.OnRead(middleware, access, ref value, ref result);
+            return (result, value);
+        }
+
+        /// <summary>
+        /// Reads an attribute without the node middleware. The default implementation runs
+        /// the synchronous read; <see cref="BaseVariableState"/> resolves its
+        /// <see cref="BaseVariableState.ValueSource"/> asynchronously.
+        /// </summary>
+        /// <param name="context">The context for the current operation.</param>
+        /// <param name="attributeId">The attribute id.</param>
+        /// <param name="indexRange">The index range.</param>
+        /// <param name="dataEncoding">The data encoding.</param>
+        /// <param name="seed">Seed DataValue carrying any pre-populated fields.</param>
+        /// <param name="cancellationToken">Cancellation token.</param>
+        protected virtual ValueTask<(ServiceResult Result, DataValue Value)> ReadAttributeCoreAsync(
             ISystemContext context,
             uint attributeId,
             NumericRange indexRange,
@@ -4753,6 +4877,62 @@ namespace Opc.Ua
             result = ReadAttribute(context, attributeId, indexRange, dataEncoding, ref value);
             return new ValueTask<(ServiceResult, DataValue)>((result, value));
         }
+
+        /// <summary>
+        /// Adds a middleware to the attribute pipeline of this node. It runs on
+        /// <see cref="ReadAttributeAsync"/> and <see cref="WriteAttributeAsync"/>, for
+        /// every attribute, after the middleware added before it.
+        /// </summary>
+        /// <param name="middleware">The middleware.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="middleware"/> is <c>null</c>.</exception>
+        public void UseMiddleware(AttributeMiddleware middleware)
+        {
+            if (middleware == null)
+            {
+                throw new ArgumentNullException(nameof(middleware));
+            }
+            AttributeMiddleware[]? current;
+            do
+            {
+                current = Volatile.Read(ref m_middleware);
+            }
+            while (Interlocked.CompareExchange(
+                ref m_middleware,
+                AttributeMiddlewarePipeline.Append(current, middleware),
+                current) != current);
+        }
+
+        /// <summary>
+        /// Removes a middleware from the attribute pipeline of this node.
+        /// </summary>
+        /// <param name="middleware">The middleware.</param>
+        /// <returns><c>true</c> if the middleware was removed.</returns>
+        public bool RemoveMiddleware(AttributeMiddleware middleware)
+        {
+            AttributeMiddleware[]? current;
+            AttributeMiddleware[]? updated;
+            do
+            {
+                current = Volatile.Read(ref m_middleware);
+                if (current == null || Array.IndexOf(current, middleware) < 0)
+                {
+                    return false;
+                }
+                updated = current.Where(m => !ReferenceEquals(m, middleware)).ToArray();
+                if (updated.Length == 0)
+                {
+                    updated = null;
+                }
+            }
+            while (Interlocked.CompareExchange(ref m_middleware, updated, current) != current);
+            return true;
+        }
+
+        /// <summary>
+        /// The middleware of this node, in the order it runs.
+        /// </summary>
+        public IReadOnlyList<AttributeMiddleware> Middleware =>
+            (IReadOnlyList<AttributeMiddleware>?)Volatile.Read(ref m_middleware) ?? [];
 
         /// <summary>
         /// Reads the value for any non-value attribute.
@@ -5001,7 +5181,43 @@ namespace Opc.Ua
         /// An instance of the <see cref="ServiceResult"/> containing the status code and diagnostic info for the operation.
         /// ServiceResult.Good if successful. Detailed error information otherwise.
         /// </returns>
+        /// <remarks>
+        /// Runs the node middleware around the write, like <see cref="WriteAttributeAsync"/>.
+        /// </remarks>
         public ServiceResult WriteAttribute(
+            ISystemContext context,
+            uint attributeId,
+            NumericRange indexRange,
+            DataValue value)
+        {
+            AttributeMiddleware[]? middleware = Volatile.Read(ref m_middleware);
+            if (middleware == null)
+            {
+                return WriteAttributeWithoutMiddleware(context, attributeId, indexRange, value);
+            }
+
+            var access = new AttributeAccess(
+                new NodeCallbackContext(context, CancellationToken.None),
+                this,
+                attributeId,
+                indexRange,
+                QualifiedName.Null);
+            ServiceResult? result;
+            try
+            {
+                result = AttributeMiddlewarePipeline.OnWriting(middleware, access, ref value) ??
+                    WriteAttributeWithoutMiddleware(context, attributeId, indexRange, value);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                result = ServiceResult.Create(e, StatusCodes.BadUnexpectedError, "Failed to write attribute.");
+            }
+            result ??= ServiceResult.Good;
+            AttributeMiddlewarePipeline.OnWritten(middleware, access, value, result);
+            return result;
+        }
+
+        private ServiceResult WriteAttributeWithoutMiddleware(
             ISystemContext context,
             uint attributeId,
             NumericRange indexRange,
@@ -5247,6 +5463,58 @@ namespace Opc.Ua
             NumericRange indexRange,
             DataValue value,
             CancellationToken cancellationToken = default)
+        {
+            AttributeMiddleware[]? middleware = Volatile.Read(ref m_middleware);
+            if (middleware != null)
+            {
+                return WriteAttributeWithMiddlewareAsync(
+                    middleware, context, attributeId, indexRange, value, cancellationToken);
+            }
+
+            return WriteAttributeAdmittedAsync(context, attributeId, indexRange, value, cancellationToken);
+        }
+
+        /// <summary>
+        /// Writes an attribute through the node middleware.
+        /// </summary>
+        private async ValueTask<ServiceResult> WriteAttributeWithMiddlewareAsync(
+            AttributeMiddleware[] middleware,
+            ISystemContext context,
+            uint attributeId,
+            NumericRange indexRange,
+            DataValue value,
+            CancellationToken cancellationToken)
+        {
+            var access = new AttributeAccess(
+                new NodeCallbackContext(context, cancellationToken),
+                this,
+                attributeId,
+                indexRange,
+                QualifiedName.Null);
+            ServiceResult result;
+            try
+            {
+                result = AttributeMiddlewarePipeline.OnWriting(middleware, access, ref value) ??
+                    await WriteAttributeAdmittedAsync(
+                        context, attributeId, indexRange, value, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                result = ServiceResult.Create(e, StatusCodes.BadUnexpectedError, "Failed to write attribute.");
+            }
+            AttributeMiddlewarePipeline.OnWritten(middleware, access, value, result ?? ServiceResult.Good);
+            return result ?? ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Admits a Value write through the bound executor, if any, and dispatches to the core.
+        /// </summary>
+        private ValueTask<ServiceResult> WriteAttributeAdmittedAsync(
+            ISystemContext context,
+            uint attributeId,
+            NumericRange indexRange,
+            DataValue value,
+            CancellationToken cancellationToken)
         {
             if (attributeId != Attributes.Value)
             {
@@ -7428,6 +7696,11 @@ namespace Opc.Ua
         private NodeWriteOperationExecutor? m_writeOperationExecutor;
 
         /// <summary>
+        /// The middleware of the node; replaced, never changed in place.
+        /// </summary>
+        private AttributeMiddleware[]? m_middleware;
+
+        /// <summary>
         /// Whether asynchronous mask clearing must retain notification admission for this node's lifetime.
         /// </summary>
         private int m_asynchronousChangeMaskNotifications;
@@ -7628,83 +7901,39 @@ namespace Opc.Ua
         ref T value);
 
     /// <summary>
-    /// Used to receive notifications when the value attribute is read or written.
-    /// </summary>
-    public delegate ServiceResult NodeValueSimpleEventHandler(
-        ISystemContext context,
-        NodeState node,
-        ref Variant value);
-
-    /// <summary>
-    /// Used to receive notifications when the value attribute is read or written.
-    /// </summary>
-    public delegate ServiceResult NodeValueEventHandler(
-        ISystemContext context,
-        NodeState node,
-        NumericRange indexRange,
-        QualifiedName dataEncoding,
-        ref Variant value,
-        ref StatusCode statusCode,
-        ref DateTimeUtc timestamp);
-
-    /// <summary>
-    /// Result returned by an asynchronous full Value-attribute read hook
-    /// (<see cref="NodeValueEventHandlerAsync"/>). Carries the value plus
-    /// its status code and source timestamp; the framework writes all three
-    /// onto the supplied <see cref="DataValue"/> when the operation
-    /// succeeds. Allocated on the stack — no per-call allocation.
-    /// </summary>
-    /// <param name="Result">
-    /// Operation result. <see cref="ServiceResult.IsBad(ServiceResult)"/>
-    /// short-circuits the rest of the read pipeline.
-    /// </param>
-    /// <param name="Value">The value to return to the caller.</param>
-    /// <param name="StatusCode">Status code to attach to the value.</param>
-    /// <param name="SourceTimestamp">
-    /// Source timestamp to attach. <see cref="DateTimeUtc.MinValue"/>
-    /// causes the framework to substitute the current UTC time, mirroring
-    /// the synchronous <see cref="NodeValueEventHandler"/> behavior.
-    /// </param>
-    public readonly record struct AttributeReadResult(
-        ServiceResult Result,
-        Variant Value,
-        StatusCode StatusCode,
-        DateTimeUtc SourceTimestamp);
-
-    /// <summary>
-    /// Result returned by an asynchronous simple Value-attribute read hook
-    /// (<see cref="NodeValueSimpleEventHandlerAsync"/>). Carries only the
-    /// value; the framework reuses the variable's cached status code and
-    /// timestamp and runs the standard index-range / data-encoding
-    /// post-processing — matching the synchronous
-    /// <see cref="NodeValueSimpleEventHandler"/> pipeline.
-    /// </summary>
-    /// <param name="Result">Operation result.</param>
-    /// <param name="Value">The value to return to the caller.</param>
-    public readonly record struct AttributeSimpleReadResult(
-        ServiceResult Result,
-        Variant Value);
-
-    /// <summary>
-    /// Result returned by an asynchronous Value-attribute write hook
-    /// (<see cref="NodeValueWriteEventHandlerAsync"/> /
-    /// <see cref="NodeValueSimpleWriteEventHandlerAsync"/>).
+    /// The result of a Value write by a <see cref="VariableValueSource"/>.
     /// </summary>
     /// <param name="Result">Operation result.</param>
     public readonly record struct AttributeWriteResult(
         ServiceResult Result)
     {
         /// <summary>
-        /// Gets whether the handler or an external publisher owns updates to the cached value,
+        /// Gets whether the source or an external publisher owns updates to the stored value,
         /// quality, source timestamp and value-change mask after a successful write.
         /// </summary>
         /// <remarks>
-        /// The default is false, preserving ordinary write-through behavior. When true, the
-        /// asynchronous write pipeline returns <see cref="Result"/> without updating the cache.
-        /// Access, type, status and timestamp validation still apply. For indexed writes, the
-        /// handler remains responsible for applying the requested range to its authoritative data.
+        /// The default is false: the variable stores the written value. When true, the
+        /// write returns <see cref="Result"/> without updating the stored value. Access, type,
+        /// status and timestamp validation still apply. For indexed writes, the source
+        /// remains responsible for applying the requested range to its authoritative data.
         /// </remarks>
         public bool SuppressCacheUpdate { get; init; }
+
+        /// <summary>
+        /// Gets the value the variable stores instead of the written one, or <c>null</c> to
+        /// store the written value. Ignored with <see cref="SuppressCacheUpdate"/>.
+        /// </summary>
+        public Variant? ValueToStore { get; init; }
+
+        /// <summary>
+        /// Gets the status code the variable stores instead of the written one.
+        /// </summary>
+        internal StatusCode? StatusCodeToStore { get; init; }
+
+        /// <summary>
+        /// Gets the source timestamp the variable stores instead of the written one.
+        /// </summary>
+        internal DateTimeUtc? TimestampToStore { get; init; }
 
         /// <summary>
         /// Gets whether the native core owns an ordinary cache write, including copying and range rejection.
@@ -7716,53 +7945,25 @@ namespace Opc.Ua
         /// Exceptions report a failed operation without rolling back the committed cache.
         /// </summary>
         internal Action? AfterOrdinaryCacheCommit { get; init; }
+
+        /// <summary>
+        /// A write result.
+        /// </summary>
+        /// <param name="result">The operation result.</param>
+        public static implicit operator AttributeWriteResult(ServiceResult result)
+        {
+            return new AttributeWriteResult(result);
+        }
+
+        /// <summary>
+        /// A write result.
+        /// </summary>
+        /// <param name="statusCode">The operation result.</param>
+        public static implicit operator AttributeWriteResult(StatusCode statusCode)
+        {
+            return new AttributeWriteResult(new ServiceResult(statusCode));
+        }
     }
-
-    /// <summary>
-    /// Asynchronous sibling of <see cref="NodeValueEventHandler"/> for the
-    /// read direction. Returns a <see cref="AttributeReadResult"/> instead
-    /// of writing to <c>ref</c> parameters because <c>ref</c> cannot cross
-    /// an <c>await</c>.
-    /// </summary>
-    public delegate ValueTask<AttributeReadResult> NodeValueEventHandlerAsync(
-        ISystemContext context,
-        NodeState node,
-        NumericRange indexRange,
-        QualifiedName dataEncoding,
-        CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Asynchronous sibling of <see cref="NodeValueSimpleEventHandler"/>
-    /// for the read direction.
-    /// </summary>
-    public delegate ValueTask<AttributeSimpleReadResult> NodeValueSimpleEventHandlerAsync(
-        ISystemContext context,
-        NodeState node,
-        CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Asynchronous sibling of <see cref="NodeValueEventHandler"/> for the
-    /// write direction. The hook receives the value being written and
-    /// returns only a status; on success the framework updates the
-    /// variable's cached value and timestamp to mirror the synchronous
-    /// path.
-    /// </summary>
-    public delegate ValueTask<AttributeWriteResult> NodeValueWriteEventHandlerAsync(
-        ISystemContext context,
-        NodeState node,
-        NumericRange indexRange,
-        Variant value,
-        CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Asynchronous sibling of <see cref="NodeValueSimpleEventHandler"/>
-    /// for the write direction.
-    /// </summary>
-    public delegate ValueTask<AttributeWriteResult> NodeValueSimpleWriteEventHandlerAsync(
-        ISystemContext context,
-        NodeState node,
-        Variant value,
-        CancellationToken cancellationToken);
 
     /// <summary>
     /// Stores a reference from a node in the instance hierarchy.

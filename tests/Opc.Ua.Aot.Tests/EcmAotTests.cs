@@ -128,8 +128,8 @@ namespace Opc.Ua.Aot.Tests
                 .IsEqualTo((byte)EcmStandbyStatus.ReadyToOperate);
             await Assert.That(wol.WOLMagicPacket!.Value.Length).IsEqualTo(6);
 
-            var pause = await standby.StartPause!.OnCallAsync!(
-                context, standby.StartPause, standby.NodeId, 10000, CancellationToken.None).ConfigureAwait(false);
+            var pause = await standby.StartPause!.OnCall!(
+                new NodeCallbackContext(context), standby.StartPause, standby.NodeId, 10000).ConfigureAwait(false);
             await Assert.That(pause.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Good);
             await Assert.That(pause.ReturnCode).IsEqualTo((byte)0);
             await Assert.That(pause.ModeID).IsEqualTo((byte)1);
@@ -140,8 +140,8 @@ namespace Opc.Ua.Aot.Tests
                 .IsEqualTo((byte)EcmStandbyStatus.MovingToEnergySavingMode);
             clock.Advance(2000);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var sleep = await wol.SwitchOffWOL!.OnCallAsync!(
-                context, wol.SwitchOffWOL, wol.NodeId, CancellationToken.None).ConfigureAwait(false);
+            var sleep = await wol.SwitchOffWOL!.OnCall!(
+                new NodeCallbackContext(context), wol.SwitchOffWOL, wol.NodeId).ConfigureAwait(false);
             await Assert.That(sleep.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Good);
             await Assert.That(sleep.ReturnCode).IsEqualTo((byte)0);
             await Assert.That(sleep.ModeID).IsEqualTo((byte)0xFE);
@@ -162,8 +162,8 @@ namespace Opc.Ua.Aot.Tests
             await binding.RefreshAsync().ConfigureAwait(false);
             await Assert.That(standby.StandbyManagementStatus.Value)
                 .IsEqualTo((byte)EcmStandbyStatus.ReadyToOperate);
-            var rejected = await standby.StartPause.OnCallAsync!(
-                context, standby.StartPause, standby.NodeId, 1, CancellationToken.None).ConfigureAwait(false);
+            var rejected = await standby.StartPause.OnCall!(
+                new NodeCallbackContext(context), standby.StartPause, standby.NodeId, 1).ConfigureAwait(false);
             await Assert.That(rejected.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Uncertain);
             await Assert.That(rejected.ReturnCode).IsEqualTo((byte)0x50);
             await Assert.That(rejected.ModeID).IsEqualTo((byte)0);
@@ -173,17 +173,17 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(standby.StandbyManagementStatus.Value)
                 .IsEqualTo((byte)EcmStandbyStatus.ReadyToOperate);
             await binding.DisposeAsync().ConfigureAwait(false);
-            await Assert.That(standby.StartPause.OnCallAsync == null).IsTrue();
-            await Assert.That(standby.PauseTime!.OnSimpleWriteValueAsync == null).IsTrue();
-            await Assert.That(wol.SwitchOffWOL.OnCallAsync == null).IsTrue();
+            await Assert.That(standby.StartPause.OnCall == null).IsTrue();
+            await Assert.That(standby.PauseTime!.ValueSource.Kind == ValueSourceKind.Stored).IsTrue();
+            await Assert.That(wol.SwitchOffWOL.OnCall == null).IsTrue();
 
             EnergyDevicePowerOffState standalone = context.CreateInstanceOfEnergyDevicePowerOffType(
                 browseName: new QualifiedName("StandaloneSleep", instances));
             await using var standaloneBinding = new EcmWolBinding(context, standalone, provider,
                 authorize: static (_, _) => new ValueTask<bool>(true));
             ArgumentNullException.ThrowIfNull(standalone.SwitchOffWOL);
-            var standaloneCall = await standalone.SwitchOffWOL.OnCallAsync!(
-                context, standalone.SwitchOffWOL, standalone.NodeId, CancellationToken.None).ConfigureAwait(false);
+            var standaloneCall = await standalone.SwitchOffWOL.OnCall!(
+                new NodeCallbackContext(context), standalone.SwitchOffWOL, standalone.NodeId).ConfigureAwait(false);
             await Assert.That(standaloneCall.ServiceResult.StatusCode).IsEqualTo(StatusCodes.Good);
             await Assert.That(standaloneCall.ModeID).IsEqualTo((byte)0xFE);
             await Assert.That(standaloneCall.ReturnCode).IsEqualTo((byte)0);
@@ -240,8 +240,8 @@ namespace Opc.Ua.Aot.Tests
             var children = new List<BaseInstanceState>();
             measurement.GetChildren(context, children);
             MethodState reset = children.OfType<MethodState>().Single(m => m.BrowseName.Name == "ResetStatistics");
-            ServiceResult result = await reset.OnCallMethod2Async!(
-                context, reset, measurement.NodeId, default, new List<Variant>(), CancellationToken.None)
+            ServiceResult result = await reset.OnCall!(
+                new NodeCallbackContext(context), new MethodCall(reset, measurement.NodeId, default, []))
                 .ConfigureAwait(false);
             await Assert.That(ServiceResult.IsGood(result)).IsTrue();
             await Assert.That(provider.ResetCount).IsEqualTo(1);
@@ -255,7 +255,7 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(tag).IsEqualTo("aot/tag");
             await Assert.That(export.StatusCode).IsEqualTo(StatusCodes.Good);
             await binding.DisposeAsync().ConfigureAwait(false);
-            await Assert.That(reset.OnCallMethod2Async == null).IsTrue();
+            await Assert.That(reset.OnCall == null).IsTrue();
 
             var template = new LocalizedText("key", "en", "Value {0}", 42);
             LocalizedText copy = template.Copy();
@@ -313,8 +313,8 @@ namespace Opc.Ua.Aot.Tests
             var children = new List<BaseInstanceState>();
             measurement.GetChildren(context, children);
             MethodState reset = children.OfType<MethodState>().Single(m => m.BrowseName.Name == "ResetStatistics");
-            ServiceResult result = await reset.OnCallMethod2Async!(
-                context, reset, measurement.NodeId, default, new List<Variant>(), CancellationToken.None)
+            ServiceResult result = await reset.OnCall!(
+                new NodeCallbackContext(context), new MethodCall(reset, measurement.NodeId, default, []))
                 .ConfigureAwait(false);
 
             await Assert.That(ServiceResult.IsGood(result)).IsTrue();

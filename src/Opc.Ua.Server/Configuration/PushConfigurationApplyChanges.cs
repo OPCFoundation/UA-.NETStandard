@@ -105,8 +105,6 @@ namespace Opc.Ua.Server
             ISystemContext context,
             MethodState method,
             NodeId objectId,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments,
             CancellationToken cancellationToken)
         {
             // §7.10.13: authenticated SecureChannel + SecurityAdmin Role.
@@ -303,8 +301,6 @@ namespace Opc.Ua.Server
             ISystemContext context,
             MethodState method,
             NodeId objectId,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments,
             CancellationToken cancellationToken)
         {
             // §7.10.9: ApplyChanges requires an authenticated SecureChannel.
@@ -436,8 +432,6 @@ namespace Opc.Ua.Server
             ISystemContext context,
             MethodState method,
             NodeId objectId,
-            ArrayOf<Variant> inputArguments,
-            List<Variant> outputArguments,
             CancellationToken cancellationToken)
         {
             // §7.10.2/§7.10.11: CancelChanges requires an authenticated

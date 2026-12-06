@@ -808,8 +808,9 @@ namespace Opc.Ua.Robotics.Tests
         private static async Task<string[]> ReadSupportedFacetsAsync(IntentControllerState controller)
         {
             PropertyState<ArrayOf<string>> supportedFacets = controller.Capabilities!.SupportedFacets!;
+            // A value source receives a NodeCallbackContext, which needs a system context.
             (ServiceResult result, DataValue value) = await supportedFacets.ReadAttributeAsync(
-                null!,
+                new SystemContext(NUnitTelemetryContext.Create()),
                 Attributes.Value,
                 NumericRange.Null,
                 QualifiedName.Null,

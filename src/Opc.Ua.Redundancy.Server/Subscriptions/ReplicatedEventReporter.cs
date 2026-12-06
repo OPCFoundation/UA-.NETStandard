@@ -249,10 +249,6 @@ namespace Opc.Ua.Redundancy.Server
                     "Migrate native Acknowledge and Confirm callbacks to the trusted authority before binding.");
             }
             AddCommentMethodState? confirm = condition.Confirm;
-            if (HasAsyncBinding(acknowledge) || HasAsyncBinding(confirm))
-            {
-                throw new InvalidOperationException("The condition already has an asynchronous method binding.");
-            }
 
             condition.AutoReportStateChanges = false;
             BindConditionMethod(acknowledge, condition, ReplicatedConditionMethod.Acknowledge);
@@ -262,20 +258,16 @@ namespace Opc.Ua.Redundancy.Server
             }
         }
 
-        private static bool HasAsyncBinding(AddCommentMethodState? method)
-        {
-            return method?.OnCallAsync != null || method?.OnCallMethodWithResultAsync != null ||
-                method?.OnCallMethod2Async != null;
-        }
 
         private void BindConditionMethod(
             AddCommentMethodState node,
             AcknowledgeableConditionState condition,
             ReplicatedConditionMethod method)
         {
-            node.OnCall = (_, _, _, _, _) => StatusCodes.BadNotSupported;
-            node.OnCallAsync = async (context, _, _, eventId, comment, ct) =>
+            node.OnCall = async (callContext, _, _, eventId, comment) =>
             {
+                ISystemContext context = callContext.SystemContext;
+                CancellationToken ct = callContext.CancellationToken;
                 DateTime calledAt = DateTime.UtcNow;
                 ServiceResult result;
                 try

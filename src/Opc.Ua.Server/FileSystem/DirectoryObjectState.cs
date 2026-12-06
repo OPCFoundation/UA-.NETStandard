@@ -54,7 +54,7 @@ namespace Opc.Ua.Server.FileSystem
 
             DeleteFileSystemObject = new DeleteFileMethodState(this)
             {
-                OnCallAsync = OnDeleteFileSystemObjectAsync,
+                OnCall = OnDeleteFileSystemObjectAsync,
                 OnReadUserExecutable = OnReadMutationUserExecutable,
                 Executable = true,
                 UserExecutable = true
@@ -66,7 +66,7 @@ namespace Opc.Ua.Server.FileSystem
 
             CreateFile = new CreateFileMethodState(this)
             {
-                OnCallAsync = OnCreateFileAsync,
+                OnCall = OnCreateFileAsync,
                 OnReadUserExecutable = OnReadMutationUserExecutable,
                 Executable = true,
                 UserExecutable = true
@@ -78,7 +78,7 @@ namespace Opc.Ua.Server.FileSystem
 
             CreateDirectory = new CreateDirectoryMethodState(this)
             {
-                OnCallAsync = OnCreateDirectoryAsync,
+                OnCall = OnCreateDirectoryAsync,
                 OnReadUserExecutable = OnReadMutationUserExecutable,
                 Executable = true,
                 UserExecutable = true
@@ -90,7 +90,7 @@ namespace Opc.Ua.Server.FileSystem
 
             MoveOrCopy = new MoveOrCopyMethodState(this)
             {
-                OnCallAsync = OnMoveOrCopyAsync,
+                OnCall = OnMoveOrCopyAsync,
                 OnReadUserExecutable = OnReadMutationUserExecutable,
                 Executable = true,
                 UserExecutable = true
@@ -154,9 +154,12 @@ namespace Opc.Ua.Server.FileSystem
         }
 
         private async ValueTask<CreateDirectoryMethodStateResult> OnCreateDirectoryAsync(
-            ISystemContext context, MethodState method, NodeId objectId,
-            string directoryName, CancellationToken cancellationToken)
+            NodeCallbackContext callContext, CreateDirectoryMethodState method, NodeId objectId,
+            string directoryName)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             IFileSystemHost? host = ResolveHost(context);
             if (host == null)
             {
@@ -172,9 +175,12 @@ namespace Opc.Ua.Server.FileSystem
         }
 
         private async ValueTask<CreateFileMethodStateResult> OnCreateFileAsync(
-            ISystemContext context, MethodState method, NodeId objectId,
-            string fileName, bool requestFileOpen, CancellationToken cancellationToken)
+            NodeCallbackContext callContext, CreateFileMethodState method, NodeId objectId,
+            string fileName, bool requestFileOpen)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             IFileSystemHost? host = ResolveHost(context);
             if (host == null)
             {
@@ -190,9 +196,12 @@ namespace Opc.Ua.Server.FileSystem
         }
 
         private async ValueTask<DeleteFileMethodStateResult> OnDeleteFileSystemObjectAsync(
-            ISystemContext context, MethodState method, NodeId objectId,
-            NodeId objectToDelete, CancellationToken cancellationToken)
+            NodeCallbackContext callContext, DeleteFileMethodState method, NodeId objectId,
+            NodeId objectToDelete)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             IFileSystemHost? host = ResolveHost(context);
             if (host == null)
             {
@@ -208,10 +217,13 @@ namespace Opc.Ua.Server.FileSystem
         }
 
         private async ValueTask<MoveOrCopyMethodStateResult> OnMoveOrCopyAsync(
-            ISystemContext context, MethodState method, NodeId objectId,
+            NodeCallbackContext callContext, MoveOrCopyMethodState method, NodeId objectId,
             NodeId objectToMoveOrCopy, NodeId targetDirectory,
-            bool createCopy, string newName, CancellationToken cancellationToken)
+            bool createCopy, string newName)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
+
             IFileSystemHost? host = ResolveHost(context);
             if (host == null)
             {
@@ -232,19 +244,19 @@ namespace Opc.Ua.Server.FileSystem
         {
             if (DeleteFileSystemObject != null)
             {
-                DeleteFileSystemObject.OnCallAsync = null;
+                DeleteFileSystemObject.OnCall = null;
             }
             if (CreateFile != null)
             {
-                CreateFile.OnCallAsync = null;
+                CreateFile.OnCall = null;
             }
             if (CreateDirectory != null)
             {
-                CreateDirectory.OnCallAsync = null;
+                CreateDirectory.OnCall = null;
             }
             if (MoveOrCopy != null)
             {
-                MoveOrCopy.OnCallAsync = null;
+                MoveOrCopy.OnCall = null;
             }
         }
 

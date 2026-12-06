@@ -256,7 +256,7 @@ namespace Opc.Ua.Server.Tests
                 diagnostics.Setup(value => value.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
-                    It.IsAny<NodeValueSimpleEventHandler>(),
+                    It.IsAny<DiagnosticsUpdateHandler>(),
                     It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new NodeId(1));
                 var capabilities = new Mock<IServerCapabilitiesRegistry>();

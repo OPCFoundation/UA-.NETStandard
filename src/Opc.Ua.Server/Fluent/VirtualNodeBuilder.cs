@@ -29,54 +29,38 @@ namespace Opc.Ua.Server.Fluent
     public interface IVirtualNodeBuilder
     {
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnReadValue"/>.
+        /// Reads the value of the materialized variables through
+        /// <paramref name="handler"/>.
         /// </summary>
-        IVirtualNodeBuilder OnRead(NodeValueEventHandler handler);
+        IVirtualNodeBuilder OnRead(ValueReadHandler handler);
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnSimpleReadValue"/>.
+        /// Reads the value of the materialized variables through the
+        /// asynchronous <paramref name="handler"/>.
         /// </summary>
-        IVirtualNodeBuilder OnRead(NodeValueSimpleEventHandler handler);
+        IVirtualNodeBuilder OnRead(ValueReadCallback handler);
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnReadValueAsync"/>.
+        /// Passes values written to the materialized variables to
+        /// <paramref name="handler"/>.
         /// </summary>
-        IVirtualNodeBuilder OnRead(NodeValueEventHandlerAsync handler);
+        IVirtualNodeBuilder OnWrite(ValueWriteHandler handler);
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnSimpleReadValueAsync"/>.
+        /// Passes values written to the materialized variables to the
+        /// asynchronous <paramref name="handler"/>.
         /// </summary>
-        IVirtualNodeBuilder OnRead(NodeValueSimpleEventHandlerAsync handler);
+        IVirtualNodeBuilder OnWrite(ValueWriteCallback handler);
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnWriteValue"/>.
+        /// Assigns the value source of the materialized variables.
         /// </summary>
-        IVirtualNodeBuilder OnWrite(NodeValueEventHandler handler);
+        IVirtualNodeBuilder WithValueSource(VariableValueSource source);
 
         /// <summary>
-        /// Wires <see cref="BaseVariableState.OnSimpleWriteValue"/>.
+        /// Assigns <see cref="MethodState.OnCall"/> of the materialized methods.
         /// </summary>
-        IVirtualNodeBuilder OnWrite(NodeValueSimpleEventHandler handler);
-
-        /// <summary>
-        /// Wires <see cref="BaseVariableState.OnWriteValueAsync"/>.
-        /// </summary>
-        IVirtualNodeBuilder OnWrite(NodeValueWriteEventHandlerAsync handler);
-
-        /// <summary>
-        /// Wires <see cref="BaseVariableState.OnSimpleWriteValueAsync"/>.
-        /// </summary>
-        IVirtualNodeBuilder OnWrite(NodeValueSimpleWriteEventHandlerAsync handler);
-
-        /// <summary>
-        /// Wires <see cref="MethodState.OnCallMethod2"/>.
-        /// </summary>
-        IVirtualNodeBuilder OnCall(GenericMethodCalledEventHandler2 handler);
-
-        /// <summary>
-        /// Wires <see cref="MethodState.OnCallMethod2Async"/>.
-        /// </summary>
-        IVirtualNodeBuilder OnCall(GenericMethodCalledEventHandler2Async handler);
+        IVirtualNodeBuilder OnCall(MethodCallHandler handler);
 
         /// <summary>
         /// Routes history reads for the virtual family.
@@ -198,91 +182,62 @@ namespace Opc.Ua.Server.Fluent
 
         public MonitoringModeChangedHandler? MonitoringModeChanged { get; private set; }
 
-        public IVirtualNodeBuilder OnRead(NodeValueEventHandler handler)
+        public IVirtualNodeBuilder OnRead(ValueReadHandler handler)
         {
+            return OnRead(FluentValueSlots.ToCallback(handler));
+        }
+
+        public IVirtualNodeBuilder OnRead(ValueReadCallback handler)
+        {
+            ThrowIfValueSourceRegistered("OnRead");
             m_read = SetOnce(m_read, handler, "OnRead");
             return this;
         }
 
-        public IVirtualNodeBuilder OnRead(NodeValueSimpleEventHandler handler)
+        public IVirtualNodeBuilder OnWrite(ValueWriteHandler handler)
         {
-            m_simpleRead = SetOnce(m_simpleRead, handler, "OnSimpleRead");
-            return this;
+            return OnWrite(FluentValueSlots.ToCallback(handler));
         }
 
-        public IVirtualNodeBuilder OnRead(NodeValueEventHandlerAsync handler)
+        public IVirtualNodeBuilder OnWrite(ValueWriteCallback handler)
         {
-            m_readAsync = SetOnce(m_readAsync, handler, "OnReadAsync");
-            return this;
-        }
-
-        public IVirtualNodeBuilder OnRead(NodeValueSimpleEventHandlerAsync handler)
-        {
-            m_simpleReadAsync = SetOnce(m_simpleReadAsync, handler, "OnSimpleReadAsync");
-            return this;
-        }
-
-        public IVirtualNodeBuilder OnWrite(NodeValueEventHandler handler)
-        {
+            ThrowIfValueSourceRegistered("OnWrite");
             m_write = SetOnce(m_write, handler, "OnWrite");
             return this;
         }
 
-        public IVirtualNodeBuilder OnWrite(NodeValueSimpleEventHandler handler)
+        public IVirtualNodeBuilder WithValueSource(VariableValueSource source)
         {
-            m_simpleWrite = SetOnce(m_simpleWrite, handler, "OnSimpleWrite");
+            if (source == null)
+            {
+                throw new ArgumentNullException(nameof(source));
+            }
+            if (m_read != null || m_write != null || m_valueSource != null)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The virtual-node family already has a value source registered.");
+            }
+            m_valueSource = source;
             return this;
         }
 
-        public IVirtualNodeBuilder OnWrite(NodeValueWriteEventHandlerAsync handler)
+        public IVirtualNodeBuilder OnCall(MethodCallHandler handler)
         {
-            m_writeAsync = SetOnce(m_writeAsync, handler, "OnWriteAsync");
-            return this;
-        }
-
-        public IVirtualNodeBuilder OnWrite(NodeValueSimpleWriteEventHandlerAsync handler)
-        {
-            m_simpleWriteAsync = SetOnce(m_simpleWriteAsync, handler, "OnSimpleWriteAsync");
-            return this;
-        }
-
-        /// <summary>
-        /// Registers a synchronous method handler for the virtual-node family.
-        /// </summary>
-        /// <param name="handler">The method invocation handler.</param>
-        public IVirtualNodeBuilder OnCall(GenericMethodCalledEventHandler2 handler)
-        {
-            ThrowIfCompleteCallRegistered();
+            Owner.ThrowIfSealed();
             m_call = SetOnce(m_call, handler, "OnCall");
             return this;
         }
 
-        /// <summary>
-        /// Registers an asynchronous method handler for the virtual-node family.
-        /// </summary>
-        /// <param name="handler">The asynchronous method invocation handler.</param>
-        public IVirtualNodeBuilder OnCall(GenericMethodCalledEventHandler2Async handler)
+        private void ThrowIfValueSourceRegistered(string name)
         {
-            ThrowIfCompleteCallRegistered();
-            m_callAsync = SetOnce(m_callAsync, handler, "OnCallAsync");
-            return this;
-        }
-
-        /// <summary>
-        /// Registers an exclusive complete-result handler for the virtual-node family.
-        /// </summary>
-        /// <param name="handler">The asynchronous complete-result handler.</param>
-        /// <exception cref="ServiceResultException">The family already has an invocation handler.</exception>
-        public IVirtualNodeBuilder OnCallWithResult(MethodCalledWithResultEventHandlerAsync handler)
-        {
-            Owner.ThrowIfSealed();
-            if (m_call is not null || m_callAsync is not null)
+            if (m_valueSource != null)
             {
-                throw new ServiceResultException(
-                    StatusCodes.BadConfigurationError, "The virtual family already has an invocation handler.");
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The virtual-node family already has a value source; {0} cannot be added.",
+                    name);
             }
-            m_callWithResultAsync = SetOnce(m_callWithResultAsync, handler, "OnCallWithResult");
-            return this;
         }
 
         public IVirtualNodeBuilder OnHistoryRead(HistoryReadHandler handler)
@@ -390,69 +345,29 @@ namespace Opc.Ua.Server.Fluent
 
                 if (HasVariableHandlers())
                 {
-                    if (node is not BaseVariableState variable)
+                    if (node is not BaseVariableState)
                     {
                         throw CreateTypeMismatch(node, "variable");
                     }
 
-                    SetSlot(ref variable.OnReadValue, m_read, node, "OnRead");
-                    SetSlot(
-                        ref variable.OnSimpleReadValue,
-                        m_simpleRead,
-                        node,
-                        "OnSimpleRead");
-                    SetSlot(
-                        ref variable.OnReadValueAsync,
-                        m_readAsync,
-                        node,
-                        "OnReadAsync");
-                    SetSlot(
-                        ref variable.OnSimpleReadValueAsync,
-                        m_simpleReadAsync,
-                        node,
-                        "OnSimpleReadAsync");
-                    SetSlot(ref variable.OnWriteValue, m_write, node, "OnWrite");
-                    SetSlot(
-                        ref variable.OnSimpleWriteValue,
-                        m_simpleWrite,
-                        node,
-                        "OnSimpleWrite");
-                    SetSlot(
-                        ref variable.OnWriteValueAsync,
-                        m_writeAsync,
-                        node,
-                        "OnWriteAsync");
-                    SetSlot(
-                        ref variable.OnSimpleWriteValueAsync,
-                        m_simpleWriteAsync,
-                        node,
-                        "OnSimpleWriteAsync");
+                    if (m_valueSource != null)
+                    {
+                        FluentValueSlots.SetSource(node, m_valueSource);
+                    }
+                    else
+                    {
+                        FluentValueSlots.AddCallback(node, m_read, m_write);
+                    }
                 }
 
-                if (m_call != null || m_callAsync != null || m_callWithResultAsync is not null)
+                if (m_call != null)
                 {
-                    if (node is not MethodState method)
+                    if (node is not MethodState)
                     {
                         throw CreateTypeMismatch(node, "method");
                     }
 
-                    if (m_callWithResultAsync is not null)
-                    {
-                        method.RegisterHandler(m_callWithResultAsync);
-                    }
-                    else
-                    {
-                        if (method.OnCallMethodWithResultAsync is not null)
-                        {
-                            throw CreateOccupiedSlot(node, "OnCallWithResult");
-                        }
-                        SetSlot(ref method.OnCallMethod2, m_call, node, "OnCall");
-                        SetSlot(
-                            ref method.OnCallMethod2Async,
-                            m_callAsync,
-                            node,
-                            "OnCallAsync");
-                    }
+                    FluentValueSlots.SetCall(node, m_call);
                 }
 
                 if (m_conditionRefresh != null)
@@ -487,30 +402,9 @@ namespace Opc.Ua.Server.Fluent
                 m_applied.Add(node, AppliedMarker.Instance);
             }
         }
-
-        /// <summary>
-        /// Rejects ordinary method registration when a complete-result handler is already registered.
-        /// </summary>
-        /// <exception cref="ServiceResultException">The family already has a complete-result handler.</exception>
-        private void ThrowIfCompleteCallRegistered()
-        {
-            if (m_callWithResultAsync is not null)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadConfigurationError, "The virtual family already has a complete invocation handler.");
-            }
-        }
-
         private bool HasVariableHandlers()
         {
-            return m_read != null ||
-                m_simpleRead != null ||
-                m_readAsync != null ||
-                m_simpleReadAsync != null ||
-                m_write != null ||
-                m_simpleWrite != null ||
-                m_writeAsync != null ||
-                m_simpleWriteAsync != null;
+            return m_read != null || m_write != null || m_valueSource != null;
         }
 
         private static T SetOnce<T>(T? current, T handler, string name)
@@ -579,19 +473,10 @@ namespace Opc.Ua.Server.Fluent
 
         private readonly ConditionalWeakTable<NodeState, AppliedMarker> m_applied = new();
         private readonly Lock m_applyLock = new();
-        private NodeValueEventHandler? m_read;
-        private NodeValueSimpleEventHandler? m_simpleRead;
-        private NodeValueEventHandlerAsync? m_readAsync;
-        private NodeValueSimpleEventHandlerAsync? m_simpleReadAsync;
-        private NodeValueEventHandler? m_write;
-        private NodeValueSimpleEventHandler? m_simpleWrite;
-        private NodeValueWriteEventHandlerAsync? m_writeAsync;
-        private NodeValueSimpleWriteEventHandlerAsync? m_simpleWriteAsync;
-        private GenericMethodCalledEventHandler2? m_call;
-        private GenericMethodCalledEventHandler2Async? m_callAsync;
-
-        /// <summary>The asynchronous complete-result handler for the virtual-node family.</summary>
-        private MethodCalledWithResultEventHandlerAsync? m_callWithResultAsync;
+        private ValueReadCallback? m_read;
+        private ValueWriteCallback? m_write;
+        private VariableValueSource? m_valueSource;
+        private MethodCallHandler? m_call;
 
         private ConditionRefreshHandler? m_conditionRefresh;
         private EventNotificationHandler? m_event;

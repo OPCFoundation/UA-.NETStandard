@@ -108,7 +108,7 @@ namespace Opc.Ua.Pumps.Tests
                 ?? throw new AssertionException("The documentation file has no OpenCount property.");
             Assert.That(size.Value, Is.EqualTo(6ul));
             Assert.That(writable.Value, Is.False);
-            Assert.That(read.OnCallMethod2Async, Is.Not.Null);
+            Assert.That(((MethodState)read).OnCall, Is.Not.Null);
             var session = new NodeId(42u);
             uint handle = await binding.OpenAsync(session, 1).ConfigureAwait(false);
             Assert.That(openCount.Value, Is.EqualTo(1));

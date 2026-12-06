@@ -37,14 +37,14 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <inheritdoc/>
-        public IVariableBuilder<TValue> OnRead(Func<ISystemContext, TValue> getter)
+        public IVariableBuilder<TValue> OnRead(Func<NodeCallbackContext, TValue> getter)
         {
             if (getter == null)
             {
                 throw new ArgumentNullException(nameof(getter));
             }
             OnRead(
-                (context, _, ref value) =>
+                (NodeCallbackContext context, BaseVariableState _, ref Variant value) =>
                 {
                     value = ToVariant(getter(context));
                     return ServiceResult.Good;
@@ -66,20 +66,18 @@ namespace Opc.Ua.Server.Fluent
 
         /// <inheritdoc/>
         public IVariableBuilder<TValue> OnRead(
-            Func<ISystemContext, CancellationToken, ValueTask<TValue>> getter)
+            Func<NodeCallbackContext, CancellationToken, ValueTask<TValue>> getter)
         {
             if (getter == null)
             {
                 throw new ArgumentNullException(nameof(getter));
             }
             OnRead(
-                async (context, _, ct) =>
+                (ValueReadCallback)(async (context, _, _) =>
                 {
-                    TValue typed = await getter(context, ct).ConfigureAwait(false);
-                    return new AttributeSimpleReadResult(
-                        ServiceResult.Good,
-                        ToVariant(typed));
-                });
+                    TValue typed = await getter(context, context.CancellationToken).ConfigureAwait(false);
+                    return new ValueReadResult(ToVariant(typed));
+                }));
             return this;
         }
 
@@ -95,14 +93,14 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <inheritdoc/>
-        public IVariableBuilder<TValue> OnWrite(Action<ISystemContext, TValue> setter)
+        public IVariableBuilder<TValue> OnWrite(Action<NodeCallbackContext, TValue> setter)
         {
             if (setter == null)
             {
                 throw new ArgumentNullException(nameof(setter));
             }
             OnWrite(
-                (context, _, ref value) =>
+                (NodeCallbackContext context, BaseVariableState _, ref Variant value) =>
                 {
                     setter(context, FromVariant(value)!);
                     return ServiceResult.Good;
@@ -123,19 +121,19 @@ namespace Opc.Ua.Server.Fluent
 
         /// <inheritdoc/>
         public IVariableBuilder<TValue> OnWrite(
-            Func<ISystemContext, TValue, CancellationToken, ValueTask> setter)
+            Func<NodeCallbackContext, TValue, CancellationToken, ValueTask> setter)
         {
             if (setter == null)
             {
                 throw new ArgumentNullException(nameof(setter));
             }
             OnWrite(
-                async (context, _, value, ct) =>
+                (ValueWriteCallback)(async (context, _, request) =>
                 {
-                    TValue? typed = FromVariant(value);
-                    await setter(context, typed!, ct).ConfigureAwait(false);
+                    TValue? typed = FromVariant(request.Value);
+                    await setter(context, typed!, context.CancellationToken).ConfigureAwait(false);
                     return new AttributeWriteResult(ServiceResult.Good);
-                });
+                }));
             return this;
         }
 

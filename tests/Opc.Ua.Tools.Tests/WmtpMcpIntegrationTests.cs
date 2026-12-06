@@ -700,7 +700,7 @@ namespace Opc.Ua.Tools.Tests
         {
             DeleteAllStoredRecordsMethodState method = m_fixture.Peripheral.State.WMTPWorkCycleData!
                 .DeleteAllStoredRecords!;
-            method.OnCallAsync = (_, _, _, _) => new ValueTask<DeleteAllStoredRecordsMethodStateResult>(
+            method.OnCall = (_, _, _) => new ValueTask<DeleteAllStoredRecordsMethodStateResult>(
                 new DeleteAllStoredRecordsMethodStateResult
                 {
                     ServiceResult = ServiceResult.Good, DeleteAllStoredRecordsSuccessfull = false

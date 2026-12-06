@@ -19,6 +19,7 @@ using Opc.Ua.Scales.Server.Runtime;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Server.TestFramework;
+using static Opc.Ua.Scales.Tests.NodeCallbackTestExtensions;
 
 namespace Opc.Ua.Scales.Tests
 {
@@ -117,7 +118,7 @@ namespace Opc.Ua.Scales.Tests
                     Assert.That(scale.Scale.CurrentWeight!.Value.Gross, Is.EqualTo(1.25).Within(0.002));
                     Assert.That(scale.PackML!.CurrentState, Is.EqualTo(PackMLStateNumbers.Idle));
                     Assert.That(runtime.FindScale(scale.NodeId), Is.SameAs(scale));
-                    Assert.That(scale.Scale.SetTare!.OnCallMethod2, Is.Not.Null);
+                    Assert.That(scale.Scale.SetTare!.OnCall, Is.Not.Null);
                     Assert.That(ServiceResult.IsGood(scale.SetTare()), Is.True);
                 });
                 AssertOwnedSubtree(fixture.Manager, scale.Scale);
@@ -170,16 +171,16 @@ namespace Opc.Ua.Scales.Tests
             RecipeState recipe = scale.Recipes!.AddRecipe("Shutdown", new LocalizedText("Shutdown"));
             FileState file = recipe.RecipeFile!;
             uint handle = 0;
-            Assert.That(ServiceResult.IsGood(file.Open!.OnCall!(
-                runtime.SystemContext, file.Open, file.NodeId, 6, ref handle)), Is.True);
+            Assert.That(ServiceResult.IsGood(Assign(await file.Open!.OnCall!(
+                new NodeCallbackContext(runtime.SystemContext), file.Open, file.NodeId, 6), r => (r.ServiceResult, r.FileHandle), ref handle)), Is.True);
             Assert.That(file.OpenCount!.Value, Is.EqualTo((ushort)1));
-            Assert.That(ServiceResult.IsGood(file.Write!.OnCall!(
-                runtime.SystemContext, file.Write, file.NodeId, handle, ByteString.From([1, 2, 3]))), Is.True);
+            Assert.That(ServiceResult.IsGood((await file.Write!.OnCall!(
+                new NodeCallbackContext(runtime.SystemContext), file.Write, file.NodeId, handle, ByteString.From([1, 2, 3]))).ServiceResult), Is.True);
 
             await fixture.Manager.DisposeAsync();
             Assert.That(file.OpenCount.Value, Is.Zero);
-            Assert.That(file.Open.OnCall!(
-                runtime.SystemContext, file.Open, file.NodeId, 1, ref handle).StatusCode,
+            Assert.That(Assign(await file.Open.OnCall!(
+                new NodeCallbackContext(runtime.SystemContext), file.Open, file.NodeId, 1), r => (r.ServiceResult, r.FileHandle), ref handle).StatusCode,
                 Is.EqualTo((StatusCode)StatusCodes.BadShutdown));
             await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
                 await runtime.CreateScaleAsync(new QualifiedName("Stopped"), ScaleKind.Simple,
@@ -247,13 +248,13 @@ namespace Opc.Ua.Scales.Tests
                 return ServiceResult.Good;
             };
             uint handle = 0;
-            Assert.That(ServiceResult.IsGood(file.Open!.OnCall!(
-                runtime.SystemContext, file.Open, file.NodeId, 6, ref handle)), Is.True);
+            Assert.That(ServiceResult.IsGood(Assign(await file.Open!.OnCall!(
+                new NodeCallbackContext(runtime.SystemContext), file.Open, file.NodeId, 6), r => (r.ServiceResult, r.FileHandle), ref handle)), Is.True);
             ByteString payload = ByteString.From([1, 2, 3]);
-            Assert.That(ServiceResult.IsGood(file.Write!.OnCall!(
-                runtime.SystemContext, file.Write, file.NodeId, handle, payload)), Is.True);
-            Task<ServiceResult> closing = Task.Run(() => file.Close!.OnCall!(
-                runtime.SystemContext, file.Close, file.NodeId, handle));
+            Assert.That(ServiceResult.IsGood((await file.Write!.OnCall!(
+                new NodeCallbackContext(runtime.SystemContext), file.Write, file.NodeId, handle, payload)).ServiceResult), Is.True);
+            Task<ServiceResult> closing = Task.Run(async () => (await file.Close!.OnCall!(
+                new NodeCallbackContext(runtime.SystemContext), file.Close, file.NodeId, handle)).ServiceResult);
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));

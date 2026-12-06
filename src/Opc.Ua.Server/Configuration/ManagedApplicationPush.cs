@@ -201,30 +201,30 @@ namespace Opc.Ua.Server
             ApplicationConfigurationFileState node,
             ApplicationConfigurationPushBinding binding)
         {
-            var open = node.Open!.OnCallAsync!;
-            node.Open.OnCallAsync = (c, m, o, mode, ct) =>
-                RunAsync(c, () => open(c, m, o, mode, ct), ct);
-            var read = node.Read!.OnCallAsync!;
-            node.Read.OnCallAsync = (c, m, o, handle, length, ct) =>
-                RunAsync(c, () => read(c, m, o, handle, length, ct), ct);
-            var write = node.Write!.OnCallAsync!;
-            node.Write.OnCallAsync = (c, m, o, handle, data, ct) =>
-                RunAsync(c, () => write(c, m, o, handle, data, ct), ct);
-            var close = node.Close!.OnCallAsync!;
-            node.Close.OnCallAsync = (c, m, o, handle, ct) =>
-                RunAsync(c, () => close(c, m, o, handle, ct), ct);
-            var getPosition = node.GetPosition!.OnCallAsync!;
-            node.GetPosition.OnCallAsync = (c, m, o, handle, ct) =>
-                RunAsync(c, () => getPosition(c, m, o, handle, ct), ct);
-            var setPosition = node.SetPosition!.OnCallAsync!;
-            node.SetPosition.OnCallAsync = (c, m, o, handle, position, ct) =>
-                RunAsync(c, () => setPosition(c, m, o, handle, position, ct), ct);
-            var update = node.CloseAndUpdate!.OnCallAsync!;
-            node.CloseAndUpdate.OnCallAsync = (c, m, o, handle, version, targets, revert, restart, ct) =>
-                RunAsync(c, () => update(c, m, o, handle, version, targets, revert, restart, ct), ct);
-            var confirm = node.ConfirmUpdate!.OnCallAsync!;
-            node.ConfirmUpdate.OnCallAsync = (c, m, o, id, ct) =>
-                RunAsync(c, () => confirm(c, m, o, id, ct), ct);
+            var open = node.Open!.OnCall!;
+            node.Open.OnCall = (c, m, o, mode) =>
+                RunAsync(c.SystemContext, () => open(c, m, o, mode), c.CancellationToken);
+            var read = node.Read!.OnCall!;
+            node.Read.OnCall = (c, m, o, handle, length) =>
+                RunAsync(c.SystemContext, () => read(c, m, o, handle, length), c.CancellationToken);
+            var write = node.Write!.OnCall!;
+            node.Write.OnCall = (c, m, o, handle, data) =>
+                RunAsync(c.SystemContext, () => write(c, m, o, handle, data), c.CancellationToken);
+            var close = node.Close!.OnCall!;
+            node.Close.OnCall = (c, m, o, handle) =>
+                RunAsync(c.SystemContext, () => close(c, m, o, handle), c.CancellationToken);
+            var getPosition = node.GetPosition!.OnCall!;
+            node.GetPosition.OnCall = (c, m, o, handle) =>
+                RunAsync(c.SystemContext, () => getPosition(c, m, o, handle), c.CancellationToken);
+            var setPosition = node.SetPosition!.OnCall!;
+            node.SetPosition.OnCall = (c, m, o, handle, position) =>
+                RunAsync(c.SystemContext, () => setPosition(c, m, o, handle, position), c.CancellationToken);
+            var update = node.CloseAndUpdate!.OnCall!;
+            node.CloseAndUpdate.OnCall = (c, m, o, handle, version, targets, revert, restart) =>
+                RunAsync(c.SystemContext, () => update(c, m, o, handle, version, targets, revert, restart), c.CancellationToken);
+            var confirm = node.ConfirmUpdate!.OnCall!;
+            node.ConfirmUpdate.OnCall = (c, m, o, id) =>
+                RunAsync(c.SystemContext, () => confirm(c, m, o, id), c.CancellationToken);
 
             ValueTask<T> RunAsync<T>(ISystemContext context, Func<ValueTask<T>> action, CancellationToken ct)
             {
@@ -243,36 +243,30 @@ namespace Opc.Ua.Server
             ApplicationConfigurationState node,
             ApplicationConfigurationPushBinding binding)
         {
-            var update = node.UpdateCertificate!.OnCallAsync!;
-            node.UpdateCertificate.OnCall = null;
-            node.UpdateCertificate.OnCallAsync = (c, m, o, g, t, cert, issuers, format, key, ct) =>
-                binding.RunAsync(() => update(c, m, o, g, t, cert, issuers, format, key, ct), ct);
-            var request = node.CreateSigningRequest!.OnCallAsync!;
-            node.CreateSigningRequest.OnCall = null;
-            node.CreateSigningRequest.OnCallAsync = (c, m, o, g, t, subject, regenerate, nonce, ct) =>
-                binding.RunAsync(() => request(c, m, o, g, t, subject, regenerate, nonce, ct), ct);
-            var create = node.CreateSelfSignedCertificate!.OnCallAsync!;
-            node.CreateSelfSignedCertificate.OnCall = null;
-            node.CreateSelfSignedCertificate.OnCallAsync =
-                (c, m, o, g, t, subject, dns, ips, lifetime, keySize, ct) =>
+            var update = node.UpdateCertificate!.OnCall!;
+            node.UpdateCertificate.OnCall = (c, m, o, g, t, cert, issuers, format, key) =>
+                binding.RunAsync(() => update(c, m, o, g, t, cert, issuers, format, key), c.CancellationToken);
+            var request = node.CreateSigningRequest!.OnCall!;
+            node.CreateSigningRequest.OnCall = (c, m, o, g, t, subject, regenerate, nonce) =>
+                binding.RunAsync(() => request(c, m, o, g, t, subject, regenerate, nonce), c.CancellationToken);
+            var create = node.CreateSelfSignedCertificate!.OnCall!;
+            node.CreateSelfSignedCertificate.OnCall =
+                (c, m, o, g, t, subject, dns, ips, lifetime, keySize) =>
                     binding.RunAsync(() =>
-                        create(c, m, o, g, t, subject, dns, ips, lifetime, keySize, ct), ct);
-            var delete = node.DeleteCertificate!.OnCallAsync!;
-            node.DeleteCertificate.OnCall = null;
-            node.DeleteCertificate.OnCallAsync = (c, m, o, g, t, ct) =>
-                binding.RunAsync(() => delete(c, m, o, g, t, ct), ct);
-            var apply = node.ApplyChanges!.OnCallMethod2Async!;
-            node.ApplyChanges.OnCallMethod2Async = (c, m, o, inputs, outputs, ct) =>
-                binding.RunAsync(() => apply(c, m, o, inputs, outputs, ct), ct);
-            var cancel = node.CancelChanges!.OnCallMethod2Async!;
-            node.CancelChanges.OnCallMethod2Async = (c, m, o, inputs, outputs, ct) =>
-                binding.RunAsync(() => cancel(c, m, o, inputs, outputs, ct), ct);
-            node.GetCertificates!.OnCall = null;
-            node.GetCertificates.OnCallAsync = (c, m, o, g, ct) =>
-                binding.RunAsync(() => GetApplicationCertificatesAsync(c, m, o, g, ct), ct);
-            node.GetRejectedList!.OnCall = null;
-            node.GetRejectedList.OnCallAsync = (c, _, _, ct) =>
-                binding.RunAsync(() => GetApplicationRejectedListAsync(c, ct), ct);
+                        create(c, m, o, g, t, subject, dns, ips, lifetime, keySize), c.CancellationToken);
+            var delete = node.DeleteCertificate!.OnCall!;
+            node.DeleteCertificate.OnCall = (c, m, o, g, t) =>
+                binding.RunAsync(() => delete(c, m, o, g, t), c.CancellationToken);
+            var apply = node.ApplyChanges!.OnCall!;
+            node.ApplyChanges.OnCall = (c, call) =>
+                binding.RunAsync(() => apply(c, call), c.CancellationToken);
+            var cancel = node.CancelChanges!.OnCall!;
+            node.CancelChanges.OnCall = (c, call) =>
+                binding.RunAsync(() => cancel(c, call), c.CancellationToken);
+            node.GetCertificates!.OnCall = (c, m, o, g) =>
+                binding.RunAsync(() => GetApplicationCertificatesAsync(c, m, o, g), c.CancellationToken);
+            node.GetRejectedList!.OnCall = (c, _, _) =>
+                binding.RunAsync(() => GetApplicationRejectedListAsync(c.SystemContext, c.CancellationToken), c.CancellationToken);
         }
 
         /// <summary>
@@ -280,42 +274,43 @@ namespace Opc.Ua.Server
         /// </summary>
         private static void WrapTrustListCalls(TrustListState node, ApplicationConfigurationPushBinding binding)
         {
-            var open = node.Open!.OnCallAsync!;
-            node.Open.OnCallAsync = (c, m, o, mode, ct) =>
-                binding.RunAsync(() => open(c, m, o, mode, ct), ct);
-            var masks = node.OpenWithMasks!.OnCallAsync!;
-            node.OpenWithMasks.OnCallAsync = (c, m, o, mask, ct) =>
-                binding.RunAsync(() => masks(c, m, o, mask, ct), ct);
-            var read = node.Read!.OnCallAsync!;
-            node.Read.OnCallAsync = (c, m, o, handle, length, ct) =>
-                binding.RunAsync(() => read(c, m, o, handle, length, ct), ct);
-            var write = node.Write!.OnCallAsync!;
-            node.Write.OnCallAsync = (c, m, o, handle, data, ct) =>
-                binding.RunAsync(() => write(c, m, o, handle, data, ct), ct);
-            var close = node.Close!.OnCallAsync!;
-            node.Close.OnCallAsync = (c, m, o, handle, ct) =>
-                binding.RunAsync(() => close(c, m, o, handle, ct), ct);
-            var update = node.CloseAndUpdate!.OnCallAsync!;
-            node.CloseAndUpdate.OnCallAsync = (c, m, o, handle, ct) =>
-                binding.RunAsync(() => update(c, m, o, handle, ct), ct);
-            var add = node.AddCertificate!.OnCallAsync!;
-            node.AddCertificate.OnCallAsync = (c, m, o, certificate, trusted, ct) =>
-                binding.RunAsync(() => add(c, m, o, certificate, trusted, ct), ct);
-            var remove = node.RemoveCertificate!.OnCallAsync!;
-            node.RemoveCertificate.OnCallAsync = (c, m, o, thumbprint, trusted, ct) =>
-                binding.RunAsync(() => remove(c, m, o, thumbprint, trusted, ct), ct);
+            var open = node.Open!.OnCall!;
+            node.Open.OnCall = (c, m, o, mode) =>
+                binding.RunAsync(() => open(c, m, o, mode), c.CancellationToken);
+            var masks = node.OpenWithMasks!.OnCall!;
+            node.OpenWithMasks.OnCall = (c, m, o, mask) =>
+                binding.RunAsync(() => masks(c, m, o, mask), c.CancellationToken);
+            var read = node.Read!.OnCall!;
+            node.Read.OnCall = (c, m, o, handle, length) =>
+                binding.RunAsync(() => read(c, m, o, handle, length), c.CancellationToken);
+            var write = node.Write!.OnCall!;
+            node.Write.OnCall = (c, m, o, handle, data) =>
+                binding.RunAsync(() => write(c, m, o, handle, data), c.CancellationToken);
+            var close = node.Close!.OnCall!;
+            node.Close.OnCall = (c, m, o, handle) =>
+                binding.RunAsync(() => close(c, m, o, handle), c.CancellationToken);
+            var update = node.CloseAndUpdate!.OnCall!;
+            node.CloseAndUpdate.OnCall = (c, m, o, handle) =>
+                binding.RunAsync(() => update(c, m, o, handle), c.CancellationToken);
+            var add = node.AddCertificate!.OnCall!;
+            node.AddCertificate.OnCall = (c, m, o, certificate, trusted) =>
+                binding.RunAsync(() => add(c, m, o, certificate, trusted), c.CancellationToken);
+            var remove = node.RemoveCertificate!.OnCall!;
+            node.RemoveCertificate.OnCall = (c, m, o, thumbprint, trusted) =>
+                binding.RunAsync(() => remove(c, m, o, thumbprint, trusted), c.CancellationToken);
         }
 
         /// <summary>
         /// Authorizes certificate reads against the device and software gate before selecting occupied slots.
         /// </summary>
         private async ValueTask<GetCertificatesMethodStateResult> GetApplicationCertificatesAsync(
-            ISystemContext context,
+            NodeCallbackContext callContext,
             MethodState method,
             NodeId objectId,
-            NodeId groupId,
-            CancellationToken cancellationToken)
+            NodeId groupId)
         {
+            ISystemContext context = callContext.SystemContext;
+            CancellationToken cancellationToken = callContext.CancellationToken;
             await m_engine.AuthorizePushMutationAsync(context, false, cancellationToken).ConfigureAwait(false);
             ArrayOf<NodeId> types = [];
             ArrayOf<ByteString> certificates = [];

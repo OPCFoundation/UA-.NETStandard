@@ -252,7 +252,7 @@ namespace Opc.Ua.IA.Server
                 MethodIds.IStatisticsType_ResetStatistics, context.NamespaceUris);
             ResetStatistics.Executable = true;
             ResetStatistics.UserExecutable = true;
-            ResetStatistics.OnCallMethod2Async = (request, _, _, _, _, ct) => ResetAsync(request, ct);
+            ResetStatistics.OnCall = (request, _) => ResetAsync(request.SystemContext, request.CancellationToken);
             state.AddChild(ResetStatistics);
         }
 

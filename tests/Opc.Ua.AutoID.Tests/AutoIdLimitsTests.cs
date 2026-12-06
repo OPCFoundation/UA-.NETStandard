@@ -51,9 +51,9 @@ namespace Opc.Ua.AutoID.Tests
             RfidReaderDeviceState device = await CreateAsync(provider).ConfigureAwait(false);
 
             ServiceResultException timeout = (await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await device.Scan!.OnCallAsync!(
-                    m_fixture!.Context, device.Scan, device.NodeId, AutoIdTestData.Settings(duration: 250),
-                    CancellationToken.None).ConfigureAwait(false)))!;
+                async () => await device.Scan!.OnCall!(
+                    new NodeCallbackContext(m_fixture!.Context, CancellationToken.None),
+                    device.Scan, device.NodeId, AutoIdTestData.Settings(duration: 250)).ConfigureAwait(false)))!;
 
             Assert.Multiple(() =>
             {
@@ -67,9 +67,9 @@ namespace Opc.Ua.AutoID.Tests
         {
             RfidReaderDeviceState device = await CreateAsync(new FakeProvider()).ConfigureAwait(false);
 
-            ScanRfidReaderDeviceTypeMethodStateResult result = await device.Scan!.OnCallAsync!(
-                m_fixture!.Context, device.Scan, device.NodeId, AutoIdTestData.Settings(duration: 301),
-                CancellationToken.None).ConfigureAwait(false);
+            ScanRfidReaderDeviceTypeMethodStateResult result = await device.Scan!.OnCall!(
+                new NodeCallbackContext(m_fixture!.Context, CancellationToken.None),
+                device.Scan, device.NodeId, AutoIdTestData.Settings(duration: 301)).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -88,9 +88,9 @@ namespace Opc.Ua.AutoID.Tests
             RfidReaderDeviceState device = await CreateAsync(provider).ConfigureAwait(false);
 
             ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await device.Scan!.OnCallAsync!(
-                    m_fixture!.Context, device.Scan, device.NodeId, AutoIdTestData.Settings(cycles: 1),
-                    CancellationToken.None).ConfigureAwait(false)))!;
+                async () => await device.Scan!.OnCall!(
+                    new NodeCallbackContext(m_fixture!.Context, CancellationToken.None),
+                    device.Scan, device.NodeId, AutoIdTestData.Settings(cycles: 1)).ConfigureAwait(false)))!;
 
             Assert.That(failure.StatusCode, Is.EqualTo((uint)StatusCodes.BadResponseTooLarge));
         }
@@ -105,11 +105,13 @@ namespace Opc.Ua.AutoID.Tests
             var events = new EventCapture(device);
             ScanData id = AutoIdTestData.Epc(AutoIdTestData.Bytes(1, 2));
 
-            ReadTagMethodStateResult tooLong = await device.ReadTag!.OnCallAsync!(
-                m_fixture.Context, device.ReadTag, device.NodeId, id, "EPC", 1, 0, 9, default, CancellationToken.None)
+            ReadTagMethodStateResult tooLong = await device.ReadTag!.OnCall!(
+                new NodeCallbackContext(m_fixture.Context, CancellationToken.None),
+                device.ReadTag, device.NodeId, id, "EPC", 1, 0, 9, default)
                 .ConfigureAwait(false);
-            ReadTagMethodStateResult accepted = await device.ReadTag.OnCallAsync!(
-                m_fixture.Context, device.ReadTag, device.NodeId, id, "EPC", 1, 0, 8, default, CancellationToken.None)
+            ReadTagMethodStateResult accepted = await device.ReadTag.OnCall!(
+                new NodeCallbackContext(m_fixture.Context, CancellationToken.None),
+                device.ReadTag, device.NodeId, id, "EPC", 1, 0, 8, default)
                 .ConfigureAwait(false);
             await provider.Sink!.ReportScanAsync(
                 new ScanResult[] { AutoIdTestData.RfidResult(AutoIdTestData.Bytes(3, 3)) }.ToArrayOf())

@@ -16,9 +16,13 @@ namespace Opc.Ua
         {
             base.OnAfterCreate(context, node, ct);
 
-            Acknowledge?.OnCall = OnAcknowledgeCalled;
+            BindDefault(Acknowledge, method => method.OnCall = (c, m, objectId, eventId, comment) =>
+                new ValueTask<AddCommentMethodStateResult>(
+                    OnAcknowledgeCalled(c.SystemContext, m, objectId, eventId, comment)));
 
-            Confirm?.OnCall = OnConfirmCalled;
+            BindDefault(Confirm, method => method.OnCall = (c, m, objectId, eventId, comment) =>
+                new ValueTask<AddCommentMethodStateResult>(
+                    OnConfirmCalled(c.SystemContext, m, objectId, eventId, comment)));
         }
 
         /// <summary>

@@ -348,12 +348,11 @@ namespace Opc.Ua.Robotics.Tests
         {
             using IntentControllerHost host = NewHost(Options(OperationalModeEnum.ManualReducedSpeed));
 
-            SubmitIntentMethodStateResult result = await host.Controller.SubmitIntent!.OnCallAsync!(
-                m_context,
+            SubmitIntentMethodStateResult result = await host.Controller.SubmitIntent!.OnCall!(
+                new NodeCallbackContext(m_context),
                 host.Controller.SubmitIntent,
                 host.Controller.NodeId,
-                Move(),
-                CancellationToken.None).ConfigureAwait(false);
+                Move()).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {

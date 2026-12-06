@@ -737,10 +737,11 @@ namespace Opc.Ua.SourceGeneration
                     SystemContext context, NodeState root, MethodState method, StatusCode expectedStatus)
                 {
                     int callbacks = 0;
-                    method.OnCallMethod2Async = (callContext, target, objectId, inputs, outputs, cancellationToken) =>
+                    method.OnCall = (callContext, call) =>
                     {
                         callbacks++;
-                        outputs.Add(new Variant(42));
+                        // the methods declare no outputs, so the call has no output slots.
+                        Assert.That(call.OutputArguments, Is.Empty);
                         return new ValueTask<ServiceResult>(ServiceResult.Good);
                     };
                     var errors = new List<ServiceResult>();
@@ -749,15 +750,7 @@ namespace Opc.Ua.SourceGeneration
                     Assert.That(result.StatusCode, Is.EqualTo(expectedStatus), method.BrowseName.ToString());
                     Assert.That(callbacks, Is.EqualTo(expectedStatus == StatusCodes.Good ? 1 : 0));
                     Assert.That(errors, Is.Empty);
-                    if (expectedStatus == StatusCodes.Good)
-                    {
-                        Assert.That(outputs.Count, Is.EqualTo(1));
-                        Assert.That(outputs[0].GetInt32(), Is.EqualTo(42));
-                    }
-                    else
-                    {
-                        Assert.That(outputs, Is.Empty);
-                    }
+                    Assert.That(outputs, Is.Empty);
                 }
 
                 private static OperationContext Actor(SystemContext context, Role role)

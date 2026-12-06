@@ -859,16 +859,16 @@ namespace Opc.Ua.WotCon.Tests
                 ? await group.OpenResourceAsync(AssignedResourceId("late-open")).ConfigureAwait(false)
                 : version;
             FileState file = m_nodeManager.FindPredefinedNode<FileState>(resource.ResourceNodeId)!;
-            OpenMethodStateMethodAsyncCallHandler original = file.Open!.OnCallAsync!;
+            OpenMethodStateMethodCallHandler original = file.Open!.OnCall!;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            file.Open.OnCall = null;
-            file.Open.OnCallAsync = async (context, method, objectId, mode, ct) =>
+            file.Open.OnCall = async (context, method, objectId, mode) =>
             {
                 entered.TrySetResult(true);
                 // Complete the delayed Open after discard, independent of caller cancellation.
                 await release.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ConfigureAwait(false);
-                return await original(context, method, objectId, mode, CancellationToken.None).ConfigureAwait(false);
+                return await original(context.WithCancellation(CancellationToken.None), method, objectId, mode)
+                    .ConfigureAwait(false);
             };
 
             Task<uint> opening = resource.Proxy.OpenAsync(1).AsTask();
@@ -922,8 +922,8 @@ namespace Opc.Ua.WotCon.Tests
             uint handle = await logical.Proxy.OpenAsync(6).ConfigureAwait(false);
             FileState file = m_nodeManager.FindPredefinedNode<FileState>(logical.ResourceNodeId)!;
 
-            CloseMethodStateResult unscoped = await file.Close!.OnCallAsync!(
-                m_nodeManager.SystemContext, file.Close, file.NodeId, handle, CancellationToken.None)
+            CloseMethodStateResult unscoped = await file.Close!.OnCall!(
+                new NodeCallbackContext(m_nodeManager.SystemContext), file.Close, file.NodeId, handle)
                 .ConfigureAwait(false);
             Assert.That(unscoped.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             byte[] document = TestMaterialization.Td("urn:unscoped-pin", "owner committed");
@@ -949,14 +949,14 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryGroupClient group = await client.CreateThingDescriptionGroupAsync().ConfigureAwait(false);
             GroupState node = m_nodeManager.FindPredefinedNode<GroupState>(group.GroupNodeId)!;
             MethodState method = getOrCreate ? node.GetOrCreateResource! : node.CreateResource!;
-            GenericMethodCalledEventHandler2Async original = method.OnCallMethod2Async!;
+            MethodCallHandler original = method.OnCall!;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            method.OnCallMethod2Async = async (context, called, objectId, input, output, ct) =>
+            method.OnCall = async (context, call) =>
             {
                 entered.TrySetResult(true);
                 await release.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ConfigureAwait(false);
-                return await original(context, called, objectId, input, output, CancellationToken.None)
+                return await original(context.WithCancellation(CancellationToken.None), call)
                     .ConfigureAwait(false);
             };
 

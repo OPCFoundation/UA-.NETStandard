@@ -202,13 +202,11 @@ namespace Opc.Ua.Server.Tests
                     CommitAsync = _ => Task.CompletedTask
                 });
 
-                ServiceResult applyResult = await configNode.ApplyChanges!.OnCallMethod2Async!(
+                ServiceResult applyResult = await configNode.ApplyChanges!.InvokeOnCallAsync(
                     CreateAdminContextForSession(sessionId),
-                    configNode.ApplyChanges,
                     configNode.NodeId,
                     ArrayOf<Variant>.Empty,
-                    new List<Variant>(),
-                    CancellationToken.None).ConfigureAwait(false);
+                    new List<Variant>()).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(applyResult), Is.True);
 
                 using (var enteredTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
@@ -245,8 +243,6 @@ namespace Opc.Ua.Server.Tests
                 CreateAdminContextForSession(sessionId),
                 null!,
                 NodeId.Null,
-                ArrayOf<Variant>.Empty,
-                [],
                 CancellationToken.None).ConfigureAwait(false);
         }
 
