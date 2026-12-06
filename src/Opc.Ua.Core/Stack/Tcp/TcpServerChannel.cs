@@ -1753,8 +1753,10 @@ namespace Opc.Ua.Bindings
         /// </summary>
         /// <remarks>
         /// A request in one chunk, which most are, is decoded from that chunk's
-        /// buffer without a stream over the chunk list. Either decoder copies the
-        /// values it reads, so the request does not borrow the pooled buffers.
+        /// buffer with the decoder of the thread; one in several chunks is gathered
+        /// into one pooled buffer first, so neither goes through a stream over the
+        /// chunk list. The decoder copies the values it reads, so the request does
+        /// not borrow the pooled buffers.
         /// </remarks>
         private IServiceRequest DecodeRequest(BufferCollection chunks)
         {
@@ -1763,8 +1765,7 @@ namespace Opc.Ua.Bindings
                 return DecodeMessage<IServiceRequest>(chunks[0], Quotas.MessageContext);
             }
 
-            using var stream = new ArraySegmentStream(chunks);
-            return BinaryDecoder.DecodeMessage<IServiceRequest>(stream, Quotas.MessageContext);
+            return BinaryDecoder.DecodeMessage<IServiceRequest>(chunks, Quotas.MessageContext);
         }
 
         /// <summary>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.IO;
 using System.Security.Cryptography;
@@ -817,8 +818,9 @@ namespace Opc.Ua.Bindings
                 // check for encodeable body.
                 if (messageBody is IEncodeable encodeable)
                 {
-                    // a body past the limits of the channel still returns the stream
-                    // (see below), so the encoder ends its message on every path.
+                    // the encoder writes into the buffers of the stream directly. A body past
+                    // the limits of the channel still returns the stream (see below), so the
+                    // encoder ends its message on every path.
                     BinaryEncoder encoder = messageStream.BeginEncoder(Quotas.MessageContext);
                     try
                     {
@@ -896,9 +898,9 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// The stream, the writer over it and the encoder over the writer, which a thread
-        /// encodes the bodies of symmetric messages with; the encoder is lent to one message
-        /// at a time (<see cref="BinaryEncoder.BeginMessage"/>).
+        /// The stream and the encoder over its buffers, which a thread encodes the bodies of
+        /// symmetric messages with; the encoder is lent to one message at a time
+        /// (<see cref="BinaryEncoder.BeginMessage"/>) and writes into the buffers of the stream.
         /// </summary>
         /// <remarks>
         /// Encoding is synchronous, so a thread encodes one message at a time; it takes the
@@ -911,12 +913,9 @@ namespace Opc.Ua.Bindings
             private MessageStream(BufferManager bufferManager, int bufferSize, int start, int count)
             {
                 Stream = new ArraySegmentStream(bufferManager, bufferSize, start, count);
-                Writer = new BinaryWriter(Stream, Encoding.UTF8, true);
             }
 
             public ArraySegmentStream Stream { get; }
-
-            public BinaryWriter Writer { get; }
 
             /// <summary>
             /// Lends the encoder of the stream to the message being encoded; the caller
@@ -925,7 +924,7 @@ namespace Opc.Ua.Bindings
             /// </summary>
             public BinaryEncoder BeginEncoder(IServiceMessageContext context)
             {
-                m_encoder ??= BinaryEncoder.CreateMessageEncoder(Writer, context);
+                m_encoder ??= BinaryEncoder.CreateMessageEncoder(Stream.BufferWriter, context);
                 m_encoder.BeginMessage(context);
                 return m_encoder;
             }
