@@ -54,10 +54,10 @@ namespace Opc.Ua.Server
         /// the items of the group <paramref name="key"/>.
         /// </summary>
         /// <remarks>
-        /// The evaluation is offered to this class's implementation of
-        /// <see cref="QueueEvent(IFilterTarget, bool)"/> for the duration of the call, so a
-        /// derived item that overrides how events are queued still sees every event, and
-        /// uses the evaluation only when it hands the same event on to this class. An item
+        /// The evaluation is offered to <see cref="QueueEvent(IFilterTarget, bool)"/> for the
+        /// duration of the call, in a scope that only this item can take, and only for this
+        /// event. The event goes through the same queueing path as an event queued directly,
+        /// so the shared evaluation changes the cost of the call, not its result. An item
         /// whose filter or session locales changed since the event was grouped evaluates
         /// the event itself.
         /// </remarks>
@@ -132,7 +132,7 @@ namespace Opc.Ua.Server
         private static SharedEventScope t_sharedEvent;
 
         /// <summary>
-        /// This item's source admission, carried through virtual queue calls while its lock is held.
+        /// This item's source admission, carried into the QueueEvent call while its lock is held.
         /// </summary>
         private NodeManagerGeneration? m_admittedSourceGeneration;
 

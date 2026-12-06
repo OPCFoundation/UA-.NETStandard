@@ -976,8 +976,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Queues an event through the overridable entry point while carrying the source admission the caller
-        /// already holds, so derived item types still observe every event.
+        /// Queues an event through <see cref="QueueEvent(IFilterTarget, bool)"/> while carrying the source
+        /// admission the caller already holds.
         /// </summary>
         private void QueueAdmittedEvent(
             IFilterTarget instance,
