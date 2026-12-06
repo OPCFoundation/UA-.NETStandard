@@ -1208,7 +1208,7 @@ namespace Opc.Ua.Server
                     sourceEmission is
                     { Generation.Gate.State: not NodeManagerGenerationState.Live } &&
                     !IsInCurrentGeneration(item) &&
-                    !item.IsSourceUnavailable)
+                    !MonitoredItemBinding.IsDetached(item))
                 {
                     continue;
                 }
@@ -2029,7 +2029,7 @@ namespace Opc.Ua.Server
                 if (snapshot.SourceEmission is
                     { Generation.Gate.State: not NodeManagerGenerationState.Live } &&
                     !IsInCurrentGeneration(monitoredItem) &&
-                    !monitoredItem.IsSourceUnavailable)
+                    !MonitoredItemBinding.IsDetached(monitoredItem))
                 {
                     continue;
                 }

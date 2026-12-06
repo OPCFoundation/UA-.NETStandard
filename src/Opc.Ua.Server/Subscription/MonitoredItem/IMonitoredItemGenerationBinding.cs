@@ -230,6 +230,35 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether the item is a server monitored item whose source was released. Only such
+        /// an item takes the detached shortcuts of the service dispatcher. An item of
+        /// another implementation reaches its owning node manager whatever its
+        /// <see cref="IMonitoredItem.IsSourceUnavailable"/> says, so that owner still sees
+        /// the modify, mode change, transfer and delete callbacks.
+        /// </summary>
+        public static bool IsDetached(
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] IMonitoredItem? monitoredItem)
+        {
+            return IsDetached(monitoredItem, out _);
+        }
+
+        /// <summary>
+        /// Whether the item is a server monitored item whose source was released, and if so
+        /// its internal plumbing.
+        /// </summary>
+        public static bool IsDetached(
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] IMonitoredItem? monitoredItem,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IMonitoredItemGenerationBinding? binding)
+        {
+            if (TryGet(monitoredItem, out binding) && binding.IsSourceUnavailable)
+            {
+                return true;
+            }
+            binding = null;
+            return false;
+        }
+
+        /// <summary>
         /// Gets the internal plumbing of an item the caller knows to be a server monitored
         /// item, because it was created or bound by the server itself.
         /// </summary>

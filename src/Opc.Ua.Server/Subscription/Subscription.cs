@@ -587,7 +587,7 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 return m_monitoredItems.Values.Any(monitoredItem =>
-                    !monitoredItem.Value.IsSourceUnavailable &&
+                    !MonitoredItemBinding.IsDetached(monitoredItem.Value) &&
                     IsOwnedBy(monitoredItem.Value, nodeManager));
             }
         }
@@ -1607,7 +1607,7 @@ namespace Opc.Ua.Server
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.Events) == 0 ||
                     item.EventItem is null ||
-                    item.IsSourceUnavailable)
+                    MonitoredItemBinding.IsDetached(item))
                 {
                     continue;
                 }

@@ -1060,7 +1060,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration generation = NodeManagerGenerationRegistry.Of(server).GetRegistered(current);
             var ownedItems = new HashSet<IMonitoredItem>(generation.MonitoredItems.Keys.Where(item =>
                 (item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                !item.IsSourceUnavailable),
+                !MonitoredItemBinding.IsDetached(item)),
                 MonitoredItemReferenceComparer.Instance);
             foreach (IMonitoredItem item in generation.CapturePendingSourceItems())
             {
@@ -1179,7 +1179,7 @@ namespace Opc.Ua.Server
             foreach (IMonitoredItem item in generation.MonitoredItems.Keys)
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.AllEvents) == 0 &&
-                    !item.IsSourceUnavailable)
+                    !MonitoredItemBinding.IsDetached(item))
                 {
                     return true;
                 }

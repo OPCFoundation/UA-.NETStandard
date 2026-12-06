@@ -535,7 +535,7 @@ namespace Opc.Ua.Server
         {
             if (!MonitoredItems.TryGetValue(monitoredItem.Id, out IMonitoredItem? existing))
             {
-                return sourceRelease && monitoredItem.IsSourceUnavailable
+                return sourceRelease && MonitoredItemBinding.IsDetached(monitoredItem)
                     ? (ServiceResult.Good, false)
                     : (StatusCodes.BadMonitoredItemIdInvalid, false);
             }

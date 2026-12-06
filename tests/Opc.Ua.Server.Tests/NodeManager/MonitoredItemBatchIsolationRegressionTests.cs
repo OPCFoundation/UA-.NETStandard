@@ -32,19 +32,43 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A custom monitored item can report an unavailable source without the internal
-        /// generation binding. Switching it to Reporting must not abort the batch.
+        /// A custom monitored item can report an unavailable source, but it has no internal
+        /// generation binding. The detached shortcuts are only for server monitored items, so
+        /// the custom item still reaches its owning node manager for deletion and mode changes.
         /// </summary>
-        [Test]
-        public async Task CustomDetachedItemSwitchesToReportingWithoutBindingAsync()
+        [TestCase(null)]
+        [TestCase(MonitoringMode.Disabled)]
+        [TestCase(MonitoringMode.Reporting)]
+        public async Task CustomItemWithUnavailableSourceReachesItsOwnerAsync(MonitoringMode? mode)
         {
             using var harness = new BatchHarness(partial: true);
             Mock<IMonitoredItem> custom = harness.UseCustomDetachedItem();
-            await harness.SetMonitoringModeAsync(MonitoringMode.Reporting, CancellationToken.None)
-                .ConfigureAwait(false);
-            custom.Verify(item => item.SetMonitoringMode(MonitoringMode.Reporting), Times.Once);
+            if (mode is { } monitoringMode)
+            {
+                await harness.SetMonitoringModeAsync(monitoringMode, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await harness.DispatchAsync(setMode: false, CancellationToken.None).ConfigureAwait(false);
+            }
+            Assert.That(harness.Calls, Does.Contain(0));
+            custom.Verify(item => item.SetMonitoringMode(It.IsAny<MonitoringMode>()), Times.Never);
             Assert.That(harness.Errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(harness.Errors[3].StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// Modifying a custom data-change item with an unavailable source goes to its owning
+        /// node manager instead of failing with BadNotSupported.
+        /// </summary>
+        [Test]
+        public async Task CustomItemWithUnavailableSourceModifiesThroughItsOwnerAsync()
+        {
+            using var harness = new BatchHarness(partial: true);
+            harness.UseCustomDetachedItem();
+            ServiceResult error = await harness.ModifyFirstItemAsync(CancellationToken.None).ConfigureAwait(false);
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(harness.Calls, Is.EqualTo(s_firstOwner));
         }
 
         /// <summary>
@@ -356,10 +380,45 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 item.SetupGet(value => value.Id).Returns(1u);
                 item.SetupGet(value => value.NodeManager).Returns(m_owners[0]);
                 item.SetupGet(value => value.IsSourceUnavailable).Returns(true);
+                item.SetupGet(value => value.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
                 item.Setup(value => value.SetMonitoringMode(It.IsAny<MonitoringMode>()))
                     .Returns(MonitoringMode.Disabled);
                 m_items[0] = item.Object;
                 return item;
+            }
+
+            /// <summary>
+            /// Modifies only the first item through the master node manager; its owner records
+            /// the call and accepts the request.
+            /// </summary>
+            public async ValueTask<ServiceResult> ModifyFirstItemAsync(CancellationToken ct)
+            {
+                Mock.Get(m_owners[0]).Setup(value => value.ModifyMonitoredItemsAsync(
+                        It.IsAny<OperationContext>(), It.IsAny<TimestampsToReturn>(),
+                        It.IsAny<IList<IMonitoredItem>>(), It.IsAny<ArrayOf<MonitoredItemModifyRequest>>(),
+                        It.IsAny<IList<ServiceResult>>(), It.IsAny<IList<MonitoringFilterResult>>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns((OperationContext _, TimestampsToReturn _, IList<IMonitoredItem> _,
+                        ArrayOf<MonitoredItemModifyRequest> requests, IList<ServiceResult> errors,
+                        IList<MonitoringFilterResult> _, CancellationToken _) =>
+                    {
+                        Calls.Add(0);
+                        requests[0].Processed = true;
+                        errors[0] = ServiceResult.Good;
+                        return default;
+                    });
+                var request = new MonitoredItemModifyRequest
+                {
+                    MonitoredItemId = 1,
+                    RequestedParameters = new MonitoringParameters { QueueSize = 10, SamplingInterval = 500 }
+                };
+                var errors = new ServiceResult[1];
+                using var context = new OperationContext(
+                    new RequestHeader(), null, RequestType.ModifyMonitoredItems, RequestLifetime.None);
+                await m_master.ModifyMonitoredItemsAsync(
+                    context, TimestampsToReturn.Both, [m_items[0]], [request], errors,
+                    new MonitoringFilterResult[1], ct).ConfigureAwait(false);
+                return errors[0];
             }
 
             /// <summary>
@@ -499,6 +558,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// Defines the owner sequence expected when an item-level failure does not stop dispatch.
         /// </summary>
         private static readonly int[] s_allOwners = [0, 1, 2];
+
+        /// <summary>
+        /// Defines the owner sequence expected when only the first owner holds the item.
+        /// </summary>
+        private static readonly int[] s_firstOwner = [0];
 
         /// <summary>
         /// Defines the owner sequence expected when cancellation stops dispatch at the middle owner.
