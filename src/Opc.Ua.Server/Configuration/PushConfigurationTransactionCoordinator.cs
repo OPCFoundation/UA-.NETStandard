@@ -14,8 +14,8 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <remarks>
     /// Instances are stateful and are intended to be shared by exactly one
-    /// <see cref="ConfigurationNodeManager"/> (and the <see cref="TrustList"/>
-    /// instances it creates). <see cref="ConfigurationNodeManager"/> creates
+    /// <see cref="ServerConfigurationService"/> (and the <see cref="TrustList"/>
+    /// instances it creates). <see cref="ServerConfigurationService"/> creates
     /// a private instance by default; hosts that need to observe or
     /// customize transaction behavior can supply their own via
     /// dependency injection or direct construction.

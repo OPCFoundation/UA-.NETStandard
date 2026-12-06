@@ -140,7 +140,7 @@ public bool ProvisioningMode { get; set; }
 
 When `ProvisioningMode` is true:
 
-- `CreateMasterNodeManager` skips loading application-specific node managers
+- `CreateMasterNodeManagerAsync` registers no application-specific node manager factories, so the address space is served only by the `ServerNodeManager` that owns namespace 0
 - `GetUserTokenPolicies` removes anonymous authentication policies
 
 ### Programmatic Usage
@@ -220,10 +220,10 @@ When provisioning mode is active, you should see log messages similar to:
 [INF] Enabling provisioning mode.
 [INF] Auto-accept enabled for provisioning mode.
 [INF] Server is in provisioning mode - limited namespace enabled.
-[INF] MasterNodeManager.Startup - NodeManagers=2
+[INF] MasterNodeManager.Startup - NodeManagers=1
 ```
 
-The `NodeManagers=2` indicates only the core node managers are loaded (CoreNodeManager and SystemNodeManager), confirming the limited namespace is in effect.
+The `NodeManagers=1` is the single system node manager: the `ServerNodeManager` (in the reference server, `ReferenceServerSystemNodeManager`) that owns namespace 0. The "limited namespace enabled" message confirms that no application node manager factories were registered, so no application namespace is added to the address space.
 
 ## Related Documentation
 

@@ -450,7 +450,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 await AssertResourcesBindingAsync(
                     server, requestHeader, secureChannelContext, expectedPresent: false, cancellationToken)
                     .ConfigureAwait(false);
-                NodeState resourcesNode = server.CurrentInstance.DiagnosticsNodeManager
+                NodeState resourcesNode = server.CurrentInstance.ServerNodeManager
                     .FindPredefinedNode<NodeState>(Ua.ObjectIds.Resources) ??
                     throw new AssertionException("The standard Resources node must remain available.");
                 Assert.That(
@@ -694,7 +694,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var methodId = new NodeId(29880u);
                 (_, IAsyncNodeManager? fallbackOwner) = await server.CurrentInstance.NodeManager
                     .GetManagerHandleAsync(singletonId, cancellationToken).ConfigureAwait(false);
-                Assert.That(fallbackOwner, Is.TypeOf<ReferenceServerConfigurationNodeManager>());
+                Assert.That(fallbackOwner, Is.TypeOf<ReferenceServerSystemNodeManager>());
                 DataValue fallbackRead = await ReadSingletonAsync(
                     server, requestHeader, secureChannelContext, cancellationToken).ConfigureAwait(false);
                 CallMethodResult fallbackCall = await RequestTicketsAsync(
@@ -728,7 +728,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(removed.CleanupFailure, Is.Null);
                 Assert.That(pinnedCall.IsCompleted, Is.False);
                 Assert.That(removed.Retired.IsCompleted, Is.False);
-                NodeState resources = server.CurrentInstance.DiagnosticsNodeManager
+                NodeState resources = server.CurrentInstance.ServerNodeManager
                     .FindPredefinedNode<NodeState>(Ua.ObjectIds.Resources) ??
                     throw new AssertionException("The standard Resources node must remain available.");
                 Assert.That(resources.ReferenceExists(

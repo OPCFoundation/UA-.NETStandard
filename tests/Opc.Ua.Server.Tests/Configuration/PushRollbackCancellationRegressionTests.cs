@@ -15,7 +15,7 @@ namespace Opc.Ua.Server.Tests
     /// Verifies that push-configuration compensation uses cancellation independent of the failed request.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     public sealed class PushRollbackCancellationRegressionTests
     {
         /// <summary>

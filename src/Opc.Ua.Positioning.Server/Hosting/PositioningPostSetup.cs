@@ -127,23 +127,22 @@ namespace Opc.Ua.Positioning.Server.Hosting
             AsyncCustomNodeManager manager,
             CancellationToken cancellationToken)
         {
-            IConfigurationNodeManager? configurationNodeManager =
-                manager.Server.NodeManager.ConfigurationNodeManager;
-            if (configurationNodeManager == null)
+            INamespaceMetadataService? namespaceMetadata = manager.Server.NamespaceMetadata;
+            if (namespaceMetadata == null)
             {
                 return;
             }
 
             await EnsureAsync(
                 manager,
-                configurationNodeManager,
+                namespaceMetadata,
                 Opc.Ua.Rsl.Namespaces.RSL,
                 "1.00.1",
                 new DateTime(2023, 1, 12, 0, 0, 0, DateTimeKind.Utc),
                 cancellationToken).ConfigureAwait(false);
             await EnsureAsync(
                 manager,
-                configurationNodeManager,
+                namespaceMetadata,
                 Opc.Ua.Gpos.Namespaces.GPOS,
                 "1.0.0",
                 new DateTime(2025, 9, 25, 0, 0, 0, DateTimeKind.Utc),
@@ -157,14 +156,14 @@ namespace Opc.Ua.Positioning.Server.Hosting
         /// </summary>
         internal static async ValueTask EnsureAsync(
             AsyncCustomNodeManager manager,
-            IConfigurationNodeManager configurationNodeManager,
+            INamespaceMetadataService namespaceMetadata,
             string namespaceUri,
             string namespaceVersion,
             DateTime publicationDate,
             CancellationToken cancellationToken)
         {
             NamespaceMetadataState? metadata =
-                await configurationNodeManager.CreateNamespaceMetadataStateAsync(
+                await namespaceMetadata.CreateNamespaceMetadataStateAsync(
                     namespaceUri,
                     cancellationToken).ConfigureAwait(false);
             if (metadata == null)

@@ -227,13 +227,13 @@ namespace Opc.Ua.Server
 
             ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy(context);
 
-            // A requested id travels in the diagnostics; the diagnostics node manager
+            // A requested id travels in the diagnostics; the server diagnostics
             // uses it when it is still free and assigns its own otherwise.
             SessionDiagnostics.SessionId = RequestedId;
             m_securityDiagnostics.SessionId = RequestedId;
 
             // create diagnostics object.
-            Id = await m_server.DiagnosticsNodeManager.CreateSessionDiagnosticsAsync(
+            Id = await m_server.Diagnostics.CreateSessionDiagnosticsAsync(
                 systemContext,
                 SessionDiagnostics,
                 OnUpdateDiagnostics,
@@ -339,10 +339,10 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The SessionId <see cref="InitializeAsync"/> asks the diagnostics node manager
+        /// The SessionId <see cref="InitializeAsync"/> asks the server diagnostics
         /// to assign, for example a cluster-unique id or the id of a session restored from
         /// another replica of a redundant server set. A null id, or one that is already in
-        /// use, lets the diagnostics node manager assign its own.
+        /// use, lets the server diagnostics assign its own.
         /// </summary>
         internal NodeId RequestedId { get; set; }
 
@@ -1436,7 +1436,7 @@ namespace Opc.Ua.Server
         {
             TraceState("CLOSED");
 
-            await m_server.DiagnosticsNodeManager
+            await m_server.Diagnostics
                 .DeleteSessionDiagnosticsAsync(m_server.DefaultSystemContext, Id, cancellationToken)
                 .ConfigureAwait(false);
         }

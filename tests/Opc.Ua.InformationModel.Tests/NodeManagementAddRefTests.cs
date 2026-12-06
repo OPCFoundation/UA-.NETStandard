@@ -43,7 +43,7 @@ namespace Opc.Ua.InformationModel.Tests
                 // The reference may already exist (Server is already a child of
                 // ObjectsFolder via Organizes) so accept Good or DuplicateReferenceNotAllowed.
                 // Additionally, servers may opt out of NodeManagement on the
-                // source's owning NodeManager (CoreNodeManager) and return
+                // source's owning NodeManager (the server node manager) and return
                 // BadUserAccessDenied or BadNotSupported.
                 Assert.That(
                     StatusCode.IsGood(statusCode) ||

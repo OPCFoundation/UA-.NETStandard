@@ -16,7 +16,7 @@ namespace Opc.Ua.Redundancy.Server
         /// </summary>
         /// <remarks>
         /// When unset, the startup task uses
-        /// <see cref="IConfigurationNodeManager.HasApplicationSecureAdminAccess(ISystemContext)"/>.
+        /// <see cref="IServerConfigurationService.HasApplicationSecureAdminAccess(ISystemContext)"/>.
         /// The current implementation publishes the requested Maintenance or
         /// NoData <c>ServiceLevel</c> so Clients back off. It does not install
         /// a transport-level hook to reject newly created sessions.

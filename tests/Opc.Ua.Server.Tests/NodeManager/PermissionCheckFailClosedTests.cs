@@ -205,11 +205,9 @@ namespace Opc.Ua.Server.Tests
                         return default;
                     });
 
-                var configurationManager = new Mock<IConfigurationNodeManager>();
-                var coreNodeManager = new Mock<ICoreNodeManager>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(f => f.CreateConfigurationNodeManager()).Returns(configurationManager.Object);
-                factory.Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(coreNodeManager.Object);
+                factory.Setup(f => f.CreateServerNodeManager()).Returns(serverNodeManager.Object);
 
                 var server = new Mock<IServerInternal>();
                 server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
@@ -231,8 +229,7 @@ namespace Opc.Ua.Server.Tests
                 Sut = new MasterNodeManager(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null,
-                    [manager.Object]);
+                    manager.Object);
             }
 
             public MasterNodeManager Sut { get; }

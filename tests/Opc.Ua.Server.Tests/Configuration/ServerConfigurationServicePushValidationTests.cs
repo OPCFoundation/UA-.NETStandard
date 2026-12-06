@@ -16,17 +16,17 @@ namespace Opc.Ua.Server.Tests
 {
     /// <summary>
     /// Direct, fast unit tests of the small argument-validation helpers
-    /// <see cref="ConfigurationNodeManager"/> extracts for
+    /// <see cref="ServerConfigurationService"/> extracts for
     /// <c>CreateSelfSignedCertificate</c> (OPC 10000-12 §7.10.6),
     /// <c>GetCertificates</c> (§7.10.8) and <c>UpdateCertificate</c>
     /// (§7.10.5), independent of the address-space / method-call plumbing
-    /// exercised by <see cref="ConfigurationNodeManagerPushTests"/>.
+    /// exercised by <see cref="ServerConfigurationServicePushTests"/>.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [Parallelizable]
     [FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
-    public class ConfigurationNodeManagerPushValidationTests
+    public class ServerConfigurationServicePushValidationTests
     {
         private static readonly ITelemetryContext s_telemetry = NUnitTelemetryContext.Create();
 

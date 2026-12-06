@@ -445,7 +445,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var server = new Mock<IServerInternal>();
             var master = new Mock<IMasterNodeManager>();
-            var configurationManager = new Mock<IConfigurationNodeManager>();
+            var namespaceMetadata = new Mock<INamespaceMetadataService>();
             var namespaces = new NamespaceTable();
             namespaces.Append("urn:opcfoundation.org:Tests:F12");
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -457,7 +457,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             server.Setup(value => value.Telemetry).Returns(telemetry);
             server.Setup(value => value.NodeManager).Returns(master.Object);
             server.Setup(value => value.MonitoredItemQueueFactory).Returns(queues);
-            master.Setup(value => value.ConfigurationNodeManager).Returns(configurationManager.Object);
+            server.Setup(value => value.NamespaceMetadata).Returns(namespaceMetadata.Object);
             server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             return server.Object;
         }

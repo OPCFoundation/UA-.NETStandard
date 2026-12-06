@@ -287,7 +287,7 @@ namespace Opc.Ua.Server.Historian.InMemory
         /// provider with zero (or read-only) registered nodes still
         /// advertise <see cref="HistorianNodeCapabilities.ReadWrite"/> to
         /// the server-wide <c>HistoryServerCapabilities</c> rollup in
-        /// <c>DiagnosticsNodeManager</c>, over-advertising capabilities
+        /// <c>ServerNodeManager</c>, over-advertising capabilities
         /// nothing in the address space actually backs. Must be called
         /// while holding <see cref="m_lock"/>.
         /// </remarks>

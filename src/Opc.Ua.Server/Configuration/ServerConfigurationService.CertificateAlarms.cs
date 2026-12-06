@@ -9,15 +9,15 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Certificate-group alarm surface of <see cref="ConfigurationNodeManager"/>
-    /// (OPC 10000-12 §7.8.3): the <see cref="IConfigurationNodeManager"/> start/stop
+    /// Certificate-group alarm surface of <see cref="ServerConfigurationService"/>
+    /// (OPC 10000-12 §7.8.3): the <see cref="IServerConfigurationService"/> start/stop
     /// members and the creation and registration of the per-group <c>CertificateExpired</c>
-    /// and <c>TrustListOutOfDate</c> alarm subtrees in this manager's address space. Once an
+    /// and <c>TrustListOutOfDate</c> alarm subtrees in the host's address space. Once an
     /// alarm pair is registered its monitor is handed to <see cref="CertificateAlarmScheduler"/>,
     /// which owns refresh and evaluation. Code in this file adds alarm instances to the group
     /// nodes in the push engine's certificate groups but never changes the group list itself.
     /// </summary>
-    public partial class ConfigurationNodeManager
+    public sealed partial class ServerConfigurationService
     {
         /// <summary>
         /// Gets the scheduler that refreshes and evaluates the certificate-group
@@ -28,7 +28,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public void StartAlarmMonitoring(TimeSpan interval)
         {
-            m_push.AlarmScheduler.Start(SystemContext, interval);
+            m_push.AlarmScheduler.Start(m_host.SystemContext, interval);
         }
 
         /// <inheritdoc/>
@@ -50,7 +50,7 @@ namespace Opc.Ua.Server
         /// References from standard certificate-group nodes owned by another node manager.
         /// </param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        private async ValueTask CreateCertificateAlarmsAsync(
+        internal async ValueTask CreateCertificateAlarmsAsync(
             ISystemContext context,
             IDictionary<NodeId, IList<IReference>> externalReferences,
             CancellationToken cancellationToken)
@@ -93,26 +93,26 @@ namespace Opc.Ua.Server
                     if (node.CertificateExpired != null)
                     {
                         node.CertificateExpired.EventNotifier |= EventNotifiers.SubscribeToEvents;
-                        await AddPredefinedNodeAsync(
+                        await m_host.AddServerNodeAsync(
                                 context,
                                 node.CertificateExpired,
                                 externalReferences,
                                 cancellationToken)
                             .ConfigureAwait(false);
-                        await AddRootNotifierAsync(node.CertificateExpired, cancellationToken)
+                        await m_host.AddServerRootNotifierAsync(node.CertificateExpired, cancellationToken)
                             .ConfigureAwait(false);
                     }
 
                     if (node.TrustListOutOfDate != null)
                     {
                         node.TrustListOutOfDate.EventNotifier |= EventNotifiers.SubscribeToEvents;
-                        await AddPredefinedNodeAsync(
+                        await m_host.AddServerNodeAsync(
                                 context,
                                 node.TrustListOutOfDate,
                                 externalReferences,
                                 cancellationToken)
                             .ConfigureAwait(false);
-                        await AddRootNotifierAsync(node.TrustListOutOfDate, cancellationToken)
+                        await m_host.AddServerRootNotifierAsync(node.TrustListOutOfDate, cancellationToken)
                             .ConfigureAwait(false);
                     }
 

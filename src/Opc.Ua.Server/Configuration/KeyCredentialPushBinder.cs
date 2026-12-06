@@ -100,7 +100,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Records certificate push failures and pending signing-key recovery outcomes.
     /// </summary>
-    internal static partial class ConfigurationNodeManagerLog
+    internal static partial class ServerConfigurationServiceLog
     {
         /// <summary>
         /// Reports failure to restore a pending key after a certificate upload fails.

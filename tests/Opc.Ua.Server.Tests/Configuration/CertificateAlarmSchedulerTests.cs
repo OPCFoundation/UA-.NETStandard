@@ -18,7 +18,7 @@ namespace Opc.Ua.Server.Tests
     /// covered by <see cref="CertificateAlarmMonitoringTests"/>.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [Category("Alarms")]
     [Parallelizable(ParallelScope.All)]
     public class CertificateAlarmSchedulerTests

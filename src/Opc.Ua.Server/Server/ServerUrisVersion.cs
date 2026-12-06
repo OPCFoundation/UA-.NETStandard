@@ -132,7 +132,7 @@ namespace Opc.Ua.Server
 
         private static PropertyState<uint>? GetProperty(IServerInternal? server)
         {
-            return server?.DiagnosticsNodeManager?
+            return server?.ServerNodeManager?
                 .FindPredefinedNode<ServerObjectState>(ObjectIds.Server)?
                 .UrisVersion;
         }

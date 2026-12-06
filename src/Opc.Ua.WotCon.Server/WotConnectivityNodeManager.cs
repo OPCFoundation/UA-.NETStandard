@@ -669,7 +669,7 @@ namespace Opc.Ua.WotCon.Server
         /// </summary>
         /// <remarks>
         /// Mirrors the pattern in
-        /// <c>Opc.Ua.Server.ConfigurationNodeManager.HasApplicationSecureAdminAccess</c>.
+        /// <c>Opc.Ua.Server.ServerConfigurationService.HasApplicationSecureAdminAccess</c>.
         /// Server-initiated calls (<see cref="SystemContext"/> without
         /// an operation context) are exempt so node-manager start-up
         /// and persisted-asset restoration continue to work.

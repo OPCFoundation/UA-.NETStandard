@@ -27,7 +27,9 @@ namespace Opc.Ua.Server.Tests
     {
         private Mock<IServerInternal> m_serverMock;
         private Mock<ISession> m_sessionMock;
-        private Mock<IDiagnosticsNodeManager> m_diagnosticsNodeManagerMock;
+        private Mock<IServerNodeManager> m_serverNodeManagerMock;
+        private Mock<IServerDiagnostics> m_diagnosticsMock;
+        private Mock<IServerCapabilitiesRegistry> m_capabilitiesMock;
         private Mock<IMasterNodeManager> m_nodeManagerMock;
         private Mock<IMonitoredItemQueueFactory> m_queueFactoryMock;
         private ITelemetryContext m_telemetry;
@@ -38,12 +40,18 @@ namespace Opc.Ua.Server.Tests
             m_telemetry = NUnitTelemetryContext.Create();
             m_serverMock = new Mock<IServerInternal>();
             m_sessionMock = new Mock<ISession>();
-            m_diagnosticsNodeManagerMock = new Mock<IDiagnosticsNodeManager>();
+            m_serverNodeManagerMock = new Mock<IServerNodeManager>();
+            m_diagnosticsMock = new Mock<IServerDiagnostics>();
+            m_capabilitiesMock = new Mock<IServerCapabilitiesRegistry>();
+            m_serverNodeManagerMock.Setup(m => m.Diagnostics).Returns(m_diagnosticsMock.Object);
+            m_serverNodeManagerMock.Setup(m => m.Capabilities).Returns(m_capabilitiesMock.Object);
             m_nodeManagerMock = new Mock<IMasterNodeManager>();
             m_queueFactoryMock = new Mock<IMonitoredItemQueueFactory>();
 
             m_serverMock.Setup(s => s.Telemetry).Returns(m_telemetry);
-            m_serverMock.Setup(s => s.DiagnosticsNodeManager).Returns(m_diagnosticsNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.ServerNodeManager).Returns(m_serverNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.Diagnostics).Returns(m_diagnosticsMock.Object);
+            m_serverMock.Setup(s => s.Capabilities).Returns(m_capabilitiesMock.Object);
             m_serverMock.Setup(s => s.NodeManager).Returns(m_nodeManagerMock.Object);
             m_serverMock.Setup(s => s.MonitoredItemQueueFactory).Returns(m_queueFactoryMock.Object);
 
@@ -61,7 +69,7 @@ namespace Opc.Ua.Server.Tests
             m_sessionMock.Setup(s => s.ClientApplicationUri)
                 .Returns("urn:localhost:opcfoundation.org:SubscriptionStateMachineRegressionTests");
 
-            m_diagnosticsNodeManagerMock
+            m_diagnosticsMock
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),

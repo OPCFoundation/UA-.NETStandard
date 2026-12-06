@@ -18,20 +18,11 @@ namespace Opc.Ua.Server
         /// </summary>
         IReadOnlyList<IAsyncNodeManager> AsyncNodeManagers { get; }
 
-        /// <summary>
-        /// Returns the configuration node manager.
-        /// </summary>
-        IConfigurationNodeManager? ConfigurationNodeManager { get; }
 
         /// <summary>
-        /// Returns the core node manager.
+        /// Returns the server node manager, the single owner of namespace 0.
         /// </summary>
-        ICoreNodeManager? CoreNodeManager { get; }
-
-        /// <summary>
-        /// Returns the diagnostics node manager.
-        /// </summary>
-        IDiagnosticsNodeManager? DiagnosticsNodeManager { get; }
+        IServerNodeManager? ServerNodeManager { get; }
 
         /// <summary>
         /// Adds the references to the target.

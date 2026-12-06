@@ -40,10 +40,11 @@ namespace Opc.Ua.AutoID.Tests
                 ApplicationUri = "urn:tests:autoid-neutral-provider",
                 ServerConfiguration = new ServerConfiguration()
             };
-            await using var core = new CoreNodeManager(server.Object, configuration);
-            server.SetupGet(value => value.CoreNodeManager).Returns(core);
-            await core.ImportNodesAsync(core.SystemContext,
-                new NodeStateCollection().AddOpcUa(core.SystemContext), isInternal: true).ConfigureAwait(false);
+            await using var standardNodes = new StandardNodeManager(server.Object, configuration);
+            foreach (NodeState node in new NodeStateCollection().AddOpcUa(standardNodes.SystemContext))
+            {
+                await standardNodes.AddPredefinedNodeAsync(node).ConfigureAwait(false);
+            }
             var manager = (AutoIdNodeManager)await factory.CreateAsync(
                 server.Object, configuration).ConfigureAwait(false);
             try
@@ -217,15 +218,24 @@ namespace Opc.Ua.AutoID.Tests
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
             server.SetupGet(value => value.SessionManager).Returns(Mock.Of<ISessionManager>());
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-            master.SetupGet(value => value.ConfigurationNodeManager).Returns(Mock.Of<IConfigurationNodeManager>());
+            server.SetupGet(value => value.NamespaceMetadata).Returns(Mock.Of<INamespaceMetadataService>());
             var configuration = new ApplicationConfiguration
             {
                 ApplicationUri = "urn:tests:autoid-machinery-order",
                 ServerConfiguration = new ServerConfiguration()
             };
-            server.SetupGet(value => value.CoreNodeManager).Returns(Mock.Of<ICoreNodeManager>());
-            master.SetupGet(value => value.CoreNodeManager).Returns(Mock.Of<ICoreNodeManager>());
             return server;
+        }
+
+        /// <summary>
+        /// Registers the standard namespace 0 nodes so their types reach the server type tree.
+        /// </summary>
+        private sealed class StandardNodeManager : AsyncCustomNodeManager
+        {
+            public StandardNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+                : base(server, configuration, useSamplingGroups: true)
+            {
+            }
         }
     }
 }
