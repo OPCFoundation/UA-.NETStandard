@@ -4543,7 +4543,7 @@ namespace Opc.Ua.Server.Tests
                     using (Assert.EnterMultipleScope())
                     {
                         Assert.That(manager.MonitoredItems[item.Id], Is.SameAs(item));
-                        Assert.That(((IMonitoredItemGenerationBinding)item).IsSourceUnavailable, Is.False);
+                        Assert.That(item.IsSourceUnavailable, Is.False);
                         Assert.That(item.ManagerHandle, Is.SameAs(handle));
                         Assert.That(generation!.MonitoredItems.ContainsKey(item), Is.True);
                         Assert.That(samplingGroups.StartCount, Is.EqualTo(2));
@@ -4558,7 +4558,7 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(changed, Is.True);
                     Assert.That(manager.MonitoredItems, Is.Empty);
                     Assert.That(manager.MonitoredNodes, Is.Empty);
-                    Assert.That(((IMonitoredItemGenerationBinding)item).IsSourceUnavailable, Is.True);
+                    Assert.That(item.IsSourceUnavailable, Is.True);
                     Assert.That(samplingGroups.ApplyCount, Is.EqualTo(applyCount + (eventItem ? 0 : 3)));
                     Assert.That(samplingGroups.ApplyFailures, Has.Count.EqualTo(eventItem ? 1 : 0));
                 }
