@@ -307,6 +307,9 @@ mocks server monitored items:
 | `IDataChangeMonitoredItem2`, `IInitialValueMonitoredItem` | Merged into `ISampledDataChangeMonitoredItem`. |
 | `IReadySignalingMonitoredItem`, `IMonitoredItemTransferState` | Removed. Their members are internal or on `IMonitoredItem`. |
 | `item is IEventMonitoredItem` and similar type tests | `item.EventItem` and `item.DataChangeItem`, which are `null` for the other kind. |
+| Data-change members on a `MonitoredItem` reference: `QueueValue`, `DataChangeFilter`, `GetReadValueId`, `IndexRange`, `DataEncoding`, `AlwaysReportUpdates`, `MinimumSamplingInterval`, `SetSemanticsChanged`, `SetStructureChanged`, `SamplingIntervalExpired`, `TimeToNextSample` | Moved to `DataChangeMonitoredItem`. Reach them through `item.DataChangeItem` or a `DataChangeMonitoredItem` reference. |
+| Event members on a `MonitoredItem` reference: `QueueEvent`, `EventFilter`, `MonitoringAllEvents` | Moved to `EventMonitoredItem`. Reach them through `item.EventItem` or an `EventMonitoredItem` reference. |
+| Protected `ApplyFilter`, `InitializeQueue`, `RestoreQueue` | Removed from the subclassing surface (`private protected` or internal). |
 | `Publish` overloads per kind | One `IMonitoredItem.Publish` for both kinds. |
 | `CanSendFilteredAlarm` | Internal. |
 | `OnMonitoredItemAttachedAsync` / `OnMonitoredItemDetachedAsync` take `ISampledDataChangeMonitoredItem` | Take `IMonitoredItem`. |
