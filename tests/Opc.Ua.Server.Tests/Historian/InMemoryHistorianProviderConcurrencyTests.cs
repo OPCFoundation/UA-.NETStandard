@@ -249,7 +249,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 releasedByTest = release.Wait(GateTimeout + GateTimeout);
             }));
 
-            Task writer = RunOnOwnThread(() => Write(
+            Task writer = RunOnOwnThread(() => WriteAsync(
                 provider, context, RacingWrite.Insert, heldNode, MakeValue(BaseTime, 2)));
             try
             {
@@ -289,7 +289,7 @@ namespace Opc.Ua.Server.Tests.Historian
             // warm the write path up, so the racer does not block on anything but the lock.
             var warmNode = new NodeId("warm", NamespaceIndex);
             provider.Register(warmNode);
-            Write(provider, context, operation, warmNode, MakeValue(BaseTime, 0));
+            await WriteAsync(provider, context, operation, warmNode, MakeValue(BaseTime, 0));
 
             var nodeId = new NodeId("raced", NamespaceIndex);
             using var entered = new ManualResetEventSlim();
@@ -306,27 +306,20 @@ namespace Opc.Ua.Server.Tests.Historian
                 }
             }));
 
-            Task holder = RunOnOwnThread(() => Write(
+            Task holder = RunOnOwnThread(() => WriteAsync(
                 provider, context, RacingWrite.Insert, nodeId, MakeValue(BaseTime, 1)));
-            var racerResult = new TaskCompletionSource<StatusCode>(
+            // the racer starts its write on a thread of its own, so that thread blocks on
+            // the archive lock and the test can observe it waiting there.
+            var racerStarted = new TaskCompletionSource<Task<StatusCode>>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<StatusCode> racerWrite = racerStarted.Task.Unwrap();
             DateTime racerTime = BaseTime.AddSeconds(1);
             try
             {
                 Assert.That(entered.Wait(GateTimeout), Is.True, "The holder never took the archive lock.");
 
-                var racer = new Thread(() =>
-                {
-                    try
-                    {
-                        racerResult.SetResult(Write(
-                            provider, context, operation, nodeId, MakeValue(racerTime, 2)));
-                    }
-                    catch (Exception ex)
-                    {
-                        racerResult.SetException(ex);
-                    }
-                })
+                var racer = new Thread(() => racerStarted.SetResult(WriteAsync(
+                    provider, context, operation, nodeId, MakeValue(racerTime, 2))))
                 {
                     IsBackground = true
                 };
@@ -346,10 +339,10 @@ namespace Opc.Ua.Server.Tests.Historian
                 await holder;
             }
 
-            Task first = await Task.WhenAny(racerResult.Task, Task.Delay(GateTimeout));
-            Assert.That(first, Is.SameAs(racerResult.Task), "The racer never finished.");
+            Task first = await Task.WhenAny(racerWrite, Task.Delay(GateTimeout));
+            Assert.That(first, Is.SameAs(racerWrite), "The racer never finished.");
             Assert.That(forgotten, Is.True);
-            Assert.That(await racerResult.Task, Is.EqualTo(StatusCodes.GoodEntryInserted));
+            Assert.That(await racerWrite, Is.EqualTo(StatusCodes.GoodEntryInserted));
 
             HistorianPage<HistoricalDataValue> page = await provider.ReadRawAsync(
                 context,
@@ -384,7 +377,11 @@ namespace Opc.Ua.Server.Tests.Historian
 
         private static readonly TimeSpan GateTimeout = TimeSpan.FromSeconds(10);
 
-        private static StatusCode Write(
+        /// <summary>
+        /// Writes one value. The in-memory provider takes the archive lock before it
+        /// returns, so the calling thread is the one that waits for and holds the lock.
+        /// </summary>
+        private static async Task<StatusCode> WriteAsync(
             InMemoryHistorianProvider provider,
             HistorianOperationContext context,
             RacingWrite operation,
@@ -394,28 +391,33 @@ namespace Opc.Ua.Server.Tests.Historian
             switch (operation)
             {
                 case RacingWrite.InsertBatch:
-                    return provider.InsertBatchAsync(
+                    ArrayOf<HistorianUpdateOutcome<DataValue>> batch = await provider.InsertBatchAsync(
                         context,
                         new[] { new HistorianDataBatch(nodeId, new[] { value }) },
-                        CancellationToken.None).AsTask().GetAwaiter().GetResult()[0].OperationResults[0];
+                        CancellationToken.None);
+                    return batch[0].OperationResults[0];
                 case RacingWrite.InsertAtomic:
-                    return provider.InsertAtomicAsync(
-                        context, nodeId, new[] { value }, CancellationToken.None)
-                        .AsTask().GetAwaiter().GetResult().OperationResults[0];
+                    HistorianUpdateOutcome<DataValue> atomic = await provider.InsertAtomicAsync(
+                        context, nodeId, new[] { value }, CancellationToken.None);
+                    return atomic.OperationResults[0];
                 default:
-                    return provider.InsertAsync(
-                        context, nodeId, new[] { value }, CancellationToken.None)
-                        .AsTask().GetAwaiter().GetResult().OperationResults[0];
+                    HistorianUpdateOutcome<DataValue> single = await provider.InsertAsync(
+                        context, nodeId, new[] { value }, CancellationToken.None);
+                    return single.OperationResults[0];
             }
         }
 
-        private static Task RunOnOwnThread(Action action)
+        /// <summary>
+        /// Starts a write on a dedicated thread, so a write parked in the archive lock
+        /// does not hold a thread-pool thread.
+        /// </summary>
+        private static Task<StatusCode> RunOnOwnThread(Func<Task<StatusCode>> write)
         {
             return Task.Factory.StartNew(
-                action,
+                write,
                 CancellationToken.None,
                 TaskCreationOptions.LongRunning,
-                TaskScheduler.Default);
+                TaskScheduler.Default).Unwrap();
         }
 
         /// <summary>
