@@ -81,27 +81,32 @@ namespace Opc.Ua.Di.Server
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// Every operation is routed to this node manager; the read activity of each locked
+        /// element above a predefined node is entered before the base read and held until it
+        /// returns.
+        /// </remarks>
         public override async ValueTask ReadAsync(
             OperationContext context,
             double maxAge,
-            ArrayOf<ReadValueId> nodesToRead,
-            IList<DataValue> values,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<ReadOperation> operations,
             CancellationToken cancellationToken = default)
         {
             var activities = new List<IDisposable>();
             try
             {
                 ServerSystemContext systemContext = SystemContext.Copy(context);
-                foreach (ReadValueId request in nodesToRead)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    if (!request.Processed && FindPredefinedNode<NodeState>(request.NodeId) is { } node)
+                    // the routed node is the node the base read reads; look it up only when it is not routed.
+                    ReadOperation operation = operations.Span[ii];
+                    if ((operation.Node ?? FindPredefinedNode<NodeState>(operation.Request.NodeId)) is { } node)
                     {
                         EnterLockActivities(node, systemContext, activities,
                             exemptLockMethods: false, modifying: false);
                     }
                 }
-                await base.ReadAsync(context, maxAge, nodesToRead, values, errors, cancellationToken)
+                await base.ReadAsync(context, maxAge, operations, cancellationToken)
                     .ConfigureAwait(false);
             }
             finally
@@ -111,39 +116,59 @@ namespace Opc.Ua.Di.Server
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// Every operation is routed to this node manager. A write below a locked element
+        /// the session may not modify is answered with the lock error and not passed to the
+        /// base write; the admitted activities are held until the base write returns.
+        /// </remarks>
         public override async ValueTask WriteAsync(
             OperationContext context,
-            ArrayOf<WriteValue> nodesToWrite,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<WriteOperation> operations,
             CancellationToken cancellationToken = default)
         {
             var activities = new List<IDisposable>();
             try
             {
                 ServerSystemContext systemContext = SystemContext.Copy(context);
-                for (int ii = 0; ii < nodesToWrite.Count; ii++)
+
+                // the admitted operations, only copied once a write is rejected.
+                WriteOperation[]? admitted = null;
+                int admittedCount = 0;
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    WriteValue request = nodesToWrite[ii];
-                    if (request.Processed)
+                    WriteOperation operation = operations.Span[ii];
+                    // the routed node is the node the base write writes; look it up only when it is not routed.
+                    NodeState? node = operation.Node ?? FindPredefinedNode<NodeState>(operation.Request.NodeId);
+                    if (node != null)
                     {
-                        continue;
+                        try
+                        {
+                            EnterLockActivities(node, systemContext, activities, exemptLockMethods: false);
+                        }
+                        catch (ServiceResultException failure)
+                        {
+                            operation.SetError(failure.Result);
+                            if (admitted == null)
+                            {
+                                admitted = new WriteOperation[operations.Length - 1];
+                                operations.Span.Slice(0, ii).CopyTo(admitted);
+                                admittedCount = ii;
+                            }
+                            continue;
+                        }
                     }
-                    NodeState? node = FindPredefinedNode<NodeState>(request.NodeId);
-                    if (node == null)
+                    if (admitted != null)
                     {
-                        continue;
-                    }
-                    try
-                    {
-                        EnterLockActivities(node, systemContext, activities, exemptLockMethods: false);
-                    }
-                    catch (ServiceResultException failure)
-                    {
-                        request.Processed = true;
-                        errors[ii] = failure.Result;
+                        admitted[admittedCount++] = operation;
                     }
                 }
-                await base.WriteAsync(context, nodesToWrite, errors, cancellationToken).ConfigureAwait(false);
+                ReadOnlyMemory<WriteOperation> toWrite = admitted == null
+                    ? operations
+                    : new ReadOnlyMemory<WriteOperation>(admitted, 0, admittedCount);
+                if (!toWrite.IsEmpty)
+                {
+                    await base.WriteAsync(context, toWrite, cancellationToken).ConfigureAwait(false);
+                }
             }
             finally
             {

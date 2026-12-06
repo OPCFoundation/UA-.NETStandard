@@ -289,7 +289,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                     .Returns(async (NodeId id, CancellationToken ct) =>
                     {
-                        object? handle = await Owner.GetManagerHandleAsync(id, ct).ConfigureAwait(false);
+                        NodeHandle? handle = await Owner.GetManagerHandleAsync(id, ct).ConfigureAwait(false);
                         return (handle, handle != null ? Owner : null);
                     });
             }
@@ -417,7 +417,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <inheritdoc/>
-            protected override NodeHandle? IsHandleInNamespace(object? managerHandle)
+            protected override NodeHandle? IsHandleInNamespace(NodeHandle? managerHandle)
             {
                 if (managerHandle is NodeHandle)
                 {

@@ -329,7 +329,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 table.Add(proxy.Object, [9]);
             }
-            (object? handle, IAsyncNodeManager? manager) = await routing.GetManagerHandleAsync(
+            (NodeHandle? handle, IAsyncNodeManager? manager) = await routing.GetManagerHandleAsync(
                 context, new NodeId("LegacyLookup", 9), CancellationToken.None).ConfigureAwait(false);
             using (Assert.EnterMultipleScope())
             {
@@ -391,13 +391,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public IAsyncNodeManager? LookupManager { get; set; }
 
-            public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
                 OperationContext? context,
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
             {
                 LookupCount++;
-                return new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((LookupHandle, LookupManager));
+                return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((LookupHandle, LookupManager));
             }
         }
     }

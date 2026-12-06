@@ -44,7 +44,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 routing.PinRequest(context);
                 NodeManagerRoutingTable.RoutingSnapshot pinned = context.RoutingSnapshot!;
                 var nodeId = new NodeId("PinnedLookup", 1);
-                object handle = new();
+                NodeHandle handle = new();
                 var published = new Mock<IAsyncNodeManager>();
                 published.Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(handle);
@@ -61,7 +61,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 else
                 {
-                    (object? pinnedHandle, IAsyncNodeManager? pinnedOwner) =
+                    (NodeHandle? pinnedHandle, IAsyncNodeManager? pinnedOwner) =
                         await routing.GetManagerHandleAsync(context, nodeId, timeout.Token).ConfigureAwait(false);
                     Assert.That(pinnedHandle, Is.Null);
                     Assert.That(pinnedOwner, Is.Null);
@@ -73,13 +73,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Times.Never);
 
                 // The explicit context keeps selecting its pinned image after the override returned.
-                (object? laterHandle, IAsyncNodeManager? laterOwner) =
+                (NodeHandle? laterHandle, IAsyncNodeManager? laterOwner) =
                     await master.LookupBaseAsync(context, nodeId, timeout.Token).ConfigureAwait(false);
                 Assert.That(laterHandle, Is.Null);
                 Assert.That(laterOwner, Is.Null);
 
                 master.Fail = false;
-                (object? liveHandle, IAsyncNodeManager? liveOwner) =
+                (NodeHandle? liveHandle, IAsyncNodeManager? liveOwner) =
                     await ((IMasterNodeManager)master).GetManagerHandleAsync(nodeId, timeout.Token)
                         .ConfigureAwait(false);
                 Assert.That(liveHandle, Is.SameAs(handle));
@@ -107,7 +107,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 server.SetupGet(value => value.NodeManager).Returns(master);
                 var manager = new Mock<IAsyncNodeManager>();
                 var nodeId = new NodeId("PendingLookup", 1);
-                object handle = new();
+                NodeHandle handle = new();
                 manager.Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(handle);
                 NodeManagerGeneration generation = table.Generations.CreateAddition(manager.Object);
@@ -124,7 +124,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var routing = (IRequestRouting)master;
                 routing.PinRequest(context);
 
-                (object? resolved, IAsyncNodeManager? owner) =
+                (NodeHandle? resolved, IAsyncNodeManager? owner) =
                     await routing.GetManagerHandleAsync(context, nodeId, timeout.Token).ConfigureAwait(false);
 
                 using (Assert.EnterMultipleScope())
@@ -176,7 +176,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Invokes the base lookup with an explicit context.
             /// </summary>
-            public ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> LookupBaseAsync(
+            public ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> LookupBaseAsync(
                 OperationContext? context,
                 NodeId nodeId,
                 CancellationToken cancellationToken)
@@ -185,7 +185,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <inheritdoc/>
-            public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
                 OperationContext? context,
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)

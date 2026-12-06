@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
@@ -10,7 +9,7 @@ using Opc.Ua.Tests;
 namespace Opc.Ua.Server.Tests
 {
     /// <summary>
-    /// Verifies the pooled storage of a Read: the lists the node managers fill, and the
+    /// Verifies the pooled storage of a Read: the arrays the node managers fill, and the
     /// response that returns its values to the pool once the transport has encoded it.
     /// </summary>
     [TestFixture]
@@ -29,9 +28,9 @@ namespace Opc.Ua.Server.Tests
             // not retained, so no other test can rent it while it is inspected.
             ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(3);
             DataValue[] values = buffer.Values;
-            buffer.ValueList[0] = new DataValue(new Variant(42));
-            buffer.ValueList[1] = new DataValue(new Variant("text"));
-            buffer.ValueList[2] = DataValue.FromStatusCode(StatusCodes.BadNodeIdUnknown, DateTime.UtcNow);
+            buffer.Values[0] = new DataValue(new Variant(42));
+            buffer.Values[1] = new DataValue(new Variant("text"));
+            buffer.Values[2] = DataValue.FromStatusCode(StatusCodes.BadNodeIdUnknown, DateTime.UtcNow);
             var response = new PooledReadResponse(buffer);
 
             byte[] encoded = Encode(response);
@@ -69,7 +68,7 @@ namespace Opc.Ua.Server.Tests
 
             ((IPooledEncodeable)response).Reuse();
             ReadResultBuffer next = ReadResultBuffer.Rent(2);
-            next.ValueList[0] = new DataValue(new Variant(7));
+            next.Values[0] = new DataValue(new Variant(7));
 
             // a second reuse must not return the buffer another request may have rented.
             ((IPooledEncodeable)response).Reuse();
@@ -77,7 +76,7 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(next.Count, Is.EqualTo(2));
-                Assert.That(next.ValueList[0].WrappedValue.GetInt32(), Is.EqualTo(7));
+                Assert.That(next.Values[0].WrappedValue.GetInt32(), Is.EqualTo(7));
             });
             next.Return();
         }
@@ -90,8 +89,8 @@ namespace Opc.Ua.Server.Tests
         public void CloneKeepsItsValuesAfterTheOriginalWasReused()
         {
             ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(2);
-            buffer.ValueList[0] = new DataValue(new Variant(1));
-            buffer.ValueList[1] = new DataValue(new Variant(2));
+            buffer.Values[0] = new DataValue(new Variant(1));
+            buffer.Values[1] = new DataValue(new Variant(2));
             var response = new PooledReadResponse(buffer);
 
             var clone = (ReadResponse)response.Clone();
@@ -117,8 +116,8 @@ namespace Opc.Ua.Server.Tests
         {
             ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(2);
             DataValue[] values = buffer.Values;
-            buffer.ValueList[0] = new DataValue(new Variant(11));
-            buffer.ValueList[1] = new DataValue(new Variant("twelve"));
+            buffer.Values[0] = new DataValue(new Variant(11));
+            buffer.Values[1] = new DataValue(new Variant("twelve"));
             ReadResponse response = new PooledReadResponse(buffer);
 
             var copy = (ReadResponse)response.MemberwiseClone();
@@ -147,49 +146,31 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The node managers see lists of exactly the request's length, although the
-        /// pooled arrays are larger: like an array, they can be written by index but not
-        /// resized.
+        /// The pooled arrays are larger than the request, while the response results have
+        /// exactly the request's length.
         /// </summary>
         [Test]
-        public void ListsHaveTheRequestLengthAndAFixedSize()
+        public void ResultsHaveTheRequestLength()
         {
             ReadResultBuffer buffer = ReadResultBuffer.Rent(3);
             try
             {
-                IList<DataValue> values = buffer.ValueList;
-                IList<ServiceResult> errors = buffer.ErrorList;
-                values[2] = new DataValue(new Variant(5));
-                errors[1] = new ServiceResult(StatusCodes.BadNotReadable);
+                buffer.Values[2] = new DataValue(new Variant(5));
 
                 Assert.Multiple(() =>
                 {
                     Assert.That(buffer.Values, Has.Length.GreaterThan(3), "pooled capacity");
-                    Assert.That(values, Has.Count.EqualTo(3));
-                    Assert.That(errors, Has.Count.EqualTo(3));
-                    Assert.That(values.IsReadOnly, Is.True, "fixed size, like an array");
-                    Assert.That(values.ToList(), Has.Count.EqualTo(3), "enumerates the request's entries");
-                    Assert.That(values.IndexOf(values[2]), Is.EqualTo(2));
-                    Assert.That(errors.IndexOf(errors[1]), Is.EqualTo(1));
+                    Assert.That(buffer.Errors, Has.Length.EqualTo(buffer.Values.Length));
+                    Assert.That(buffer.Handles, Has.Length.EqualTo(buffer.Values.Length));
                     Assert.That(buffer.Results.Count, Is.EqualTo(3));
                     Assert.That(buffer.Results[2].WrappedValue.GetInt32(), Is.EqualTo(5));
-                    Assert.That(() => values[3], Throws.TypeOf<ArgumentOutOfRangeException>());
-                    Assert.That(() => values[3] = default, Throws.TypeOf<ArgumentOutOfRangeException>());
-                    Assert.That(() => values.Add(default), Throws.TypeOf<NotSupportedException>());
-                    Assert.That(() => values.RemoveAt(0), Throws.TypeOf<NotSupportedException>());
-                    Assert.That(() => errors.Clear(), Throws.TypeOf<NotSupportedException>());
                 });
-
-                var copy = new DataValue[3];
-                values.CopyTo(copy, 0);
-                Assert.That(copy[2].WrappedValue.GetInt32(), Is.EqualTo(5));
             }
             finally
             {
                 buffer.Return();
             }
         }
-
         /// <summary>
         /// The operation results and the attribute cache are cleared once the dispatch is
         /// done, while the values stay for the response.
@@ -198,17 +179,17 @@ namespace Opc.Ua.Server.Tests
         public void ReleaseDispatchStateKeepsTheValues()
         {
             ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(2);
-            buffer.ValueList[0] = new DataValue(new Variant(3));
-            buffer.ErrorList[0] = new ServiceResult(StatusCodes.BadNotReadable);
+            buffer.Values[0] = new DataValue(new Variant(3));
+            buffer.Errors[0] = new ServiceResult(StatusCodes.BadNotReadable);
             buffer.AttributeCache[new NodeId(1)] = [new Variant(1)];
 
             buffer.ReleaseDispatchState();
 
             Assert.Multiple(() =>
             {
-                Assert.That(buffer.ErrorList[0], Is.Null);
+                Assert.That(buffer.Errors[0], Is.Null);
                 Assert.That(buffer.AttributeCache, Is.Empty);
-                Assert.That(buffer.ValueList[0].WrappedValue.GetInt32(), Is.EqualTo(3));
+                Assert.That(buffer.Values[0].WrappedValue.GetInt32(), Is.EqualTo(3));
             });
         }
 
@@ -221,7 +202,7 @@ namespace Opc.Ua.Server.Tests
         {
             int count = ReadResultBuffer.MaxPooledCapacity + 1;
             ReadResultBuffer buffer = ReadResultBuffer.Rent(count);
-            buffer.ValueList[count - 1] = new DataValue(new Variant(9));
+            buffer.Values[count - 1] = new DataValue(new Variant(9));
             DataValue[] values = buffer.Values;
 
             Assert.That(values, Has.Length.EqualTo(count));

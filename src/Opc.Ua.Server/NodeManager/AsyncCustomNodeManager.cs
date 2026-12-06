@@ -819,7 +819,7 @@ namespace Opc.Ua.Server
             }
             if (stagingServer?.IsStaging != true)
             {
-                (object? sourceHandle, IAsyncNodeManager? sourceManager) =
+                (NodeHandle? sourceHandle, IAsyncNodeManager? sourceManager) =
                     await Server.NodeManager.GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false);
                 if (sourceHandle is null || sourceManager is null)
                 {
@@ -1089,7 +1089,7 @@ namespace Opc.Ua.Server
                 adoption,
                 cancellationToken).ConfigureAwait(false);
             if (changed && ServiceResult.IsGood(result) &&
-                monitoredItem.ManagerHandle is NodeHandle handle)
+                monitoredItem.ManagerHandle is { } handle)
             {
                 ServerSystemContext context =
                     SystemContext.Copy(new OperationContext(monitoredItem));
@@ -1813,16 +1813,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Returns the node if the handle refers to a node managed by this manager.
+        /// Returns the handle if it refers to a node of this node manager: an ownership check
+        /// of a handle that can come from another node manager (browse continuation points,
+        /// metadata, permission and event subscription calls).
         /// </summary>
         /// <remarks>
         /// It is thread safe to call this method outside the node manager lock.
         /// </remarks>
         /// <param name="managerHandle">The handle to check.</param>
         /// <returns>Non-null if the handle belongs to the node manager.</returns>
-        protected virtual NodeHandle? IsHandleInNamespace(object? managerHandle)
+        protected virtual NodeHandle? IsHandleInNamespace(NodeHandle? managerHandle)
         {
-            if (managerHandle is not NodeHandle source)
+            if (managerHandle is not { } source)
             {
                 return null;
             }
@@ -3665,7 +3667,7 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    (object? handle, IAsyncNodeManager? owner) = await Server.NodeManager.ResolveManagerHandleAsync(
+                    (NodeHandle? handle, IAsyncNodeManager? owner) = await Server.NodeManager.ResolveManagerHandleAsync(
                         context, variable.TypeDefinitionId, cancellationToken).ConfigureAwait(false);
                     NodeMetadata? metadata = handle == null || owner == null
                         ? null
@@ -4971,9 +4973,23 @@ namespace Opc.Ua.Server
         /// NodeManager it should return a handle that does not require the NodeId to be validated again when
         /// the handle is passed into other methods such as 'Read' or 'Write'.
         /// </remarks>
-        public virtual async ValueTask<object?> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default)
+        public virtual async ValueTask<NodeHandle?> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default)
         {
-            return await GetManagerHandleAsync(SystemContext, nodeId, null!, cancellationToken).ConfigureAwait(false);
+            if (UsesDefaultHandleLookup())
+            {
+                return await GetManagerHandleAsync(SystemContext, nodeId, null!, cancellationToken).ConfigureAwait(false);
+            }
+
+            // an overridden lookup may cache the node it found for the validation of the
+            // handle (see ValidateNodeAsync): the handle carries that cache to the operation.
+            var cache = new Dictionary<NodeId, NodeState>();
+            NodeHandle handle = await GetManagerHandleAsync(SystemContext, nodeId, cache, cancellationToken)
+                .ConfigureAwait(false);
+            if (handle != null && cache.Count > 0)
+            {
+                handle.LookupCache = cache;
+            }
+            return handle;
         }
 
         /// <summary>
@@ -5039,7 +5055,7 @@ namespace Opc.Ua.Server
         /// This method is used to delete bi-directional references to nodes from other node managers.
         /// </summary>
         public virtual async ValueTask<ServiceResult> DeleteReferenceAsync(
-            object sourceHandle,
+            NodeHandle sourceHandle,
             NodeId referenceTypeId,
             bool isInverse,
             ExpandedNodeId targetId,
@@ -5105,7 +5121,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         public async ValueTask<NodeMetadata?> GetNodeMetadataAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             BrowseResultMask resultMask,
             CancellationToken cancellationToken = default)
         {
@@ -5143,7 +5159,7 @@ namespace Opc.Ua.Server
                 permissionDefaults);
 
             // construct the meta-data object.
-            var metadata = new NodeMetadata(target, target.NodeId)
+            var metadata = new NodeMetadata(handle, target.NodeId)
             {
                 NodeClass = target.NodeClass,
                 BrowseName = target.BrowseName,
@@ -5677,7 +5693,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         public virtual async ValueTask TranslateBrowsePathAsync(
             OperationContext context,
-            object sourceHandle,
+            NodeHandle sourceHandle,
             RelativePathElement relativePath,
             IList<ExpandedNodeId> targetIds,
             IList<NodeId> unresolvedTargetIds,
@@ -5818,111 +5834,121 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reads the value for the specified attribute.
         /// </summary>
+        /// <remarks>
+        /// An in-memory node is read and its timestamps are stamped with the read time; a
+        /// node whose handle still has to be validated is validated with
+        /// <see cref="ValidateNodeAsync"/> and read from the underlying source. The values
+        /// are not charged against the response byte budget, the dispatcher charges them;
+        /// the read stops early once its values exceed
+        /// <see cref="OperationContext.ResponseBytesRemaining"/>.
+        /// </remarks>
         public virtual async ValueTask ReadAsync(
             OperationContext context,
             double maxAge,
-            ArrayOf<ReadValueId> nodesToRead,
-            IList<DataValue> values,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<ReadOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
 
             // The cache shares the nodes resolved for one operation with the others of the
-            // request and with their validation; created by the first handle lookup.
+            // request; created by the first validation.
             IDictionary<NodeId, NodeState>? operationCache = null;
-            List<NodeHandle>? nodesToValidate = null;
 
-            // the values kept for the response are charged against the response byte
-            // budget of the service while they are read. Nothing else charges the budget
-            // while a node manager reads, so the values are summed here and charged once.
+            // a read whose values exceed the response byte budget fails as a whole, so the
+            // remaining nodes are not read.
             long responseBytesLeft = context.ResponseBytesRemaining;
-            bool hasResponseBudget = responseBytesLeft >= 0;
             long responseBytes = 0;
 
-            for (int ii = 0; ii < nodesToRead.Count; ii++)
+            for (int ii = 0; ii < operations.Length; ii++)
             {
-                ReadValueId nodeToRead = nodesToRead[ii];
-
-                // skip items that have already been processed.
-                if (nodeToRead.Processed)
-                {
-                    continue;
-                }
-
-                (NodeState? node, NodeHandle? handle, operationCache) = await FindOperationNodeAsync(
-                    systemContext,
-                    nodeToRead.NodeId,
-                    nodeToRead.Handle,
-                    operationCache,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (node == null && handle == null)
-                {
-                    continue;
-                }
-
-                // owned by this node manager.
-                nodeToRead.Processed = true;
+                ReadOperation operation = operations.Span[ii];
+                ReadValueId nodeToRead = operation.Request;
 
                 // create an initial value (default ctor already sets
                 // WrappedValue = Variant.Null, ServerTimestamp /
                 // SourceTimestamp = DateTimeUtc.MinValue, StatusCode = Good).
-                DataValue value = values[ii] = new DataValue();
+                var value = new DataValue();
+                ServiceResult? error;
 
-                // check if the node is a area in memory.
-                if (node == null)
+                NodeState? node = operation.Node;
+                if (node != null)
                 {
-                    errors[ii] = StatusCodes.BadNodeIdUnknown;
+                    // Capture the read time before dispatching to the node so a
+                    // value produced live during this read (its SourceTimestamp is
+                    // at or after this instant) can be told apart from a
+                    // stored/static value.
+                    DateTimeUtc readTime = DateTimeUtc.Now;
 
-                    // must validate node in a separate operation
-                    handle!.Index = ii;
-                    (nodesToValidate ??= []).Add(handle);
+                    // read the attribute value.
+                    (error, value) = await ReadConfigurationPermissionAttributeAsync(
+                        Server,
+                        node,
+                        systemContext,
+                        nodeToRead.AttributeId,
+                        nodeToRead.ParsedIndexRange,
+                        nodeToRead.DataEncoding,
+                        value,
+                        cancellationToken).ConfigureAwait(false);
 
-                    continue;
-                }
-
-                // Capture the read time before dispatching to the node so a
-                // value produced live during this read (its SourceTimestamp is
-                // at or after this instant) can be told apart from a
-                // stored/static value.
-                DateTimeUtc readTime = DateTimeUtc.Now;
-
-                // read the attribute value.
-                (errors[ii], value) = await ReadConfigurationPermissionAttributeAsync(
-                    Server,
-                    node,
-                    systemContext,
-                    nodeToRead.AttributeId,
-                    nodeToRead.ParsedIndexRange,
-                    nodeToRead.DataEncoding,
-                    value,
-                    cancellationToken).ConfigureAwait(false);
-
-                // Set timestamps after ReadAttribute. ServerTimestamp reflects
-                // when the Server verified the value. A value whose
-                // SourceTimestamp was produced as part of this read (e.g.
-                // ServerStatus children) keeps ServerTimestamp aligned with
-                // SourceTimestamp (issue #2771); a stored/static value is
-                // verified now, so ServerTimestamp is stamped with the current
-                // read time to keep it within the requested MaxAge.
-                if (nodeToRead.AttributeId == Attributes.Value)
-                {
-                    if (value.SourceTimestamp == DateTimeUtc.MinValue)
+                    // Set timestamps after ReadAttribute. ServerTimestamp reflects
+                    // when the Server verified the value. A value whose
+                    // SourceTimestamp was produced as part of this read (e.g.
+                    // ServerStatus children) keeps ServerTimestamp aligned with
+                    // SourceTimestamp (issue #2771); a stored/static value is
+                    // verified now, so ServerTimestamp is stamped with the current
+                    // read time to keep it within the requested MaxAge.
+                    if (nodeToRead.AttributeId == Attributes.Value)
                     {
-                        value = value.WithSourceTimestamp(readTime);
+                        if (value.SourceTimestamp == DateTimeUtc.MinValue)
+                        {
+                            value = value.WithSourceTimestamp(readTime);
+                        }
+                        value = value.WithServerTimestamp(
+                            value.SourceTimestamp >= readTime ? value.SourceTimestamp : readTime);
                     }
-                    value = value.WithServerTimestamp(
-                        value.SourceTimestamp >= readTime ? value.SourceTimestamp : readTime);
+                    else if (value.ServerTimestamp == DateTimeUtc.MinValue)
+                    {
+                        // For non-value attributes, only ServerTimestamp is relevant.
+                        value = value.WithServerTimestamp(readTime);
+                    }
                 }
-                else if (value.ServerTimestamp == DateTimeUtc.MinValue)
+                else
                 {
-                    // For non-value attributes, only ServerTimestamp is relevant.
-                    value = value.WithServerTimestamp(readTime);
+                    if (operation.Handle is not { } handle)
+                    {
+                        continue;
+                    }
+
+                    // validates the node (reads the value from the underlying data source if required).
+                    (NodeState? source, ServiceResult? validationError) = await ValidateNodeForOperationAsync(
+                        systemContext,
+                        handle,
+                        operationCache ??= new Dictionary<NodeId, NodeState>(),
+                        cancellationToken).ConfigureAwait(false);
+
+                    if (source == null)
+                    {
+                        operation.SetResult(value, validationError ?? StatusCodes.BadNodeIdUnknown);
+                        continue;
+                    }
+
+                    // Async path — the default NodeState.ReadAttributeAsync re-takes
+                    // `lock(this)` around the synchronous fallback when no async
+                    // hook is set, so behaviour is preserved bit-for-bit. When a
+                    // BaseVariableState async hook is set the lock is dropped on
+                    // the await, allowing true async I/O.
+                    (error, value) = await ReadConfigurationPermissionAttributeAsync(
+                        Server,
+                        source,
+                        systemContext,
+                        nodeToRead.AttributeId,
+                        nodeToRead.ParsedIndexRange,
+                        nodeToRead.DataEncoding,
+                        value,
+                        cancellationToken).ConfigureAwait(false);
                 }
 
-                // Commit any With-chain rebindings back into the results array.
-                values[ii] = value;
+                operation.SetResult(value, error);
 #if DEBUG
                 if (nodeToRead.AttributeId == Attributes.Value)
                 {
@@ -5930,126 +5956,26 @@ namespace Opc.Ua.Server
                 }
 #endif
 
-                // the read fails as a whole once its values exceed the response byte
-                // budget, so the remaining nodes are not read.
-                if (hasResponseBudget)
+                if (responseBytesLeft >= 0)
                 {
                     responseBytes += ResponseSizeEstimator.EstimateValue(value);
                     if (responseBytes > responseBytesLeft)
                     {
-                        context.TryChargeResponse(responseBytes);
                         return;
                     }
                 }
             }
-
-            // check for nothing to do.
-            if (nodesToValidate == null)
-            {
-                if (hasResponseBudget)
-                {
-                    context.TryChargeResponse(responseBytes);
-                }
-                return;
-            }
-
-            if (hasResponseBudget)
-            {
-                // the values read so far are charged before the nodes are validated: the
-                // validating read charges the values it reads and stops at the value that
-                // exceeds the budget.
-                if (!context.TryChargeResponse(responseBytes))
-                {
-                    return;
-                }
-                responseBytesLeft = context.ResponseBytesRemaining;
-            }
-
-            // validates the nodes (reads values from the underlying data source if required).
-            await ReadAsync(
-                systemContext,
-                nodesToRead,
-                values,
-                errors,
-                nodesToValidate,
-                operationCache ?? new Dictionary<NodeId, NodeState>(),
-                cancellationToken).ConfigureAwait(false);
-
-            if (hasResponseBudget && context.ResponseBytesRemaining == responseBytesLeft)
-            {
-                // an override of the validating read that does not charge its values.
-                long validatedBytes = 0;
-                foreach (NodeHandle handle in nodesToValidate)
-                {
-                    validatedBytes += ResponseSizeEstimator.EstimateValue(values[handle.Index]);
-                    if (validatedBytes > responseBytesLeft)
-                    {
-                        break;
-                    }
-                }
-                context.TryChargeResponse(validatedBytes);
-            }
         }
 
         /// <summary>
-        /// Finds the node of one Read or Write operation: an in-memory node found without a
-        /// handle (see <see cref="FindNodeWithDefaultLookup"/>), the handle the request
-        /// validation routed (see <see cref="GetRoutedHandle"/>), or a new handle whose node
-        /// may still have to be validated. Both are <c>null</c> when the node is not one of
-        /// this node manager.
+        /// Returns the handle of an operation handle the dispatcher routed to this node
+        /// manager: the handle itself, or a validated handle of an in-memory node routed
+        /// by the default handle lookup. Creates the handle only for an operation that
+        /// needs one (a monitored item or a history hook keeps it).
         /// </summary>
-        /// <returns>
-        /// The node, the handle, and the operation cache: created for the first handle lookup
-        /// of the request, and kept by the caller for the other lookups and for the
-        /// validation of the nodes, which may depend on what the lookup cached.
-        /// </returns>
-        private async ValueTask<(NodeState? Node, NodeHandle? Handle, IDictionary<NodeId, NodeState>? OperationCache)> FindOperationNodeAsync(
-            ServerSystemContext systemContext,
-            NodeId nodeId,
-            object? routed,
-            IDictionary<NodeId, NodeState>? operationCache,
-            CancellationToken cancellationToken)
+        private static NodeHandle? GetOperationHandle(NodeHandle? handle, NodeState? node)
         {
-            NodeState? node = FindNodeWithDefaultLookup(nodeId);
-            if (node != null)
-            {
-                return (node, null, operationCache);
-            }
-
-            NodeHandle? handle = GetRoutedHandle(routed, nodeId);
-            if (handle == null)
-            {
-                operationCache ??= new Dictionary<NodeId, NodeState>();
-                handle = await GetManagerHandleAsync(
-                    systemContext,
-                    nodeId,
-                    operationCache,
-                    cancellationToken).ConfigureAwait(false);
-            }
-            return (handle?.Node, handle, operationCache);
-        }
-
-        /// <summary>
-        /// Returns the handle of an in-memory node of this node manager that the request
-        /// validation already resolved for <paramref name="nodeId"/>, or <c>null</c>.
-        /// </summary>
-        /// <remarks>
-        /// The Read service validates the permissions of every node through
-        /// <see cref="GetManagerHandleAsync(NodeId, CancellationToken)"/>, whose handle "does not
-        /// require the NodeId to be validated again"; it routes the handle of a node that was
-        /// already resolved and validated at that point (see
-        /// <see cref="NodeManagerServiceDispatcher"/>), so the read does not look the node up
-        /// and allocate a second handle.
-        /// </remarks>
-        internal NodeHandle? GetRoutedHandle(object? routed, NodeId nodeId)
-        {
-            return routed is NodeHandle handle &&
-                ReferenceEquals(handle.RoutedBy, this) &&
-                handle.Validated &&
-                handle.Node != null &&
-                handle.NodeId == nodeId
-                ? handle
-                : null;
+            return handle ?? (node != null ? new NodeHandle(node.NodeId, node) : null);
         }
 
         /// <summary>
@@ -6085,14 +6011,14 @@ namespace Opc.Ua.Server
             if (state == 0)
             {
                 // the delegates bind to the overrides of the type.
-                state = IsDefaultLookupMember(new Func<NodeId, CancellationToken, ValueTask<object?>>(
+                state = IsDefaultLookupMember(new Func<NodeId, CancellationToken, ValueTask<NodeHandle?>>(
                         GetManagerHandleAsync).Method) &&
-                    IsDefaultLookupMember(new Func<NodeId, CancellationToken, ValueTask<object?>>(
+                    IsDefaultLookupMember(new Func<NodeId, CancellationToken, ValueTask<NodeHandle?>>(
                         ((IAsyncNodeManager)this).GetManagerHandleAsync).Method) &&
                     IsDefaultLookupMember(new Func<ServerSystemContext, NodeId, IDictionary<NodeId, NodeState>, CancellationToken, ValueTask<NodeHandle>>(
                         GetManagerHandleAsync).Method) &&
                     IsDefaultLookupMember(new Func<NodeId, bool>(IsNodeIdInNamespace).Method) &&
-                    IsDefaultLookupMember(new Func<object?, NodeHandle?>(IsHandleInNamespace).Method) &&
+                    IsDefaultLookupMember(new Func<NodeHandle?, NodeHandle?>(IsHandleInNamespace).Method) &&
                     IsDefaultLookupMember(new Func<ServerSystemContext, NodeHandle, IDictionary<NodeId, NodeState>, CancellationToken, ValueTask<NodeState>>(
                         ValidateNodeAsync).Method) &&
                     IsDefaultLookupMember(new Func<ServerSystemContext, NodeHandle, IDictionary<NodeId, NodeState>, CancellationToken, ValueTask<NodeState>>(
@@ -6222,287 +6148,210 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Validates the nodes and reads the values from the underlying source.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="nodesToRead">The nodes to read.</param>
-        /// <param name="values">The values.</param>
-        /// <param name="errors">The errors.</param>
-        /// <param name="nodesToValidate">The nodes to validate.</param>
-        /// <param name="cache">The cache.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <remarks>
-        /// The values read are charged against the response byte budget of the request,
-        /// and the read stops at the value that exceeds it. An override that does not
-        /// charge its values is charged for them after it returns.
-        /// </remarks>
-        protected virtual async ValueTask ReadAsync(
-            ServerSystemContext context,
-            ArrayOf<ReadValueId> nodesToRead,
-            IList<DataValue> values,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToValidate,
-            IDictionary<NodeId, NodeState> cache,
-            CancellationToken cancellationToken = default)
-        {
-            OperationContext? operation = context.OperationContext;
-            long responseBytesLeft = operation?.ResponseBytesRemaining ?? -1;
-            long responseBytes = 0;
-
-            for (int ii = 0; ii < nodesToValidate.Count; ii++)
-            {
-                NodeHandle handle = nodesToValidate[ii];
-
-                // validate node.
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
-
-                if (source == null)
-                {
-                    continue;
-                }
-
-                ReadValueId nodeToRead = nodesToRead[handle.Index];
-                DataValue value = values[handle.Index];
-
-                // update the attribute value.
-                // Async path — the default NodeState.ReadAttributeAsync re-takes
-                // `lock(this)` around the synchronous fallback when no async
-                // hook is set, so behaviour is preserved bit-for-bit. When a
-                // BaseVariableState async hook is set the lock is dropped on
-                // the await, allowing true async I/O.
-                (errors[handle.Index], value) = await ReadConfigurationPermissionAttributeAsync(
-                    Server,
-                    source,
-                    context,
-                    nodeToRead.AttributeId,
-                    nodeToRead.ParsedIndexRange,
-                    nodeToRead.DataEncoding,
-                    value,
-                    cancellationToken).ConfigureAwait(false);
-                values[handle.Index] = value;
-
-                if (responseBytesLeft >= 0)
-                {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
-                    if (responseBytes > responseBytesLeft)
-                    {
-                        break;
-                    }
-                }
-            }
-
-            if (responseBytes > 0)
-            {
-                operation!.TryChargeResponse(responseBytes);
-            }
-        }
-
-        /// <summary>
         /// Writes the value for the specified attributes.
         /// </summary>
+        /// <remarks>
+        /// An in-memory node is written with the range, OptionSet and audit handling of the
+        /// node manager; a node whose handle still has to be validated is validated with
+        /// <see cref="ValidateNodeAsync"/> and written to the underlying system.
+        /// </remarks>
         public virtual async ValueTask WriteAsync(
             OperationContext context,
-            ArrayOf<WriteValue> nodesToWrite,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<WriteOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
 
             // The cache shares the nodes resolved for one operation with the others of the
-            // request and with their validation; created by the first handle lookup.
+            // request; created by the first validation.
             IDictionary<NodeId, NodeState>? operationCache = null;
-            List<NodeHandle>? nodesToValidate = null;
 
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             using (await AcquireSemaphoreAsync(m_writeSemaphore, cancellationToken).ConfigureAwait(false))
             {
-                for (int ii = 0; ii < nodesToWrite.Count; ii++)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    WriteValue nodeToWrite = nodesToWrite[ii];
-
-                    // skip items that have already been processed.
-                    if (nodeToWrite.Processed)
-                    {
-                        continue;
-                    }
-
-                    (NodeState? node, NodeHandle? handle, operationCache) = await FindOperationNodeAsync(
-                        systemContext,
-                        nodeToWrite.NodeId,
-                        routed: null,
-                        operationCache,
-                        cancellationToken).ConfigureAwait(false);
-
-                    if (node == null && handle == null)
-                    {
-                        continue;
-                    }
-
-                    // owned by this node manager.
-                    nodeToWrite.Processed = true;
+                    WriteOperation operation = operations.Span[ii];
+                    WriteValue nodeToWrite = operation.Request;
 
                     // index range is not supported.
                     if (nodeToWrite.AttributeId != Attributes.Value &&
                         !string.IsNullOrEmpty(nodeToWrite.IndexRange))
                     {
-                        errors[ii] = StatusCodes.BadWriteNotSupported;
+                        operation.SetError(StatusCodes.BadWriteNotSupported);
                         continue;
                     }
 
-                    // check if the node is a area in memory.
-                    if (node == null)
+                    NodeState? node = operation.Node;
+                    if (node != null)
                     {
-                        errors[ii] = StatusCodes.BadNodeIdUnknown;
-
-                        // must validate node in a separate operation.
-                        handle!.Index = ii;
-                        (nodesToValidate ??= []).Add(handle);
-
+                        operation.SetError(await WriteNodeAsync(systemContext, nodeToWrite, node, cancellationToken)
+                            .ConfigureAwait(false));
                         continue;
                     }
 
-                    // check if the node is AnalogItem and the values are outside the InstrumentRange.
-                    if (nodeToWrite.AttributeId == Attributes.Value &&
-                        node is AnalogItemState analogItemState &&
-                        analogItemState.InstrumentRange != null)
+                    if (operation.Handle is not { } handle)
                     {
-                        try
-                        {
-                            Variant doubleVariant = nodeToWrite.Value.WrappedValue
-                               .ConvertTo(BuiltInType.Double);
-                            if (doubleVariant.TypeInfo.IsArray)
-                            {
-                                bool isOutOfRange = false;
-                                foreach (double newValue in doubleVariant.GetDoubleArray())
-                                {
-                                    if (newValue > analogItemState.InstrumentRange.Value.High ||
-                                        newValue < analogItemState.InstrumentRange.Value.Low)
-                                    {
-                                        isOutOfRange = true;
-                                        break;
-                                    }
-                                }
-                                if (isOutOfRange)
-                                {
-                                    errors[ii] = StatusCodes.BadOutOfRange;
-                                    continue;
-                                }
-                            }
-                            // a null value has nothing to check (GetDouble would yield 0.0).
-                            else if (!doubleVariant.IsNull)
-                            {
-                                double newValue = doubleVariant.GetDouble();
-                                if (newValue > analogItemState.InstrumentRange.Value.High ||
-                                    newValue < analogItemState.InstrumentRange.Value.Low)
-                                {
-                                    errors[ii] = StatusCodes.BadOutOfRange;
-                                    continue;
-                                }
-                            }
-                        }
-                        catch
-                        {
-                            //skip the InstrumentRange check if the transformation isn't possible.
-                        }
+                        continue;
                     }
 
-                    // an OptionSet write is validated and merged with the stored bits (Part 3 8.40).
-                    DataValue valueToWrite = nodeToWrite.Value;
-                    if (nodeToWrite.AttributeId == Attributes.Value &&
-                        node is BaseVariableState variableToWrite)
-                    {
-                        ServiceResult? optionSetResult = OptionSetWriteMerge.Apply(
-                            systemContext,
-                            variableToWrite,
-                            nodeToWrite.ParsedIndexRange,
-                            ref valueToWrite);
+                    // validates the node and writes the value to the underlying system.
+                    (NodeState? source, ServiceResult? error) = await ValidateNodeForOperationAsync(
+                        systemContext,
+                        handle,
+                        operationCache ??= new Dictionary<NodeId, NodeState>(),
+                        cancellationToken).ConfigureAwait(false);
 
-                        if (optionSetResult != null)
-                        {
-                            errors[ii] = optionSetResult;
-                            continue;
-                        }
+                    if (source == null)
+                    {
+                        operation.SetError(error ?? StatusCodes.BadNodeIdUnknown);
+                        continue;
                     }
 
-#if DEBUG
-                    m_logger.Write(nodeToWrite.NodeId, nodeToWrite.Value.WrappedValue, nodeToWrite.IndexRange);
-#endif
-                    var propertyState = node as PropertyState;
-                    Variant previousPropertyValue = propertyState?.Value ?? default;
-                    Variant oldValue = default;
-
-                    if (Server?.Auditing == true)
-                    {
-                        //current server supports auditing
-                        // read the old value for the purpose of auditing
-                        var oldDataValue = new DataValue();
-                        (_, oldDataValue) = await node.ReadAttributeAsync(
-                            systemContext,
-                            nodeToWrite.AttributeId,
-                            nodeToWrite.ParsedIndexRange,
-                            QualifiedName.Null,
-                            oldDataValue,
-                            cancellationToken).ConfigureAwait(false);
-                        oldValue = oldDataValue.WrappedValue;
-                    }
-
-                    // write the attribute value.
-                    errors[ii] = await node.WriteAttributeAsync(
+                    // Async path — see ReadAsync for the locking rationale.
+                    operation.SetError(await source.WriteAttributeAsync(
                         systemContext,
                         nodeToWrite.AttributeId,
                         nodeToWrite.ParsedIndexRange,
-                        valueToWrite,
-                        cancellationToken).ConfigureAwait(false);
+                        nodeToWrite.Value,
+                        cancellationToken).ConfigureAwait(false));
 
-                    // report the write value audit event
-                    Server.ReportAuditWriteUpdateEvent(
-                        systemContext,
-                        nodeToWrite,
-                        oldValue,
-                        errors[ii]?.StatusCode ?? StatusCodes.Good,
-                        m_logger);
+                    // updates to source finished - report changes to monitored items.
+                    await source.ClearChangeMasksAsync(systemContext, false, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+        }
 
-                    if (!ServiceResult.IsGood(errors[ii]))
+        /// <summary>
+        /// Writes one attribute of an in-memory node: checks the InstrumentRange of an
+        /// AnalogItem, merges an OptionSet, audits the write and reports semantic and value
+        /// changes.
+        /// </summary>
+        /// <returns>The result of the write.</returns>
+        private async ValueTask<ServiceResult?> WriteNodeAsync(
+            ServerSystemContext systemContext,
+            WriteValue nodeToWrite,
+            NodeState node,
+            CancellationToken cancellationToken)
+        {
+            // check if the node is AnalogItem and the values are outside the InstrumentRange.
+            if (nodeToWrite.AttributeId == Attributes.Value &&
+                node is AnalogItemState analogItemState &&
+                analogItemState.InstrumentRange != null)
+            {
+                try
+                {
+                    Variant doubleVariant = nodeToWrite.Value.WrappedValue
+                       .ConvertTo(BuiltInType.Double);
+                    if (doubleVariant.TypeInfo.IsArray)
                     {
-                        continue;
+                        foreach (double newValue in doubleVariant.GetDoubleArray())
+                        {
+                            if (newValue > analogItemState.InstrumentRange.Value.High ||
+                                newValue < analogItemState.InstrumentRange.Value.Low)
+                            {
+                                return StatusCodes.BadOutOfRange;
+                            }
+                        }
                     }
-
-                    if (propertyState != null && nodeToWrite.AttributeId == Attributes.Value)
+                    // a null value has nothing to check (GetDouble would yield 0.0).
+                    else if (!doubleVariant.IsNull)
                     {
-                        // compare the stored value after the write: the written DataValue
-                        // (possibly an IndexRange slice) is not comparable with the old value.
-                        CheckIfSemanticsHaveChanged(
-                            systemContext,
-                            propertyState,
-                            propertyState.Value,
-                            previousPropertyValue);
-                    }
-
-                    //not needed for sampling groups
-                    if (m_monitoredItemManager is MonitoredNodeMonitoredItemManager)
-                    {
-                        // updates to source finished - report changes to monitored items.
-                        await node.ClearChangeMasksAsync(systemContext, true, cancellationToken)
-                            .ConfigureAwait(false);
+                        double newValue = doubleVariant.GetDouble();
+                        if (newValue > analogItemState.InstrumentRange.Value.High ||
+                            newValue < analogItemState.InstrumentRange.Value.Low)
+                        {
+                            return StatusCodes.BadOutOfRange;
+                        }
                     }
                 }
-
-                // check for nothing to do.
-                if (nodesToValidate == null)
+                catch
                 {
-                    return;
+                    //skip the InstrumentRange check if the transformation isn't possible.
                 }
             }
 
-            // validates the nodes and writes the value to the underlying system.
-            await WriteAsync(
+            // an OptionSet write is validated and merged with the stored bits (Part 3 8.40).
+            DataValue valueToWrite = nodeToWrite.Value;
+            if (nodeToWrite.AttributeId == Attributes.Value &&
+                node is BaseVariableState variableToWrite)
+            {
+                ServiceResult? optionSetResult = OptionSetWriteMerge.Apply(
+                    systemContext,
+                    variableToWrite,
+                    nodeToWrite.ParsedIndexRange,
+                    ref valueToWrite);
+
+                if (optionSetResult != null)
+                {
+                    return optionSetResult;
+                }
+            }
+
+#if DEBUG
+            m_logger.Write(nodeToWrite.NodeId, nodeToWrite.Value.WrappedValue, nodeToWrite.IndexRange);
+#endif
+            var propertyState = node as PropertyState;
+            Variant previousPropertyValue = propertyState?.Value ?? default;
+            Variant oldValue = default;
+
+            if (Server?.Auditing == true)
+            {
+                //current server supports auditing
+                // read the old value for the purpose of auditing
+                var oldDataValue = new DataValue();
+                (_, oldDataValue) = await node.ReadAttributeAsync(
+                    systemContext,
+                    nodeToWrite.AttributeId,
+                    nodeToWrite.ParsedIndexRange,
+                    QualifiedName.Null,
+                    oldDataValue,
+                    cancellationToken).ConfigureAwait(false);
+                oldValue = oldDataValue.WrappedValue;
+            }
+
+            // write the attribute value.
+            ServiceResult? error = await node.WriteAttributeAsync(
                 systemContext,
-                nodesToWrite,
-                errors,
-                nodesToValidate,
-                operationCache ?? new Dictionary<NodeId, NodeState>(),
+                nodeToWrite.AttributeId,
+                nodeToWrite.ParsedIndexRange,
+                valueToWrite,
                 cancellationToken).ConfigureAwait(false);
+
+            // report the write value audit event
+            Server.ReportAuditWriteUpdateEvent(
+                systemContext,
+                nodeToWrite,
+                oldValue,
+                error?.StatusCode ?? StatusCodes.Good,
+                m_logger);
+
+            if (!ServiceResult.IsGood(error))
+            {
+                return error;
+            }
+
+            if (propertyState != null && nodeToWrite.AttributeId == Attributes.Value)
+            {
+                // compare the stored value after the write: the written DataValue
+                // (possibly an IndexRange slice) is not comparable with the old value.
+                CheckIfSemanticsHaveChanged(
+                    systemContext,
+                    propertyState,
+                    propertyState.Value,
+                    previousPropertyValue);
+            }
+
+            //not needed for sampling groups
+            if (m_monitoredItemManager is MonitoredNodeMonitoredItemManager)
+            {
+                // updates to source finished - report changes to monitored items.
+                await node.ClearChangeMasksAsync(systemContext, true, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            return error;
         }
 
         /// <summary>
@@ -6627,7 +6476,7 @@ namespace Opc.Ua.Server
                 }
 
                 // Try to get the node from the handle
-                if (monitoredItem.ManagerHandle is not NodeHandle handle || handle.Node == null)
+                if (monitoredItem.ManagerHandle is not { } handle || handle.Node == null)
                 {
                     continue;
                 }
@@ -6960,57 +6809,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Validates the nodes and writes the value to the underlying system.
-        /// </summary>
-        /// <param name="context">The context.</param>
-        /// <param name="nodesToWrite">The nodes to write.</param>
-        /// <param name="errors">The errors.</param>
-        /// <param name="nodesToValidate">The nodes to validate.</param>
-        /// <param name="cache">The cache.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        protected virtual async ValueTask WriteAsync(
-            ServerSystemContext context,
-            ArrayOf<WriteValue> nodesToWrite,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToValidate,
-            IDictionary<NodeId, NodeState> cache,
-            CancellationToken cancellationToken = default)
-        {
-            // validates the nodes (reads values from the underlying data source if required).
-            for (int ii = 0; ii < nodesToValidate.Count; ii++)
-            {
-                NodeHandle handle = nodesToValidate[ii];
-
-                using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
-                using (await AcquireSemaphoreAsync(m_writeSemaphore, cancellationToken).ConfigureAwait(false))
-                {
-                    // validate node.
-                    NodeState? source = await ValidateNodeForOperationAsync(
-                        context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
-
-                    if (source == null)
-                    {
-                        continue;
-                    }
-
-                    WriteValue nodeToWrite = nodesToWrite[handle.Index];
-
-                    // Async path — see ReadAsync for the locking rationale.
-                    errors[handle.Index] = await source.WriteAttributeAsync(
-                        context,
-                        nodeToWrite.AttributeId,
-                        nodeToWrite.ParsedIndexRange,
-                        nodeToWrite.Value,
-                        cancellationToken).ConfigureAwait(false);
-
-                    // updates to source finished - report changes to monitored items.
-                    await source.ClearChangeMasksAsync(context, false, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-            }
-        }
-
-        /// <summary>
         /// Reads the history for the specified nodes.
         /// </summary>
         public virtual async ValueTask HistoryReadAsync(
@@ -7018,66 +6816,49 @@ namespace Opc.Ua.Server
             HistoryReadDetails details,
             TimestampsToReturn timestampsToReturn,
             bool releaseContinuationPoints,
-            ArrayOf<HistoryReadValueId> nodesToRead,
-            IList<HistoryReadResult> results,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<HistoryReadOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
             IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
-            var nodesToProcess = new List<NodeHandle>();
-            List<NodeHandle>? deferred = null;
+            var nodesToProcess = new List<(HistoryReadOperation Operation, NodeHandle Handle)>();
+            List<(HistoryReadOperation Operation, NodeHandle Handle)>? deferred = null;
 
-            for (int ii = 0; ii < nodesToRead.Count; ii++)
+            for (int ii = 0; ii < operations.Length; ii++)
             {
-                HistoryReadValueId nodeToRead = nodesToRead[ii];
-
-                // skip items that have already been processed.
-                if (nodeToRead.Processed)
+                HistoryReadOperation operation = operations.Span[ii];
+                NodeHandle? handle = operation.Handle;
+                NodeState? node = operation.Node;
+                if (handle == null && node == null)
                 {
                     continue;
                 }
-
-                // check for valid handle.
-                NodeHandle handle = await GetManagerHandleAsync(
-                    systemContext,
-                    nodeToRead.NodeId,
-                    operationCache,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (handle == null)
-                {
-                    continue;
-                }
-
-                // owned by this node manager.
-                nodeToRead.Processed = true;
 
                 // create an initial result.
-                HistoryReadResult result = results[ii] = new HistoryReadResult();
-
-                result.HistoryData = default;
-                result.ContinuationPoint = default;
-                result.StatusCode = StatusCodes.Good;
+                var result = new HistoryReadResult
+                {
+                    HistoryData = default,
+                    ContinuationPoint = default,
+                    StatusCode = StatusCodes.Good
+                };
 
                 // check if the node is a area in memory.
-                if (handle.Node == null)
+                if (node == null)
                 {
-                    errors[ii] = StatusCodes.BadNodeIdUnknown;
+                    operation.SetResult(result, StatusCodes.BadNodeIdUnknown);
 
                     // must validate node in a separate operation
-                    handle.Index = ii;
-                    nodesToProcess.Add(handle);
-                    (deferred ??= []).Add(handle);
+                    nodesToProcess.Add((operation, handle!));
+                    (deferred ??= []).Add((operation, handle!));
 
                     continue;
                 }
 
-                errors[ii] = StatusCodes.BadHistoryOperationUnsupported;
+                operation.SetResult(result, StatusCodes.BadHistoryOperationUnsupported);
 
                 // check for data history variable.
 
-                if (handle.Node is BaseVariableState variable &&
+                if (node is BaseVariableState variable &&
                     (variable.AccessLevel & AccessLevels.HistoryRead) != 0)
                 {
                     // enforce the effective user access level for the current
@@ -7091,22 +6872,20 @@ namespace Opc.Ua.Server
                         cancellationToken).ConfigureAwait(false);
                     if (ServiceResult.IsBad(access))
                     {
-                        errors[ii] = access;
+                        operation.SetError(access);
                         continue;
                     }
 
-                    handle.Index = ii;
-                    nodesToProcess.Add(handle);
+                    nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
                     continue;
                 }
 
                 // check for event history object.
 
-                if (handle.Node is BaseObjectState notifier &&
+                if (node is BaseObjectState notifier &&
                     (notifier.EventNotifier & EventNotifiers.HistoryRead) != 0)
                 {
-                    handle.Index = ii;
-                    nodesToProcess.Add(handle);
+                    nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
                 }
             }
 
@@ -7115,9 +6894,10 @@ namespace Opc.Ua.Server
             await ValidateDeferredAnnotationsAccessAsync(
                 systemContext,
                 deferred,
-                default,
-                errors,
                 nodesToProcess,
+                AccessLevels.HistoryRead,
+                static _ => PermissionType.ReadHistory,
+                static (operation, error) => operation.SetError(error),
                 operationCache,
                 cancellationToken).ConfigureAwait(false);
 
@@ -7133,9 +6913,6 @@ namespace Opc.Ua.Server
                 details,
                 timestampsToReturn,
                 releaseContinuationPoints,
-                nodesToRead,
-                results,
-                errors,
                 nodesToProcess,
                 operationCache,
                 cancellationToken).ConfigureAwait(false);
@@ -7279,19 +7056,22 @@ namespace Opc.Ua.Server
         /// an Annotations property the user may not access is removed from the nodes
         /// to process, so that it never reaches a history hook or provider.
         /// </summary>
+        /// <typeparam name="TOperation">The history operation type.</typeparam>
         /// <param name="context">The system context of the operation.</param>
         /// <param name="deferred">The handles without a node; may be null.</param>
-        /// <param name="nodesToUpdate">The update details, or default for a history read.</param>
-        /// <param name="errors">The operation results.</param>
         /// <param name="nodesToProcess">The handles passed on to the history hooks.</param>
+        /// <param name="requiredAccessLevel">The access level the history operation requires.</param>
+        /// <param name="requiredPermission">The permission an operation requires.</param>
+        /// <param name="setError">Sets the result of an operation.</param>
         /// <param name="cache">The node cache of the operation.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        private async ValueTask ValidateDeferredAnnotationsAccessAsync(
+        private async ValueTask ValidateDeferredAnnotationsAccessAsync<TOperation>(
             ServerSystemContext context,
-            List<NodeHandle>? deferred,
-            ArrayOf<HistoryUpdateDetails> nodesToUpdate,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            List<(TOperation Operation, NodeHandle Handle)>? deferred,
+            List<(TOperation Operation, NodeHandle Handle)> nodesToProcess,
+            byte requiredAccessLevel,
+            Func<TOperation, PermissionType> requiredPermission,
+            Action<TOperation, ServiceResult> setError,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken)
         {
@@ -7300,10 +7080,10 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            bool isUpdate = !nodesToUpdate.IsNull;
-            foreach (NodeHandle handle in deferred)
+            foreach ((TOperation operation, NodeHandle handle) in deferred)
             {
                 NodeState? source;
+                TakeLookupCache(handle, cache);
                 try
                 {
                     source = await ValidateNodeAsync(context, handle, cache, cancellationToken)
@@ -7313,8 +7093,8 @@ namespace Opc.Ua.Server
                 {
                     // a handle that could not be resolved was not checked: it must
                     // not reach a history hook that may resolve it on a second try.
-                    errors[handle.Index] = new ServiceResult(exception);
-                    nodesToProcess.Remove(handle);
+                    setError(operation, new ServiceResult(exception));
+                    RemoveHandle(nodesToProcess, handle);
                     continue;
                 }
 
@@ -7322,7 +7102,7 @@ namespace Opc.Ua.Server
                 {
                     // same for a handle that resolves to no node: the error set
                     // when the request was scanned (BadNodeIdUnknown) stands.
-                    nodesToProcess.Remove(handle);
+                    RemoveHandle(nodesToProcess, handle);
                     continue;
                 }
 
@@ -7335,17 +7115,67 @@ namespace Opc.Ua.Server
                 ServiceResult access = await ValidateHistoryVariableAccessAsync(
                     context,
                     variable,
-                    isUpdate ? AccessLevels.HistoryWrite : AccessLevels.HistoryRead,
-                    isUpdate
-                        ? MasterNodeManager.DetermineHistoryAccessPermission(nodesToUpdate[handle.Index])
-                        : PermissionType.ReadHistory,
+                    requiredAccessLevel,
+                    requiredPermission(operation),
                     cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(access))
                 {
-                    errors[handle.Index] = access;
-                    nodesToProcess.Remove(handle);
+                    setError(operation, access);
+                    RemoveHandle(nodesToProcess, handle);
                 }
             }
+
+            static void RemoveHandle(List<(TOperation Operation, NodeHandle Handle)> nodes, NodeHandle handle)
+            {
+                for (int ii = 0; ii < nodes.Count; ii++)
+                {
+                    if (ReferenceEquals(nodes[ii].Handle, handle))
+                    {
+                        nodes.RemoveAt(ii);
+                        return;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Validates the node of a history read with <see cref="ValidateNodeAsync"/>; a
+        /// failure of the validation becomes the result of the operation.
+        /// </summary>
+        private async ValueTask<NodeState?> ValidateHistoryNodeAsync(
+            ServerSystemContext context,
+            HistoryReadOperation operation,
+            NodeHandle handle,
+            IDictionary<NodeId, NodeState> cache,
+            CancellationToken cancellationToken)
+        {
+            (NodeState? node, ServiceResult? error) = await ValidateNodeForOperationAsync(
+                context, handle, cache, cancellationToken).ConfigureAwait(false);
+            if (error != null)
+            {
+                operation.SetError(error);
+            }
+            return node;
+        }
+
+        /// <summary>
+        /// Validates the node of a history update with <see cref="ValidateNodeAsync"/>; a
+        /// failure of the validation becomes the result of the operation.
+        /// </summary>
+        private async ValueTask<NodeState?> ValidateHistoryNodeAsync(
+            ServerSystemContext context,
+            HistoryUpdateOperation operation,
+            NodeHandle handle,
+            IDictionary<NodeId, NodeState> cache,
+            CancellationToken cancellationToken)
+        {
+            (NodeState? node, ServiceResult? error) = await ValidateNodeForOperationAsync(
+                context, handle, cache, cancellationToken).ConfigureAwait(false);
+            if (error != null)
+            {
+                operation.SetError(error);
+            }
+            return node;
         }
 
         /// <summary>
@@ -7468,31 +7298,28 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual async ValueTask HistoryReleaseContinuationPointsAsync(
             ServerSystemContext context,
-            ArrayOf<HistoryReadValueId> nodesToRead,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryReadOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
                 // validate node.
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
 
                 if (source == null)
                 {
                     continue;
                 }
 
-                errors[handle.Index] = await HistorianDispatcher
+                operation.SetError(await HistorianDispatcher
                     .ReleaseContinuationPointAsync(
                         context,
-                        nodesToRead[handle.Index],
+                        operation.Request,
                         cancellationToken)
-                    .ConfigureAwait(false);
+                    .ConfigureAwait(false));
             }
         }
 
@@ -7503,19 +7330,15 @@ namespace Opc.Ua.Server
             ServerSystemContext context,
             ReadRawModifiedDetails details,
             TimestampsToReturn timestampsToReturn,
-            ArrayOf<HistoryReadValueId> nodesToRead,
-            IList<HistoryReadResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryReadOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -7527,11 +7350,11 @@ namespace Opc.Ua.Server
                     details,
                     timestampsToReturn,
                     false,
-                    nodesToRead[handle.Index],
-                    results[handle.Index],
+                    operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
@@ -7542,51 +7365,51 @@ namespace Opc.Ua.Server
                     BaseVariableState? parent = HistorianDispatcher.GetAnnotationsParent(source);
                     if (parent == null)
                     {
-                        errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                        operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                         continue;
                     }
 
                     IHistorianProvider? annotationProvider = ResolveHistoryReadProvider(context, parent);
                     if (annotationProvider == null)
                     {
-                        errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                        operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                         continue;
                     }
 
-                    errors[handle.Index] = await HistorianDispatcher.DispatchAnnotationReadAsync(
+                    operation.SetError(await HistorianDispatcher.DispatchAnnotationReadAsync(
                         context,
                         annotationProvider,
                         parent,
-                        nodesToRead[handle.Index],
+                        operation.Request,
                         details,
                         timestampsToReturn,
-                        results[handle.Index],
-                        cancellationToken).ConfigureAwait(false);
+                        operation.Result!,
+                        cancellationToken).ConfigureAwait(false));
                     continue;
                 }
 
                 if (source is not BaseVariableState)
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
                 IHistorianProvider? provider = ResolveHistoryReadProvider(context, source);
                 if (provider == null)
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
-                errors[handle.Index] = await HistorianDispatcher.DispatchRawReadAsync(
+                operation.SetError(await HistorianDispatcher.DispatchRawReadAsync(
                     context,
                     provider,
                     source,
-                    nodesToRead[handle.Index],
+                    operation.Request,
                     details,
                     timestampsToReturn,
-                    results[handle.Index],
-                    cancellationToken).ConfigureAwait(false);
+                    operation.Result!,
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -7597,19 +7420,15 @@ namespace Opc.Ua.Server
             ServerSystemContext context,
             ReadProcessedDetails details,
             TimestampsToReturn timestampsToReturn,
-            ArrayOf<HistoryReadValueId> nodesToRead,
-            IList<HistoryReadResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryReadOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -7621,43 +7440,43 @@ namespace Opc.Ua.Server
                     details,
                     timestampsToReturn,
                     false,
-                    nodesToRead[handle.Index],
-                    results[handle.Index],
+                    operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
                 if (source is not BaseVariableState)
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
                 IHistorianProvider? provider = ResolveHistoryReadProvider(context, source);
                 if (provider == null)
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
                 NodeId aggregateId = !details.AggregateType.IsNull && details.AggregateType.Count > 0
-                    ? (handle.Index < details.AggregateType.Count
-                        ? details.AggregateType[handle.Index]
+                    ? (operation.Index < details.AggregateType.Count
+                        ? details.AggregateType[operation.Index]
                         : details.AggregateType[0])
                     : NodeId.Null;
 
-                errors[handle.Index] = await HistorianDispatcher.DispatchProcessedReadAsync(
+                operation.SetError(await HistorianDispatcher.DispatchProcessedReadAsync(
                     context,
                     provider,
                     source,
-                    nodesToRead[handle.Index],
+                    operation.Request,
                     details,
                     aggregateId,
                     timestampsToReturn,
-                    results[handle.Index],
-                    cancellationToken).ConfigureAwait(false);
+                    operation.Result!,
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -7668,19 +7487,15 @@ namespace Opc.Ua.Server
             ServerSystemContext context,
             ReadAtTimeDetails details,
             TimestampsToReturn timestampsToReturn,
-            ArrayOf<HistoryReadValueId> nodesToRead,
-            IList<HistoryReadResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryReadOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -7692,36 +7507,36 @@ namespace Opc.Ua.Server
                     details,
                     timestampsToReturn,
                     false,
-                    nodesToRead[handle.Index],
-                    results[handle.Index],
+                    operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
                 if (source is not BaseVariableState)
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
                 IHistorianProvider? provider = ResolveHistoryReadProvider(context, source);
                 if (provider == null)
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
-                errors[handle.Index] = await HistorianDispatcher.DispatchAtTimeReadAsync(
+                operation.SetError(await HistorianDispatcher.DispatchAtTimeReadAsync(
                     context,
                     provider,
                     source,
-                    nodesToRead[handle.Index],
+                    operation.Request,
                     details,
                     timestampsToReturn,
-                    results[handle.Index],
-                    cancellationToken).ConfigureAwait(false);
+                    operation.Result!,
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -7732,19 +7547,15 @@ namespace Opc.Ua.Server
             ServerSystemContext context,
             ReadEventDetails details,
             TimestampsToReturn timestampsToReturn,
-            ArrayOf<HistoryReadValueId> nodesToRead,
-            IList<HistoryReadResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryReadOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -7756,56 +7567,54 @@ namespace Opc.Ua.Server
                     details,
                     timestampsToReturn,
                     false,
-                    nodesToRead[handle.Index],
-                    results[handle.Index],
+                    operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
                 IHistorianProvider? provider = ResolveHistoryReadProvider(context, source);
                 if (provider == null)
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
-                errors[handle.Index] = await HistorianDispatcher.DispatchEventReadAsync(
-                    context, provider, source, nodesToRead[handle.Index],
-                    details, timestampsToReturn, results[handle.Index],
-                    cancellationToken).ConfigureAwait(false);
+                operation.SetError(await HistorianDispatcher.DispatchEventReadAsync(
+                    context, provider, source, operation.Request,
+                    details, timestampsToReturn, operation.Result!,
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
         /// <summary>
         /// Validates the nodes and reads the values from the underlying source.
         /// </summary>
+        /// <remarks>
+        /// The dispatcher checks that a <see cref="ReadProcessedDetails"/> has one aggregate
+        /// per operation of the request; the aggregate of an operation is the one at its
+        /// <see cref="HistoryReadOperation.Index"/>.
+        /// </remarks>
         /// <exception cref="ServiceResultException"></exception>
         protected virtual async ValueTask HistoryReadAsync(
             ServerSystemContext context,
             HistoryReadDetails details,
             TimestampsToReturn timestampsToReturn,
             bool releaseContinuationPoints,
-            ArrayOf<HistoryReadValueId> nodesToRead,
-            IList<HistoryReadResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             // check if continuation points are being released.
             if (releaseContinuationPoints)
             {
-                var providerNodes = new List<NodeHandle>(nodesToProcess.Count);
-                foreach (NodeHandle handle in nodesToProcess)
+                var providerNodes = new List<(HistoryReadOperation Operation, NodeHandle Handle)>(nodesToProcess.Count);
+                foreach ((HistoryReadOperation operation, NodeHandle handle) in nodesToProcess)
                 {
-                    NodeState? source = await ValidateNodeForOperationAsync(
-                        context,
-                        handle,
-                        cache,
-                        errors,
-                        cancellationToken).ConfigureAwait(false);
+                    NodeState? source = await ValidateHistoryNodeAsync(
+                        context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                     if (source == null)
                     {
                         continue;
@@ -7817,15 +7626,15 @@ namespace Opc.Ua.Server
                         details,
                         timestampsToReturn,
                         true,
-                        nodesToRead[handle.Index],
-                        results[handle.Index],
+                        operation.Request,
+                        operation.Result!,
                         out ServiceResult status))
                     {
-                        errors[handle.Index] = status;
+                        operation.SetError(status);
                     }
                     else
                     {
-                        providerNodes.Add(handle);
+                        providerNodes.Add((operation, handle));
                     }
                 }
 
@@ -7833,8 +7642,6 @@ namespace Opc.Ua.Server
                 {
                     await HistoryReleaseContinuationPointsAsync(
                         context,
-                        nodesToRead,
-                        errors,
                         providerNodes,
                         cache,
                         cancellationToken).ConfigureAwait(false);
@@ -7865,9 +7672,9 @@ namespace Opc.Ua.Server
             // and NumValuesPerNode = 0 — skip the timestamp validation in
             // that case so subsequent pages aren't rejected.
             bool hasContinuationPoint = false;
-            for (int idx = 0; idx < nodesToRead.Count; idx++)
+            for (int idx = 0; idx < nodesToProcess.Count; idx++)
             {
-                if (!nodesToRead[idx].ContinuationPoint.IsEmpty)
+                if (!nodesToProcess[idx].Operation.Request.ContinuationPoint.IsEmpty)
                 {
                     hasContinuationPoint = true;
                     break;
@@ -7905,9 +7712,6 @@ namespace Opc.Ua.Server
                     context,
                     readRawModifiedDetails,
                     timestampsToReturn,
-                    nodesToRead,
-                    results,
-                    errors,
                     nodesToProcess,
                     cache,
                     cancellationToken).ConfigureAwait(false);
@@ -7919,12 +7723,6 @@ namespace Opc.Ua.Server
 
             if (details is ReadProcessedDetails readProcessedDetails)
             {
-                // check the list of aggregates.
-                if (readProcessedDetails.AggregateType.Count != nodesToRead.Count)
-                {
-                    throw new ServiceResultException(StatusCodes.BadAggregateListMismatch);
-                }
-
                 if (!hasContinuationPoint)
                 {
                     // check start/end time.
@@ -7939,9 +7737,6 @@ namespace Opc.Ua.Server
                     context,
                     readProcessedDetails,
                     timestampsToReturn,
-                    nodesToRead,
-                    results,
-                    errors,
                     nodesToProcess,
                     cache,
                     cancellationToken).ConfigureAwait(false);
@@ -7957,9 +7752,6 @@ namespace Opc.Ua.Server
                     context,
                     readAtTimeDetails,
                     timestampsToReturn,
-                    nodesToRead,
-                    results,
-                    errors,
                     nodesToProcess,
                     cache,
                     cancellationToken).ConfigureAwait(false);
@@ -7971,14 +7763,14 @@ namespace Opc.Ua.Server
 
             if (details is ReadEventDetails readEventDetails)
             {
-                var validNodes = new List<NodeHandle>(nodesToProcess.Count);
+                var validNodes = new List<(HistoryReadOperation Operation, NodeHandle Handle)>(nodesToProcess.Count);
                 ServiceResult validation = ServiceResult.Good;
                 bool validated = false;
-                foreach (NodeHandle handle in nodesToProcess)
+                foreach ((HistoryReadOperation operation, NodeHandle handle) in nodesToProcess)
                 {
-                    if (!nodesToRead[handle.Index].ContinuationPoint.IsEmpty)
+                    if (!operation.Request.ContinuationPoint.IsEmpty)
                     {
-                        validNodes.Add(handle);
+                        validNodes.Add((operation, handle));
                         continue;
                     }
                     if (!validated)
@@ -8008,12 +7800,12 @@ namespace Opc.Ua.Server
                     }
                     if (ServiceResult.IsBad(validation))
                     {
-                        errors[handle.Index] = validation;
-                        results[handle.Index].StatusCode = validation.StatusCode;
+                        operation.SetError(validation);
+                        operation.Result!.StatusCode = validation.StatusCode;
                     }
                     else
                     {
-                        validNodes.Add(handle);
+                        validNodes.Add((operation, handle));
                     }
                 }
 
@@ -8023,9 +7815,6 @@ namespace Opc.Ua.Server
                         context,
                         readEventDetails,
                         timestampsToReturn,
-                        nodesToRead,
-                        results,
-                        errors,
                         validNodes,
                         cache,
                         cancellationToken).ConfigureAwait(false);
@@ -8039,69 +7828,53 @@ namespace Opc.Ua.Server
         public virtual async ValueTask HistoryUpdateAsync(
             OperationContext context,
             Type detailsType,
-            ArrayOf<HistoryUpdateDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<HistoryUpdateOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
             IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
-            var nodesToProcess = new List<NodeHandle>();
-            List<NodeHandle>? deferred = null;
+            var nodesToProcess = new List<(HistoryUpdateOperation Operation, NodeHandle Handle)>();
+            List<(HistoryUpdateOperation Operation, NodeHandle Handle)>? deferred = null;
 
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             using (await AcquireSemaphoreAsync(m_writeSemaphore, cancellationToken).ConfigureAwait(false))
             {
-                for (int ii = 0; ii < nodesToUpdate.Count; ii++)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    HistoryUpdateDetails nodeToUpdate = nodesToUpdate[ii];
+                    HistoryUpdateOperation operation = operations.Span[ii];
+                    HistoryUpdateDetails nodeToUpdate = operation.Request;
 
-                    // skip items that have already been processed.
-                    if (nodeToUpdate.Processed)
-                    {
-                        continue;
-                    }
                     if (nodeToUpdate.GetType() != detailsType)
                     {
                         continue;
                     }
 
-                    // check for valid handle.
-                    NodeHandle handle = await GetManagerHandleAsync(
-                        systemContext,
-                        nodeToUpdate.NodeId,
-                        operationCache,
-                        cancellationToken).ConfigureAwait(false);
-
-                    if (handle == null)
+                    NodeHandle? handle = operation.Handle;
+                    NodeState? node = operation.Node;
+                    if (handle == null && node == null)
                     {
                         continue;
                     }
-
-                    // owned by this node manager.
-                    nodeToUpdate.Processed = true;
 
                     // create an initial result.
-                    HistoryUpdateResult result = results[ii] = new HistoryUpdateResult();
-                    result.StatusCode = StatusCodes.Good;
+                    var result = new HistoryUpdateResult { StatusCode = StatusCodes.Good };
 
                     // check if the node is a area in memory.
-                    if (handle.Node == null)
+                    if (node == null)
                     {
-                        errors[ii] = StatusCodes.BadNodeIdUnknown;
+                        operation.SetResult(result, StatusCodes.BadNodeIdUnknown);
 
                         // must validate node in a separate operation
-                        handle.Index = ii;
-                        nodesToProcess.Add(handle);
-                        (deferred ??= []).Add(handle);
+                        nodesToProcess.Add((operation, handle!));
+                        (deferred ??= []).Add((operation, handle!));
                         continue;
                     }
 
-                    errors[ii] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetResult(result, StatusCodes.BadHistoryOperationUnsupported);
 
                     // check for data history variable.
 
-                    if (handle.Node is BaseVariableState variable &&
+                    if (node is BaseVariableState variable &&
                         (variable.AccessLevel & AccessLevels.HistoryWrite) != 0)
                     {
                         ServiceResult access = await ValidateHistoryVariableAccessAsync(
@@ -8112,22 +7885,20 @@ namespace Opc.Ua.Server
                             cancellationToken).ConfigureAwait(false);
                         if (ServiceResult.IsBad(access))
                         {
-                            errors[ii] = access;
+                            operation.SetError(access);
                             continue;
                         }
 
-                        handle.Index = ii;
-                        nodesToProcess.Add(handle);
+                        nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
                         continue;
                     }
 
                     // check for event history object.
 
-                    if (handle.Node is BaseObjectState notifier &&
+                    if (node is BaseObjectState notifier &&
                         (notifier.EventNotifier & EventNotifiers.HistoryWrite) != 0)
                     {
-                        handle.Index = ii;
-                        nodesToProcess.Add(handle);
+                        nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
                     }
                 }
 
@@ -8143,9 +7914,10 @@ namespace Opc.Ua.Server
             await ValidateDeferredAnnotationsAccessAsync(
                 systemContext,
                 deferred,
-                nodesToUpdate,
-                errors,
                 nodesToProcess,
+                AccessLevels.HistoryWrite,
+                static operation => MasterNodeManager.DetermineHistoryAccessPermission(operation.Request),
+                static (operation, error) => operation.SetError(error),
                 operationCache,
                 cancellationToken).ConfigureAwait(false);
             if (nodesToProcess.Count == 0)
@@ -8157,9 +7929,6 @@ namespace Opc.Ua.Server
             await HistoryUpdateAsync(
                 systemContext,
                 detailsType,
-                nodesToUpdate,
-                results,
-                errors,
                 nodesToProcess,
                 operationCache,
                 cancellationToken).ConfigureAwait(false);
@@ -8168,148 +7937,54 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Validates the nodes and updates the history.
         /// </summary>
-        protected virtual async ValueTask HistoryUpdateAsync(
+        /// <remarks>
+        /// Every operation of <paramref name="nodesToProcess"/> has details of
+        /// <paramref name="detailsType"/>.
+        /// </remarks>
+        protected virtual ValueTask HistoryUpdateAsync(
             ServerSystemContext context,
             Type detailsType,
-            ArrayOf<HistoryUpdateDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken)
         {
             // handle update data request.
             if (detailsType == typeof(UpdateDataDetails))
             {
-                var details = new UpdateDataDetails[nodesToUpdate.Count];
-
-                for (int ii = 0; ii < details.Length; ii++)
-                {
-                    details[ii] = nodesToUpdate[ii] as UpdateDataDetails ??
-                        new UpdateDataDetails();
-                }
-
-                await HistoryUpdateDataAsync(context,
-                                             details,
-                                             results,
-                                             errors,
-                                             nodesToProcess,
-                                             cache,
-                                             cancellationToken).ConfigureAwait(false);
-
-                return;
+                return HistoryUpdateDataAsync(context, nodesToProcess, cache, cancellationToken);
             }
 
             // handle update structure data request.
             if (detailsType == typeof(UpdateStructureDataDetails))
             {
-                var details = new UpdateStructureDataDetails[nodesToUpdate.Count];
-
-                for (int ii = 0; ii < details.Length; ii++)
-                {
-                    details[ii] = nodesToUpdate[ii] as
-                        UpdateStructureDataDetails ??
-                        new UpdateStructureDataDetails();
-                }
-
-                await HistoryUpdateStructureDataAsync(
-                    context,
-                    details,
-                    results,
-                    errors,
-                    nodesToProcess,
-                    cache,
-                    cancellationToken).ConfigureAwait(false);
-
-                return;
+                return HistoryUpdateStructureDataAsync(context, nodesToProcess, cache, cancellationToken);
             }
 
             // handle update events request.
             if (detailsType == typeof(UpdateEventDetails))
             {
-                var details = new UpdateEventDetails[nodesToUpdate.Count];
-
-                for (int ii = 0; ii < details.Length; ii++)
-                {
-                    details[ii] = nodesToUpdate[ii] as UpdateEventDetails ??
-                        new UpdateEventDetails();
-                }
-
-                await HistoryUpdateEventsAsync(context,
-                                               details,
-                                               results,
-                                               errors,
-                                               nodesToProcess,
-                                               cache,
-                                               cancellationToken).ConfigureAwait(false);
-
-                return;
+                return HistoryUpdateEventsAsync(context, nodesToProcess, cache, cancellationToken);
             }
 
             // handle delete raw data request.
             if (detailsType == typeof(DeleteRawModifiedDetails))
             {
-                var details = new DeleteRawModifiedDetails[nodesToUpdate.Count];
-
-                for (int ii = 0; ii < details.Length; ii++)
-                {
-                    details[ii] = nodesToUpdate[ii] as
-                        DeleteRawModifiedDetails ??
-                        new DeleteRawModifiedDetails();
-                }
-
-                await HistoryDeleteRawModifiedAsync(context,
-                                                    details,
-                                                    results,
-                                                    errors,
-                                                    nodesToProcess,
-                                                    cache,
-                                                    cancellationToken).ConfigureAwait(false);
-
-                return;
+                return HistoryDeleteRawModifiedAsync(context, nodesToProcess, cache, cancellationToken);
             }
 
             // handle delete at time request.
             if (detailsType == typeof(DeleteAtTimeDetails))
             {
-                var details = new DeleteAtTimeDetails[nodesToUpdate.Count];
-
-                for (int ii = 0; ii < details.Length; ii++)
-                {
-                    details[ii] = nodesToUpdate[ii] as DeleteAtTimeDetails ??
-                        new DeleteAtTimeDetails();
-                }
-
-                await HistoryDeleteAtTimeAsync(context,
-                                               details,
-                                               results,
-                                               errors,
-                                               nodesToProcess,
-                                               cache,
-                                               cancellationToken).ConfigureAwait(false);
-
-                return;
+                return HistoryDeleteAtTimeAsync(context, nodesToProcess, cache, cancellationToken);
             }
 
-            // handle delete at time request.
+            // handle delete events request.
             if (detailsType == typeof(DeleteEventDetails))
             {
-                var details = new DeleteEventDetails[nodesToUpdate.Count];
-
-                for (int ii = 0; ii < details.Length; ii++)
-                {
-                    details[ii] = nodesToUpdate[ii] as DeleteEventDetails ??
-                        new DeleteEventDetails();
-                }
-
-                await HistoryDeleteEventsAsync(context,
-                                               details,
-                                               results,
-                                               errors,
-                                               nodesToProcess,
-                                               cache,
-                                               cancellationToken).ConfigureAwait(false);
+                return HistoryDeleteEventsAsync(context, nodesToProcess, cache, cancellationToken);
             }
+
+            return default;
         }
 
         /// <summary>
@@ -8317,19 +7992,15 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual async ValueTask HistoryUpdateDataAsync(
             ServerSystemContext context,
-            ArrayOf<UpdateDataDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryUpdateOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -8338,27 +8009,27 @@ namespace Opc.Ua.Server
                 if (TryHandleHistoryUpdate(
                     context,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
+                    (UpdateDataDetails)operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
                 if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
-                errors[handle.Index] = await HistorianDispatcher.DispatchUpdateDataAsync(
+                operation.SetError(await HistorianDispatcher.DispatchUpdateDataAsync(
                     context,
                     provider,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
-                    cancellationToken).ConfigureAwait(false);
+                    (UpdateDataDetails)operation.Request,
+                    operation.Result!,
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -8368,19 +8039,15 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual async ValueTask HistoryUpdateStructureDataAsync(
             ServerSystemContext context,
-            ArrayOf<UpdateStructureDataDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryUpdateOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -8389,11 +8056,11 @@ namespace Opc.Ua.Server
                 if (TryHandleHistoryUpdate(
                     context,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
+                    (UpdateStructureDataDetails)operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
@@ -8403,8 +8070,7 @@ namespace Opc.Ua.Server
                         HistorianDispatcher.GetAnnotationsParent(source);
                     if (parent == null)
                     {
-                        errors[handle.Index] =
-                            StatusCodes.BadHistoryOperationUnsupported;
+                        operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                         continue;
                     }
 
@@ -8412,36 +8078,33 @@ namespace Opc.Ua.Server
                         ResolveHistorianProvider(parent);
                     if (annotationProvider == null)
                     {
-                        errors[handle.Index] =
-                            StatusCodes.BadHistoryOperationUnsupported;
+                        operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                         continue;
                     }
 
-                    errors[handle.Index] =
-                        await HistorianDispatcher.DispatchAnnotationUpdateAsync(
+                    operation.SetError(await HistorianDispatcher.DispatchAnnotationUpdateAsync(
                             context,
                             annotationProvider,
                             parent,
-                            nodesToUpdate[handle.Index],
-                            results[handle.Index],
-                            cancellationToken).ConfigureAwait(false);
+                            (UpdateStructureDataDetails)operation.Request,
+                            operation.Result!,
+                            cancellationToken).ConfigureAwait(false));
                     continue;
                 }
 
                 if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
-                errors[handle.Index] =
-                    await HistorianDispatcher.DispatchStructuredDataUpdateAsync(
+                operation.SetError(await HistorianDispatcher.DispatchStructuredDataUpdateAsync(
                     context,
                     provider,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
-                    cancellationToken).ConfigureAwait(false);
+                    (UpdateStructureDataDetails)operation.Request,
+                    operation.Result!,
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -8450,19 +8113,15 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual async ValueTask HistoryUpdateEventsAsync(
             ServerSystemContext context,
-            ArrayOf<UpdateEventDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryUpdateOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -8471,24 +8130,24 @@ namespace Opc.Ua.Server
                 if (TryHandleHistoryUpdate(
                     context,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
+                    (UpdateEventDetails)operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
                 IHistorianProvider? provider = ResolveHistorianProvider(source);
                 if (provider == null)
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
-                errors[handle.Index] = await HistorianDispatcher.DispatchUpdateEventAsync(
-                    context, provider, source, nodesToUpdate[handle.Index],
-                    results[handle.Index], cancellationToken).ConfigureAwait(false);
+                operation.SetError(await HistorianDispatcher.DispatchUpdateEventAsync(
+                    context, provider, source, (UpdateEventDetails)operation.Request,
+                    operation.Result!, cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -8497,19 +8156,15 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual async ValueTask HistoryDeleteRawModifiedAsync(
             ServerSystemContext context,
-            ArrayOf<DeleteRawModifiedDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryUpdateOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -8518,27 +8173,27 @@ namespace Opc.Ua.Server
                 if (TryHandleHistoryUpdate(
                     context,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
+                    (DeleteRawModifiedDetails)operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
                 if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
-                errors[handle.Index] = await HistorianDispatcher.DispatchDeleteRawAsync(
+                operation.SetError(await HistorianDispatcher.DispatchDeleteRawAsync(
                     context,
                     provider,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
-                    cancellationToken).ConfigureAwait(false);
+                    (DeleteRawModifiedDetails)operation.Request,
+                    operation.Result!,
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -8547,19 +8202,15 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual async ValueTask HistoryDeleteAtTimeAsync(
             ServerSystemContext context,
-            ArrayOf<DeleteAtTimeDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryUpdateOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -8568,27 +8219,27 @@ namespace Opc.Ua.Server
                 if (TryHandleHistoryUpdate(
                     context,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
+                    (DeleteAtTimeDetails)operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
                 if (!TryResolveDataHistorianProvider(source, out IHistorianProvider? provider))
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
-                errors[handle.Index] = await HistorianDispatcher.DispatchDeleteAtTimeAsync(
+                operation.SetError(await HistorianDispatcher.DispatchDeleteAtTimeAsync(
                     context,
                     provider,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
-                    cancellationToken).ConfigureAwait(false);
+                    (DeleteAtTimeDetails)operation.Request,
+                    operation.Result!,
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -8597,19 +8248,15 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual async ValueTask HistoryDeleteEventsAsync(
             ServerSystemContext context,
-            ArrayOf<DeleteEventDetails> nodesToUpdate,
-            IList<HistoryUpdateResult> results,
-            IList<ServiceResult> errors,
-            List<NodeHandle> nodesToProcess,
+            IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
             CancellationToken cancellationToken = default)
         {
             for (int ii = 0; ii < nodesToProcess.Count; ii++)
             {
-                NodeHandle handle = nodesToProcess[ii];
+                (HistoryUpdateOperation operation, NodeHandle handle) = nodesToProcess[ii];
 
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    context, handle, cache, errors, cancellationToken).ConfigureAwait(false);
+                NodeState? source = await ValidateHistoryNodeAsync(context, operation, handle, cache, cancellationToken).ConfigureAwait(false);
                 if (source == null)
                 {
                     continue;
@@ -8618,104 +8265,149 @@ namespace Opc.Ua.Server
                 if (TryHandleHistoryUpdate(
                     context,
                     source,
-                    nodesToUpdate[handle.Index],
-                    results[handle.Index],
+                    (DeleteEventDetails)operation.Request,
+                    operation.Result!,
                     out ServiceResult status))
                 {
-                    errors[handle.Index] = status;
+                    operation.SetError(status);
                     continue;
                 }
 
                 IHistorianProvider? provider = ResolveHistorianProvider(source);
                 if (provider == null)
                 {
-                    errors[handle.Index] = StatusCodes.BadHistoryOperationUnsupported;
+                    operation.SetError(StatusCodes.BadHistoryOperationUnsupported);
                     continue;
                 }
 
-                errors[handle.Index] = await HistorianDispatcher.DispatchDeleteEventsAsync(
-                    context, provider, source, nodesToUpdate[handle.Index],
-                    results[handle.Index], cancellationToken).ConfigureAwait(false);
+                operation.SetError(await HistorianDispatcher.DispatchDeleteEventsAsync(
+                    context, provider, source, (DeleteEventDetails)operation.Request,
+                    operation.Result!, cancellationToken).ConfigureAwait(false));
             }
         }
 
-        /// <summary>
-        /// Resolves the effective method for a call request.
-        /// </summary>
-        public virtual async ValueTask<MethodState> FindMethodStateAsync(
+        /// <inheritdoc/>
+        /// <remarks>
+        /// Validates <paramref name="objectHandle"/> when the routing did not resolve the in-memory
+        /// object, rejects an object that is not an Object or ObjectType with
+        /// <see cref="StatusCodes.BadNodeIdInvalid"/> and resolves the method with
+        /// <see cref="FindMethodState(ServerSystemContext, NodeState, CallMethodRequest)"/>.
+        /// </remarks>
+        public virtual async ValueTask<MethodState?> FindMethodStateAsync(
             OperationContext context,
             CallMethodRequest methodToCall,
+            NodeHandle? objectHandle,
+            NodeState? objectNode,
             CancellationToken cancellationToken = default)
         {
-            if (methodToCall == null || methodToCall.ObjectId.IsNull || methodToCall.MethodId.IsNull)
+            if (methodToCall == null || methodToCall.MethodId.IsNull)
             {
-                return null!;
+                return null;
             }
 
             ServerSystemContext systemContext = GetOperationSystemContext(context);
-            IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
-
-            NodeHandle? handle = await GetManagerHandleAsync(
-                systemContext,
-                methodToCall.ObjectId,
-                operationCache,
-                cancellationToken).ConfigureAwait(false);
-
-            if (handle == null)
+            NodeState? source = objectNode;
+            if (source == null && objectHandle != null)
             {
-                return null!;
+                source = objectHandle.Validated
+                    ? objectHandle.Node
+                    : await ValidateNodeAsync(
+                        systemContext,
+                        objectHandle,
+                        new Dictionary<NodeId, NodeState>(),
+                        cancellationToken).ConfigureAwait(false);
             }
-
-            NodeState? source = await ValidateNodeAsync(systemContext, handle, operationCache, cancellationToken).ConfigureAwait(false);
 
             if (source == null)
             {
-                return null!;
+                throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
             }
 
-            MethodState? method = source.FindMethod(systemContext, methodToCall.MethodId);
-
-            if (method != null)
+            // OPC 10000-4 Table 61: the ObjectId must be an Object or an ObjectType.
+            if (source.NodeClass is not NodeClass.Object and not NodeClass.ObjectType)
             {
-                return method;
+                throw new ServiceResultException(
+                    StatusCodes.BadNodeIdInvalid,
+                    "The ObjectId of a call must be an Object or an ObjectType.");
             }
 
-            bool referenceExists = source.ReferenceExists(
-                ReferenceTypeIds.HasComponent,
-                false,
-                methodToCall.MethodId);
+            return FindMethodState(systemContext, source, methodToCall);
+        }
 
-            if (referenceExists)
+        /// <summary>
+        /// Resolves the method a call executes on an Object or ObjectType of this node manager.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The result is the Method that is the HasComponent target of <paramref name="source"/>,
+        /// which decides the RolePermissions of the call (OPC 10000-4 §5.12.2.2): a MethodId that
+        /// names the declaration on the type definition of an Object resolves to the Method of the
+        /// Object with the same BrowseName.
+        /// </para>
+        /// <para>
+        /// OPC 10000-4 Table 59: on an ObjectType only a Method without a ModellingRule can be
+        /// called; an instance declaration (for example a Mandatory or Optional Method) is
+        /// rejected by returning <c>null</c>.
+        /// </para>
+        /// </remarks>
+        /// <param name="context">The system context of the call.</param>
+        /// <param name="source">The Object or ObjectType the method is called on.</param>
+        /// <param name="methodToCall">The call.</param>
+        /// <returns>The method, or <c>null</c> when <paramref name="source"/> has no such method.</returns>
+        protected virtual MethodState? FindMethodState(
+            ServerSystemContext context,
+            NodeState source,
+            CallMethodRequest methodToCall)
+        {
+            MethodState? method = source.FindMethod(context, methodToCall.MethodId);
+
+            if (method == null &&
+                source.ReferenceExists(ReferenceTypeIds.HasComponent, false, methodToCall.MethodId))
             {
                 method = FindPredefinedNode<MethodState>(methodToCall.MethodId);
             }
 
+            if (source.NodeClass == NodeClass.ObjectType)
+            {
+                return method != null && method.ModellingRuleId.IsNull ? method : null;
+            }
+
             if (method == null && source is BaseInstanceState instanceState)
             {
-                method = FindMethodInTypeHierarchy(systemContext, instanceState.TypeDefinitionId, methodToCall.MethodId);
+                method = FindMethodInTypeHierarchy(context, instanceState.TypeDefinitionId, methodToCall.MethodId);
                 if (method != null)
                 {
-                    method = FindObjectMethodForDeclaration(systemContext, source, method);
+                    method = FindObjectMethodForDeclaration(context, source, method);
                 }
             }
 
-            return method!;
+            return method;
         }
 
         /// <summary>
         /// Asynchronously calls a method defined on an object.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Each operation carries the object and the method the dispatcher resolved
+        /// (<see cref="CallOperation.Node"/>, <see cref="CallOperation.Method"/>) and the
+        /// dispatcher already checked the Call permission of a client request, so the
+        /// operations are executed without another lookup or permission check. An operation
+        /// without a method is answered with <see cref="StatusCodes.BadMethodInvalid"/>.
+        /// </para>
+        /// <para>
+        /// The call fails as a whole once its results exceed the response byte budget, so
+        /// the remaining methods are not called.
+        /// </para>
+        /// </remarks>
         public virtual async ValueTask CallAsync(
             OperationContext context,
-            ArrayOf<CallMethodRequest> methodsToCall,
-            IList<CallMethodResult> results,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<CallOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
-            IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
 
-            for (int ii = 0; ii < methodsToCall.Count; ii++)
+            for (int ii = 0; ii < operations.Length; ii++)
             {
                 // the call fails as a whole once its results exceed the response byte budget.
                 if (context.ResponseBudgetExceeded)
@@ -8723,92 +8415,27 @@ namespace Opc.Ua.Server
                     break;
                 }
 
-                CallMethodRequest methodToCall = methodsToCall[ii];
-
-                // skip items that have already been processed.
-                if (methodToCall.Processed)
+                CallOperation operation = operations.Span[ii];
+                if (operation.Handle == null && operation.Node == null)
                 {
                     continue;
                 }
 
-                // check for valid handle.
-                NodeHandle handle = await GetManagerHandleAsync(
-                    systemContext,
-                    methodToCall.ObjectId,
-                    operationCache,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (handle == null)
-                {
-                    continue;
-                }
-
-                // owned by this node manager.
-                methodToCall.Processed = true;
-
-                MethodState? method;
-                try
-                {
-                    // validate the source node.
-                    if (await ValidateNodeAsync(systemContext, handle, operationCache, cancellationToken)
-                        .ConfigureAwait(false) == null)
-                    {
-                        errors[ii] = StatusCodes.BadNodeIdUnknown;
-                        continue;
-                    }
-
-                    method = await FindMethodStateAsync(
-                        context,
-                        methodToCall,
-                        cancellationToken).ConfigureAwait(false);
-                }
-                catch (ServiceResultException exception)
-                {
-                    errors[ii] = new ServiceResult(exception);
-                    continue;
-                }
-
+                MethodState? method = operation.Method;
                 if (method == null)
                 {
-                    errors[ii] = StatusCodes.BadMethodInvalid;
-                    continue;
-                }
-
-                // Part 3 §8.55 Call: the Call permission is required on the Object
-                // passed as ObjectId and on the Method.
-                errors[ii] = await ValidateRolePermissionsAsync(
-                    context,
-                    methodToCall.ObjectId,
-                    PermissionType.Call,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (ServiceResult.IsBad(errors[ii]))
-                {
-                    continue;
-                }
-
-                // validate the role permissions for method to be executed,
-                // it may be a different MethodState that does not have the MethodId specified in the method call
-                errors[ii] = await ValidateRolePermissionsAsync(
-                    context,
-                    method.NodeId,
-                    PermissionType.Call,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (ServiceResult.IsBad(errors[ii]))
-                {
+                    operation.SetError(StatusCodes.BadMethodInvalid);
                     continue;
                 }
 
                 // call the method.
-                CallMethodResult result = results[ii] = new CallMethodResult();
-
-                errors[ii] = await CallAsync(
+                var result = new CallMethodResult();
+                operation.SetResult(result, await CallAsync(
                     systemContext,
-                    methodToCall,
+                    operation.Request,
                     method,
                     result,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -8854,7 +8481,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         public virtual async ValueTask<ServiceResult> SubscribeToEventsAsync(
             OperationContext context,
-            object sourceId,
+            NodeHandle sourceId,
             uint subscriptionId,
             IEventMonitoredItem monitoredItem,
             bool unsubscribe,
@@ -9531,7 +9158,7 @@ namespace Opc.Ua.Server
                         }
 
                         // get the refresh events.
-                        if (monitoredItem.ManagerHandle is NodeHandle handle)
+                        if (monitoredItem.ManagerHandle is { } handle)
                         {
                             nodesToRefresh.Add(handle.Node);
                         }
@@ -9777,10 +9404,7 @@ namespace Opc.Ua.Server
             uint subscriptionId,
             double publishingInterval,
             TimestampsToReturn timestampsToReturn,
-            ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterErrors,
-            IList<IMonitoredItem> monitoredItems,
+            ReadOnlyMemory<MonitoredItemCreateOperation> operations,
             bool createDurable,
             MonitoredItemIdFactory monitoredItemIdFactory,
             CancellationToken cancellationToken = default)
@@ -9788,89 +9412,51 @@ namespace Opc.Ua.Server
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             ServerSystemContext systemContext = GetOperationSystemContext(context);
             IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
-            var nodesToValidate = new List<NodeHandle>();
             var createdItems = new List<IMonitoredItem>();
 
-            for (int ii = 0; ii < itemsToCreate.Count; ii++)
+            // Resolve providers and acquire initial values without holding the registry semaphore.
+            for (int ii = 0; ii < operations.Length; ii++)
             {
-                MonitoredItemCreateRequest itemToCreate = itemsToCreate[ii];
-
-                // skip items that have already been processed.
-                if (itemToCreate.Processed)
-                {
-                    continue;
-                }
-
-                ReadValueId itemToMonitor = itemToCreate.ItemToMonitor;
-
-                // check for valid handle.
-                NodeHandle handle = await GetManagerHandleAsync(
-                    systemContext,
-                    itemToMonitor.NodeId,
-                    operationCache,
-                    cancellationToken).ConfigureAwait(false);
-
+                MonitoredItemCreateOperation operation = operations.Span[ii];
+                NodeHandle? handle = GetOperationHandle(operation.Handle, operation.Node);
                 if (handle == null)
                 {
                     continue;
                 }
 
-                // owned by this node manager.
-                itemToCreate.Processed = true;
-
-                // must validate node in a separate operation.
-                errors[ii] = StatusCodes.BadNodeIdUnknown;
-
-                handle.Index = ii;
-                nodesToValidate.Add(handle);
-            }
-
-            // check for nothing to do.
-            if (nodesToValidate.Count == 0)
-            {
-                return;
-            }
-
-            // Resolve providers and acquire initial values without holding the registry semaphore.
-            for (int ii = 0; ii < nodesToValidate.Count; ii++)
-            {
-                NodeHandle handle = nodesToValidate[ii];
-
-                MonitoringFilterResult? filterResult;
-                IMonitoredItem? monitoredItem;
-
-                NodeState? source = await ValidateNodeForOperationAsync(
-                    systemContext, handle, operationCache, errors, cancellationToken).ConfigureAwait(false);
+                (NodeState? source, ServiceResult? validationError) = await ValidateNodeForOperationAsync(
+                    systemContext, handle, operationCache, cancellationToken).ConfigureAwait(false);
 
                 if (source == null)
                 {
+                    operation.SetError(validationError ?? StatusCodes.BadNodeIdUnknown);
                     continue;
                 }
-
-                MonitoredItemCreateRequest itemToCreate = itemsToCreate[handle.Index];
 
                 // The node resolved; cancellation during admission must not retain the lookup placeholder.
-                errors[handle.Index] = ServiceResult.Good;
-                (errors[handle.Index], filterResult, monitoredItem) = await CreateMonitoredItemAsync(
-                    systemContext,
-                    handle,
-                    subscriptionId,
-                    publishingInterval,
-                    context.DiagnosticsMask,
-                    timestampsToReturn,
-                    itemToCreate,
-                    createDurable,
-                    monitoredItemIdFactory,
-                    cancellationToken).ConfigureAwait(false);
+                operation.SetError(ServiceResult.Good);
+                (ServiceResult error, MonitoringFilterResult? filterResult, IMonitoredItem? monitoredItem) =
+                    await CreateMonitoredItemAsync(
+                        systemContext,
+                        handle,
+                        subscriptionId,
+                        publishingInterval,
+                        context.DiagnosticsMask,
+                        timestampsToReturn,
+                        operation.Request,
+                        createDurable,
+                        monitoredItemIdFactory,
+                        cancellationToken).ConfigureAwait(false);
 
-                filterErrors[handle.Index] = filterResult!;
+                operation.SetFilterResult(filterResult);
 
-                if (ServiceResult.IsBad(errors[handle.Index]))
+                if (ServiceResult.IsBad(error))
                 {
+                    operation.SetError(error);
                     continue;
                 }
 
-                monitoredItems[handle.Index] = monitoredItem!;
+                operation.SetResult(monitoredItem!, error);
                 createdItems.Add(monitoredItem!);
             }
 
@@ -10639,7 +10225,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.Good;
             }
 
-            (object? nodeHandle, IAsyncNodeManager? nodeManager) = await Server.NodeManager
+            (NodeHandle? nodeHandle, IAsyncNodeManager? nodeManager) = await Server.NodeManager
                 .ResolveManagerHandleAsync(operationContext, nodeId, cancellationToken).ConfigureAwait(false);
 
             if (nodeHandle == null || nodeManager == null)
@@ -10953,68 +10539,41 @@ namespace Opc.Ua.Server
         public virtual async ValueTask ModifyMonitoredItemsAsync(
             OperationContext context,
             TimestampsToReturn timestampsToReturn,
-            IList<IMonitoredItem> monitoredItems,
-            ArrayOf<MonitoredItemModifyRequest> itemsToModify,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterErrors,
+            ReadOnlyMemory<MonitoredItemModifyOperation> operations,
             CancellationToken cancellationToken = default)
         {
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             ServerSystemContext systemContext = GetOperationSystemContext(context);
-            var nodesInNamespace = new List<(int, NodeHandle)>(monitoredItems.Count);
-
-            for (int ii = 0; ii < monitoredItems.Count; ii++)
-            {
-                MonitoredItemModifyRequest itemToModify = itemsToModify[ii];
-
-                // skip items that have already been processed.
-                if (itemToModify.Processed || monitoredItems[ii] == null)
-                {
-                    continue;
-                }
-
-                // check handle.
-                NodeHandle? handle = IsHandleInNamespace(monitoredItems[ii].ManagerHandle);
-
-                if (handle == null)
-                {
-                    continue;
-                }
-
-                nodesInNamespace.Add((ii, handle));
-            }
-
-            if (nodesInNamespace.Count == 0)
-            {
-                return;
-            }
-
             var modifiedItems = new List<IMonitoredItem>();
 
             try
             {
-                foreach ((int, NodeHandle) nodeInNamespace in nodesInNamespace)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    int ii = nodeInNamespace.Item1;
-                    NodeHandle handle = nodeInNamespace.Item2;
-                    MonitoredItemModifyRequest itemToModify = itemsToModify[ii];
+                    MonitoredItemModifyOperation operation = operations.Span[ii];
+                    IMonitoredItem monitoredItem = operation.MonitoredItem;
 
-                    itemToModify.Processed = true;
+                    // check handle.
+                    NodeHandle? handle = IsHandleInNamespace(monitoredItem.ManagerHandle);
+                    if (handle == null)
+                    {
+                        continue;
+                    }
 
                     (ServiceResult error, MonitoringFilterResult? filterResult) = await ModifyMonitoredItemAsync(
                         systemContext,
                         context.DiagnosticsMask,
                         timestampsToReturn,
-                        monitoredItems[ii],
-                        itemToModify,
+                        monitoredItem,
+                        operation.Request,
                         handle,
                         cancellationToken).ConfigureAwait(false);
-                    errors[ii] = error;
-                    filterErrors[ii] = filterResult!;
+                    operation.SetError(error);
+                    operation.SetFilterResult(filterResult);
 
-                    if (ServiceResult.IsGood(errors[ii]))
+                    if (ServiceResult.IsGood(error))
                     {
-                        modifiedItems.Add(monitoredItems[ii]);
+                        modifiedItems.Add(monitoredItem);
                     }
                 }
             }
@@ -11289,60 +10848,37 @@ namespace Opc.Ua.Server
         /// </summary>
         public virtual async ValueTask DeleteMonitoredItemsAsync(
             OperationContext context,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<MonitoredItemOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
-            var nodesInNamespace = new List<(int, NodeHandle)>(monitoredItems.Count);
-
-            for (int ii = 0; ii < monitoredItems.Count; ii++)
-            {
-                // skip items that have already been processed.
-                if (processedItems[ii] || monitoredItems[ii] == null)
-                {
-                    continue;
-                }
-
-                // check handle.
-                NodeHandle? handle = IsHandleInNamespace(monitoredItems[ii].ManagerHandle);
-
-                if (handle == null)
-                {
-                    continue;
-                }
-
-                nodesInNamespace.Add((ii, handle));
-            }
-
-            if (nodesInNamespace.Count == 0)
-            {
-                return;
-            }
-
             var deletedItems = new List<IMonitoredItem>();
 
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
             {
-                foreach ((int, NodeHandle) nodeInNamespace in nodesInNamespace)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    int ii = nodeInNamespace.Item1;
-                    NodeHandle handle = nodeInNamespace.Item2;
+                    MonitoredItemOperation operation = operations.Span[ii];
+                    IMonitoredItem monitoredItem = operation.MonitoredItem;
 
-                    // owned by this node manager.
-                    processedItems[ii] = true;
+                    // check handle.
+                    NodeHandle? handle = IsHandleInNamespace(monitoredItem.ManagerHandle);
+                    if (handle == null)
+                    {
+                        continue;
+                    }
 
-                    errors[ii] = await DeleteMonitoredItemAsync(systemContext,
-                                                                monitoredItems[ii],
-                                                                handle,
-                                                                cancellationToken).ConfigureAwait(false);
+                    ServiceResult error = await DeleteMonitoredItemAsync(systemContext,
+                                                                         monitoredItem,
+                                                                         handle,
+                                                                         cancellationToken).ConfigureAwait(false);
+                    operation.SetError(error);
 
                     // save the modified item.
-                    if (ServiceResult.IsGood(errors[ii]))
+                    if (ServiceResult.IsGood(error))
                     {
-                        deletedItems.Add(monitoredItems[ii]);
+                        deletedItems.Add(monitoredItem);
 
                         // only MonitoredNode items hold a component-cache reference;
                         // sampling-group items never took one (see create).
@@ -11415,17 +10951,13 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The context.</param>
         /// <param name="sendInitialValues">Whether the subscription should send initial values after transfer.</param>
-        /// <param name="monitoredItems">The set of monitoring items to update.</param>
-        /// <param name="processedItems">The list of bool with items that were already processed.</param>
-        /// <param name="errors">Any errors.</param>
+        /// <param name="operations">The monitored items this node manager owns.</param>
         /// <param name="transferOptions">Options that describe the transfer execution.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         public virtual async ValueTask TransferMonitoredItemsAsync(
             OperationContext context,
             bool sendInitialValues,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<MonitoredItemOperation> operations,
             MonitoredItemTransferOptions transferOptions,
             CancellationToken cancellationToken = default)
         {
@@ -11436,30 +10968,24 @@ namespace Opc.Ua.Server
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
             {
-                for (int ii = 0; ii < monitoredItems.Count; ii++)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    // skip items that have already been processed.
-                    if (processedItems[ii] || monitoredItems[ii] == null)
-                    {
-                        continue;
-                    }
+                    MonitoredItemOperation operation = operations.Span[ii];
+                    IMonitoredItem monitoredItem = operation.MonitoredItem;
 
                     // check handle.
-                    NodeHandle? handle = IsHandleInNamespace(monitoredItems[ii].ManagerHandle);
-                    if (handle == null)
+                    if (IsHandleInNamespace(monitoredItem.ManagerHandle) == null)
                     {
                         continue;
                     }
 
-                    // owned by this node manager.
-                    processedItems[ii] = true;
-                    transferredItems.Add(monitoredItems[ii]);
+                    transferredItems.Add(monitoredItem);
                     if (sendInitialValues &&
                         !deferInitialValues)
                     {
-                        monitoredItems[ii].SetupResendDataTrigger();
+                        monitoredItem.SetupResendDataTrigger();
                     }
-                    errors[ii] = StatusCodes.Good;
+                    operation.SetError(ServiceResult.Good);
                 }
             }
 
@@ -11487,65 +11013,48 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The context.</param>
         /// <param name="monitoringMode">The monitoring mode.</param>
-        /// <param name="monitoredItems">The set of monitoring items to update.</param>
-        /// <param name="processedItems">Flags indicating which items have been processed.</param>
-        /// <param name="errors">Any errors.</param>
+        /// <param name="operations">The monitored items this node manager owns.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         public virtual async ValueTask SetMonitoringModeAsync(
             OperationContext context,
             MonitoringMode monitoringMode,
-            IList<IMonitoredItem> monitoredItems,
-            IList<bool> processedItems,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<MonitoredItemOperation> operations,
             CancellationToken cancellationToken = default)
         {
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             ServerSystemContext systemContext = GetOperationSystemContext(context);
-            var nodesInNamespace = new List<(int, NodeHandle)>(monitoredItems.Count);
+            var changedItems = new List<IMonitoredItem>();
+            bool owned = false;
 
-            for (int ii = 0; ii < monitoredItems.Count; ii++)
+            for (int ii = 0; ii < operations.Length; ii++)
             {
-                // skip items that have already been processed.
-                if (processedItems[ii] || monitoredItems[ii] == null)
-                {
-                    continue;
-                }
+                MonitoredItemOperation operation = operations.Span[ii];
+                IMonitoredItem monitoredItem = operation.MonitoredItem;
 
                 // check handle.
-                NodeHandle? handle = IsHandleInNamespace(monitoredItems[ii].ManagerHandle);
-
+                NodeHandle? handle = IsHandleInNamespace(monitoredItem.ManagerHandle);
                 if (handle == null)
                 {
                     continue;
                 }
 
-                nodesInNamespace.Add((ii, handle));
-            }
-
-            if (nodesInNamespace.Count == 0)
-            {
-                return;
-            }
-
-            var changedItems = new List<IMonitoredItem>();
-
-            foreach ((int, NodeHandle) nodeInNamespace in nodesInNamespace)
-            {
-                int ii = nodeInNamespace.Item1;
-                NodeHandle handle = nodeInNamespace.Item2;
-
-                processedItems[ii] = true;
-
-                errors[ii] = await SetMonitoringModeAsync(
+                owned = true;
+                ServiceResult error = await SetMonitoringModeAsync(
                     systemContext,
-                    monitoredItems[ii],
+                    monitoredItem,
                     monitoringMode,
                     handle,
                     cancellationToken).ConfigureAwait(false);
-                if (ServiceResult.IsGood(errors[ii]))
+                operation.SetError(error);
+                if (ServiceResult.IsGood(error))
                 {
-                    changedItems.Add(monitoredItems[ii]);
+                    changedItems.Add(monitoredItem);
                 }
+            }
+
+            if (!owned)
+            {
+                return;
             }
 
             using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
@@ -11674,10 +11183,10 @@ namespace Opc.Ua.Server
         public virtual ValueTask<bool> IsNodeInViewAsync(
             OperationContext context,
             NodeId viewId,
-            object nodeHandle,
+            NodeHandle nodeHandle,
             CancellationToken cancellationToken = default)
         {
-            if (nodeHandle is not NodeHandle handle)
+            if (nodeHandle is not { } handle)
             {
                 return new ValueTask<bool>(false);
             }
@@ -11700,7 +11209,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         public async ValueTask<NodeMetadata?> GetPermissionMetadataAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             BrowseResultMask resultMask,
             Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributesCache,
             bool permissionsOnly,
@@ -11730,7 +11239,7 @@ namespace Opc.Ua.Server
                 : null;
 
             // construct the meta-data object.
-            var metadata = new NodeMetadata(target, target.NodeId)
+            var metadata = new NodeMetadata(handle, target.NodeId)
             {
                 IsPartOfTypeHierarchy = target.IsPartOfTypeHierarchy
             };
@@ -12387,7 +11896,7 @@ namespace Opc.Ua.Server
         /// </returns>
         internal ValueTask<(bool Handled, ServiceResult? Result)> TryValidatePermissionsAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             PermissionType requestedPermission,
             Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributesCache,
             bool permissionsOnly,
@@ -12403,7 +11912,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Validates the role permissions and access restrictions of a node that
         /// <see cref="FindNodeWithDefaultLookup"/> returned, like
-        /// <see cref="TryValidatePermissionsAsync(OperationContext, object, PermissionType, Dictionary{NodeId, Variant[]}?, bool, ILogger?, bool, CancellationToken)"/>
+        /// <see cref="TryValidatePermissionsAsync(OperationContext, NodeHandle, PermissionType, Dictionary{NodeId, Variant[]}?, bool, ILogger?, bool, CancellationToken)"/>
         /// with the handle the lookup would have returned for it. A
         /// <see cref="ServiceResultException"/> becomes the result, as in the dispatcher's
         /// validation of a handle.
@@ -12437,7 +11946,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async ValueTask<(bool Handled, ServiceResult? Result)> TryValidatePermissionsCoreAsync(
             OperationContext context,
-            object targetHandle,
+            NodeHandle targetHandle,
             PermissionType requestedPermission,
             Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributesCache,
             bool permissionsOnly,
@@ -12793,21 +12302,43 @@ namespace Opc.Ua.Server
             }
         }
 
-        private async ValueTask<NodeState?> ValidateNodeForOperationAsync(
+        /// <summary>
+        /// Validates the node of a handle with <see cref="ValidateNodeAsync"/>.
+        /// </summary>
+        /// <returns>The node, or <c>null</c> and the failure of the validation, if any.</returns>
+        private async ValueTask<(NodeState? Node, ServiceResult? Error)> ValidateNodeForOperationAsync(
             ServerSystemContext context,
             NodeHandle handle,
             IDictionary<NodeId, NodeState> cache,
-            IList<ServiceResult> errors,
             CancellationToken cancellationToken)
         {
+            TakeLookupCache(handle, cache);
             try
             {
-                return await ValidateNodeAsync(context, handle, cache, cancellationToken).ConfigureAwait(false);
+                return (await ValidateNodeAsync(context, handle, cache, cancellationToken).ConfigureAwait(false), null);
             }
             catch (ServiceResultException exception)
             {
-                errors[handle.Index] = new ServiceResult(exception);
-                return null;
+                return (null, new ServiceResult(exception));
+            }
+        }
+
+        /// <summary>
+        /// Moves the nodes the handle lookup cached for the handle into the operation cache.
+        /// </summary>
+        private static void TakeLookupCache(NodeHandle handle, IDictionary<NodeId, NodeState> cache)
+        {
+            if (handle.LookupCache is not { } lookupCache)
+            {
+                return;
+            }
+            handle.LookupCache = null;
+            foreach (KeyValuePair<NodeId, NodeState> entry in lookupCache)
+            {
+                if (!cache.ContainsKey(entry.Key))
+                {
+                    cache[entry.Key] = entry.Value;
+                }
             }
         }
 

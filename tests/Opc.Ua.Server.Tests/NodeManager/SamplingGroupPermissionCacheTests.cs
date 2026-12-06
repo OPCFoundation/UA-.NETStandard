@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -198,20 +199,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var validatedSessions = new List<ISession>();
                 var validatedLock = new Lock();
                 var nodeManager = new Mock<IAsyncNodeManager>();
-                nodeManager.Setup(m => m.ReadAsync(
-                        It.IsAny<OperationContext>(),
-                        It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>(
+                nodeManager.SetupRead(
                         (_, _, nodesToRead, values, _, _) =>
                         {
                             for (int ii = 0; ii < nodesToRead.Count; ii++)
                             {
-                                nodesToRead[ii].Processed = true;
                                 values[ii] = new DataValue(new Variant(ii));
                             }
                             return default;
@@ -291,15 +283,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var recordLock = new Lock();
                 var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var nodeManager = new Mock<IAsyncNodeManager>();
-                nodeManager.Setup(m => m.ReadAsync(
-                        It.IsAny<OperationContext>(),
-                        It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>(
+                nodeManager.SetupRead(
                         (_, _, nodesToRead, values, _, _) =>
                         {
                             int read;
@@ -325,7 +309,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                             for (int ii = 0; ii < nodesToRead.Count; ii++)
                             {
-                                nodesToRead[ii].Processed = true;
                                 values[ii] = new DataValue(new Variant(ii));
                             }
                             return default;
@@ -383,7 +366,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             item.SetupGet(m => m.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
             item.SetupGet(m => m.MonitoringMode).Returns(MonitoringMode.Reporting);
             item.SetupGet(m => m.SamplingInterval).Returns(kInterval);
-            item.SetupGet(m => m.ManagerHandle).Returns(new object());
+            item.SetupGet(m => m.ManagerHandle).Returns(new NodeHandle());
             item.SetupGet(m => m.Session).Returns(session);
             item.Setup(m => m.GetReadValueId()).Returns(() => new ReadValueId
             {
@@ -410,15 +393,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 session.SetupGet(s => s.PreferredLocales).Returns([]);
                 m_session = session.Object;
 
-                m_nodeManager.Setup(m => m.ReadAsync(
-                        It.IsAny<OperationContext>(),
-                        It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns<OperationContext, double, ArrayOf<ReadValueId>, IList<DataValue>,
-                        IList<ServiceResult>, CancellationToken>(
+                m_nodeManager.SetupRead(
                         (_, _, nodesToRead, values, _, _) =>
                         {
                             int read;
@@ -434,11 +409,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             {
                                 action();
                             }
-                            if (!nodesToRead[0].Processed)
-                            {
-                                nodesToRead[0].Processed = true;
-                                values[0] = new DataValue(new Variant(read));
-                            }
+                            values[0] = new DataValue(new Variant(read));
                             Volatile.Write(ref m_reads, read + 1);
                             return default;
                         });
@@ -563,7 +534,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly ISession m_session;
             private readonly Mock<IAsyncNodeManager> m_nodeManager = new();
             private readonly Mock<ISampledDataChangeMonitoredItem> m_item = new();
-            private readonly object m_handle = new();
+            private readonly NodeHandle m_handle = new();
             private readonly List<Record> m_records = [];
             private readonly Lock m_recordsLock = new();
             private readonly Dictionary<int, Action> m_onRead = [];

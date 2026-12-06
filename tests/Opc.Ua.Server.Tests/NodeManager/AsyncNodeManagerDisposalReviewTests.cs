@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -42,7 +43,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(manager.FindCachedNode(), Is.SameAs(manager.CachedNode));
                     using var context = new OperationContext(
                         new RequestHeader(), null, RequestType.Write, RequestLifetime.None);
-                    await manager.WriteAsync(context, [], [], CancellationToken.None).ConfigureAwait(false);
+                    await manager.WriteAsync(context, ReadOnlyMemory<WriteOperation>.Empty, CancellationToken.None)
+                        .ConfigureAwait(false);
                 };
 
                 Task disposal = manager.DisposeAsync().AsTask();
@@ -167,11 +169,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Verifies that disposal waits for a deferred write callback even after its serialization semaphore is
-        /// released.
+        /// Verifies that disposal waits for a write whose node is still being validated.
         /// </summary>
         [Test]
-        public async Task DisposalWaitsForWriteAfterItsSemaphoreIsReleasedAsync()
+        public async Task DisposalWaitsForWriteThatValidatesItsNodeAsync()
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
@@ -186,21 +187,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     entered.SetResult(true);
                     await release.Task.ConfigureAwait(false);
                 };
-                ServiceResult[] errors = [ServiceResult.Good];
-                Task write = manager.WriteAsync(context,
-                    [new WriteValue { NodeId = manager.CachedNode.NodeId, AttributeId = Attributes.Value }],
-                    errors, CancellationToken.None).AsTask();
+                // an unresolved handle reaches the deferred validation of the node.
+                WriteOperation[] operations = NodeManagerOperations.CreateWrite(
+                    [
+                        new WriteValue
+                        {
+                            NodeId = manager.CachedNode.NodeId,
+                            AttributeId = Attributes.Value,
+                            Value = new DataValue(new Variant(2))
+                        }
+                    ],
+                    [new NodeHandle { NodeId = manager.CachedNode.NodeId }],
+                    out ServiceResult[] errors);
+                Task write = manager.WriteAsync(context, operations, CancellationToken.None).AsTask();
 
                 try
                 {
                     await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                    await manager.WriteAsync(context, [], [], CancellationToken.None).AsTask()
-                        .WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                     Task disposal = manager.DisposeAsync().AsTask();
 
                     Assert.That(write.IsCompleted, Is.False);
                     Assert.That(disposal.IsCompleted, Is.False,
-                        "Admission lasts through deferred callbacks, not just semaphore ownership.");
+                        "Admission lasts through the validation of the node.");
                     Assert.That(manager.RetainedNodes, Is.EqualTo(1));
                     Assert.That(manager.OwnedDisposeCalls, Is.Zero);
                     release.SetResult(true);
@@ -302,7 +310,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     NodeId = new NodeId("cached", NamespaceIndexes[0]),
                     BrowseName = new QualifiedName("Cached", NamespaceIndexes[0]),
-                    Value = new Variant(1)
+                    Value = new Variant(1),
+                    AccessLevel = AccessLevels.CurrentReadOrWrite,
+                    UserAccessLevel = AccessLevels.CurrentReadOrWrite
                 };
                 PredefinedNodes[CachedNode.NodeId] = CachedNode;
                 m_handle = new NodeHandle { NodeId = CachedNode.NodeId };
@@ -325,7 +335,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public Func<ValueTask> Cleanup { get; set; } = null!;
 
             /// <summary>
-            /// Gets or sets the deferred write callback whose admission must outlive semaphore ownership.
+            /// Gets or sets the deferred write callback that runs while the node of a write is validated.
             /// </summary>
             public Func<ValueTask> DeferredWrite { get; set; } = null!;
 
@@ -396,21 +406,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Waits for the controlled deferred write and marks every deferred item successful.
+            /// Waits for the controlled deferred write before the node of an unresolved handle is
+            /// validated.
             /// </summary>
-            protected override async ValueTask WriteAsync(
+            protected override async ValueTask<NodeState> ValidateNodeAsync(
                 ServerSystemContext context,
-                ArrayOf<WriteValue> nodesToWrite,
-                IList<ServiceResult> errors,
-                List<NodeHandle> nodesToValidate,
+                NodeHandle handle,
                 IDictionary<NodeId, NodeState> cache,
                 CancellationToken cancellationToken = default)
             {
-                await DeferredWrite().ConfigureAwait(false);
-                foreach (NodeHandle handle in nodesToValidate)
+                if (DeferredWrite != null)
                 {
-                    errors[handle.Index] = ServiceResult.Good;
+                    await DeferredWrite().ConfigureAwait(false);
                 }
+                return await base.ValidateNodeAsync(context, handle, cache, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             /// <summary>

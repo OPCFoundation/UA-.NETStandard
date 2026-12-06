@@ -295,7 +295,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerRegistration registration = RequireRegistration(publicationResult6.Registrations[0]);
                 IServerInternal server = m_server.CurrentInstance;
                 var source = new NodeId(9902, (ushort)server.NamespaceUris.GetIndex(ownerUri));
-                object handle = new();
+                NodeHandle handle = new();
                 owner.Setup(value => value.GetManagerHandleAsync(source, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(handle);
                 owner.Setup(value => value.GetNodeMetadataAsync(
@@ -2246,10 +2246,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 [LifecycleChange.Add(CreateTrackingNodeManagementFactory(
                     kSecondRegistrationValue, _ => { }, kSecondModelNamespaceUri))], timeout.Token)
                 .ConfigureAwait(false);
-            object? handle = await RequireRegistration(prepared.Registrations[0]).NodeManager
+            NodeHandle? handle = await RequireRegistration(prepared.Registrations[0]).NodeManager
                 .GetManagerHandleAsync(candidateRoot, timeout.Token)
                 .ConfigureAwait(false);
-            NodeState node = RequireLifecycleValue(handle as NodeHandle).Node;
+            NodeState node = RequireLifecycleValue(handle).Node;
             int callbacks = 0;
             node.OnReferenceAdded = (_, type, inverse, target) =>
             {
@@ -2317,7 +2317,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             manager.SetupGet(value => value.NamespaceUris).Returns(new[] { kModelNamespaceUri });
             var node = new BaseObjectState(null) { NodeId = ObjectIds.ObjectsFolder };
             manager.Setup(value => value.GetManagerHandleAsync(ObjectIds.ObjectsFolder, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(new NodeHandle(ObjectIds.ObjectsFolder, node)));
+                .Returns(new ValueTask<NodeHandle?>(new NodeHandle(ObjectIds.ObjectsFolder, node)));
             manager.Setup(value => value.CreateAddressSpaceAsync(
                 It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
                 .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
@@ -2332,10 +2332,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         private async Task<NodeState> GetObjectsReferenceOwnerAsync(CancellationToken cancellationToken)
         {
-            (object? handle, _) = await m_server.CurrentInstance.NodeManager.GetManagerHandleAsync(
+            (NodeHandle? handle, _) = await m_server.CurrentInstance.NodeManager.GetManagerHandleAsync(
                 ObjectIds.ObjectsFolder, cancellationToken).ConfigureAwait(false);
             Assert.That(handle, Is.TypeOf<NodeHandle>());
-            return RequireLifecycleValue(handle as NodeHandle).Node;
+            return RequireLifecycleValue(handle).Node;
         }
 
         private IAsyncNodeManagerFactory CreateReferenceContributorFactory(
@@ -2497,7 +2497,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <inheritdoc/>
-            public override ValueTask<object?> GetManagerHandleAsync(
+            public override ValueTask<NodeHandle?> GetManagerHandleAsync(
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
             {
@@ -2506,7 +2506,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     var handle = new NodeHandle { NodeId = nodeId, Validated = false };
                     m_handles.Enqueue(handle);
-                    return new ValueTask<object?>(handle);
+                    return new ValueTask<NodeHandle?>(handle);
                 }
                 return base.GetManagerHandleAsync(nodeId, cancellationToken);
             }
@@ -2638,7 +2638,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <inheritdoc/>
             public override ValueTask<ServiceResult> DeleteReferenceAsync(
-                object sourceHandle,
+                NodeHandle sourceHandle,
                 NodeId referenceTypeId,
                 bool isInverse,
                 ExpandedNodeId targetId,

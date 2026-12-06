@@ -182,7 +182,7 @@ namespace Opc.Ua.Server
         public IEventMonitoredItem CreateMonitoredItem(
             OperationContext context,
             IAsyncNodeManager nodeManager,
-            object handle,
+            NodeHandle handle,
             uint subscriptionId,
             MonitoredItemIdFactory monitoredItemIdFactory,
             TimestampsToReturn timestampsToReturn,
@@ -248,7 +248,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public IEventMonitoredItem RestoreMonitoredItem(
             IAsyncNodeManager nodeManager,
-            object handle,
+            NodeHandle handle,
             IStoredMonitoredItem storedMonitoredItem)
         {
             lock (m_lock)

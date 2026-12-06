@@ -183,7 +183,7 @@ namespace Opc.Ua.Server.Tests
                 ushort namespaceIndex = (ushort)server.CurrentInstance.NamespaceUris.GetIndex(
                     kDerivedManagerNamespace);
                 NodeId nodeId = new("DerivedMasterLookup", namespaceIndex);
-                var expectedHandle = new object();
+                var expectedHandle = new NodeHandle();
                 nodeManager.Setup(manager => manager.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(expectedHandle);
                 using var context = new OperationContext(
@@ -191,7 +191,7 @@ namespace Opc.Ua.Server.Tests
                 var routing = (IRequestRouting)master;
                 routing.PinRequest(context);
 
-                (object? handle, IAsyncNodeManager? actualOwner) = await routing.GetManagerHandleAsync(
+                (NodeHandle? handle, IAsyncNodeManager? actualOwner) = await routing.GetManagerHandleAsync(
                     context, nodeId, CancellationToken.None).ConfigureAwait(false);
 
                 Assert.That(handle, Is.SameAs(expectedHandle));
@@ -216,7 +216,7 @@ namespace Opc.Ua.Server.Tests
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
                 var nodeManager = new Mock<IAsyncNodeManager>();
                 nodeManager.SetupGet(manager => manager.NamespaceUris).Returns([kDerivedManagerNamespace]);
-                var expectedHandle = new object();
+                var expectedHandle = new NodeHandle();
                 using var master = new OverridingMasterNodeManager(
                     server.CurrentInstance, fixture.Config, nodeManager.Object, expectedHandle);
                 using var context = new OperationContext(
@@ -226,7 +226,7 @@ namespace Opc.Ua.Server.Tests
                 ushort namespaceIndex = (ushort)server.CurrentInstance.NamespaceUris.GetIndex(
                     kDerivedManagerNamespace);
 
-                (object? handle, IAsyncNodeManager? owner) = await routing.GetManagerHandleAsync(
+                (NodeHandle? handle, IAsyncNodeManager? owner) = await routing.GetManagerHandleAsync(
                     context, new NodeId("DerivedMasterOverride", namespaceIndex), CancellationToken.None)
                     .ConfigureAwait(false);
 
@@ -253,7 +253,7 @@ namespace Opc.Ua.Server.Tests
                 var manager = new Mock<IAsyncNodeManager>();
                 manager.SetupGet(value => value.NamespaceUris).Returns([kDerivedManagerNamespace]);
                 using var master = new OverridingMasterNodeManager(
-                    server.CurrentInstance, fixture.Config, manager.Object, new object());
+                    server.CurrentInstance, fixture.Config, manager.Object, new NodeHandle());
                 ushort namespaceIndex = checked((ushort)server.CurrentInstance.NamespaceUris.GetIndex(
                     kDerivedManagerNamespace));
                 (WeakReference<OperationContext> operation,
@@ -382,7 +382,7 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 IAsyncNodeManager manager,
-                object handle)
+                NodeHandle handle)
                 : base(server, configuration, manager)
             {
                 Manager = manager;
@@ -400,14 +400,14 @@ namespace Opc.Ua.Server.Tests
             public ExecutionContext? CapturedContext { get; private set; }
 
             /// <inheritdoc/>
-            public override ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
                 OperationContext? context,
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
             {
                 LookupCount++;
                 CapturedContext = ExecutionContext.Capture();
-                return new ValueTask<(object?, IAsyncNodeManager?)>((Handle, Manager));
+                return new ValueTask<(NodeHandle?, IAsyncNodeManager?)>((Handle, Manager));
             }
 
             /// <summary>
@@ -418,7 +418,7 @@ namespace Opc.Ua.Server.Tests
             /// <summary>
             /// The handle returned by the override.
             /// </summary>
-            private object Handle { get; }
+            private NodeHandle Handle { get; }
         }
 
         /// <summary>

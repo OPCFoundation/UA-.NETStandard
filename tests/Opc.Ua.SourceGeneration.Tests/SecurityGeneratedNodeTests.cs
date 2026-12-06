@@ -670,7 +670,7 @@ namespace Opc.Ua.SourceGeneration
                                 RequestEncoding.Binary);
                             using var actor = new OperationContext(new RequestHeader(), channel, RequestType.Read,
                                 RequestLifetime.None, new UserIdentity());
-                            var metadata = new NodeMetadata(variable, variable.NodeId)
+                            var metadata = new NodeMetadata(new NodeHandle(variable.NodeId, variable), variable.NodeId)
                             {
                                 NodeClass = variable.NodeClass,
                                 AccessRestrictions = variable.AccessRestrictions.GetValueOrDefault()
@@ -769,7 +769,7 @@ namespace Opc.Ua.SourceGeneration
                 private static ServiceResult Authorize(
                     OperationContext actor, NodeState node, PermissionType permission)
                 {
-                    var metadata = new NodeMetadata(node, node.NodeId)
+                    var metadata = new NodeMetadata(new NodeHandle(node.NodeId, node), node.NodeId)
                     {
                         NodeClass = node.NodeClass,
                         RolePermissions = node.RolePermissions

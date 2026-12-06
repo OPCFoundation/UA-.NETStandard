@@ -394,7 +394,7 @@ namespace Opc.Ua.Server.Tests
                     var item = new DataChangeMonitoredItem(
                         m_server.Object,
                         m_owner.Object,
-                        new object(),
+                        new NodeHandle(),
                         Subscription.Id,
                         id,
                         new ReadValueId { NodeId = new NodeId(id, 2), AttributeId = Attributes.Value },

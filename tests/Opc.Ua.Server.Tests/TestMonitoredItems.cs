@@ -22,7 +22,7 @@ namespace Opc.Ua.Server.Tests
         public static EventMonitoredItem CreateEvent(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             uint subscriptionId,
             uint id,
             ReadValueId itemToMonitor,

@@ -10,6 +10,7 @@ using NUnit.Framework;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.Tests.NodeManager;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Historian
 {
@@ -53,7 +54,7 @@ namespace Opc.Ua.Server.Tests.Historian
             manager.Setup(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(missingOwner ? null! : new NodeHandle { NodeId = nodeId });
             manager.Setup(value => value.GetNodeMetadataAsync(
-                It.IsAny<OperationContext>(), It.IsAny<object>(), It.IsAny<BrowseResultMask>(),
+                It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<BrowseResultMask>(),
                 It.IsAny<CancellationToken>()))
                 .ReturnsAsync(missingNode ? null! : new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId));
             await using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
@@ -112,10 +113,7 @@ namespace Opc.Ua.Server.Tests.Historian
                         ContinuationPoint = ByteString.From(state.Id.ToByteArray())
                     }]).ConfigureAwait(false);
                 Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
-                manager.Verify(value => value.HistoryReadAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<HistoryReadDetails>(), It.IsAny<TimestampsToReturn>(),
-                    It.IsAny<bool>(), It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<IList<HistoryReadResult>>(),
-                    It.IsAny<IList<ServiceResult>>(), It.IsAny<CancellationToken>()), Times.Never);
+                manager.VerifyHistoryRead(Times.Never());
             }
             finally
             {

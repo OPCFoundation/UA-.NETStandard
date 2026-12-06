@@ -10,6 +10,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.FileSystem;
 using Opc.Ua.Server.Tests.NodeManager;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.FileSystem
 {
