@@ -6180,11 +6180,11 @@ namespace Opc.Ua.Server.Tests
             (BaseObjectTypeState objectType, MethodState typeMethod) = CreateTypeWithMethod(context, nsIdx);
             typeMethod.ModellingRuleId = ObjectIds.ModellingRule_Mandatory;
             int calls = 0;
-            typeMethod.OnCallMethod = (_, _, _, _) =>
+            typeMethod.OnCall = MethodCall.FromSync((_, _) =>
             {
                 calls++;
                 return ServiceResult.Good;
-            };
+            });
             await manager.AddPredefinedNodeAsync(context, objectType).ConfigureAwait(false);
             m_mockServer.Object.TypeTree.AddSubtype(objectType.NodeId, NodeId.Null);
 
@@ -6213,11 +6213,11 @@ namespace Opc.Ua.Server.Tests
 
             (BaseObjectTypeState objectType, MethodState typeMethod) = CreateTypeWithMethod(context, nsIdx);
             int calls = 0;
-            typeMethod.OnCallMethod = (_, _, _, _) =>
+            typeMethod.OnCall = MethodCall.FromSync((_, _) =>
             {
                 calls++;
                 return ServiceResult.Good;
-            };
+            });
             await manager.AddPredefinedNodeAsync(context, objectType).ConfigureAwait(false);
             m_mockServer.Object.TypeTree.AddSubtype(objectType.NodeId, NodeId.Null);
 
@@ -6346,11 +6346,11 @@ namespace Opc.Ua.Server.Tests
             {
                 Value = []
             };
-            method.OnCallMethod = (_, _, _, _) =>
+            method.OnCall = MethodCall.FromSync((_, _) =>
             {
                 onCall();
                 return ServiceResult.Good;
-            };
+            });
             return method;
         }
 
