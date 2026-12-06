@@ -350,7 +350,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     [CreateEmissionEventRequest(ObjectIds.Server, 2)], timeout.Token).ConfigureAwait(false);
                 Assert.That(eventCreated.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
                 MonitoredNode2 source = manager.GetEmissionSource(valueId);
-                IDataChangeMonitoredItem2 item = source.DataChangeMonitoredItems[itemId];
+                ISampledDataChangeMonitoredItem item = source.DataChangeMonitoredItems[itemId];
                 await using ILifecycleWriter exactWriter2 = await Capture(
                     m_server.NodeManagerLifecycle, registration).BeginAsync(timeout.Token).ConfigureAwait(false);
                 await using IPreparedChanges prepared = await exactWriter2.PrepareAsync(

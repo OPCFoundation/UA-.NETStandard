@@ -377,7 +377,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 using OperationContext operation = MonitoredReadAuthorization.CreateContext(m_session.Object);
                 var notifications = new Queue<MonitoredItemNotification>();
-                (selected ?? Item).Publish(
+                (selected ?? Item).AsData().Publish(
                     operation, notifications, new Queue<DiagnosticInfo>(), 10, NullLogger.Instance);
                 Assert.That(notifications, Has.Count.EqualTo(1));
                 return notifications.Dequeue().Value;

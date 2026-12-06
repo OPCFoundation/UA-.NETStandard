@@ -101,7 +101,7 @@ namespace Opc.Ua.Types.Tests.State
 
         /// <summary>
         /// Simulates data-change monitoring: only <see cref="NodeState.OnStateChangedAsync"/>
-        /// is set — the pattern used by <c>MonitoredNode2.Add(IDataChangeMonitoredItem2)</c>.
+        /// is set — the pattern used by <c>MonitoredNode2.Add(ISampledDataChangeMonitoredItem)</c>.
         /// </summary>
         [Test]
         public void OnStateChangedAsyncOnlyOneBehaviorSlotOccupied()

@@ -506,7 +506,7 @@ namespace Opc.Ua.Server.Tests
             using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
             var observations = new List<(string Event, bool Rejected)>();
 
-            var eventItem = new Mock<IEventMonitoredItem>();
+            var eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
             eventItem.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             eventItem.SetupGet(i => i.Id).Returns(1);
             eventItem.SetupGet(i => i.EventFilter).Returns(new EventFilter());
@@ -571,7 +571,7 @@ namespace Opc.Ua.Server.Tests
         {
             using Subscription subscription = CreateSubscription(new FakeTimeProvider(), 1000, 10);
             using var context = new OperationContext(m_sessionMock.Object, DiagnosticsMasks.None);
-            var eventItem = new Mock<IEventMonitoredItem>();
+            var eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
             eventItem.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             eventItem.SetupGet(i => i.Id).Returns(1);
             eventItem.SetupGet(i => i.EventFilter).Returns(new EventFilter());
@@ -668,7 +668,7 @@ namespace Opc.Ua.Server.Tests
                         diagnostics.Enqueue(new DiagnosticInfo());
                         return false;
                     });
-            return item;
+            return item.WithDataChangePublish();
         }
 
         private static void VerifyPublished(Mock<IDataChangeMonitoredItem> item, Times times)
@@ -875,13 +875,13 @@ namespace Opc.Ua.Server.Tests
                         }
                         return pending.Count > 0;
                     });
-            return item;
+            return item.WithDataChangePublish();
         }
 
         private static (Mock<IDataChangeMonitoredItem> Item, Mock<ITriggeredMonitoredItem> Trigger)
             CreateTriggeredItem(uint id)
         {
-            var item = new Mock<IDataChangeMonitoredItem>();
+            var item = new Mock<IDataChangeMonitoredItem>().WithDataChangePublish();
             item.SetupGet(i => i.NodeManager).Returns(new Mock<IAsyncNodeManager>().Object);
             item.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             item.SetupGet(i => i.Id).Returns(id);

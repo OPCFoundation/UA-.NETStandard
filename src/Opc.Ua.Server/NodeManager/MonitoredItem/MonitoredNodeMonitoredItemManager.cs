@@ -41,7 +41,7 @@ namespace Opc.Ua.Server
         {
             if (source == null ||
                 item == null ||
-                item is not IDataChangeMonitoredItem2 dataChangeItem ||
+                item.DataChangeItem is not { } dataChangeItem ||
                 item.ManagerHandle is not { } handle ||
                 !ReferenceEquals(handle.Node, source) ||
                 !MonitoredNodes.TryGetValue(source.NodeId, out MonitoredNode2? monitoredNode))
@@ -108,7 +108,7 @@ namespace Opc.Ua.Server
             } while (!MonitoredItems.TryAdd(monitoredItemId, null!));
 
             // create the item.
-            var datachangeItem = new MonitoredItem(
+            var datachangeItem = new DataChangeMonitoredItem(
                 server,
                 nodeManager,
                 handle,
@@ -131,7 +131,7 @@ namespace Opc.Ua.Server
                 sourceGeneration: sourceGeneration);
 
             // now save the monitored item.
-            monitoredNode.Add((IDataChangeMonitoredItem2)datachangeItem);
+            monitoredNode.Add(datachangeItem);
             Debug.Assert(MonitoredItems[monitoredItemId] == null);
             MonitoredItems[monitoredItemId] = datachangeItem;
 
@@ -300,7 +300,7 @@ namespace Opc.Ua.Server
             // stale node must not override it with a Good value.
             if (previousMode == MonitoringMode.Disabled &&
                 monitoringMode != MonitoringMode.Disabled &&
-                monitoredItem is not IMonitoredItemGenerationBinding { IsDeleted: true })
+                !monitoredItem.IsDeleted)
             {
                 await handle.MonitoredNode.QueueValueAsync(context, handle.Node, monitoredItem, cancellationToken).ConfigureAwait(false);
             }
@@ -344,7 +344,7 @@ namespace Opc.Ua.Server
             handle.MonitoredNode = monitoredNode;
 
             // create the item.
-            var datachangeItem = new MonitoredItem(
+            var datachangeItem = new DataChangeMonitoredItem(
                 server,
                 nodeManager,
                 handle,
@@ -352,8 +352,8 @@ namespace Opc.Ua.Server
                 timeProvider: null,
                 sourceGeneration: sourceGeneration);
 
-            var binding = (IMonitoredItemGenerationBinding)datachangeItem;
-            if (!datachangeItem.TryBindSource(
+            IMonitoredItemGenerationBinding binding = datachangeItem;
+            if (!binding.TryBindSource(
                 binding.SourceRevision, m_nodeManager, handle, nativeGeneration, out _))
             {
                 datachangeItem.Dispose();
@@ -364,14 +364,14 @@ namespace Opc.Ua.Server
             monitoredItem = datachangeItem;
 
             // save the monitored item.
-            monitoredNode.Add((IDataChangeMonitoredItem2)datachangeItem);
+            monitoredNode.Add(datachangeItem);
 
             if (MonitoredItems.TryAdd(datachangeItem.Id, datachangeItem))
             {
                 return true;
             }
 
-            monitoredNode.Remove((IDataChangeMonitoredItem2)datachangeItem);
+            monitoredNode.Remove(datachangeItem);
             if (!monitoredNode.HasMonitoredItems)
             {
                 MonitoredNodes.Remove(handle.NodeId);
@@ -501,11 +501,11 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         (ServiceResult Result, bool Changed) IMonitoredItemSourceManager.ReleaseSource(
             ServerSystemContext context,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             long sourceRevision,
             Action<ISystemContext, NodeHandle> removeNodeFromComponentCache)
         {
-            if (monitoredItem is not IMonitoredItemGenerationBinding binding)
+            if (!MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
             {
                 return (StatusCodes.BadNotSupported, false);
             }
@@ -527,7 +527,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private (ServiceResult Result, bool Changed) RemoveRegistration(
             ServerSystemContext context,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             NodeHandle? handle,
             Action<ISystemContext, NodeHandle>? removeNodeFromComponentCache,
             bool sourceRelease,
@@ -535,7 +535,7 @@ namespace Opc.Ua.Server
         {
             if (!MonitoredItems.TryGetValue(monitoredItem.Id, out IMonitoredItem? existing))
             {
-                return sourceRelease && monitoredItem is IMonitoredItemGenerationBinding { IsSourceUnavailable: true }
+                return sourceRelease && MonitoredItemBinding.IsDetached(monitoredItem)
                     ? (ServiceResult.Good, false)
                     : (StatusCodes.BadMonitoredItemIdInvalid, false);
             }
@@ -572,7 +572,7 @@ namespace Opc.Ua.Server
             {
                 if (!monitoredNode.TryGetDataChangeItem(
                     monitoredItem.Id,
-                    out IDataChangeMonitoredItem2? dataChangeItem) ||
+                    out ISampledDataChangeMonitoredItem? dataChangeItem) ||
                     !ReferenceEquals(dataChangeItem, monitoredItem))
                 {
                     return (StatusCodes.BadInvalidState, false);
@@ -583,7 +583,7 @@ namespace Opc.Ua.Server
             }
 
             bool keepAllEventsOwner = !sourceRelease &&
-                monitoredItem is IEventMonitoredItem { MonitoringAllEvents: true } &&
+                monitoredItem.EventItem is { MonitoringAllEvents: true } &&
                 IsEventMonitoredItemLinked(monitoredItem.Id);
             if (!keepAllEventsOwner &&
                 !((ICollection<KeyValuePair<uint, IMonitoredItem>>)MonitoredItems).Remove(
@@ -601,7 +601,7 @@ namespace Opc.Ua.Server
             if (sourceRelease)
             {
                 // A newer source may already own the item; its incarnation must survive this native release.
-                ((IMonitoredItemGenerationBinding)monitoredItem).TryClearSource(sourceRevision);
+                MonitoredItemBinding.Get(monitoredItem).TryClearSource(sourceRevision);
             }
             else if (!keepAllEventsOwner)
             {
@@ -614,13 +614,13 @@ namespace Opc.Ua.Server
         (ServiceResult Result, bool Changed) IMonitoredItemSourceManager.AdoptSource(
             ServerSystemContext context,
             NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
+            IMonitoredItem monitoredItem,
             Func<ISystemContext, NodeHandle, NodeState, NodeState> addNodeToComponentCache,
             Action<ISystemContext, NodeHandle> removeNodeFromComponentCache,
             long sourceRevision,
             MonitoredItemAdoption? adoption)
         {
-            if (monitoredItem is not IMonitoredItemGenerationBinding binding)
+            if (!MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
             {
                 return (StatusCodes.BadNotSupported, false);
             }
@@ -706,20 +706,20 @@ namespace Opc.Ua.Server
                             : (StatusCodes.BadMonitoredItemIdInvalid, false);
                     }
 
-                    AddEventLink(monitoredNode, (IEventMonitoredItem)monitoredItem);
+                    AddEventLink(monitoredNode, monitoredItem.EventItem!);
                 }
                 else
                 {
                     if (monitoredNode.TryGetDataChangeItem(
                         monitoredItem.Id,
-                        out IDataChangeMonitoredItem2? linkedDataChangeItem))
+                        out ISampledDataChangeMonitoredItem? linkedDataChangeItem))
                     {
                         return ReferenceEquals(linkedDataChangeItem, monitoredItem)
                             ? (StatusCodes.BadInvalidState, false)
                             : (StatusCodes.BadMonitoredItemIdInvalid, false);
                     }
 
-                    monitoredNode.Add(monitoredItem);
+                    monitoredNode.Add(monitoredItem.DataChangeItem!);
                 }
                 monitoredNodeLinked = true;
 
@@ -738,11 +738,11 @@ namespace Opc.Ua.Server
                     {
                         if (isEvent)
                         {
-                            RemoveEventLink(monitoredNode!, (IEventMonitoredItem)monitoredItem);
+                            RemoveEventLink(monitoredNode!, monitoredItem.EventItem!);
                         }
                         else
                         {
-                            monitoredNode!.Remove(monitoredItem);
+                            monitoredNode!.Remove(monitoredItem.DataChangeItem!);
                         }
                     }
 

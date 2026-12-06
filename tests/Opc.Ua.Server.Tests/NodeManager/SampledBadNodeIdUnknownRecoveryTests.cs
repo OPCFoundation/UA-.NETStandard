@@ -35,21 +35,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     CreateConfiguration(),
                     logger.Object);
                 NodeId nodeId = manager.UnresolvableNodeId;
-                using MonitoredItem item = CreateMonitoredItem(server.Object, manager, nodeId);
+                using DataChangeMonitoredItem item = CreateMonitoredItem(server.Object, manager, nodeId);
 
                 manager.NodeIsResolvable = false;
                 (DataValue badValue, ServiceResult badError) =
                     await SampleAsync(manager, nodeId).ConfigureAwait(false);
-                item.QueueValue(badValue, badError);
+                item.AsData().QueueValue(badValue, badError);
 
                 manager.NodeIsResolvable = true;
                 (DataValue goodValue, ServiceResult goodError) =
                     await SampleAsync(manager, nodeId).ConfigureAwait(false);
-                item.QueueValue(goodValue, goodError);
+                item.AsData().QueueValue(goodValue, goodError);
 
                 var notifications = new Queue<MonitoredItemNotification>();
                 var diagnostics = new Queue<DiagnosticInfo>();
-                bool more = item.Publish(
+                bool more = item.AsData().Publish(
                     new OperationContext(item),
                     notifications,
                     diagnostics,
@@ -124,12 +124,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
         }
 
-        private static MonitoredItem CreateMonitoredItem(
+        private static DataChangeMonitoredItem CreateMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
             NodeId nodeId)
         {
-            return new MonitoredItem(
+            return new DataChangeMonitoredItem(
                 server,
                 nodeManager,
                 new NodeHandle(),

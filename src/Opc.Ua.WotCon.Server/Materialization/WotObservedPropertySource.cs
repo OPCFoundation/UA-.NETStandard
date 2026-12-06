@@ -200,7 +200,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         private void OnCreated(ISystemContext context, NodeState source, ISampledDataChangeMonitoredItem item)
         {
-            if (item is not MonitoredItem monitored || item.AttributeId != Attributes.Value)
+            if (!MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? monitored) || item.AttributeId != Attributes.Value)
             {
                 return;
             }
@@ -223,7 +223,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         {
             lock (m_sync)
             {
-                if (m_items.TryGetValue(item.Id, out (MonitoredItem Item, ISystemContext Context) tracked) &&
+                if (m_items.TryGetValue(item.Id, out (DataChangeMonitoredItem Item, ISystemContext Context) tracked) &&
                     ReferenceEquals(tracked.Item, item))
                 {
                     m_items.Remove(item.Id);
@@ -254,7 +254,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     m_hasValue &&
                     previousMode == MonitoringMode.Disabled &&
                     mode != MonitoringMode.Disabled &&
-                    m_items.TryGetValue(item.Id, out (MonitoredItem Item, ISystemContext Context) tracked) &&
+                    m_items.TryGetValue(item.Id, out (DataChangeMonitoredItem Item, ISystemContext Context) tracked) &&
                     ReferenceEquals(tracked.Item, item))
                 {
                     Enqueue(new Publication(m_epoch, tracked.Item.Id, m_last));
@@ -475,7 +475,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         private bool HasActiveItems()
         {
-            foreach ((MonitoredItem item, ISystemContext _) in m_items.Values)
+            foreach ((DataChangeMonitoredItem item, ISystemContext _) in m_items.Values)
             {
                 if (item.MonitoringMode != MonitoringMode.Disabled)
                 {
@@ -575,7 +575,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         private async ValueTask DeliverAsync(Publication publication)
         {
-            (MonitoredItem Item, ISystemContext Context)[] items;
+            (DataChangeMonitoredItem Item, ISystemContext Context)[] items;
             lock (m_sync)
             {
                 if (m_disposed || m_epoch != publication.Epoch)
@@ -585,11 +585,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 items = publication.ItemId == 0
                     ? [.. m_items.Values]
                     : m_items.TryGetValue(
-                        publication.ItemId, out (MonitoredItem Item, ISystemContext Context) tracked)
+                        publication.ItemId, out (DataChangeMonitoredItem Item, ISystemContext Context) tracked)
                         ? [tracked]
                         : [];
             }
-            foreach ((MonitoredItem item, ISystemContext context) in items)
+            foreach ((DataChangeMonitoredItem item, ISystemContext context) in items)
             {
                 if (item.NodeManager is not { } owner)
                 {
@@ -621,7 +621,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     if (!m_disposed &&
                         m_epoch == publication.Epoch &&
-                        m_items.TryGetValue(item.Id, out (MonitoredItem Item, ISystemContext Context) tracked) &&
+                        m_items.TryGetValue(item.Id, out (DataChangeMonitoredItem Item, ISystemContext Context) tracked) &&
                         ReferenceEquals(tracked.Item, item) &&
                         ReferenceEquals(owner, item.NodeManager))
                     {
@@ -637,7 +637,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         }
 
         private static void Queue(
-            MonitoredItem item, ISystemContext context, in DataValue value, ServiceResult permission)
+            DataChangeMonitoredItem item, ISystemContext context, in DataValue value, ServiceResult permission)
         {
             if (item.MonitoringMode == MonitoringMode.Disabled)
             {
@@ -680,7 +680,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private readonly NodeId m_nodeId;
         private readonly Lock m_sync = new();
         private readonly SemaphoreSlim m_gate = new(1, 1);
-        private readonly Dictionary<uint, (MonitoredItem Item, ISystemContext Context)> m_items = [];
+        private readonly Dictionary<uint, (DataChangeMonitoredItem Item, ISystemContext Context)> m_items = [];
         private readonly Channel<Publication> m_publications;
         private readonly CancellationTokenSource m_deliveryCancellation;
         private readonly CancellationToken m_deliveryToken;

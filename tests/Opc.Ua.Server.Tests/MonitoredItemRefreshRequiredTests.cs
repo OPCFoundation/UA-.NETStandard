@@ -36,14 +36,14 @@ namespace Opc.Ua.Server.Tests
         public void DiscardOldestLosingConditionEventQueuesRefreshRequired()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, 2, discardOldest: true);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, 2, discardOldest: true);
 
-            monitoredItem.QueueEvent(CreateConditionEvent(telemetry));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(CreateConditionEvent(telemetry));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
 
             var result = new Queue<QueuedEvent>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), result, 10);
+            monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), result, 10);
 
             object?[] handles = [.. result.Select(r => r.Handle)];
             Assert.That(handles, Has.Length.EqualTo(4));
@@ -61,14 +61,14 @@ namespace Opc.Ua.Server.Tests
         public void NoDiscardLosingConditionEventQueuesRefreshRequired()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, 2, discardOldest: false);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, 2, discardOldest: false);
 
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
-            monitoredItem.QueueEvent(new AlarmConditionState(null));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(new AlarmConditionState(null));
 
             var result = new Queue<QueuedEvent>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), result, 10);
+            monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), result, 10);
 
             object?[] handles = [.. result.Select(r => r.Handle)];
             Assert.That(handles, Has.Length.EqualTo(4));
@@ -87,25 +87,25 @@ namespace Opc.Ua.Server.Tests
         public void OverflowWithoutLostConditionEventsDoesNotQueueRefreshRequired(bool discardOldest)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, 2, discardOldest);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, 2, discardOldest);
 
-            monitoredItem.QueueEvent(CreateConditionEvent(telemetry));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(CreateConditionEvent(telemetry));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
             if (discardOldest)
             {
                 // drop the oldest (the condition) and queue a new audit event...
-                monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
+                monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
                 var drained = new Queue<QueuedEvent>();
-                monitoredItem.Publish(new OperationContext(monitoredItem), drained, 10);
+                monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), drained, 10);
             }
 
             // ...then overflow again, losing only audit events.
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
 
             var result = new Queue<QueuedEvent>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), result, 10);
+            monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), result, 10);
 
             Assert.That(result.Select(r => r.Handle), Has.None.AssignableTo<RefreshRequiredEventState>());
             Assert.That(result.Select(r => r.Handle), Has.One.AssignableTo<EventQueueOverflowEventState>());
@@ -119,25 +119,25 @@ namespace Opc.Ua.Server.Tests
         public void RefreshRequiredIsDeferredWhenThePublishIsFull()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, 2, discardOldest: false);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, 2, discardOldest: false);
 
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
-            monitoredItem.QueueEvent(CreateConditionEvent(telemetry));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(CreateConditionEvent(telemetry));
 
             var first = new Queue<QueuedEvent>();
-            bool more = monitoredItem.Publish(new OperationContext(monitoredItem), first, 3);
+            bool more = monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), first, 3);
             Assert.That(first.Select(r => r.Handle), Has.None.AssignableTo<RefreshRequiredEventState>());
             Assert.That(first.Last().Handle, Is.AssignableTo<EventQueueOverflowEventState>());
             Assert.That(more, Is.True, "The RefreshRequired event is still pending.");
 
             var second = new Queue<QueuedEvent>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), second, 3);
+            monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), second, 3);
             Assert.That(second.Select(r => r.Handle).ToArray(), Has.Length.EqualTo(1));
             Assert.That(second.Single().Handle, Is.AssignableTo<RefreshRequiredEventState>());
 
             var third = new Queue<QueuedEvent>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), third, 3);
+            monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), third, 3);
             Assert.That(third, Is.Empty, "The RefreshRequired event is sent once.");
         }
 
@@ -152,12 +152,12 @@ namespace Opc.Ua.Server.Tests
             const uint queueSize = 3;
             const uint budget = 3;
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize, discardOldest: true);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize, discardOldest: true);
 
-            monitoredItem.QueueEvent(CreateConditionEvent(telemetry));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
-            monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(CreateConditionEvent(telemetry));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
+            monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
 
             var publishes = new List<object?[]>
             {
@@ -186,10 +186,10 @@ namespace Opc.Ua.Server.Tests
             const uint queueSize = 5;
             const uint budget = 3;
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize, discardOldest: false);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize, discardOldest: false);
 
             Refill(monitoredItem, (int)queueSize);
-            monitoredItem.QueueEvent(CreateConditionEvent(telemetry));
+            monitoredItem.AsEvent().QueueEvent(CreateConditionEvent(telemetry));
 
             List<object?[]> publishes = PublishUntilOverflowEventIsDelivered(monitoredItem, budget);
 
@@ -214,17 +214,17 @@ namespace Opc.Ua.Server.Tests
             const uint queueSize = 3;
             const uint budget = 1;
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize, discardOldest);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize, discardOldest);
 
             if (discardOldest)
             {
-                monitoredItem.QueueEvent(CreateConditionEvent(telemetry));
+                monitoredItem.AsEvent().QueueEvent(CreateConditionEvent(telemetry));
                 Refill(monitoredItem, (int)queueSize);
             }
             else
             {
                 Refill(monitoredItem, (int)queueSize);
-                monitoredItem.QueueEvent(CreateConditionEvent(telemetry));
+                monitoredItem.AsEvent().QueueEvent(CreateConditionEvent(telemetry));
             }
 
             List<object?[]> publishes = PublishUntilOverflowEventIsDelivered(monitoredItem, budget);
@@ -249,13 +249,13 @@ namespace Opc.Ua.Server.Tests
             const uint queueSize = 3;
             const uint budget = 3;
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize, discardOldest: true);
+            using EventMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize, discardOldest: true);
 
-            monitoredItem.QueueEvent(CreateConditionEvent(telemetry));
+            monitoredItem.AsEvent().QueueEvent(CreateConditionEvent(telemetry));
             Refill(monitoredItem, (int)queueSize);
 
             var first = new Queue<QueuedEvent>();
-            bool more = monitoredItem.Publish(new OperationContext(monitoredItem), first, budget);
+            bool more = monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), first, budget);
             object?[] handles = [.. first.Select(r => r.Handle)];
             Assert.That(handles, Has.Length.EqualTo(3));
             Assert.That(handles[0], Is.AssignableTo<EventQueueOverflowEventState>());
@@ -317,14 +317,14 @@ namespace Opc.Ua.Server.Tests
         {
             for (int ii = 0; ii < count; ii++)
             {
-                monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
+                monitoredItem.AsEvent().QueueEvent(new AuditUrlMismatchEventState(null));
             }
         }
 
         private static object?[] Publish(MonitoredItem monitoredItem, uint budget)
         {
             var result = new Queue<QueuedEvent>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), result, budget);
+            monitoredItem.AsEvent().Publish(new OperationContext(monitoredItem), result, budget);
             return [.. result.Select(r => r.Handle)];
         }
 
@@ -336,7 +336,7 @@ namespace Opc.Ua.Server.Tests
             return snapshot;
         }
 
-        private static MonitoredItem CreateMonitoredItem(
+        private static EventMonitoredItem CreateMonitoredItem(
             ITelemetryContext telemetry,
             uint queueSize,
             bool discardOldest)
@@ -353,7 +353,7 @@ namespace Opc.Ua.Server.Tests
 
             var nodeMangerMock = new Mock<IAsyncNodeManager>();
 
-            return new MonitoredItem(
+            return TestMonitoredItems.CreateEvent(
                 serverMock.Object,
                 nodeMangerMock.Object,
                 null!,

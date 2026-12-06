@@ -321,7 +321,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 else
                 {
-                    item = new MonitoredItem(
+                    item = new DataChangeMonitoredItem(
                         server.Object,
                         nodeManager.Object,
                         new NodeHandle(),
@@ -428,7 +428,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         new MonitoredItemIdFactory(),
                         static (_, _, value) => value,
                         static (_, _) => { },
-                        factoryContext => new MonitoredItem(
+                        factoryContext => new DataChangeMonitoredItem(
                             factoryContext.Server,
                             factoryContext.NodeManager,
                             factoryContext.Handle,

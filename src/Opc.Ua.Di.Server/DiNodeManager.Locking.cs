@@ -98,7 +98,9 @@ namespace Opc.Ua.Di.Server
                 ServerSystemContext systemContext = SystemContext.Copy(context);
                 for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    if (FindPredefinedNode<NodeState>(operations.Span[ii].Request.NodeId) is { } node)
+                    // the routed node is the node the base read reads; look it up only when it is not routed.
+                    ReadOperation operation = operations.Span[ii];
+                    if ((operation.Node ?? FindPredefinedNode<NodeState>(operation.Request.NodeId)) is { } node)
                     {
                         EnterLockActivities(node, systemContext, activities,
                             exemptLockMethods: false, modifying: false);
@@ -135,7 +137,8 @@ namespace Opc.Ua.Di.Server
                 for (int ii = 0; ii < operations.Length; ii++)
                 {
                     WriteOperation operation = operations.Span[ii];
-                    NodeState? node = FindPredefinedNode<NodeState>(operation.Request.NodeId);
+                    // the routed node is the node the base write writes; look it up only when it is not routed.
+                    NodeState? node = operation.Node ?? FindPredefinedNode<NodeState>(operation.Request.NodeId);
                     if (node != null)
                     {
                         try
