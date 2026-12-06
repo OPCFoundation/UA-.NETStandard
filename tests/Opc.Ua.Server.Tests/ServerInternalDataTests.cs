@@ -219,9 +219,7 @@ namespace Opc.Ua.Server.Tests
         {
             using ServerInternalData data = CreateServerInternalData();
             var mockNodeManager = new Mock<IMasterNodeManager>();
-            mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns((IDiagnosticsNodeManager)null!);
-            mockNodeManager.Setup(m => m.ConfigurationNodeManager).Returns((IConfigurationNodeManager)null!);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
+            mockNodeManager.Setup(m => m.ServerNodeManager).Returns(CreateServerNodeManager());
 
             data.SetNodeManager(mockNodeManager.Object);
 
@@ -254,11 +252,17 @@ namespace Opc.Ua.Server.Tests
             IAsyncNodeManager[] asyncNodeManagers)
         {
             var mock = new Mock<IMasterNodeManager>();
-            mock.Setup(m => m.DiagnosticsNodeManager).Returns((IDiagnosticsNodeManager)null!);
-            mock.Setup(m => m.ConfigurationNodeManager).Returns((IConfigurationNodeManager)null!);
-            mock.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
+            mock.Setup(m => m.ServerNodeManager).Returns(CreateServerNodeManager());
             mock.Setup(m => m.AsyncNodeManagers).Returns(asyncNodeManagers);
             return mock.Object;
+        }
+
+        private static IServerNodeManager CreateServerNodeManager()
+        {
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(m => m.Diagnostics).Returns(new Mock<IServerDiagnostics>().Object);
+            serverNodeManager.Setup(m => m.Capabilities).Returns(new Mock<IServerCapabilitiesRegistry>().Object);
+            return serverNodeManager.Object;
         }
 
         [Test]
@@ -298,6 +302,7 @@ namespace Opc.Ua.Server.Tests
             data.SetSessionManager(mockSessionManager.Object, mockSubscriptionManager.Object);
 
             var mockNodeManager = new Mock<IMasterNodeManager>();
+            mockNodeManager.Setup(manager => manager.ServerNodeManager).Returns(CreateServerNodeManager());
             mockNodeManager
                 .Setup(manager => manager.SessionClosingAsync(
                     It.IsAny<OperationContext>(),
@@ -599,7 +604,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void DiagnosticsEnabledReturnsFalseWhenNoDiagnosticsNodeManager()
+        public void DiagnosticsEnabledReturnsFalseWhenNoServerNodeManager()
         {
             using ServerInternalData data = CreateServerInternalData();
             Assert.That(data.DiagnosticsEnabled, Is.False);
@@ -646,7 +651,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void FindPredefinedNodeReturnsNullBeforeTheDiagnosticsNodeManagerExists()
+        public void FindPredefinedNodeReturnsNullBeforeTheServerNodeManagerExists()
         {
             using ServerInternalData data = CreateServerInternalData();
 
@@ -743,27 +748,41 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void CoreNodeManagerThrowsBeforeBinding()
+        public void ServerNodeManagerThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(() => data.CoreNodeManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
-            Assert.That(data.BoundCoreNodeManager, Is.Null);
+            Assert.That(() => data.ServerNodeManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundServerNodeManager, Is.Null);
         }
 
         [Test]
-        public void DiagnosticsNodeManagerThrowsBeforeBinding()
+        public void DiagnosticsThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(() => data.DiagnosticsNodeManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
-            Assert.That(data.BoundDiagnosticsNodeManager, Is.Null);
+            Assert.That(() => data.Diagnostics, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundDiagnostics, Is.Null);
         }
 
         [Test]
-        public void ConfigurationNodeManagerThrowsBeforeBinding()
+        public void CapabilitiesThrowsBeforeBinding()
         {
             using ServerInternalData data = CreateServerInternalData();
-            Assert.That(() => data.ConfigurationNodeManager, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
-            Assert.That(data.BoundConfigurationNodeManager, Is.Null);
+            Assert.That(() => data.Capabilities, Throws.InvalidOperationException.With.Message.Contains("not bound yet"));
+            Assert.That(data.BoundCapabilities, Is.Null);
+        }
+
+        [Test]
+        public void ServerConfigurationIsNullBeforeSetup()
+        {
+            using ServerInternalData data = CreateServerInternalData();
+            Assert.That(data.ServerConfiguration, Is.Null);
+        }
+
+        [Test]
+        public void NamespaceMetadataIsNullBeforeSetup()
+        {
+            using ServerInternalData data = CreateServerInternalData();
+            Assert.That(data.NamespaceMetadata, Is.Null);
         }
 
         [Test]
@@ -814,48 +833,40 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public void SetNodeManagerStoresDiagnosticsNodeManager()
+        public void SetNodeManagerStoresServerNodeManagerAndItsServices()
         {
             using ServerInternalData data = CreateServerInternalData();
-            var mockDiag = new Mock<IDiagnosticsNodeManager>();
+            var mockDiagnostics = new Mock<IServerDiagnostics>();
+            var mockCapabilities = new Mock<IServerCapabilitiesRegistry>();
+            var mockServerNodeManager = new Mock<IServerNodeManager>();
+            mockServerNodeManager.Setup(m => m.Diagnostics).Returns(mockDiagnostics.Object);
+            mockServerNodeManager.Setup(m => m.Capabilities).Returns(mockCapabilities.Object);
             var mockNodeManager = new Mock<IMasterNodeManager>();
-            mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns(mockDiag.Object);
-            mockNodeManager.Setup(m => m.ConfigurationNodeManager).Returns((IConfigurationNodeManager)null!);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
+            mockNodeManager.Setup(m => m.ServerNodeManager).Returns(mockServerNodeManager.Object);
 
             data.SetNodeManager(mockNodeManager.Object);
 
-            Assert.That(data.DiagnosticsNodeManager, Is.SameAs(mockDiag.Object));
+            Assert.That(data.ServerNodeManager, Is.SameAs(mockServerNodeManager.Object));
+            Assert.That(data.Diagnostics, Is.SameAs(mockDiagnostics.Object));
+            Assert.That(data.Capabilities, Is.SameAs(mockCapabilities.Object));
         }
 
         [Test]
-        public void SetNodeManagerStoresCoreNodeManager()
+        public void SetNodeManagerStoresServerConfigurationAndNamespaceMetadata()
         {
             using ServerInternalData data = CreateServerInternalData();
-            var mockCore = new Mock<ICoreNodeManager>();
+            var mockConfig = new Mock<IServerConfigurationService>();
+            var mockMetadata = new Mock<INamespaceMetadataService>();
+            var mockDiag = new Mock<IServerNodeManager>();
+            mockDiag.Setup(m => m.ServerConfiguration).Returns(mockConfig.Object);
+            mockDiag.Setup(m => m.NamespaceMetadata).Returns(mockMetadata.Object);
             var mockNodeManager = new Mock<IMasterNodeManager>();
-            mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns((IDiagnosticsNodeManager)null!);
-            mockNodeManager.Setup(m => m.ConfigurationNodeManager).Returns((IConfigurationNodeManager)null!);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns(mockCore.Object);
+            mockNodeManager.Setup(m => m.ServerNodeManager).Returns(mockDiag.Object);
 
             data.SetNodeManager(mockNodeManager.Object);
 
-            Assert.That(data.CoreNodeManager, Is.SameAs(mockCore.Object));
-        }
-
-        [Test]
-        public void SetNodeManagerStoresConfigurationNodeManager()
-        {
-            using ServerInternalData data = CreateServerInternalData();
-            var mockConfig = new Mock<IConfigurationNodeManager>();
-            var mockNodeManager = new Mock<IMasterNodeManager>();
-            mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns((IDiagnosticsNodeManager)null!);
-            mockNodeManager.Setup(m => m.ConfigurationNodeManager).Returns(mockConfig.Object);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
-
-            data.SetNodeManager(mockNodeManager.Object);
-
-            Assert.That(data.ConfigurationNodeManager, Is.SameAs(mockConfig.Object));
+            Assert.That(data.ServerConfiguration, Is.SameAs(mockConfig.Object));
+            Assert.That(data.NamespaceMetadata, Is.SameAs(mockMetadata.Object));
         }
 
         [Test]
@@ -1042,9 +1053,7 @@ namespace Opc.Ua.Server.Tests
         private static void ConfigureDisposableState(ServerInternalData data)
         {
             var mockNodeManager = new Mock<IMasterNodeManager>();
-            mockNodeManager.Setup(m => m.DiagnosticsNodeManager).Returns((IDiagnosticsNodeManager)null!);
-            mockNodeManager.Setup(m => m.ConfigurationNodeManager).Returns((IConfigurationNodeManager)null!);
-            mockNodeManager.Setup(m => m.CoreNodeManager).Returns((ICoreNodeManager)null!);
+            mockNodeManager.Setup(m => m.ServerNodeManager).Returns(CreateServerNodeManager());
             data.SetNodeManager(mockNodeManager.Object);
 
             var mockSessionManager = new Mock<ISessionManager>();
@@ -1064,9 +1073,7 @@ namespace Opc.Ua.Server.Tests
             var counts = new DisposalCounts();
 
             var mockNodeManager = new Mock<IMasterNodeManager>();
-            mockNodeManager.Setup(manager => manager.DiagnosticsNodeManager).Returns((IDiagnosticsNodeManager)null!);
-            mockNodeManager.Setup(manager => manager.ConfigurationNodeManager).Returns((IConfigurationNodeManager)null!);
-            mockNodeManager.Setup(manager => manager.CoreNodeManager).Returns((ICoreNodeManager)null!);
+            mockNodeManager.Setup(manager => manager.ServerNodeManager).Returns(CreateServerNodeManager());
             mockNodeManager.As<IDisposable>().Setup(manager => manager.Dispose()).Callback(() => counts.NodeManager++);
             data.SetNodeManager(mockNodeManager.Object);
 
@@ -1099,9 +1106,11 @@ namespace Opc.Ua.Server.Tests
             [
                 data.RoleManager == null,
                 data.BoundNodeManager == null,
-                data.BoundDiagnosticsNodeManager == null,
-                data.BoundConfigurationNodeManager == null,
-                data.BoundCoreNodeManager == null,
+                data.BoundServerNodeManager == null,
+                data.BoundDiagnostics == null,
+                data.BoundCapabilities == null,
+                data.ServerConfiguration == null,
+                data.NamespaceMetadata == null,
                 data.BoundSessionManager == null,
                 data.BoundSubscriptionManager == null,
                 data.BoundMonitoredItemQueueFactory == null,

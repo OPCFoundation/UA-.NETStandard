@@ -526,15 +526,14 @@ namespace Opc.Ua.AI.Tests
                 new InferenceBackendOptions { MaxInlinePayloadSize = InlineLimit }).ConfigureAwait(false);
             try
             {
-                var configuration = new Mock<IConfigurationNodeManager>();
-                configuration
+                var metadata = new Mock<INamespaceMetadataService>();
+                metadata
                     .Setup(m => m.GetNamespaceMetadataStateAsync(
                         It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NamespaceMetadataState?>((NamespaceMetadataState?)null));
                 var master = Mock.Get(nm.SystemContext.Server.NodeManager);
-                master.SetupGet(m => m.ConfigurationNodeManager).Returns(configuration.Object);
                 Mock.Get(nm.SystemContext.Server)
-                    .SetupGet(s => s.ConfigurationNodeManager).Returns(configuration.Object);
+                    .SetupGet(s => s.NamespaceMetadata).Returns(metadata.Object);
                 master
                     .Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns((NodeId nodeId, CancellationToken ct) => ResolveHandleAsync(nm, nodeId, ct));

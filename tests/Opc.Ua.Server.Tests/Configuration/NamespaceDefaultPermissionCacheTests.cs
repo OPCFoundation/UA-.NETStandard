@@ -15,7 +15,7 @@ namespace Opc.Ua.Server.Tests.Configuration
     /// contexts (monitored items, subscribers) and by service requests.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("NamespaceMetadataService")]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
     [NonParallelizable]
@@ -27,7 +27,8 @@ namespace Opc.Ua.Server.Tests.Configuration
             m_fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
             m_server = server.CurrentInstance;
-            m_configuration = (ConfigurationNodeManager)m_server.ConfigurationNodeManager!;
+            m_serverNodeManager = (ServerNodeManager)m_server.ServerNodeManager;
+            m_configuration = m_serverNodeManager.NamespaceMetadata;
         }
 
         [OneTimeTearDown]
@@ -405,8 +406,8 @@ namespace Opc.Ua.Server.Tests.Configuration
 
             var namespaces = (NamespacesState)metadata.Parent!;
             namespaces.RemoveChild(metadata);
-            await m_configuration!.DeleteNodeAsync(
-                m_configuration.SystemContext, metadata.NodeId).ConfigureAwait(false);
+            await m_serverNodeManager!.DeleteNodeAsync(
+                m_serverNodeManager.SystemContext, metadata.NodeId).ConfigureAwait(false);
             namespaces.ClearChangeMasks(m_server!.DefaultSystemContext, false);
 
             Assert.That(Cache.TryGet(namespaceIndex, out _), Is.False);
@@ -482,7 +483,8 @@ namespace Opc.Ua.Server.Tests.Configuration
 
         private ServerFixture<StandardServer>? m_fixture;
         private IServerInternal? m_server;
-        private ConfigurationNodeManager? m_configuration;
+        private ServerNodeManager? m_serverNodeManager;
+        private NamespaceMetadataService? m_configuration;
 
         /// <summary>
         /// Node middleware that counts the value reads it sees.

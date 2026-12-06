@@ -206,12 +206,15 @@ namespace Opc.Ua.Redundancy.Server
                 return;
             }
 
-            IConfigurationNodeManager? configurationNodeManager = m_server?.FindNodeManagers<IConfigurationNodeManager>().FirstOrDefault() ??
+            IServerConfigurationService serverConfiguration = m_server?
+                .FindNodeManagers<IServerNodeManager>()
+                .FirstOrDefault()?
+                .ServerConfiguration ??
                 throw new ServiceResultException(
                     StatusCodes.BadUserAccessDenied,
-                    "A configuration node manager is required to validate administrator access.");
+                    "The server configuration is required to validate administrator access.");
 
-            configurationNodeManager.HasApplicationSecureAdminAccess(context);
+            serverConfiguration.HasApplicationSecureAdminAccess(context);
         }
 
         private byte SelectServiceLevel(ServerState state)

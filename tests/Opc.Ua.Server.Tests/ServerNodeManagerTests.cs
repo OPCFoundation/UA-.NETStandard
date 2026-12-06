@@ -14,9 +14,9 @@ using Opc.Ua.Server.TestFramework;
 namespace Opc.Ua.Server.Tests
 {
     [TestFixture]
-    [Category("DiagnosticsNodeManager")]
+    [Category("ServerNodeManager")]
     [Parallelizable]
-    public class DiagnosticsNodeManagerTests
+    public class ServerNodeManagerTests
     {
         private static readonly string[] s_declaredAndContributedProfiles =
             ["urn:profile:declared", "urn:profile:contributed"];
@@ -24,7 +24,6 @@ namespace Opc.Ua.Server.Tests
         private static readonly string[] s_declaredProfiles = ["urn:profile:declared"];
 
         private Mock<IServerInternal> m_serverMock = null!;
-        private Mock<ICoreNodeManager> m_coreNodeManagerMock = null!;
         private Mock<ISubscriptionManager> m_subscriptionManagerMock = null!;
 
         private void SetupServerMock()
@@ -41,19 +40,9 @@ namespace Opc.Ua.Server.Tests
                 ServerUris = serverUris
             };
 
-            m_coreNodeManagerMock = new Mock<ICoreNodeManager>();
-            m_coreNodeManagerMock.Setup(m => m.ImportNodesAsync(
-                It.IsAny<ISystemContext>(),
-                It.IsAny<IList<NodeState>>(),
-                It.IsAny<bool>(),
-                It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask());
-
             m_subscriptionManagerMock = new Mock<ISubscriptionManager>();
 
             var masterNodeManagerMock = new Mock<IMasterNodeManager>();
-            masterNodeManagerMock.SetupGet(m => m.ConfigurationNodeManager)
-                .Returns(Mock.Of<IConfigurationNodeManager>());
             masterNodeManagerMock.Setup(m => m.RemoveReferencesAsync(It.IsAny<List<LocalReference>>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
 
@@ -63,8 +52,8 @@ namespace Opc.Ua.Server.Tests
             m_serverMock.Setup(s => s.ServerUris).Returns(serverUris);
             m_serverMock.Setup(s => s.TypeTree).Returns(typeTree);
             m_serverMock.Setup(s => s.MessageContext).Returns(messageContext);
-            m_serverMock.Setup(s => s.CoreNodeManager).Returns(m_coreNodeManagerMock.Object);
             m_serverMock.Setup(s => s.NodeManager).Returns(masterNodeManagerMock.Object);
+            m_serverMock.Setup(s => s.NamespaceMetadata).Returns(Mock.Of<INamespaceMetadataService>());
             m_serverMock.Setup(s => s.SubscriptionManager).Returns(m_subscriptionManagerMock.Object);
             m_serverMock.Setup(s => s.Factory).Returns(new Mock<IEncodeableFactory>().Object);
 
@@ -73,12 +62,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task CreateAddressSpace_HooksUpGetMonitoredItemsAndResendDataAsync()
+        public async Task CreateAddressSpaceHooksUpGetMonitoredItemsAndResendDataAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -92,7 +81,7 @@ namespace Opc.Ua.Server.Tests
             // owner is the Server singleton, so the synthesized children
             // pick up the correct well-known NodeIds without a post-hoc
             // override (regression guard for the dead lookup that used to
-            // live in DiagnosticsNodeManager.CreateAddressSpaceAsync).
+            // live in ServerNodeManager.CreateAddressSpaceAsync).
             PropertyState getMonitoredItemsOutputArgs = manager.FindPredefinedNode<PropertyState>(
                 VariableIds.Server_GetMonitoredItems_OutputArguments);
             Assert.That(getMonitoredItemsOutputArgs, Is.Not.Null,
@@ -105,12 +94,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task PublishConformanceUnits_KeepsDeclaredProfilesAndWithdrawsContributedOnesAsync()
+        public async Task PublishConformanceUnitsKeepsDeclaredProfilesAndWithdrawsContributedOnesAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             BaseVariableState profiles = manager.FindPredefinedNode<BaseVariableState>(
                 VariableIds.Server_ServerCapabilities_ServerProfileArray);
@@ -119,12 +108,12 @@ namespace Opc.Ua.Server.Tests
             ArrayOf<string> declared = ["urn:profile:declared"];
             profiles.Value = Variant.From(declared);
 
-            await manager.PublishConformanceUnitsAsync(
+            await manager.Capabilities.PublishConformanceUnitsAsync(
                 [new QualifiedName("Contributed Unit")],
                 ["urn:profile:contributed", "urn:profile:declared"]).ConfigureAwait(false);
             string[] first = profiles.Value.TryGetValue(out ArrayOf<string> afterFirst) ? afterFirst.ToArray()! : [];
 
-            await manager.PublishConformanceUnitsAsync([], []).ConfigureAwait(false);
+            await manager.Capabilities.PublishConformanceUnitsAsync([], []).ConfigureAwait(false);
             string[] second = profiles.Value.TryGetValue(out ArrayOf<string> afterSecond) ? afterSecond.ToArray()! : [];
 
             Assert.That(first, Is.EqualTo(s_declaredAndContributedProfiles));
@@ -135,7 +124,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task CreateAddressSpace_DurableSubscriptionsEnabled_SetsOnCallAsync()
+        public async Task CreateAddressSpaceDurableSubscriptionsEnabledSetsOnCallAsync()
         {
             var config = new ApplicationConfiguration
             {
@@ -146,7 +135,7 @@ namespace Opc.Ua.Server.Tests
             };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -158,7 +147,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task CreateAddressSpace_DurableSubscriptionsDisabled_DeletesNodeAsync()
+        public async Task CreateAddressSpaceDurableSubscriptionsDisabledDeletesNodeAsync()
         {
             var config = new ApplicationConfiguration
             {
@@ -169,7 +158,7 @@ namespace Opc.Ua.Server.Tests
             };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -179,7 +168,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task SetSubscriptionDurable_CallsSubscriptionManagerAsync()
+        public async Task SetSubscriptionDurableCallsSubscriptionManagerAsync()
         {
             var config = new ApplicationConfiguration
             {
@@ -198,7 +187,7 @@ namespace Opc.Ua.Server.Tests
                 out mockRevisedLifetime))
                 .Returns(StatusCodes.Good);
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -218,7 +207,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task GetMonitoredItems_ValidatesSessionAndReturnsItemsAsync()
+        public async Task GetMonitoredItemsValidatesSessionAndReturnsItemsAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
@@ -233,7 +222,7 @@ namespace Opc.Ua.Server.Tests
             ISubscription outSub = subMock.Object;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(true);
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -267,7 +256,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task GetMonitoredItems_InvalidSubscriptionId_ReturnsBadSubscriptionIdInvalidAsync()
+        public async Task GetMonitoredItemsInvalidSubscriptionIdReturnsBadSubscriptionIdInvalidAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
@@ -275,7 +264,7 @@ namespace Opc.Ua.Server.Tests
             ISubscription? outSub = null;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(false);
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -295,7 +284,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ResendData_ValidatesAccessAndCallsResendDataAsync()
+        public async Task ResendDataValidatesAccessAndCallsResendDataAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
@@ -308,7 +297,7 @@ namespace Opc.Ua.Server.Tests
             ISubscription outSub = subMock.Object;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(true);
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -347,7 +336,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ResendData_InvalidSubscriptionId_ReturnsBadSubscriptionIdInvalidAsync()
+        public async Task ResendDataInvalidSubscriptionIdReturnsBadSubscriptionIdInvalidAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
@@ -355,7 +344,7 @@ namespace Opc.Ua.Server.Tests
             ISubscription? outSub = null;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(false);
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -388,7 +377,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -412,7 +401,7 @@ namespace Opc.Ua.Server.Tests
             };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(
+            using var manager = new ServerNodeManager(
                 m_serverMock.Object,
                 config,
                 NullLogger.Instance);
@@ -438,31 +427,31 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task SetDiagnosticsEnabledAsync_SameState_DoesNothingAsync()
+        public async Task SetDiagnosticsEnabledAsyncSameStateDoesNothingAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
             // By default DiagnosticsEnabled is true
-            Assert.That(manager.DiagnosticsEnabled, Is.True);
+            Assert.That(manager.Diagnostics.DiagnosticsEnabled, Is.True);
 
-            await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, true).ConfigureAwait(false);
+            await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, true).ConfigureAwait(false);
 
             // Should remain true without side effects
-            Assert.That(manager.DiagnosticsEnabled, Is.True);
+            Assert.That(manager.Diagnostics.DiagnosticsEnabled, Is.True);
         }
 
         [Test]
-        public async Task SetDiagnosticsEnabledAsync_WhenDisabled_DeletesNodesAndStopsTimerAsync()
+        public async Task SetDiagnosticsEnabledAsyncWhenDisabledDeletesNodesAndStopsTimerAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -473,7 +462,7 @@ namespace Opc.Ua.Server.Tests
             var sessionDiag = new SessionDiagnosticsDataType { SessionName = "TestSession" };
             var sessionSecDiag = new SessionSecurityDiagnosticsDataType();
 
-            NodeId sessionId = await manager.CreateSessionDiagnosticsAsync(
+            NodeId sessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
                 sessionDiag,
                 UpdateCallback,
@@ -484,7 +473,7 @@ namespace Opc.Ua.Server.Tests
 
             // Add a mock subscription to verify deletion path
             var subDiag = new SubscriptionDiagnosticsDataType { SubscriptionId = 1, SessionId = sessionId };
-            NodeId subId = await manager.CreateSubscriptionDiagnosticsAsync(
+            NodeId subId = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
                 subDiag,
                 UpdateCallback).ConfigureAwait(false);
@@ -499,9 +488,9 @@ namespace Opc.Ua.Server.Tests
             Assert.That(subNodeBefore, Is.Not.Null);
 
             // Act: Disable diagnostics
-            await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
+            await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
 
-            Assert.That(manager.DiagnosticsEnabled, Is.False);
+            Assert.That(manager.Diagnostics.DiagnosticsEnabled, Is.False);
 
             // Verifying the nodes have been removed from the PredefinedNodes is a strong indicator DeleteNodeAsync was called
             SessionDiagnosticsObjectState sessionNodeAfter = manager.FindPredefinedNode<SessionDiagnosticsObjectState>(sessionId);
@@ -513,27 +502,31 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task SetDiagnosticsEnabledAsync_WhenEnabled_ClearsArraysAndStartsScanAsync()
+        public async Task SetDiagnosticsEnabledAsyncWhenEnabledClearsArraysAndStartsScanAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
             static ServiceResult UpdateCallback(ISystemContext ctx, NodeState node, ref Variant value) => ServiceResult.Good;
-            await manager.CreateServerDiagnosticsAsync(manager.SystemContext, new ServerDiagnosticsSummaryDataType(), UpdateCallback, CancellationToken.None)
+            await manager.Diagnostics.CreateServerDiagnosticsAsync(
+                    manager.SystemContext,
+                    new ServerDiagnosticsSummaryDataType(),
+                    UpdateCallback,
+                    CancellationToken.None)
                 .ConfigureAwait(false);
 
             // start disabled
-            await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
-            Assert.That(manager.DiagnosticsEnabled, Is.False);
+            await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
+            Assert.That(manager.Diagnostics.DiagnosticsEnabled, Is.False);
 
             // Act: Enable diagnostics
-            await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, true).ConfigureAwait(false);
+            await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, true).ConfigureAwait(false);
 
-            Assert.That(manager.DiagnosticsEnabled, Is.True);
+            Assert.That(manager.Diagnostics.DiagnosticsEnabled, Is.True);
 
             // Verify arrays. Following SetDiagnosticsEnabledAsync(true), DoScan(true) is called.
             // Empty sessions and subscriptions will result in empty arrays and 'Good' StatusCodes.
@@ -570,12 +563,12 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task SetDiagnosticsEnabledAsync_Toggle_HidesAndRestoresDiagnosticsAsync()
+        public async Task SetDiagnosticsEnabledAsyncToggleHidesAndRestoresDiagnosticsAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -586,19 +579,19 @@ namespace Opc.Ua.Server.Tests
             }
             static ServiceResult UpdateCallback(ISystemContext ctx, NodeState node, ref Variant value) => ServiceResult.Good;
 
-            await manager.CreateServerDiagnosticsAsync(
+            await manager.Diagnostics.CreateServerDiagnosticsAsync(
                 manager.SystemContext,
                 new ServerDiagnosticsSummaryDataType(),
                 SummaryCallback,
                 CancellationToken.None).ConfigureAwait(false);
 
-            NodeId liveSessionId = await manager.CreateSessionDiagnosticsAsync(
+            NodeId liveSessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
                 new SessionDiagnosticsDataType { SessionName = "LiveSession" },
                 UpdateCallback,
                 new SessionSecurityDiagnosticsDataType(),
                 UpdateCallback).ConfigureAwait(false);
-            NodeId subscriptionId = await manager.CreateSubscriptionDiagnosticsAsync(
+            NodeId subscriptionId = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
                 new SubscriptionDiagnosticsDataType { SubscriptionId = 42, SessionId = liveSessionId },
                 UpdateCallback).ConfigureAwait(false);
@@ -608,7 +601,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(ReadValue(manager, cumulatedSessionCount).StatusCode, Is.EqualTo(StatusCodes.Good));
 
             // Act: disable
-            await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
+            await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
 
             DataValue disabledValue = ReadValue(manager, cumulatedSessionCount);
             Assert.That(disabledValue.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
@@ -621,7 +614,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(manager.FindPredefinedNode<NodeState>(subscriptionId), Is.Null);
 
             // a session created while disabled gets an id but no node.
-            NodeId laterSessionId = await manager.CreateSessionDiagnosticsAsync(
+            NodeId laterSessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
                 new SessionDiagnosticsDataType { SessionName = "LaterSession" },
                 UpdateCallback,
@@ -631,7 +624,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(manager.FindPredefinedNode<NodeState>(laterSessionId), Is.Null);
 
             // Act: enable
-            await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, true).ConfigureAwait(false);
+            await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, true).ConfigureAwait(false);
 
             DataValue enabledValue = ReadValue(manager, cumulatedSessionCount);
             Assert.That(enabledValue.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -658,8 +651,8 @@ namespace Opc.Ua.Server.Tests
                 "The summary must not reference a session twice.");
 
             // deleting the restored nodes still works.
-            await manager.DeleteSubscriptionDiagnosticsAsync(manager.SystemContext, subscriptionId).ConfigureAwait(false);
-            await manager.DeleteSessionDiagnosticsAsync(manager.SystemContext, liveSessionId).ConfigureAwait(false);
+            await manager.Diagnostics.DeleteSubscriptionDiagnosticsAsync(manager.SystemContext, subscriptionId).ConfigureAwait(false);
+            await manager.Diagnostics.DeleteSessionDiagnosticsAsync(manager.SystemContext, liveSessionId).ConfigureAwait(false);
             Assert.That(manager.FindPredefinedNode<NodeState>(subscriptionId), Is.Null);
             Assert.That(manager.FindPredefinedNode<NodeState>(liveSessionId), Is.Null);
         }
@@ -674,27 +667,27 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
             static ServiceResult UpdateCallback(ISystemContext ctx, NodeState node, ref Variant value) => ServiceResult.Good;
 
-            NodeId sessionId = await manager.CreateSessionDiagnosticsAsync(
+            NodeId sessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
                 new SessionDiagnosticsDataType { SessionName = "Session" },
                 UpdateCallback,
                 new SessionSecurityDiagnosticsDataType(),
                 UpdateCallback).ConfigureAwait(false);
 
-            await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
+            await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
 
             // created while disabled: the id is assigned, the node is not in the address space.
-            NodeId subscriptionId = await manager.CreateSubscriptionDiagnosticsAsync(
+            NodeId subscriptionId = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
                 new SubscriptionDiagnosticsDataType { SubscriptionId = 43, SessionId = sessionId },
                 UpdateCallback).ConfigureAwait(false);
-            NodeId deletedSubscriptionId = await manager.CreateSubscriptionDiagnosticsAsync(
+            NodeId deletedSubscriptionId = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
                 new SubscriptionDiagnosticsDataType { SubscriptionId = 44, SessionId = sessionId },
                 UpdateCallback).ConfigureAwait(false);
@@ -704,10 +697,10 @@ namespace Opc.Ua.Server.Tests
             Assert.That(manager.FindPredefinedNode<NodeState>(subscriptionId), Is.Null);
 
             // deleted while disabled: the registration is removed.
-            await manager.DeleteSubscriptionDiagnosticsAsync(manager.SystemContext, deletedSubscriptionId)
+            await manager.Diagnostics.DeleteSubscriptionDiagnosticsAsync(manager.SystemContext, deletedSubscriptionId)
                 .ConfigureAwait(false);
 
-            await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, true).ConfigureAwait(false);
+            await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, true).ConfigureAwait(false);
 
             SubscriptionDiagnosticsState subscriptionNode =
                 manager.FindPredefinedNode<SubscriptionDiagnosticsState>(subscriptionId);
@@ -732,17 +725,17 @@ namespace Opc.Ua.Server.Tests
             Assert.That(references.Select(r => (NodeId)r.TargetId), Has.Member(subscriptionId));
 
             // deleting the node restored from the registration still works.
-            await manager.DeleteSubscriptionDiagnosticsAsync(manager.SystemContext, subscriptionId).ConfigureAwait(false);
+            await manager.Diagnostics.DeleteSubscriptionDiagnosticsAsync(manager.SystemContext, subscriptionId).ConfigureAwait(false);
             Assert.That(manager.FindPredefinedNode<NodeState>(subscriptionId), Is.Null);
         }
 
         [Test]
-        public async Task SetDiagnosticsEnabledAsync_EnableDuringDisable_KeepsRestoredNodesAsync()
+        public async Task SetDiagnosticsEnabledAsyncEnableDuringDisableKeepsRestoredNodesAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -756,7 +749,7 @@ namespace Opc.Ua.Server.Tests
             var sessionIds = new List<NodeId>();
             for (int ii = 0; ii < 3; ii++)
             {
-                sessionIds.Add(await manager.CreateSessionDiagnosticsAsync(
+                sessionIds.Add(await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                     manager.SystemContext,
                     new SessionDiagnosticsDataType { SessionName = "RacingSession" + ii },
                     UpdateCallback,
@@ -766,12 +759,12 @@ namespace Opc.Ua.Server.Tests
 
             // the enable starts while the disable still has to delete the session node; it must
             // run after the disable has finished and leave the restored node in place.
-            ValueTask disable = manager.SetDiagnosticsEnabledAsync(manager.SystemContext, false);
-            ValueTask enable = manager.SetDiagnosticsEnabledAsync(manager.SystemContext, true);
+            ValueTask disable = manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, false);
+            ValueTask enable = manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, true);
             await disable.ConfigureAwait(false);
             await enable.ConfigureAwait(false);
 
-            Assert.That(manager.DiagnosticsEnabled, Is.True);
+            Assert.That(manager.Diagnostics.DiagnosticsEnabled, Is.True);
             foreach (NodeId sessionId in sessionIds)
             {
                 Assert.That(
@@ -781,7 +774,7 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        private static DataValue ReadValue(DiagnosticsNodeManager manager, NodeState node)
+        private static DataValue ReadValue(ServerNodeManager manager, NodeState node)
         {
             var value = new DataValue();
             ServiceResult result = node.ReadAttribute(
@@ -794,17 +787,17 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task CreateServerDiagnosticsAsync_WiresUpHandlers_AndPerformsActionsAsync()
+        public async Task CreateServerDiagnosticsAsyncWiresUpHandlersAndPerformsActionsAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
             static ServiceResult UpdateCallback(ISystemContext ctx, NodeState node, ref Variant value) => ServiceResult.Good;
-            await manager.CreateServerDiagnosticsAsync(
+            await manager.Diagnostics.CreateServerDiagnosticsAsync(
                 manager.SystemContext,
                 new ServerDiagnosticsSummaryDataType(),
                 UpdateCallback,
@@ -834,7 +827,7 @@ VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionDiagnosti
             Assert.That(sessionArrayNode.OnReadUserRolePermissions, Is.Not.Null,
                 "OnReadUserRolePermissions should be wired on SessionDiagnosticsArray.");
 
-            manager.ForceDiagnosticsScan();
+            manager.Diagnostics.ForceDiagnosticsScan();
             Variant arrayValue = default;
             (result, arrayValue) = await sessionArrayNode.InvokeValueReadAsync(manager.SystemContext).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -849,7 +842,7 @@ VariableIds.Server_ServerDiagnostics_SessionsDiagnosticsSummary_SessionSecurityD
             Assert.That(sessionSecurityArrayNode.OnReadUserRolePermissions, Is.Not.Null,
                 "OnReadUserRolePermissions should be wired on SessionSecurityDiagnosticsArray.");
 
-            manager.ForceDiagnosticsScan();
+            manager.Diagnostics.ForceDiagnosticsScan();
             arrayValue = default;
             (result, arrayValue) = await sessionSecurityArrayNode.InvokeValueReadAsync(
                 manager.SystemContext).ConfigureAwait(false);
@@ -865,7 +858,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             Assert.That(subArrayNode.OnReadUserRolePermissions, Is.Not.Null,
                 "OnReadUserRolePermissions should be wired on SubscriptionDiagnosticsArray.");
 
-            manager.ForceDiagnosticsScan();
+            manager.Diagnostics.ForceDiagnosticsScan();
             arrayValue = default;
             (result, arrayValue) = await subArrayNode.InvokeValueReadAsync(manager.SystemContext).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -873,19 +866,19 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
         }
 
         [Test]
-        public async Task ReadUserRolePermissions_AdminAndSessionHandlingAsync()
+        public async Task ReadUserRolePermissionsAdminAndSessionHandlingAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
             static ServiceResult UpdateCallback(ISystemContext ctx, NodeState node, ref Variant value) => ServiceResult.Good;
 
             // 1. Create server and session diagnostics
-            await manager.CreateServerDiagnosticsAsync(
+            await manager.Diagnostics.CreateServerDiagnosticsAsync(
                 manager.SystemContext,
                 new ServerDiagnosticsSummaryDataType(),
                 UpdateCallback,
@@ -895,7 +888,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             var sessionDiag = new SessionDiagnosticsDataType { SessionName = "TestSession", SessionId = initialSessionId };
             var sessionSecDiag = new SessionSecurityDiagnosticsDataType { SessionId = initialSessionId };
 
-            NodeId sessionId = await manager.CreateSessionDiagnosticsAsync(
+            NodeId sessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
                 sessionDiag,
                 UpdateCallback,
@@ -1021,13 +1014,13 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
             static ServiceResult UpdateCallback(ISystemContext ctx, NodeState node, ref Variant value) => ServiceResult.Good;
 
-            NodeId sessionId = await manager.CreateSessionDiagnosticsAsync(
+            NodeId sessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
                 new SessionDiagnosticsDataType { SessionName = "Owner" },
                 UpdateCallback,
@@ -1039,7 +1032,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
                 SessionId = sessionId,
                 SubscriptionId = 1
             };
-            NodeId subscriptionId = await manager.CreateSubscriptionDiagnosticsAsync(
+            NodeId subscriptionId = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
                 subscriptionDiagnostics,
                 UpdateCallback).ConfigureAwait(false);
@@ -1069,7 +1062,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             Assert.That(permissions[0].Permissions, Is.Not.EqualTo((uint)PermissionType.None));
 
             NodeId newSessionId = new(2, 1);
-            manager.RelinkSubscriptionDiagnostics(subscriptionId, sessionId, newSessionId);
+            manager.Diagnostics.RelinkSubscriptionDiagnostics(subscriptionId, sessionId, newSessionId);
 
             permissions = default;
             subscriptionNode.OnReadUserRolePermissions!(
@@ -1093,16 +1086,16 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
         {
             SetupServerMock();
             var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, configuration, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, configuration, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             NodeId owner = restored ? NodeId.Null : new NodeId("former-owner", 1);
-            NodeId id = await manager.CreateSubscriptionDiagnosticsAsync(
+            NodeId id = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
                 new SubscriptionDiagnosticsDataType { SubscriptionId = 123, SessionId = owner },
                 static (_, _, ref _) => ServiceResult.Good).ConfigureAwait(false);
             if (!restored)
             {
-                manager.RelinkSubscriptionDiagnostics(id, owner, NodeId.Null);
+                manager.Diagnostics.RelinkSubscriptionDiagnostics(id, owner, NodeId.Null);
             }
             SubscriptionDiagnosticsState node = manager.FindPredefinedNode<SubscriptionDiagnosticsState>(id);
             using var operation = new OperationContext(
@@ -1130,12 +1123,12 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
         }
 
         [Test]
-        public async Task OnReadDiagnosticsArray_ExpectedBehaviorForDifferentTypesAsync()
+        public async Task OnReadDiagnosticsArrayExpectedBehaviorForDifferentTypesAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -1175,10 +1168,14 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
                 return ServiceResult.Good;
             }
 
-            await manager.CreateServerDiagnosticsAsync(manager.SystemContext, new ServerDiagnosticsSummaryDataType(), UpdateCallback, CancellationToken.None)
+            await manager.Diagnostics.CreateServerDiagnosticsAsync(
+                    manager.SystemContext,
+                    new ServerDiagnosticsSummaryDataType(),
+                    UpdateCallback,
+                    CancellationToken.None)
                 .ConfigureAwait(false);
 
-            NodeId sessionId = await manager.CreateSessionDiagnosticsAsync(
+            NodeId sessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
                 sessionDiag,
                 UpdateCallback,
@@ -1187,24 +1184,24 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
 
             subDiag.SessionId = sessionId;
 
-            NodeId subId = await manager.CreateSubscriptionDiagnosticsAsync(
+            NodeId subId = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
                 subDiag,
                 UpdateCallback).ConfigureAwait(false);
 
-            subDiag2.SessionId = await manager.CreateSessionDiagnosticsAsync(
+            subDiag2.SessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
                 sessionDiag2,
                 UpdateCallback,
                 sessionSecDiag2,
                 UpdateCallback).ConfigureAwait(false);
 
-            NodeId subId2 = await manager.CreateSubscriptionDiagnosticsAsync(
+            NodeId subId2 = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
                 subDiag2,
                 UpdateCallback).ConfigureAwait(false);
 
-            manager.ForceDiagnosticsScan();
+            manager.Diagnostics.ForceDiagnosticsScan();
 
             var adminIdentity = new UserIdentity("admin", []);
             var namespaces = new NamespaceTable();
@@ -1277,7 +1274,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
                 normalSessionMock.Object);
             var normalContext = new ServerSystemContext(m_serverMock.Object, normalOpContext);
 
-            manager.ForceDiagnosticsScan();
+            manager.Diagnostics.ForceDiagnosticsScan();
 
             arrayValue = default;
             (result, arrayValue) = await sessionArrayNode.InvokeValueReadAsync(normalContext).ConfigureAwait(false);
@@ -1288,7 +1285,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             normalSessionArray[0].TryGetValue(out SessionDiagnosticsDataType? normalSessionDiagObj);
             Assert.That(normalSessionDiagObj!.SessionName, Is.EqualTo("TestSession"));
 
-            manager.ForceDiagnosticsScan();
+            manager.Diagnostics.ForceDiagnosticsScan();
 
             arrayValue = default;
             (result, arrayValue) = await sessionSecurityArrayNode.InvokeValueReadAsync(normalContext).ConfigureAwait(false);
@@ -1299,7 +1296,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             normalSessionSecArray[0].TryGetValue(out SessionSecurityDiagnosticsDataType? normalSessionSecDiagObj);
             Assert.That(normalSessionSecDiagObj!.SessionId, Is.EqualTo(sessionId));
 
-            manager.ForceDiagnosticsScan();
+            manager.Diagnostics.ForceDiagnosticsScan();
 
             arrayValue = default;
             (result, arrayValue) = await subArrayNode.InvokeValueReadAsync(normalContext).ConfigureAwait(false);
@@ -1315,13 +1312,13 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
 
             // Test behavior when diagnostics are disabled
-            await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
+            await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
             (result, arrayValue) = await sessionArrayNode.InvokeValueReadAsync(adminContext).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
         }
 
         [Test]
-        public async Task MonitoredItemLifecycle_ChangesDiagnosticsMonitoring_And_SamplingAsync()
+        public async Task MonitoredItemLifecycleChangesDiagnosticsMonitoringAndSamplingAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
@@ -1331,7 +1328,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             m_serverMock.Setup(s => s.MonitoredItemQueueFactory)
                 .Returns(queueFactory);
 
-            using var manager = new DiagnosticsNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -1360,7 +1357,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
                 return ServiceResult.Good;
             }
 
-            await manager.CreateServerDiagnosticsAsync(
+            await manager.Diagnostics.CreateServerDiagnosticsAsync(
                 manager.SystemContext,
                 new ServerDiagnosticsSummaryDataType(),
                 UpdateCallback,
@@ -1399,7 +1396,7 @@ TimestampsToReturn.Both,
             Assert.That(monitoredItem, Is.Not.Null);
 
             // Push an update
-            manager.ForceDiagnosticsScan();
+            manager.Diagnostics.ForceDiagnosticsScan();
 
             // Wait for internal timer to call DoSample
             bool valueQueued = false;

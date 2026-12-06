@@ -956,7 +956,7 @@ namespace Opc.Ua.Server.Tests
                             update(Diagnostics);
                         }
                     });
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var diagnostics = new Mock<IServerDiagnostics>();
                 int nextSessionId = 0;
                 diagnostics.Setup(d => d.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
@@ -973,7 +973,13 @@ namespace Opc.Ua.Server.Tests
                         It.IsAny<CancellationToken>()))
                     .Callback<ServerSystemContext, NodeId, CancellationToken>((_, _, ct) => DeleteTokens.Add(ct))
                     .Returns(default(ValueTask));
-                Server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                var capabilities = new Mock<IServerCapabilitiesRegistry>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.Setup(m => m.Diagnostics).Returns(diagnostics.Object);
+                serverNodeManager.Setup(m => m.Capabilities).Returns(capabilities.Object);
+                Server.Setup(s => s.ServerNodeManager).Returns(serverNodeManager.Object);
+                Server.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
+                Server.Setup(s => s.Capabilities).Returns(capabilities.Object);
                 Server.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(Server.Object));
 
                 var configuration = new ApplicationConfiguration

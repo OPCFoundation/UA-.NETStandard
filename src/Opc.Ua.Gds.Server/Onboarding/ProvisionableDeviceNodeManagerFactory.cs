@@ -279,7 +279,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                             StatusCodes.BadConfigurationError, $"The required device node {nodeId} is missing.");
                     }
                 }
-                NodeState? resources = Server.DiagnosticsNodeManager.FindPredefinedNode<NodeState>(
+                NodeState? resources = Server.ServerNodeManager.FindPredefinedNode<NodeState>(
                     Ua.ObjectIds.Resources);
                 if (resources is null)
                 {

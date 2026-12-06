@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.OnRead(5, () =>
             {
                 harness.Denied = true;
-                harness.ConfigurationNodeManager.Raise(
+                harness.NamespaceMetadata.Raise(
                     m => m.DefaultPermissionsChanged += null, EventArgs.Empty);
             });
             await harness.StartAsync().ConfigureAwait(false);
@@ -385,7 +385,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public Harness()
             {
                 m_server = DeterministicServerMock.Create(out m_queueFactory);
-                m_server.SetupGet(s => s.ConfigurationNodeManager).Returns(ConfigurationNodeManager.Object);
+                m_server.SetupGet(s => s.NamespaceMetadata).Returns(NamespaceMetadata.Object);
 
                 var session = new Mock<ISession>();
                 session.SetupGet(s => s.Id).Returns(new NodeId(1));
@@ -446,7 +446,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }));
             }
 
-            public Mock<IConfigurationNodeManager> ConfigurationNodeManager { get; } = new();
+            public Mock<INamespaceMetadataService> NamespaceMetadata { get; } = new();
 
             public bool Denied
             {

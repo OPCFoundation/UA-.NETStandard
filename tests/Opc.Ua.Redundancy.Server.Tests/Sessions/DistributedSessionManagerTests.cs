@@ -579,7 +579,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 var endpoint = new EndpointDescription
                 {
                     EndpointUrl = "opc.tcp://localhost/shared-sessions",
-                    SecurityPolicyUri = PolicyA, SecurityMode = MessageSecurityMode.Sign,
+                    SecurityPolicyUri = PolicyA,
+                    SecurityMode = MessageSecurityMode.Sign,
                     ServerCertificate = m_serverCertificate.RawData.ToByteString(),
                     UserIdentityTokens =
                     [
@@ -1691,10 +1692,10 @@ namespace Opc.Ua.Server.Tests.Redundancy
             serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             serverMock.Setup(s => s.SubscriptionStore).Returns((ISubscriptionStore)null!);
 
-            var diagnosticsNodeManager = new Mock<IDiagnosticsNodeManager>();
+            var serverDiagnostics = new Mock<IServerDiagnostics>();
             if (initializeSucceeds)
             {
-                diagnosticsNodeManager
+                serverDiagnostics
                     .Setup(m => m.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
                         It.IsAny<SessionDiagnosticsDataType>(),
@@ -1709,7 +1710,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             }
             else
             {
-                diagnosticsNodeManager
+                serverDiagnostics
                     .Setup(m => m.CreateSessionDiagnosticsAsync(
                         It.IsAny<ServerSystemContext>(),
                         It.IsAny<SessionDiagnosticsDataType>(),
@@ -1723,7 +1724,13 @@ namespace Opc.Ua.Server.Tests.Redundancy
                                 new InvalidOperationException("diagnostics unavailable"))));
             }
 
-            serverMock.Setup(s => s.DiagnosticsNodeManager).Returns(diagnosticsNodeManager.Object);
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(m => m.Diagnostics).Returns(serverDiagnostics.Object);
+            serverNodeManager.Setup(m => m.Capabilities).Returns(capabilities.Object);
+            serverMock.Setup(s => s.ServerNodeManager).Returns(serverNodeManager.Object);
+            serverMock.Setup(s => s.Diagnostics).Returns(serverDiagnostics.Object);
+            serverMock.Setup(s => s.Capabilities).Returns(capabilities.Object);
             serverMock.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(serverMock.Object));
             return serverMock;
         }

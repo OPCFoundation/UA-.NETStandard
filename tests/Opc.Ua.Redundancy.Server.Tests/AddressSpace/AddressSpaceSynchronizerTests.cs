@@ -1613,7 +1613,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(value => value.TypeTree).Returns(new TypeTable(m_systemContext.NamespaceUris));
             var master = new Mock<IMasterNodeManager>();
             master.Setup(value => value.AsyncNodeManagers).Returns([]);
-            master.Setup(value => value.ConfigurationNodeManager).Returns(Mock.Of<IConfigurationNodeManager>());
+            server.Setup(value => value.NamespaceMetadata).Returns(Mock.Of<INamespaceMetadataService>());
             server.Setup(value => value.NodeManager).Returns(master.Object);
             server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             using var queueFactory = new MonitoredItemQueueFactory(telemetry);

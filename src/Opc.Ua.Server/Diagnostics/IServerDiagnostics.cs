@@ -18,9 +18,12 @@ namespace Opc.Ua.Server
         ref Variant value);
 
     /// <summary>
-    /// A node manager the diagnostic information exposed by the server.
+    /// The server, session and subscription diagnostics of OPC UA Part 5 §6.3.3-§6.3.6:
+    /// the ServerDiagnosticsSummary, the SessionsDiagnosticsSummary and the session,
+    /// session security and subscription diagnostics arrays and objects. Hosted by the
+    /// server node manager (<see cref="IServerNodeManager.Diagnostics"/>).
     /// </summary>
-    public interface IDiagnosticsNodeManager : IAsyncNodeManager, INodeIdFactory
+    public interface IServerDiagnostics
     {
         /// <summary>
         /// True if diagnostics are currently enabled.
@@ -28,31 +31,14 @@ namespace Opc.Ua.Server
         bool DiagnosticsEnabled { get; }
 
         /// <summary>
-        /// Adds an aggregate function to the server capabilities object.
+        /// Sets the flag controlling whether diagnostics is enabled for the server.
         /// </summary>
-        ValueTask AddAggregateFunctionAsync(
-            NodeId aggregateId,
-            string aggregateName,
-            bool isHistorical,
-            CancellationToken cancellationToken = default);
+        ValueTask SetDiagnosticsEnabledAsync(ServerSystemContext context, bool enabled, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Adds a modelling rule to the server capabilities object.
+        /// Force out of band diagnostics update after a change of diagnostics variables.
         /// </summary>
-        ValueTask AddModellingRuleAsync(NodeId modellingRuleId, string modellingRuleName, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Publishes the supported conformance units to
-        /// <c>Server/ServerCapabilities/ConformanceUnits</c> and merges the
-        /// enabled server profiles into <c>Server/ServerCapabilities/ServerProfileArray</c>
-        /// (per OPC UA Part 7). Profiles present before the first call (e.g. from
-        /// configuration) are preserved; the merged profiles of an earlier call
-        /// are replaced, so a profile left out is withdrawn.
-        /// </summary>
-        ValueTask PublishConformanceUnitsAsync(
-            ArrayOf<QualifiedName> conformanceUnits,
-            ArrayOf<string> serverProfiles,
-            CancellationToken cancellationToken = default);
+        void ForceDiagnosticsScan();
 
         /// <summary>
         /// Creates the diagnostics node for the server.
@@ -99,36 +85,5 @@ namespace Opc.Ua.Server
         /// Delete the diagnostics node for a subscription.
         /// </summary>
         ValueTask DeleteSubscriptionDiagnosticsAsync(ServerSystemContext systemContext, NodeId nodeId, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Finds the specified and checks if it is of the expected type.
-        /// </summary>
-        /// <typeparam name="T">Type of node state</typeparam>
-        /// <returns>Returns null if not found or not of the correct type.</returns>
-        T FindPredefinedNode<T>(NodeId nodeId) where T : NodeState;
-
-        /// <summary>
-        /// Force out of band diagnostics update after a change of diagnostics variables.
-        /// </summary>
-        void ForceDiagnosticsScan();
-
-        /// <summary>
-        /// Gets the default history capabilities object.
-        /// </summary>
-        ValueTask<HistoryServerCapabilitiesState> GetDefaultHistoryCapabilitiesAsync(CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Sets the flag controlling whether diagnostics is enabled for the server.
-        /// </summary>
-        ValueTask SetDiagnosticsEnabledAsync(ServerSystemContext context, bool enabled, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Updates the Server object EventNotifier based on history capabilities.
-        /// </summary>
-        /// <remarks>
-        /// This method can be overridden to customize the Server EventNotifier based on
-        /// history capabilities settings.
-        /// </remarks>
-        ValueTask UpdateServerEventNotifierAsync(CancellationToken cancellationToken = default);
     }
 }

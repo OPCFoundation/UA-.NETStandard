@@ -134,7 +134,7 @@ namespace Quickstarts.ReferenceServer
             {
                 m_historyInitialization ??= EnableHistoryArchivingAsync(cancellationToken);
                 await m_historyInitialization.ConfigureAwait(false);
-                await Server.DiagnosticsNodeManager.UpdateServerEventNotifierAsync(cancellationToken)
+                await Server.Capabilities.UpdateServerEventNotifierAsync(cancellationToken)
                     .ConfigureAwait(false);
             }
             finally

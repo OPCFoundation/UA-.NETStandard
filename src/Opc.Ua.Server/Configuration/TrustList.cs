@@ -484,7 +484,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Closes every open read/write handle of this TrustList owned by
         /// <paramref name="sessionId"/>. Called by
-        /// <see cref="ConfigurationNodeManager.SessionClosingAsync"/> so an
+        /// <see cref="ServerNodeManager.SessionClosingAsync"/> so an
         /// abandoned Session does not leave the TrustList permanently
         /// open for writing.
         /// </summary>
@@ -505,7 +505,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Closes an open handle whose owning Session no longer exists (or
         /// is closing) before another Session operates on the TrustList.
-        /// Only <see cref="ConfigurationNodeManager"/> releases handles when a
+        /// Only <see cref="ServerConfigurationService"/> releases handles when a
         /// Session closes; every other host (e.g. the GDS certificate group
         /// TrustLists) relies on this check so an abandoned write open does
         /// not lock the TrustList until the server restarts. A context that

@@ -125,10 +125,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 factory.Object), timeout.Token).ConfigureAwait(false)).Registrations[0]);
             NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
             NodeManagerGeneration application = generations.GetOrCreate(manager.Object);
-            NodeManagerGeneration core = generations.GetOrCreate(
-                server.NodeManager.CoreNodeManager!);
             NodeManagerGeneration configuration = generations.GetOrCreate(
-                server.NodeManager.ConfigurationNodeManager!);
+                server.NodeManager.ServerNodeManager!);
             try
             {
                 Exception? observed = await Assert.CatchAsync<Exception>(
@@ -138,7 +136,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(observed!.ToString(), Does.Contain(failure.Message));
                 Assert.That(m_server.CurrentInstance, Is.SameAs(server));
                 Assert.That(application.Gate.State, Is.Not.EqualTo(NodeManagerGenerationState.Live));
-                Assert.That(core.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
                 Assert.That(configuration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
                 manager.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
                 disposable.Verify(value => value.Dispose(), Times.Once);
@@ -252,10 +249,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
             NodeManagerGeneration preparedGeneration = generations.GetOrCreate(prepared.Object);
             NodeManagerGeneration retryingGeneration = generations.GetOrCreate(retrying.Object);
-            NodeManagerGeneration coreGeneration = generations.GetOrCreate(
-                server.NodeManager.CoreNodeManager!);
             NodeManagerGeneration configurationGeneration = generations.GetOrCreate(
-                server.NodeManager.ConfigurationNodeManager!);
+                server.NodeManager.ServerNodeManager!);
             try
             {
                 AggregateException? observed = await Assert.ThrowsAsync<AggregateException>(
@@ -265,7 +260,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(observed!.Flatten().InnerExceptions, Has.Exactly(1).SameAs(failure));
                 Assert.That(preparedGeneration.Gate.State, Is.Not.EqualTo(NodeManagerGenerationState.Live));
                 Assert.That(retryingGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
-                Assert.That(coreGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
                 Assert.That(configurationGeneration.Gate.State, Is.EqualTo(NodeManagerGenerationState.Live));
                 prepared.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
                 preparedDisposable.Verify(value => value.Dispose(), Times.Once);
@@ -278,7 +272,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await m_server.ShutdownInternalsAsync(timeout.Token).ConfigureAwait(false);
 
                 Assert.That(retryingGeneration.Gate.State, Is.Not.EqualTo(NodeManagerGenerationState.Live));
-                Assert.That(coreGeneration.Gate.State, Is.Not.EqualTo(NodeManagerGenerationState.Live));
                 Assert.That(configurationGeneration.Gate.State, Is.Not.EqualTo(NodeManagerGenerationState.Live));
                 retrying.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
                 retryingDisposable.Verify(value => value.Dispose(), Times.Once);

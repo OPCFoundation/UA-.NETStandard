@@ -135,7 +135,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         }
 
         [Test]
-        public async Task RequestUsesConfigurationNodeManagerWhenAdminValidatorIsNotConfiguredAsync()
+        public async Task RequestUsesServerConfigurationWhenAdminValidatorIsNotConfiguredAsync()
         {
             using LoadedDiagnosticsServer loaded = await CreateLoadedServerAsync().ConfigureAwait(false);
             RequestServerStateChangeStartupTask task = new(new RequestServerStateChangeOptions());
@@ -156,7 +156,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 .ConfigureAwait(false)).ServiceResult;
 
             Assert.That(result, Is.EqualTo(ServiceResult.Good));
-            loaded.ConfigurationNodeManager.Verify(
+            loaded.ServerConfiguration.Verify(
                 manager => manager.HasApplicationSecureAdminAccess(It.IsAny<ISystemContext>()),
                 Times.Once);
         }
@@ -694,29 +694,23 @@ namespace Opc.Ua.Server.Tests.Redundancy
             };
 
             var server = new Mock<IServerInternal>();
-            var coreNodeManager = new Mock<ICoreNodeManager>();
-            coreNodeManager.Setup(m => m.ImportNodesAsync(
-                It.IsAny<ISystemContext>(),
-                It.IsAny<IList<NodeState>>(),
-                It.IsAny<bool>(),
-                It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask());
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager.Setup(m => m.RemoveReferencesAsync(
                 It.IsAny<List<LocalReference>>(),
                 It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
-            var configurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var serverConfiguration = new Mock<IServerConfigurationService>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(m => m.ServerConfiguration).Returns(serverConfiguration.Object);
 
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);
             server.Setup(s => s.ServerUris).Returns(serverUris);
             server.Setup(s => s.TypeTree).Returns(typeTree);
             server.Setup(s => s.MessageContext).Returns(messageContext);
-            server.Setup(s => s.CoreNodeManager).Returns(coreNodeManager.Object);
             server.Setup(s => s.NodeManager).Returns(masterNodeManager.Object);
             server.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
-            server.Setup(s => s.ConfigurationNodeManager).Returns(configurationNodeManager.Object);
+            server.Setup(s => s.ServerConfiguration).Returns(serverConfiguration.Object);
 
             var context = new ServerSystemContext(server.Object);
             server.Setup(s => s.DefaultSystemContext).Returns(context);
@@ -725,7 +719,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             {
                 ServerConfiguration = new ServerConfiguration()
             };
-            var manager = new DiagnosticsNodeManager(server.Object, configuration, NullLogger.Instance);
+            var manager = new ServerNodeManager(server.Object, configuration, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             server.Setup(s => s.ServerObject).Returns(serverObject);
@@ -752,26 +746,28 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     return status.Value.State;
                 }
             });
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(manager);
-            server.Setup(s => s.FindNodeManagers<IConfigurationNodeManager>())
-                .Returns([configurationNodeManager.Object]);
+            server.Setup(s => s.ServerNodeManager).Returns(manager);
+            server.Setup(s => s.Diagnostics).Returns(manager.Diagnostics);
+            server.Setup(s => s.Capabilities).Returns(manager.Capabilities);
+            server.Setup(s => s.FindNodeManagers<IServerNodeManager>())
+                .Returns([serverNodeManager.Object]);
             server.Setup(s => s.FindPredefinedNode<RequestServerStateChangeMethodState>(
                 It.IsAny<NodeId>()))
                 .Returns((NodeId nodeId) => manager.FindPredefinedNode<RequestServerStateChangeMethodState>(nodeId));
-            return new LoadedDiagnosticsServer(server, manager, configurationNodeManager, status);
+            return new LoadedDiagnosticsServer(server, manager, serverConfiguration, status);
         }
 
         private sealed class LoadedDiagnosticsServer : IDisposable
         {
             public LoadedDiagnosticsServer(
                 Mock<IServerInternal> server,
-                DiagnosticsNodeManager manager,
-                Mock<IConfigurationNodeManager> configurationNodeManager,
+                ServerNodeManager manager,
+                Mock<IServerConfigurationService> serverConfiguration,
                 ServerStatusValue status)
             {
                 Server = server;
                 Manager = manager;
-                ConfigurationNodeManager = configurationNodeManager;
+                ServerConfiguration = serverConfiguration;
                 Status = status;
             }
 
@@ -781,9 +777,9 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             public ServerStatusState StatusVariable => Status.Variable;
 
-            public DiagnosticsNodeManager Manager { get; }
+            public ServerNodeManager Manager { get; }
 
-            public Mock<IConfigurationNodeManager> ConfigurationNodeManager { get; }
+            public Mock<IServerConfigurationService> ServerConfiguration { get; }
 
             public void Dispose()
             {

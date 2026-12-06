@@ -22,7 +22,7 @@ namespace Opc.Ua.Server.Tests
     /// <c>ServerState</c> = Shutdown never disturbs another test.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
     [Parallelizable(ParallelScope.None)]
     public sealed class ServerConfigurationResetTests
@@ -46,7 +46,7 @@ namespace Opc.Ua.Server.Tests
                         _ => null
                     }
                 };
-                using ConfigurationNodeManager manager = await CreateManagerAsync(
+                using ServerNodeManager manager = await CreateManagerAsync(
                     fixture, serverInternal,
                     new ServerConfigurationOptions
                     {
@@ -74,14 +74,14 @@ namespace Opc.Ua.Server.Tests
                 // The reset only runs after the response, and the server has
                 // advertised the pending shutdown by the time it runs.
                 Assert.That(serverInternal.CurrentState, Is.EqualTo(ServerState.Shutdown));
-                Task pending = manager.DrainPendingResetAsync();
+                Task pending = manager.ServerConfiguration!.DrainPendingResetAsync();
                 result = await reset.InvokeOnCallAsync(
                     CreateAdminContextForSession(new NodeId(1, 1)),
                     node.NodeId,
                     [],
                     []).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result), Is.True);
-                Assert.That(manager.DrainPendingResetAsync(), Is.SameAs(pending));
+                Assert.That(manager.ServerConfiguration!.DrainPendingResetAsync(), Is.SameAs(pending));
                 provider.Release();
 
                 using (var drainTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
@@ -89,11 +89,11 @@ namespace Opc.Ua.Server.Tests
                     if (outcome == 1)
                     {
                         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                            await manager.DrainPendingResetAsync(drainTimeout.Token).ConfigureAwait(false));
+                            await manager.ServerConfiguration!.DrainPendingResetAsync(drainTimeout.Token).ConfigureAwait(false));
                     }
                     else
                     {
-                        await manager.DrainPendingResetAsync(drainTimeout.Token).ConfigureAwait(false);
+                        await manager.ServerConfiguration!.DrainPendingResetAsync(drainTimeout.Token).ConfigureAwait(false);
                     }
                 }
                 Assert.That(provider.InvocationCount, Is.EqualTo(1));
@@ -110,7 +110,7 @@ namespace Opc.Ua.Server.Tests
                 if (outcome == 1)
                 {
                     await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                        await manager.DrainPendingResetAsync().ConfigureAwait(false));
+                        await manager.ServerConfiguration!.DrainPendingResetAsync().ConfigureAwait(false));
                 }
 
                 manager.Dispose();
@@ -134,7 +134,7 @@ namespace Opc.Ua.Server.Tests
             {
                 IServerInternal serverInternal = server.CurrentInstance;
                 var provider = new FakeResetProvider();
-                using ConfigurationNodeManager manager = await CreateManagerAsync(
+                using ServerNodeManager manager = await CreateManagerAsync(
                     fixture, serverInternal,
                     new ServerConfigurationOptions
                     {
@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests
                     manager.Dispose();
                 }
                 provider.Release();
-                await manager.DrainPendingResetAsync().WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                await manager.ServerConfiguration!.DrainPendingResetAsync().WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
 
                 serverInternal.UpdateServerStatus(status =>
                 {
@@ -196,7 +196,7 @@ namespace Opc.Ua.Server.Tests
             {
                 IServerInternal serverInternal = server.CurrentInstance;
                 var provider = new FakeResetProvider();
-                ConfigurationNodeManager manager = await CreateManagerAsync(
+                ServerNodeManager manager = await CreateManagerAsync(
                     fixture, serverInternal,
                     new ServerConfigurationOptions
                     {
@@ -222,7 +222,7 @@ namespace Opc.Ua.Server.Tests
 
                 using (var drainTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 {
-                    await manager.DrainPendingResetAsync(drainTimeout.Token).ConfigureAwait(false);
+                    await manager.ServerConfiguration!.DrainPendingResetAsync(drainTimeout.Token).ConfigureAwait(false);
                 }
 
                 Assert.That(provider.InvocationCount, Is.Zero,
@@ -234,27 +234,30 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        private static async Task<ConfigurationNodeManager> CreateManagerAsync(
+        private static async Task<ServerNodeManager> CreateManagerAsync(
             ServerFixture<StandardServer> fixture,
             IServerInternal serverInternal,
             ServerConfigurationOptions options)
         {
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            var manager = new ConfigurationNodeManager(
+            var manager = new ServerNodeManager(
                 serverInternal,
                 fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                serverInternal.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,
-                coordinator,
-                pendingKeyStore: null,
-                keyGenerator: null,
-                trustListEffectHandler: null,
-                serverConfigurationOptions: options);
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies
+                {
+                    Coordinator = coordinator,
+                    Options = options
+                });
 
             IDictionary<NodeId, IList<IReference>> externalReferences =
                 new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalReferences, CancellationToken.None).ConfigureAwait(false);
-            manager.CreateServerConfiguration(serverInternal.DefaultSystemContext, fixture.Config);
+            await manager.ServerConfiguration!.CreateServerConfigurationAsync(
+                serverInternal.DefaultSystemContext,
+                fixture.Config).ConfigureAwait(false);
             return manager;
         }
 

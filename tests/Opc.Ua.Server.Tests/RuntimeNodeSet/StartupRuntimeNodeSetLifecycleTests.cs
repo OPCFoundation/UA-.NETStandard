@@ -274,12 +274,6 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                             registration.NodeManager,
                             master.AsyncNodeManagers[0])),
                     Is.Null);
-                Assert.That(
-                    registrations.Find(registration =>
-                        ReferenceEquals(
-                            registration.NodeManager,
-                            master.AsyncNodeManagers[1])),
-                    Is.Null);
             });
 
             Assert.That(await ReadPrimaryValueAsync().ConfigureAwait(false), Is.EqualTo(1));

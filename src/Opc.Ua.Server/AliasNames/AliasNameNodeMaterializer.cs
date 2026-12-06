@@ -12,7 +12,7 @@ namespace Opc.Ua.Server.AliasNames
     /// <summary>
     /// The node-manager capabilities the
     /// <see cref="AliasNameNodeMaterializer"/> needs from its host. Both
-    /// <c>DiagnosticsNodeManager</c> (which owns the standard well-known
+    /// <c>ServerNodeManager</c> (which owns the standard well-known
     /// Part 17 nodes) and <see cref="AliasNameNodeManager"/> (which owns an
     /// application namespace) implement this over their
     /// <c>AsyncCustomNodeManager</c> surface, so the descriptor walk,
@@ -793,7 +793,7 @@ namespace Opc.Ua.Server.AliasNames
         /// <summary>
         /// Points a category's mandatory <c>FindAlias</c> method at the
         /// supplied registry. Shared by the standard well-known categories
-        /// (wired at startup by <c>DiagnosticsNodeManager</c>) and by the
+        /// (wired at startup by <c>ServerNodeManager</c>) and by the
         /// categories materialized from a store's descriptor tree.
         /// </summary>
         internal static void WireFindAlias(

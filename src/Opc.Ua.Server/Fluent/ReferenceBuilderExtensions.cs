@@ -80,7 +80,7 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <remarks>
         /// When the parent is owned by another node manager (e.g. the
-        /// Objects folder managed by the CoreNodeManager), the matching
+        /// Objects folder managed by the server node manager), the matching
         /// forward reference is published automatically at the end of
         /// <c>Configure</c> by the
         /// <c>FluentNodeManagerBase.CompleteConfigureAsync</c> pass —
@@ -102,7 +102,7 @@ namespace Opc.Ua.Server.Fluent
         /// reference to <see cref="ObjectIds.ObjectsFolder"/>. Shorthand
         /// for <c>OrganizedBy(ObjectIds.ObjectsFolder)</c>; see
         /// <see cref="OrganizedBy(INodeBuilder, NodeId)"/> for how the
-        /// forward edge reaches the CoreNodeManager.
+        /// forward edge reaches the server node manager.
         /// </summary>
         /// <param name="builder">The owning node builder.</param>
         /// <returns>The same builder, for chaining.</returns>

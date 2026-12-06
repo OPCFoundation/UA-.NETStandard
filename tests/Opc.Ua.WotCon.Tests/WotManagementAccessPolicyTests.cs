@@ -401,8 +401,8 @@ namespace Opc.Ua.WotCon.Tests
                 MockServer.Setup(s => s.MonitoredItemQueueFactory).Returns(m_monitoredItemQueueFactory);
 
                 var mockMaster = new Mock<IMasterNodeManager>();
-                var mockConfig = new Mock<IConfigurationNodeManager>();
-                mockMaster.Setup(m => m.ConfigurationNodeManager).Returns(mockConfig.Object);
+                var mockMetadata = new Mock<INamespaceMetadataService>();
+                MockServer.Setup(s => s.NamespaceMetadata).Returns(mockMetadata.Object);
                 MockServer.Setup(s => s.NodeManager).Returns(mockMaster.Object);
 
                 var serverSystemContext = new ServerSystemContext(MockServer.Object);

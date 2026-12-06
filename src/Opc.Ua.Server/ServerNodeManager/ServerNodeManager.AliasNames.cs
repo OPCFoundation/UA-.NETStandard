@@ -12,7 +12,7 @@ namespace Opc.Ua.Server
 {
     /// <summary>
     /// OPC UA Part 17 (Alias Names) integration for the standard
-    /// well-known nodes loaded by <c>DiagnosticsNodeManager</c> from
+    /// well-known nodes loaded by <see cref="ServerNodeManager"/> from
     /// <c>Opc.Ua.NodeSet2.xml</c>.
     /// </summary>
     /// <remarks>
@@ -40,7 +40,7 @@ namespace Opc.Ua.Server
     /// namespaces — for every category whose store descriptor declares the
     /// matching <see cref="AliasNameCapabilities"/>.
     /// </remarks>
-    public partial class DiagnosticsNodeManager : IAliasNameMaterializerHost
+    public partial class ServerNodeManager : IAliasNameMaterializerHost
     {
         /// <summary>
         /// Resolves the server's <see cref="IAliasNameStoreRegistry"/>
@@ -195,7 +195,7 @@ namespace Opc.Ua.Server
                 return;
             }
             m_aliasRefresh = new AliasNameRefreshCoordinator(
-                nameof(DiagnosticsNodeManager), Server.Telemetry, RefreshRegisteredAliasesAsync);
+                nameof(ServerNodeManager), Server.Telemetry, RefreshRegisteredAliasesAsync);
             m_aliasRefresh.RequestRefresh();
         }
 
@@ -250,7 +250,7 @@ namespace Opc.Ua.Server
         /// Invoked from <c>Dispose(bool)</c> so the registry — which
         /// outlives this manager when other node managers share the same
         /// server — does not hold a stale reference into the disposed
-        /// <see cref="DiagnosticsNodeManager"/>.
+        /// <see cref="ServerNodeManager"/>.
         /// </summary>
         private void UnwireStandardAliasMethods()
         {

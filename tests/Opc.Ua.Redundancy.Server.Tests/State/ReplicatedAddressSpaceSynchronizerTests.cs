@@ -984,20 +984,17 @@ namespace Opc.Ua.Redundancy.Server.Tests
                 server.Setup(value => value.Factory).Returns(EncodeableFactory.Create());
                 server.Setup(value => value.TypeTree).Returns(new TypeTable(namespaces));
                 server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-                var configurationManager = new Mock<IConfigurationNodeManager>();
-                configurationManager.Setup(value => value.NamespaceUris).Returns(Array.Empty<string>());
-                var coreManager = new Mock<ICoreNodeManager>();
+                var serverManager = new Mock<IServerNodeManager>();
+                serverManager.Setup(value => value.NamespaceUris).Returns(Array.Empty<string>());
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(configurationManager.Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(coreManager.Object);
+                factory.Setup(value => value.CreateServerNodeManager()).Returns(serverManager.Object);
                 server.Setup(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 var nodeManager = new AuthorizationNodeManager(server.Object);
 #pragma warning disable CS0618 // Standalone fixture; TODO: replace when the compatibility constructor is removed.
                 m_dispatcher = new MasterNodeManager(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null,
-                    [nodeManager]);
+                    nodeManager);
 #pragma warning restore CS0618
                 server.Setup(value => value.NodeManager).Returns(m_dispatcher);
                 Space = ((ILocalAddressSpaceSource)nodeManager).CreateLocalAddressSpace();

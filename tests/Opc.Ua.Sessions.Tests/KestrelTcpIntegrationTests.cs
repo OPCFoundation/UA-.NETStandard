@@ -58,7 +58,7 @@ namespace Opc.Ua.Sessions.Tests
         /// <summary>
         /// <see cref="KestrelTcpTransportListener"/> implements the
         /// optional cert-rotation capability so
-        /// <c>ConfigurationNodeManager.ApplyChanges</c> can drive
+        /// <c>ServerConfigurationService.ApplyChanges</c> can drive
         /// SecureChannel cleanup when the application cert changes
         /// (matches the raw-socket TcpTransportListener contract).
         /// </summary>

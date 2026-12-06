@@ -302,10 +302,10 @@ namespace Opc.Ua.Server.Tests
 
                 m_server = new Mock<IServerInternal>();
                 m_session = new Mock<ISession>();
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var diagnostics = new Mock<IServerDiagnostics>();
                 m_nodeManager = new Mock<IMasterNodeManager>();
                 m_server.Setup(s => s.Telemetry).Returns(m_telemetry);
-                m_server.Setup(s => s.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                m_server.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
                 m_server.Setup(s => s.NodeManager).Returns(m_nodeManager.Object);
                 m_server.Setup(s => s.MonitoredItemQueueFactory).Returns(m_queueFactory);
                 var namespaceUris = new NamespaceTable();

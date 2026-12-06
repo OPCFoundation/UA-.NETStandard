@@ -31,7 +31,7 @@ namespace Opc.Ua.Server.Tests
             server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             server.Setup(s => s.MessageContext).Returns(ServiceMessageContext.CreateEmpty(telemetry));
             server.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-            m_diagnostics = new Mock<IDiagnosticsNodeManager>();
+            m_diagnostics = new Mock<IServerDiagnostics>();
             uint nextSessionId = 0;
             m_diagnostics.Setup(d => d.CreateSessionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
@@ -41,7 +41,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<DiagnosticsUpdateHandler>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<NodeId>(new NodeId(++nextSessionId, 1)));
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(m_diagnostics.Object);
+            server.Setup(s => s.Diagnostics).Returns(m_diagnostics.Object);
             m_manager = new BindingSessionManager(server.Object, m_certificate, m_clock);
             server.Setup(s => s.SessionManager).Returns(m_manager);
             server.Setup(s => s.CloseSessionAsync(
@@ -1008,7 +1008,7 @@ namespace Opc.Ua.Server.Tests
         private Certificate m_certificate = null!;
         private CallbackTimeProvider m_clock = null!;
         private BindingSessionManager m_manager = null!;
-        private Mock<IDiagnosticsNodeManager> m_diagnostics = null!;
+        private Mock<IServerDiagnostics> m_diagnostics = null!;
 
         private sealed class CallbackTimeProvider : TimeProvider
         {

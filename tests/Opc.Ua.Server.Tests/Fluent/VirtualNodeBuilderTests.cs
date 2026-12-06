@@ -1778,13 +1778,11 @@ namespace Opc.Ua.Server.Tests.Fluent
             IAsyncNodeManager? externalManager = null)
         {
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(new Mock<IConfigurationNodeManager>().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(new Mock<ICoreNodeManager>().Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(new Mock<IServerNodeManager>().Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var master = new MasterNodeManager(server.Object,
-                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, null,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 externalManager == null ? [manager] : [manager, externalManager]);
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;

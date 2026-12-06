@@ -77,7 +77,7 @@ namespace Opc.Ua.Gds.Server
             // The ManagedApplications folder and its
             // ApplicationConfigurationFolderType are defined in the
             // base UA nodeset (StandardTypes.xml). They're loaded
-            // by the core node manager. This stub node manager does
+            // by the server node manager. This stub node manager does
             // not contribute additional predefined nodes.
             return new ValueTask<NodeStateCollection>([]);
         }
@@ -190,7 +190,7 @@ namespace Opc.Ua.Gds.Server
             CancellationToken cancellationToken = default)
         {
             // The ManagedApplications folder is defined in the base
-            // UA nodeset and loaded by the core node manager. We don't
+            // UA nodeset and loaded by the server node manager. We don't
             // contribute additional predefined nodes here.
             return new ValueTask<NodeStateCollection>([]);
         }
@@ -272,7 +272,7 @@ namespace Opc.Ua.Gds.Server
 
             // Wire an Organizes reference from the ManagedApplications
             // folder to this node via the external-references dictionary
-            // (the folder is owned by the core node manager).
+            // (the folder is owned by the server node manager).
             if (!externalReferences.TryGetValue(ManagedApplicationsFolderId, out IList<IReference>? refs))
             {
                 refs = [];

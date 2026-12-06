@@ -2054,7 +2054,7 @@ namespace Opc.Ua.SourceGeneration
             // Optional Object descendants' own Variable/Method children are
             // still gated transitively (e.g. OperationLimits.MaxNodesPerRead
             // is suppressed and the SDK programmatically adds it back via
-            // <see cref="Opc.Ua.Server.Diagnostics.DiagnosticsNodeManager.
+            // <see cref="Opc.Ua.Server.ServerNodeManager.
             // AddOperationLimitsSdkOptionalChildren"/>).
             //
             // For TYPE-LEVEL promotions (e.g. AnalogItemType promoting EURange

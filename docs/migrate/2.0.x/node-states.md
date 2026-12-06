@@ -1,6 +1,6 @@
 # Node States and INodeCache
 
-> **When to read this:** Read this when migrating custom NodeManagers, core / diagnostics / configuration manager interfaces, master-manager services, service or transfer overrides, synchronous adapters, `NodeState` clone / read / write helpers (`Clone` -> `CreateCopy`, removed `BaseVariableState` helpers), the new `INodeManager3` role-permission hooks, `OnAfterCreate(CancellationToken)`, predefined-node processing, generics on `BaseVariableState` / `BaseVariableTypeState`, code that took `lock (node)` on a `NodeState` or used `CoreNodeManager.DataLock` or `NodeBrowser.DataLock`, or `INodeCache.InvalidateNode`.
+> **When to read this:** Read this when migrating custom NodeManagers, the removed core / diagnostics / configuration managers (now `ServerNodeManager` and its typed services), master-manager services, service or transfer overrides, synchronous adapters, `NodeState` clone / read / write helpers (`Clone` -> `CreateCopy`, removed `BaseVariableState` helpers), the new `INodeManager3` role-permission hooks, `OnAfterCreate(CancellationToken)`, predefined-node processing, generics on `BaseVariableState` / `BaseVariableTypeState`, code that took `lock (node)` on a `NodeState` or used `CoreNodeManager.DataLock` or `NodeBrowser.DataLock`, or `INodeCache.InvalidateNode`.
 
 ## Contents
 
@@ -358,70 +358,85 @@ previously compiled 1.5.378 subclasses has not been qualified.
 
 #### Core, diagnostics and configuration managers
 
-`ICoreNodeManager`, `IDiagnosticsNodeManager`, and
-`IConfigurationNodeManager` now extend `IAsyncNodeManager`. Direct
-implementations must provide its async service members as well as the
-specialized interface members. Several synchronous methods from 1.5.378 have
-async replacements:
+`CoreNodeManager`, `DiagnosticsNodeManager` and `ConfigurationNodeManager`,
+and their interfaces `ICoreNodeManager`, `IDiagnosticsNodeManager` and
+`IConfigurationNodeManager`, are removed. The default address space is served
+by the `MasterNodeManager` plus one system manager, `ServerNodeManager`
+(`IServerNodeManager : IAsyncNodeManager, INodeIdFactory`), which owns
+namespace 0 and the server's diagnostics namespace. `ServerNodeManager`
+derives from `AsyncCustomNodeManager`. The features the three managers used
+to implement are typed services hosted by it; the services are not node
+managers:
 
-| Interface | 1.5.378 method | Current method |
+| Service interface | Members | Reached through |
 | --- | --- | --- |
-| `ICoreNodeManager` | `ImportNodes` | `ImportNodesAsync` |
-| `IConfigurationNodeManager` | `CreateNamespaceMetadataState` | `CreateNamespaceMetadataStateAsync` |
-| `IConfigurationNodeManager` | `GetNamespaceMetadataState` | `GetNamespaceMetadataStateAsync` |
-| `IDiagnosticsNodeManager` | `AddAggregateFunction`, `AddModellingRule` | Append `Async` |
-| `IDiagnosticsNodeManager` | `CreateServerDiagnostics`, `CreateSessionDiagnostics` | Append `Async` |
-| `IDiagnosticsNodeManager` | `CreateSubscriptionDiagnostics` | Append `Async` |
-| `IDiagnosticsNodeManager` | `DeleteSessionDiagnostics`, `DeleteSubscriptionDiagnostics` | Append `Async` |
-| `IDiagnosticsNodeManager` | `GetDefaultHistoryCapabilities`, `SetDiagnosticsEnabled` | Append `Async` |
-| `IDiagnosticsNodeManager` | `UpdateServerEventNotifier` | Append `Async` |
+| `IServerDiagnostics` | `DiagnosticsEnabled`, `SetDiagnosticsEnabledAsync`, `ForceDiagnosticsScan`, `CreateServerDiagnosticsAsync`, `CreateSessionDiagnosticsAsync`, `CreateSubscriptionDiagnosticsAsync`, `DeleteSessionDiagnosticsAsync`, `DeleteSubscriptionDiagnosticsAsync` | `IServerNodeManager.Diagnostics`, `IServerInternal.Diagnostics` |
+| `IServerCapabilitiesRegistry` | `AddAggregateFunctionAsync`, `AddModellingRuleAsync`, `PublishConformanceUnitsAsync`, `GetDefaultHistoryCapabilitiesAsync`, `UpdateServerEventNotifierAsync` | `IServerNodeManager.Capabilities`, `IServerInternal.Capabilities` |
+| `IServerConfigurationService` | `CreateServerConfigurationAsync`, `RecoverConfigurationFileUpdateAsync`, `BindKeyCredentialPushAsync`, `HasApplicationSecureAdminAccess`, `StartAlarmMonitoring`, `StopAlarmMonitoring`, `ApplyChangesGracePeriod`, `DrainPendingApplyChangesAsync` | `IServerNodeManager.ServerConfiguration`, `IServerInternal.ServerConfiguration` (null without push configuration) |
+| `INamespaceMetadataService` | `DefaultPermissionsChanged`, `CreateNamespaceMetadataStateAsync`, `GetNamespaceMetadataStateAsync` | `IServerNodeManager.NamespaceMetadata`, `IServerInternal.NamespaceMetadata` |
 
-These replacements return `ValueTask` or `ValueTask<T>` and accept an optional
-`CancellationToken`. Await them and propagate cancellation through your async
-call chain. `GetNamespaceMetadataStateAsync` can return null when no metadata
-node is found. The interfaces also declare new members, including
-`PublishConformanceUnitsAsync` on `IDiagnosticsNodeManager` and
-`DefaultPermissionsChanged` and `DrainPendingApplyChangesAsync` on
-`IConfigurationNodeManager`; review the interface definitions when updating a
-direct implementation.
+Map 1.5.378 and earlier 2.0 code as follows:
 
-The three `IMasterNodeManager` properties also return interfaces rather than
-the concrete manager classes:
-
-| Property | Current return type |
+| 1.5.378 / earlier 2.0 | Current |
 | --- | --- |
-| `CoreNodeManager` | `ICoreNodeManager?` |
-| `DiagnosticsNodeManager` | `IDiagnosticsNodeManager?` |
-| `ConfigurationNodeManager` | `IConfigurationNodeManager?` |
+| `ICoreNodeManager.ImportNodes` / `ImportNodesAsync` | removed; `ServerNodeManager` already owns every namespace 0 node. Add references through `MasterNodeManager.AddReferencesAsync` and nodes through the owning manager's `AddPredefinedNodeAsync` |
+| `IConfigurationNodeManager.CreateNamespaceMetadataState`, `GetNamespaceMetadataState` | `INamespaceMetadataService.CreateNamespaceMetadataStateAsync`, `GetNamespaceMetadataStateAsync` |
+| `IDiagnosticsNodeManager.AddAggregateFunction`, `AddModellingRule`, `GetDefaultHistoryCapabilities`, `UpdateServerEventNotifier` | `IServerCapabilitiesRegistry` member with `Async` appended |
+| `IDiagnosticsNodeManager.CreateServerDiagnostics`, `CreateSessionDiagnostics`, `CreateSubscriptionDiagnostics`, `DeleteSessionDiagnostics`, `DeleteSubscriptionDiagnostics`, `SetDiagnosticsEnabled` | `IServerDiagnostics` member with `Async` appended |
+| `IConfigurationNodeManager.CreateServerConfiguration` and the push / admin members | `IServerConfigurationService` (`CreateServerConfigurationAsync` only) |
+| subclass of `DiagnosticsNodeManager` or `ConfigurationNodeManager` | subclass of `ServerNodeManager`, returned from `IMainNodeManagerFactory.CreateServerNodeManager()` |
+| `IMainNodeManagerFactory.CreateCoreNodeManager(ushort)`, `CreateConfigurationNodeManager()` | `IMainNodeManagerFactory.CreateServerNodeManager()` returning `IServerNodeManager` |
+| `IMasterNodeManager.CoreNodeManager`, `DiagnosticsNodeManager`, `ConfigurationNodeManager` | `IMasterNodeManager.ServerNodeManager` (`IServerNodeManager?`) |
+| `IServerInternal.CoreNodeManager`, `DiagnosticsNodeManager`, `ConfigurationNodeManager` | `IServerInternal.ServerNodeManager`, `Diagnostics`, `Capabilities`, `ServerConfiguration`, `NamespaceMetadata` |
+| `MasterNodeManager(server, configuration, dynamicNamespaceUri, …)` | `MasterNodeManager(server, configuration, …)` |
 
-Use the interface members and handle null. The default master resolves these
-properties from the current system slots; a property returns null when its
-slot is withdrawn or its current manager does not implement that role.
+The asynchronous service methods return `ValueTask` or `ValueTask<T>`
+(`DrainPendingApplyChangesAsync` returns `Task`) and accept an optional
+`CancellationToken`. Await them and propagate cancellation through
+your async call chain. `GetNamespaceMetadataStateAsync` can return null when
+no metadata node is found. `IServerNodeManager.ServerConfiguration` is null
+when the manager was created without `PushConfigurationDependencies`
+(`MainNodeManagerFactory` supplies default dependencies), and
+`IMasterNodeManager.ServerNodeManager` is null when the server slot is
+withdrawn; handle null.
 
-`DiagnosticsNodeManager` now derives from `AsyncCustomNodeManager` rather
-than `CustomNodeManager2`; `CoreNodeManager` also derives from
-`AsyncCustomNodeManager`. Review overrides in subclasses against the current
-base classes. For example, the former virtual
-`DiagnosticsNodeManager.UpdateServerEventNotifier` is now
-`UpdateServerEventNotifierAsync(CancellationToken)`.
+```csharp
+// Before
+await server.DiagnosticsNodeManager.AddModellingRuleAsync(ruleId, "MyRule", ct);
+NamespaceMetadataState? metadata = await server.NodeManager.ConfigurationNodeManager
+    .GetNamespaceMetadataStateAsync(namespaceUri, ct);
 
-`CoreNodeManager` no longer exposes the `GetLocalNode` overloads or
-`Find(NodeId, string)`. Its inherited `Find(NodeId)` searches the predefined
-node map and returns `NodeState?`, not `ILocalNode`; it does not translate a
-browse path. Review callers that traverse paths or depend on local-node
-interfaces rather than treating this lookup as a direct replacement.
+// After
+await server.Capabilities.AddModellingRuleAsync(ruleId, "MyRule", ct);
+NamespaceMetadataState? metadata = server.NamespaceMetadata is { } namespaces
+    ? await namespaces.GetNamespaceMetadataStateAsync(namespaceUri, ct)
+    : null;
+```
 
-`CoreNodeManager.DataLock` is also removed. A caller-owned lock does not
-synchronize with manager operations. Code that relied on a sequence remaining
-atomic with other manager calls needs a different coordination design.
+The server's `ApplicationUri` namespace (index 1), which `CoreNodeManager`
+used to own, is no longer routed to a built-in manager. A NodeId in that
+namespace resolves to `BadNodeIdUnknown` unless an application manager
+registers the namespace.
 
-`DiagnosticsNodeManager.OnGetMonitoredItems`, `OnResendData`,
-`OnSetSubscriptionDurable`, and `OnUnlockServer` changed from public to
-protected. Calls from outside a subclass no longer compile; review those
-calls against the application operation they implement. This guide does not
-identify a one-for-one replacement. `OnLockServer` remains public, but its
-arguments changed from `IList<object>` inputs and outputs to
-`ArrayOf<Variant>` inputs and `List<Variant>` outputs.
+`CoreNodeManager.GetLocalNode`, `Find(NodeId, string)` and `DataLock` are
+gone with the class. Look up namespace 0 nodes with
+`IServerNodeManager.FindPredefinedNode<T>(NodeId)` or
+`IServerContext.FindPredefinedNode<T>(NodeId)`; neither translates a browse
+path. A caller-owned lock does not synchronize with manager operations; code
+that relied on a sequence remaining atomic with other manager calls needs a
+different coordination design.
+
+The diagnostics read hooks a `DiagnosticsNodeManager` subclass could
+override (`OnReadDiagnosticsArray`, `OnBeforeReadDiagnostics`) moved into the
+sealed `ServerDiagnosticsService` and are no longer extension points.
+`ServerNodeManager.OnGetMonitoredItems`, `OnResendData`,
+`OnSetSubscriptionDurable`, and `OnUnlockServer` are protected (they were
+public on the 1.5.378 `DiagnosticsNodeManager`). Calls from outside a
+subclass no longer compile; review those calls against the application
+operation they implement. This guide does not identify a one-for-one
+replacement. `OnLockServer` remains public, but its arguments changed from
+`IList<object>` inputs and outputs to `ArrayOf<Variant>` inputs and
+`List<Variant>` outputs.
 
 #### Master NodeManager service calls
 

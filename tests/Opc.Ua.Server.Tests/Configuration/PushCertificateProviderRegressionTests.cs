@@ -20,7 +20,7 @@ namespace Opc.Ua.Server.Tests
     /// Verifies push-certificate behavior with injected pending-key providers and store-resolved certificate subjects.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
     public sealed class PushCertificateProviderRegressionTests
     {
@@ -275,7 +275,7 @@ namespace Opc.Ua.Server.Tests
             }
             finally
             {
-                harness.Manager.Dispose();
+                harness.Owner.Dispose();
                 await harness.Manager.DrainPendingApplyChangesAsync().WaitAsync(TimeSpan.FromSeconds(30))
                     .ConfigureAwait(false);
             }
@@ -484,24 +484,30 @@ namespace Opc.Ua.Server.Tests
                     TrustedIssuerCertificates = new CertificateTrustList { StorePath = Path.Combine(path, "issuers") }
                 }
             };
-            var manager = new ConfigurationNodeManager(
-                server, configuration, server.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null, coordinator: null, pendingStore, keyGenerator)
-            {
-                ApplyChangesGracePeriod = TimeSpan.Zero
-            };
+            var owner = new ServerNodeManager(
+                server, configuration, server.Telemetry.CreateLogger<ServerConfigurationService>(),
+                timeProvider: null,
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies
+                {
+                    PendingKeyStore = pendingStore,
+                    KeyGenerator = keyGenerator
+                });
             try
             {
-                await manager.CreateAddressSpaceAsync(
+                ServerConfigurationService manager = owner.ServerConfiguration!;
+                manager.ApplyChangesGracePeriod = TimeSpan.Zero;
+                await owner.CreateAddressSpaceAsync(
                     new Dictionary<NodeId, IList<IReference>>(), CancellationToken.None).ConfigureAwait(false);
-                manager.CreateServerConfiguration(server.DefaultSystemContext, configuration);
-                ServerConfigurationState node = manager.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
+                await manager.CreateServerConfigurationAsync(server.DefaultSystemContext, configuration)
+                    .ConfigureAwait(false);
+                ServerConfigurationState node = owner.FindPredefinedNode<ServerConfigurationState>(ObjectIds.ServerConfiguration);
                 Assert.That(node, Is.Not.Null);
-                return new Harness(manager, node, configuration, identifier);
+                return new Harness(owner, node, configuration, identifier);
             }
             catch
             {
-                manager.Dispose();
+                owner.Dispose();
                 throw;
             }
         }
@@ -531,15 +537,20 @@ namespace Opc.Ua.Server.Tests
         /// Owns a configuration manager and exposes its certificate store and callable configuration node.
         /// </summary>
         private sealed class Harness(
-            ConfigurationNodeManager manager,
+            ServerNodeManager owner,
             ServerConfigurationState node,
             ApplicationConfiguration configuration,
             CertificateIdentifier identifier) : IDisposable
         {
             /// <summary>
-            /// Gets the manager configured with the providers under test.
+            /// Gets the server node manager that hosts the server configuration under test.
             /// </summary>
-            public ConfigurationNodeManager Manager { get; } = manager;
+            public ServerNodeManager Owner { get; } = owner;
+
+            /// <summary>
+            /// Gets the server configuration configured with the providers under test.
+            /// </summary>
+            public ServerConfigurationService Manager { get; } = owner.ServerConfiguration!;
 
             /// <summary>
             /// Gets the server-configuration node used to invoke push-certificate methods.
@@ -561,7 +572,7 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             public void Dispose()
             {
-                Manager.Dispose();
+                Owner.Dispose();
             }
         }
 

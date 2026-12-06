@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             m_mockServer.As<ITimeProviderProvider>().SetupGet(server => server.TimeProvider)
                 .Returns(() => m_timeProvider);
             m_mockMasterNodeManager = new Mock<IMasterNodeManager>();
-            var mockConfigurationNodeManager = new Mock<IConfigurationNodeManager>();
+            var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
 
             m_namespaceTable = new NamespaceTable();
             m_namespaceTable.Append(kNamespaceUri);
@@ -78,9 +78,9 @@ namespace Opc.Ua.Server.Tests.Fluent
             m_mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(m_namespaceTable));
             m_mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             m_mockServer.Setup(s => s.NodeManager).Returns(m_mockMasterNodeManager.Object);
-            m_mockMasterNodeManager
-                .Setup(m => m.ConfigurationNodeManager)
-                .Returns(mockConfigurationNodeManager.Object);
+            m_mockServer
+                .Setup(s => s.NamespaceMetadata)
+                .Returns(mockNamespaceMetadata.Object);
 
             var mockTelemetry = new Mock<ITelemetryContext>();
             m_mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
@@ -1322,8 +1322,6 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             var clock = new DeadlineObservingClock();
             m_timeProvider = clock;
-            m_mockMasterNodeManager.SetupGet(value => value.CoreNodeManager)
-                .Returns(Mock.Of<ICoreNodeManager>());
             await using TestablePublishManager manager = CreateManager();
             BaseObjectState source = await MakeReadinessNotifierAsync(manager, "CompensatedSource")
                 .ConfigureAwait(false);

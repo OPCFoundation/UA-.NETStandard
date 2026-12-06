@@ -11,7 +11,7 @@ using Opc.Ua.Server;
 namespace Quickstarts.ReferenceServer
 {
     /// <summary>
-    /// Reference-server-specific <see cref="ConfigurationNodeManager"/> that
+    /// Reference-server-specific <see cref="ServerNodeManager"/>, the owner of namespace 0, that
     /// applies a few address-space tweaks needed by the OPC UA Conformance
     /// Test (CTT) suite. These tweaks intentionally live outside of the SDK
     /// because they are test-suite-specific and modify the standard nodeset:
@@ -26,35 +26,23 @@ namespace Quickstarts.ReferenceServer
     ///     expect this child don't skip.</description></item>
     /// </list>
     /// </summary>
-    public sealed class ReferenceServerConfigurationNodeManager : ConfigurationNodeManager
+    public sealed class ReferenceServerSystemNodeManager : ServerNodeManager
     {
         /// <summary>
-        /// Initializes the configuration node manager.
+        /// Initializes the node manager with the optional ServerConfiguration surface (for
+        /// example <c>InApplicationSetup</c> while the server runs in provisioning mode).
         /// </summary>
-        public ReferenceServerConfigurationNodeManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-            : base(server, configuration)
-        {
-        }
-
-        /// <summary>
-        /// Initializes the configuration node manager with the optional
-        /// ServerConfiguration surface (for example <c>InApplicationSetup</c>
-        /// while the server runs in provisioning mode).
-        /// </summary>
-        public ReferenceServerConfigurationNodeManager(
+        public ReferenceServerSystemNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
             ServerConfigurationOptions? serverConfigurationOptions)
             : base(
                 server,
                 configuration,
-                server.Telemetry.CreateLogger<ConfigurationNodeManager>(),
+                server.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,
-                coordinator: null,
-                pendingKeyStore: null,
-                serverConfigurationOptions: serverConfigurationOptions)
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies { Options = serverConfigurationOptions })
         {
         }
 
@@ -68,8 +56,6 @@ namespace Quickstarts.ReferenceServer
 
             ushort diagnosticsNamespaceIndex = Server.NamespaceUris
                 .GetIndexOrAppend(ReferenceServer.DiagnosticsNamespaceUri);
-
-            var addedNodes = new List<NodeState>();
 
             // CTT: populate RolePermissions / UserRolePermissions /
             // AccessRestrictions on the Server node so clients that read
@@ -158,7 +144,6 @@ namespace Quickstarts.ReferenceServer
                 addIn.AddReference(ReferenceTypeIds.HasAddIn, true, serverNode.NodeId);
                 await AddPredefinedNodeAsync(addIn, cancellationToken)
                     .ConfigureAwait(false);
-                addedNodes.Add(addIn);
             }
 
             // CTT: declare the optional EngineeringUnits property on
@@ -193,7 +178,6 @@ namespace Quickstarts.ReferenceServer
                 analogItemType.AddChild(euProperty);
                 await AddPredefinedNodeAsync(euProperty, cancellationToken)
                     .ConfigureAwait(false);
-                addedNodes.Add(euProperty);
             }
 
             await RemovePubSubKeyServiceFoldersAsync(cancellationToken).ConfigureAwait(false);
@@ -202,21 +186,7 @@ namespace Quickstarts.ReferenceServer
             // every alias under Topics (i=23488) to reference a
             // PublishedDataSetType instance. Create the datasets first, then
             // materialize the alias nodes that point at them.
-            addedNodes.AddRange(await AddConformanceDataSetsAsync(cancellationToken)
-                .ConfigureAwait(false));
-
-            // Push any newly added namespace-0 nodes into the CoreNodeManager
-            // so they are reachable via Browse from the standard address
-            // space (base.CreateAddressSpaceAsync already performed the bulk
-            // import; this top-up handles the CTT-only nodes).
-            if (addedNodes.Count > 0)
-            {
-                await Server.CoreNodeManager.ImportNodesAsync(
-                    SystemContext,
-                    addedNodes,
-                    true,
-                    cancellationToken).ConfigureAwait(false);
-            }
+            await AddConformanceDataSetsAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -35,7 +35,7 @@ namespace Opc.Ua.Redundancy.Server
     /// <para>
     /// The lease is acquired or renewed at the asynchronous
     /// <see cref="AcquireTransactionOwnershipAsync"/> boundary that
-    /// <see cref="ConfigurationNodeManager"/> and <see cref="TrustList"/> invoke
+    /// <see cref="ServerConfigurationService"/> and <see cref="TrustList"/> invoke
     /// immediately before every synchronous
     /// <see cref="IPushConfigurationTransactionCoordinator.Stage"/> call, so the
     /// coordinator's synchronous contract is preserved without any
@@ -53,7 +53,7 @@ namespace Opc.Ua.Redundancy.Server
     /// owns a background loop and shared-store lease, and must be disposed
     /// (<see cref="DisposeAsync"/>) with the host. Distributed behaviour is
     /// opt-in: the default server registers no coordinator and each
-    /// <see cref="ConfigurationNodeManager"/> owns a private, process-local
+    /// <see cref="ServerConfigurationService"/> owns a private, process-local
     /// coordinator.
     /// </para>
     /// </remarks>

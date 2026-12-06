@@ -26,9 +26,9 @@ namespace Opc.Ua.PubSub.Server.Tests
     public class PubSubNodeManagerDeterministicTests
     {
         [Test]
-        public async Task CreateAddressSpaceAsync_WithoutDiagnosticsNodeManager_DoesNotBindMethods()
+        public async Task CreateAddressSpaceAsyncWithoutServerNodeManagerDoesNotBindMethods()
         {
-            using var harness = new Harness(withoutDiagnosticsNodeManager: true);
+            using var harness = new Harness(withoutServerNodeManager: true);
 
             await harness.Manager.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
@@ -641,7 +641,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                 bool includeSks = false,
                 PushSecurityKeyProvider? pushProvider = null,
                 IPubSubApplication? applicationOverride = null,
-                bool withoutDiagnosticsNodeManager = false)
+                bool withoutServerNodeManager = false)
             {
                 MockServer = new Mock<IServerInternal>();
                 NamespaceTable = new NamespaceTable();
@@ -652,8 +652,8 @@ namespace Opc.Ua.PubSub.Server.Tests
                 MockServer.Setup(s => s.TypeTree).Returns(new TypeTable(NamespaceTable));
 
                 var mockMaster = new Mock<IMasterNodeManager>();
-                var mockConfig = new Mock<IConfigurationNodeManager>();
-                mockMaster.Setup(m => m.ConfigurationNodeManager).Returns(mockConfig.Object);
+                var mockMetadata = new Mock<INamespaceMetadataService>();
+                MockServer.Setup(s => s.NamespaceMetadata).Returns(mockMetadata.Object);
                 MockServer.Setup(s => s.NodeManager).Returns(mockMaster.Object);
 
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -713,7 +713,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     BrowseName = new QualifiedName("KeyPushTargets")
                 };
 
-                var diagnosticsNm = new Mock<IDiagnosticsNodeManager>();
+                var diagnosticsNm = new Mock<IServerNodeManager>();
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(new NodeId(17407u))).Returns(EnableMethod);
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(new NodeId(17408u))).Returns(DisableMethod);
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(new NodeId(17364u))).Returns(SetSecurityKeysMethod);
@@ -740,9 +740,9 @@ namespace Opc.Ua.PubSub.Server.Tests
                     .Returns(SecurityGroupsObject);
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<BaseObjectState>(new NodeId(25440u)))
                     .Returns(KeyPushTargetsObject);
-                if (!withoutDiagnosticsNodeManager)
+                if (!withoutServerNodeManager)
                 {
-                    MockServer.Setup(s => s.DiagnosticsNodeManager).Returns(diagnosticsNm.Object);
+                    MockServer.Setup(s => s.ServerNodeManager).Returns(diagnosticsNm.Object);
                 }
 
                 if (applicationOverride is not null)

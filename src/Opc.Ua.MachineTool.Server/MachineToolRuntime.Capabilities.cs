@@ -339,7 +339,7 @@ namespace Opc.Ua.MachineTool.Server
                     count++;
                 }
             }
-            ServerCapabilitiesState? server = m_context.Manager.Server.DiagnosticsNodeManager?
+            ServerCapabilitiesState? server = m_context.Manager.Server.ServerNodeManager?
                 .FindPredefinedNode<ServerCapabilitiesState>(Ua.ObjectIds.Server_ServerCapabilities);
             uint sessions = server?.MaxSessions?.Value ?? 0;
             uint subscriptions = server?.MaxSubscriptions?.Value ?? 0;

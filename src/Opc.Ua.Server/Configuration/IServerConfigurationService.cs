@@ -8,47 +8,26 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// The Server Configuration Node Manager.
+    /// The OPC UA Part 12 configuration of a server: the push configuration engine bound to the
+    /// <c>ServerConfiguration</c>, <c>KeyCredentialConfiguration</c> and <c>UserManagement</c>
+    /// nodes of namespace 0. It is a component of the server node manager, which owns those nodes.
     /// </summary>
-    public interface IConfigurationNodeManager : IAsyncNodeManager
+    public interface IServerConfigurationService
     {
         /// <summary>
-        /// Raised when the <c>DefaultRolePermissions</c> or <c>DefaultUserRolePermissions</c>
-        /// property of any <see cref="NamespaceMetadataState"/> node changes.
-        /// Subscribers should invalidate any cached role-permission validation results.
+        /// Binds the push configuration engine, its SecurityAdmin call permissions and user
+        /// management to the server configuration nodes.
         /// </summary>
-        event EventHandler DefaultPermissionsChanged;
+        ValueTask CreateServerConfigurationAsync(
+            ServerSystemContext systemContext,
+            ApplicationConfiguration configuration,
+            CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Gets or creates the <see cref="NamespaceMetadataState"/> node for the specified NamespaceUri.
+        /// Recovers a durable ConfigurationFile update after its address-space handler has been
+        /// configured and before the server starts serving requests.
         /// </summary>
-        /// <remarks>
-        /// An existing <c>NamespaceMetadataType</c> Object of the namespace is never duplicated. When
-        /// that Object is not a <see cref="NamespaceMetadataState"/>, e.g. one created by an untyped
-        /// NodeSet import, it is kept and <c>null</c> is returned. While the <c>NamespaceUri</c> of such
-        /// an Object cannot be resolved yet, the Object may describe the namespace, so nothing is
-        /// created and <c>null</c> is returned as well.
-        /// </remarks>
-        /// <returns>
-        /// The metadata node, or <c>null</c> when the namespace is (or may be) described by an Object
-        /// that is not a <see cref="NamespaceMetadataState"/> or when the node cannot be created.
-        /// </returns>
-        ValueTask<NamespaceMetadataState?> CreateNamespaceMetadataStateAsync(string namespaceUri, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Creates the configuration node for the server.
-        /// </summary>
-        void CreateServerConfiguration(ServerSystemContext systemContext, ApplicationConfiguration configuration);
-
-        /// <summary>
-        /// Gets and returns the <see cref="NamespaceMetadataState"/> node associated with the specified NamespaceUri
-        /// </summary>
-        ValueTask<NamespaceMetadataState?> GetNamespaceMetadataStateAsync(string namespaceUri, CancellationToken cancellationToken = default);
-
-        /// <summary>
-        /// Gets and returns the <see cref="NamespaceMetadataState"/> node associated with the specified namespace index
-        /// </summary>
-        ValueTask<NamespaceMetadataState?> GetNamespaceMetadataStateAsync(ushort namespaceIndex, CancellationToken cancellationToken = default);
+        ValueTask RecoverConfigurationFileUpdateAsync(CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Binds the standard KeyCredentialConfiguration folder to the supplied push subject.

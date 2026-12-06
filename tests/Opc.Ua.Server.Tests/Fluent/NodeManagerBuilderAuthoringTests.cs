@@ -952,7 +952,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             // The same case as above, except the type is a standard one, so
             // its declaration ids are in namespace 0. Those belong to the
-            // CoreNodeManager rather than to this manager's PredefinedNodes,
+            // server node manager rather than to this manager's PredefinedNodes,
             // where the declaration-collision check looks, so the namespace-0
             // test is the only thing that can catch them - on the root as
             // much as on its children.

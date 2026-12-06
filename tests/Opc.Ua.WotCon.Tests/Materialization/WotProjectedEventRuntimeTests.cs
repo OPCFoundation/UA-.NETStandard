@@ -1419,17 +1419,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 server.SetupGet(s => s.Telemetry).Returns(context.Telemetry);
                 server.SetupGet(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
                 server.SetupGet(s => s.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
-                var configurationManager = new Mock<IConfigurationNodeManager>();
-                var core = new Mock<ICoreNodeManager>();
+                var namespaceMetadata = new Mock<INamespaceMetadataService>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.SetupGet(m => m.NamespaceMetadata).Returns(namespaceMetadata.Object);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(f => f.CreateConfigurationNodeManager()).Returns(configurationManager.Object);
-                factory.Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(core.Object);
+                factory.Setup(f => f.CreateServerNodeManager()).Returns(serverNodeManager.Object);
                 server.SetupGet(s => s.MainNodeManagerFactory).Returns(factory.Object);
-                server.SetupGet(s => s.ConfigurationNodeManager).Returns(configurationManager.Object);
-                server.SetupGet(s => s.CoreNodeManager).Returns(core.Object);
+                server.SetupGet(s => s.NamespaceMetadata).Returns(namespaceMetadata.Object);
                 Owner = new AliasServiceNodeManager(server.Object, context.NamespaceUris.GetString(nodes.Ns)!);
                 m_master = new MasterNodeManager(server.Object,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, (string?)null, Owner);
+                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, Owner);
                 server.SetupGet(s => s.NodeManager).Returns(m_master);
                 var identity = new RoleBasedIdentity(new UserIdentity("operator", []),
                     [Role.Operator], context.NamespaceUris);

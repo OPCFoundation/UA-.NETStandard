@@ -28,7 +28,7 @@ namespace Opc.Ua.Server
     /// sync with the manager state (so reads observe live values).
     /// </para>
     /// <para>
-    /// The binding relies on <see cref="DiagnosticsNodeManager"/>'s
+    /// The binding relies on <see cref="ServerNodeManager"/>'s
     /// <c>AddBehaviourToPredefinedNodeAsync</c> override having upgraded the
     /// passive <c>BaseObjectState</c> nodes representing <c>RoleSet</c> and
     /// each well-known role to the typed proxies before <see cref="BindAsync"/>
@@ -361,7 +361,7 @@ namespace Opc.Ua.Server
             {
                 return 0;
             }
-            // The diagnostics manager owns both the OPC UA core namespace
+            // The server node manager owns both the OPC UA core namespace
             // and a dedicated "Diagnostics" namespace. Pick the first one
             // that is NOT the OPC UA core URI so dynamically allocated role
             // NodeIds don't collide with reserved Part 5 identifiers

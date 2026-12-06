@@ -8,7 +8,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Configures the Optional members of the OPC 10000-12 §7.10.3
     /// <c>ServerConfigurationType</c> surface that the
-    /// <see cref="ConfigurationNodeManager"/> can expose in addition to the
+    /// <see cref="ServerConfigurationService"/> can expose in addition to the
     /// mandatory Push Certificate Management members.
     /// </summary>
     /// <remarks>

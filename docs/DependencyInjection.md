@@ -619,10 +619,11 @@ using System.Linq;
 using Opc.Ua;
 using Opc.Ua.Server;
 
-IDiagnosticsNodeManager diagnostics =
-    context.FindNodeManagers<IDiagnosticsNodeManager>().Single();
+IServerNodeManager serverNodeManager =
+    context.FindNodeManagers<IServerNodeManager>().Single();
 HistoryServerCapabilitiesState capabilities =
-    await diagnostics.GetDefaultHistoryCapabilitiesAsync(cancellationToken)
+    await serverNodeManager.Capabilities
+        .GetDefaultHistoryCapabilitiesAsync(cancellationToken)
         .ConfigureAwait(false);
 ```
 
@@ -640,7 +641,7 @@ Application `IServerPreStartupTask` registrations run first, in their
 registration order, so they can initialize source registries before the
 stores are copied into the server's registry.
 `ConfigureAliasNames(Action<AliasNameServerOptions>)` controls whether
-the normal `ConfigurationNodeManager` also materializes their aliases
+the normal `ServerNodeManager` also materializes their aliases
 and declared optional capabilities under the standard `TagVariables`
 and `Topics` categories:
 

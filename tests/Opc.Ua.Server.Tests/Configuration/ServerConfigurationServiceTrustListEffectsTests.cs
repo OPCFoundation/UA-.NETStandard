@@ -17,20 +17,20 @@ namespace Opc.Ua.Server.Tests
 {
     /// <summary>
     /// Integration tests for the OPC 10000-12 §7.10.9 wiring in
-    /// <see cref="ConfigurationNodeManager"/>: mapping the TrustLists
+    /// <see cref="ServerConfigurationService"/>: mapping the TrustLists
     /// committed by a transaction to the correct post-<c>ApplyChanges</c>
     /// effect and dispatching those effects, after the grace boundary,
     /// through the injected
     /// <see cref="IPushConfigurationTrustListEffectHandler"/>.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
-    public class ConfigurationNodeManagerTrustListEffectsTests
+    public class ServerConfigurationServiceTrustListEffectsTests
     {
         private ServerFixture<StandardServer> m_fixture = null!;
         private StandardServer m_server = null!;
-        private ConfigurationNodeManager m_configManager = null!;
+        private ServerConfigurationService m_configManager = null!;
         private ServerConfigurationState m_configNode = null!;
 
         [OneTimeSetUp]
@@ -40,7 +40,7 @@ namespace Opc.Ua.Server.Tests
             m_server = await m_fixture.StartAsync().ConfigureAwait(false);
 
             IServerInternal serverInternal = m_server.CurrentInstance;
-            m_configManager = (serverInternal.ConfigurationNodeManager as ConfigurationNodeManager)!;
+            m_configManager = (serverInternal.ServerConfiguration as ServerConfigurationService)!;
             Assert.That(m_configManager, Is.Not.Null);
 
             NodeState? node = await serverInternal.NodeManager
@@ -598,20 +598,20 @@ namespace Opc.Ua.Server.Tests
                 outputArguments).ConfigureAwait(false);
         }
 
-        private static IPushConfigurationTransactionCoordinator GetCoordinator(ConfigurationNodeManager manager)
+        private static IPushConfigurationTransactionCoordinator GetCoordinator(ServerConfigurationService manager)
         {
             return manager.PushConfiguration.Coordinator;
         }
 
         private static void SwapCoordinator(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             IPushConfigurationTransactionCoordinator coordinator)
         {
             manager.PushConfiguration.Coordinator = coordinator;
         }
 
         private static IPushConfigurationTrustListEffectHandler ReplaceEffectHandler(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             IPushConfigurationTrustListEffectHandler handler)
         {
             PushConfigurationTrustMaterial trustMaterial = manager.PushConfiguration.TrustMaterial;

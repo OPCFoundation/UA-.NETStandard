@@ -254,7 +254,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(observations.StartupCount, Is.EqualTo(1));
             Assert.That(observations.Context, Is.SameAs(fixture.Context));
             HistoryServerCapabilitiesState history = fixture.Context
-                .FindNodeManagers<IDiagnosticsNodeManager>().Single()
+                .FindNodeManagers<IServerNodeManager>().Single()
                 .FindPredefinedNode<HistoryServerCapabilitiesState>(observations.HistoryNodeId);
             Assert.That(history.MaxReturnDataValues!.Value, Is.EqualTo(73u));
             Assert.That(history.MaxReturnEventValues!.Value, Is.EqualTo(29u));
@@ -1701,8 +1701,8 @@ namespace Opc.Ua.Server.Tests.Hosting
                 observations.StartupCount++;
                 observations.Context = server;
                 observations.Events.Enqueue("generic");
-                IDiagnosticsNodeManager diagnostics = server.FindNodeManagers<IDiagnosticsNodeManager>().Single();
-                HistoryServerCapabilitiesState history = await diagnostics
+                IServerNodeManager serverNodeManager = server.FindNodeManagers<IServerNodeManager>().Single();
+                HistoryServerCapabilitiesState history = await serverNodeManager.Capabilities
                     .GetDefaultHistoryCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
                 history.MaxReturnDataValues!.Value = 73;
                 history.MaxReturnEventValues!.Value = 29;

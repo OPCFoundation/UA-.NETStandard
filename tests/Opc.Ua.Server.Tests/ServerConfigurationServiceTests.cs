@@ -15,9 +15,9 @@ using Quickstarts.ReferenceServer;
 namespace Opc.Ua.Server.Tests
 {
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [Parallelizable(ParallelScope.None)]
-    public class ConfigurationNodeManagerTests
+    public class ServerConfigurationServiceTests
     {
         private static readonly ITelemetryContext s_telemetry = NUnitTelemetryContext.Create();
 
@@ -84,19 +84,20 @@ namespace Opc.Ua.Server.Tests
         /// Verifies metadata creation, lookup and permission-handler detachment on an owned manager.
         /// </summary>
         [Test]
-        public async Task ConfigurationNodeManagerNamespaceMetadataLifecycleAsync()
+        public async Task NamespaceMetadataServiceLifecycleAsync()
         {
             var fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             try
             {
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
                 IServerInternal serverInternal = server.CurrentInstance;
-                Assert.That(serverInternal.ConfigurationNodeManager, Is.InstanceOf<ConfigurationNodeManager>(),
-                    "ConfigurationNodeManager not found or not of expected type");
-                using var configManager = new ConfigurationNodeManager(serverInternal, fixture.Config);
-                Assert.That(configManager, Is.Not.SameAs(serverInternal.ConfigurationNodeManager));
+                Assert.That(serverInternal.NamespaceMetadata, Is.InstanceOf<NamespaceMetadataService>(),
+                    "NamespaceMetadataService not found or not of expected type");
+                using var serverNodeManager = new ServerNodeManager(serverInternal, fixture.Config);
+                NamespaceMetadataService configManager = serverNodeManager.NamespaceMetadata;
+                Assert.That(configManager, Is.Not.SameAs(serverInternal.NamespaceMetadata));
 
-                await configManager.AddPredefinedNodeAsync(new NamespacesState(null)
+                await serverNodeManager.AddPredefinedNodeAsync(new NamespacesState(null)
                 {
                     NodeId = ObjectIds.Server_Namespaces,
                     BrowseName = new QualifiedName(BrowseNames.Namespaces)
@@ -127,7 +128,7 @@ namespace Opc.Ua.Server.Tests
                     "DefaultPermissionsChanged event should be raised when DefaultRolePermissions changes");
 
                 eventRaised = false;
-                configManager.Dispose();
+                serverNodeManager.Dispose();
                 metadata.DefaultRolePermissions.Value =
                 [
                     new RolePermissionType
@@ -147,16 +148,16 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ConfigurationNodeManager_ServerNamespaces_Changed_TriggersSubscriptionAsync()
+        public async Task NamespaceMetadataServiceServerNamespacesChangedTriggersSubscriptionAsync()
         {
             // Arrange
             var fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
 
-            // Get ConfigurationNodeManager
+            // Get the namespace metadata service of the server node manager
             IServerInternal serverInternal = server.CurrentInstance;
-            var configManager = serverInternal.ConfigurationNodeManager as ConfigurationNodeManager;
-            Assert.That(configManager, Is.Not.Null, "ConfigurationNodeManager not found");
+            INamespaceMetadataService configManager = serverInternal.NamespaceMetadata!;
+            Assert.That(configManager, Is.Not.Null, "NamespaceMetadataService not found");
 
             // Find ServerNamespaces node
             // Note: We need to access the node directly to modify it.
@@ -312,8 +313,9 @@ namespace Opc.Ua.Server.Tests
             {
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
                 IServerInternal serverInternal = server.CurrentInstance;
-                var configManager = (ConfigurationNodeManager)serverInternal.ConfigurationNodeManager!;
-                var host = (INamespaceMetadataHost)configManager;
+                var serverNodeManager = (ServerNodeManager)serverInternal.NodeManager.ServerNodeManager!;
+                NamespaceMetadataService metadataService = serverNodeManager.NamespaceMetadata;
+                var host = (INamespaceMetadataHost)metadataService;
                 NamespacesState registryNamespaces = host.FindServerNamespacesNode()!;
                 Assert.That(registryNamespaces, Is.Not.Null);
 
@@ -334,7 +336,7 @@ namespace Opc.Ua.Server.Tests
                     Value = new Variant(namespaceUri)
                 };
                 untyped.AddChild(namespaceUriProperty);
-                await configManager.AddPredefinedNodeAsync(untyped).ConfigureAwait(false);
+                await serverNodeManager.AddPredefinedNodeAsync(untyped).ConfigureAwait(false);
                 registryNamespaces.AddChild(untyped);
 
                 // Server/Namespaces is served by a node manager that does not see the in-memory child.
@@ -359,7 +361,7 @@ namespace Opc.Ua.Server.Tests
                 var publishingServer = new Mock<IServerInternal>();
                 publishingServer.SetupGet(s => s.Telemetry).Returns(serverInternal.Telemetry);
                 publishingServer.SetupGet(s => s.NamespaceUris).Returns(serverInternal.NamespaceUris);
-                publishingServer.SetupGet(s => s.ConfigurationNodeManager).Returns(configManager);
+                publishingServer.SetupGet(s => s.NamespaceMetadata).Returns(metadataService);
                 publishingServer.SetupGet(s => s.NodeManager).Returns(master.Object);
 
                 await new NamespaceMetadataPublisher(publishingServer.Object).PublishAsync().ConfigureAwait(false);
@@ -391,7 +393,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ConfigurationNodeManager_NoUserManagement_RemovesUserManagementNodeAsync()
+        public async Task ServerConfigurationServiceNoUserManagementRemovesUserManagementNodeAsync()
         {
             var fixture = new ServerFixture<StandardServer>(t => new StandardServer(t));
             StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
@@ -418,7 +420,7 @@ namespace Opc.Ua.Server.Tests
         /// The generator now applies the suppression TRANSITIVELY to
         /// Variable/Method descendants. Optional Object instances are
         /// intentionally exempt: their subtrees use well-known instance
-        /// NodeIds that the SDK / ConfigurationNodeManager bind against, so
+        /// NodeIds that the SDK / ServerConfigurationService bind against, so
         /// they are still emitted by the singleton-specific factory.
         /// </para>
         /// <para>
@@ -438,18 +440,18 @@ namespace Opc.Ua.Server.Tests
         ///     RedundantServerArray; ServerConfiguration's PushManagement
         ///     transaction surface — SupportsTransactions, DeleteCertificate,
         ///     CancelChanges, and TransactionDiagnostics with its mandatory
-        ///     children — added by ConfigurationNodeManager per OPC 10000-12
+        ///     children — added by ServerConfigurationService per OPC 10000-12
         ///     §§7.10.2-7.10.11);
         ///   - The CertificateGroups Optional Object exemption keeps the
         ///     DefaultHttpsGroup / DefaultUserTokenGroup subtrees emitted at
         ///     their well-known NodeIds, and the DefaultApplicationGroup
         ///     CertificateTypes Variable is resolvable (regression guard
-        ///     for the failure described in DiagnosticsNodeManager and
-        ///     ConfigurationNodeManager).
+        ///     for the failure described in ServerNodeManager and
+        ///     ServerConfigurationService).
         /// </para>
         /// </summary>
         [Test]
-        public async Task ServerConfiguration_OptionalUnimplementedChildren_NotInAddressSpaceAsync()
+        public async Task ServerConfigurationOptionalUnimplementedChildrenNotInAddressSpaceAsync()
         {
             var fixture = new ServerFixture<StandardServer>(t => new ReferenceServer(t));
             StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
@@ -509,7 +511,7 @@ namespace Opc.Ua.Server.Tests
                     VariableIds.HistoryServerCapabilities_ServerTimestampSupported,
 
                     // Server Optional Variables - re-added by
-                    // DiagnosticsNodeManager.AddServerSdkOptionalChildren
+                    // ServerNodeManager.AddServerSdkOptionalChildren
                     // (no SDK value source but expected by clients that
                     // browse the standard browse paths).
                     VariableIds.Server_UrisVersion,
@@ -517,7 +519,7 @@ namespace Opc.Ua.Server.Tests
                     VariableIds.Server_LocalTime,
 
                     // ServerCapabilities Optional Properties - re-added by
-                    // DiagnosticsNodeManager.AddServerCapabilitiesSdkOptionalChildren
+                    // ServerNodeManager.AddServerCapabilitiesSdkOptionalChildren
                     // (the transitive gate stops the generator from emitting them).
                     VariableIds.Server_ServerCapabilities_MaxArrayLength,
                     VariableIds.Server_ServerCapabilities_MaxStringLength,
@@ -533,7 +535,7 @@ namespace Opc.Ua.Server.Tests
                     VariableIds.Server_ServerCapabilities_ConformanceUnits,
 
                     // OperationLimits Optional Properties - re-added by
-                    // DiagnosticsNodeManager.AddOperationLimitsSdkOptionalChildren.
+                    // ServerNodeManager.AddOperationLimitsSdkOptionalChildren.
                     VariableIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerRead,
                     VariableIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerHistoryReadData,
                     VariableIds.Server_ServerCapabilities_OperationLimits_MaxNodesPerHistoryReadEvents,
@@ -548,23 +550,23 @@ namespace Opc.Ua.Server.Tests
                     VariableIds.Server_ServerCapabilities_OperationLimits_MaxMonitoredItemsPerCall,
 
                     // ServerRedundancy Optional Property - re-added by
-                    // DiagnosticsNodeManager.AddServerRedundancySdkOptionalChildren.
+                    // ServerNodeManager.AddServerRedundancySdkOptionalChildren.
                     VariableIds.Server_ServerRedundancy_RedundantServerArray,
 
                     // ServerConfiguration PushManagement transaction surface
                     // (OPC 10000-12 §§7.10.2-7.10.11) - implemented by
-                    // ConfigurationNodeManager.CreateServerConfiguration.
+                    // ServerConfigurationService.CreateServerConfigurationAsync.
                     // SupportsTransactions and DeleteCertificate have no
                     // well-known singleton-instance NodeId in the standard
                     // model (only their TYPE-level definitions do); their
                     // presence is verified directly via the
                     // ServerConfigurationState properties in
-                    // ConfigurationNodeManagerPushTests instead.
+                    // ServerConfigurationServicePushTests instead.
                     MethodIds.ServerConfiguration_CancelChanges,
 
                     // ServerConfiguration identity Properties (OPC 10000-12
                     // §7.10.3) - always exposed from the ApplicationConfiguration
-                    // by ConfigurationNodeManager.CreateServerConfiguration and
+                    // by ServerConfigurationService.CreateServerConfigurationAsync and
                     // must resolve at their well-known singleton-instance
                     // NodeIds. ApplicationNames and InApplicationSetup have no
                     // well-known singleton-instance NodeId (only their TYPE-level
@@ -587,7 +589,7 @@ namespace Opc.Ua.Server.Tests
                     // are emitted by the singleton factory (the gate exempts
                     // ObjectDesign children to preserve their subtrees'
                     // well-known instance NodeIds, which the SDK and
-                    // ConfigurationNodeManager bind against).
+                    // ServerConfigurationService bind against).
                     VariableIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup_CertificateTypes,
                     ObjectIds.ServerConfiguration_CertificateGroups_DefaultHttpsGroup,
                     ObjectIds.ServerConfiguration_CertificateGroups_DefaultUserTokenGroup,
@@ -598,7 +600,7 @@ namespace Opc.Ua.Server.Tests
                     // (Observer, Operator, Engineer, Supervisor,
                     // ConfigureAdmin, SecurityAdmin). The transitive gate
                     // suppresses them at the generator level;
-                    // DiagnosticsNodeManager.AddWellKnownRoleSdkOptionalChildren
+                    // ServerNodeManager.AddWellKnownRoleSdkOptionalChildren
                     // re-adds them so RoleStateBinding finds them and so
                     // standard Role-based access tests pass (one sample per
                     // role child for fast feedback).

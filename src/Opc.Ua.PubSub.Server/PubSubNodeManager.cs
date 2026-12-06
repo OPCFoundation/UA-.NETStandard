@@ -22,7 +22,7 @@ namespace Opc.Ua.PubSub.Server
     /// <summary>
     /// Mounts behaviour onto the standard <c>PublishSubscribe</c>
     /// Object (NodeId <c>i=14443</c>) loaded by the hosting server's
-    /// <c>DiagnosticsNodeManager</c>: binds the
+    /// <c>ServerNodeManager</c>: binds the
     /// <c>Status.Enable</c> / <c>Status.Disable</c> methods, the
     /// <c>AddConnection</c> / <c>RemoveConnection</c> methods, the
     /// <c>SecurityGroups</c> management methods, and the
@@ -155,7 +155,7 @@ namespace Opc.Ua.PubSub.Server
         private readonly Dictionary<uint, PubSubConfigurationFileHandle> m_fileHandles = [];
         private readonly Dictionary<NodeId, PubSubKeyPushTargetRegistration> m_keyPushTargets = [];
         private readonly IPubSubIdAllocator m_idAllocator;
-        private IDiagnosticsNodeManager? m_diagnosticsNodeManager;
+        private IServerNodeManager? m_diagnosticsNodeManager;
         private PubSubStatusBinding? m_statusBinding;
         private bool m_methodsBound;
 
@@ -258,10 +258,10 @@ namespace Opc.Ua.PubSub.Server
             await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
                 .ConfigureAwait(false);
 
-            IDiagnosticsNodeManager? diagnosticsNodeManager = Server.DiagnosticsNodeManager;
+            IServerNodeManager? diagnosticsNodeManager = Server.ServerNodeManager;
             if (diagnosticsNodeManager is null)
             {
-                m_logger.DiagnosticsNodeManagerNotAvailable();
+                m_logger.ServerNodeManagerNotAvailable();
                 return;
             }
 
@@ -320,7 +320,7 @@ namespace Opc.Ua.PubSub.Server
         /// Materializes implemented optional methods before binding their standard instance nodes.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private void AddStandardConfigurationNodes(IDiagnosticsNodeManager diagnosticsNodeManager)
+        private void AddStandardConfigurationNodes(IServerNodeManager diagnosticsNodeManager)
         {
             if (!m_options.ExposeConfigurationMethods ||
                 diagnosticsNodeManager.FindPredefinedNode<BaseObjectState>(ObjectIds.PublishSubscribe)
@@ -470,7 +470,7 @@ namespace Opc.Ua.PubSub.Server
             return method;
         }
 
-        private void BindMethods(IDiagnosticsNodeManager diagnosticsNodeManager)
+        private void BindMethods(IServerNodeManager diagnosticsNodeManager)
         {
             MethodState? enable = diagnosticsNodeManager
                 .FindPredefinedNode<MethodState>(new NodeId(StatusEnableNodeId));
@@ -552,7 +552,7 @@ namespace Opc.Ua.PubSub.Server
         /// Binds the methods of the standard <c>PublishSubscribe.PublishedDataSets</c>
         /// instance, the folder that holds the PublishedDataSets and DataSetFolders.
         /// </summary>
-        private void BindPublishedDataSetFolderMethods(IDiagnosticsNodeManager diagnosticsNodeManager)
+        private void BindPublishedDataSetFolderMethods(IServerNodeManager diagnosticsNodeManager)
         {
             BindStandardMethod(
                 diagnosticsNodeManager,
@@ -581,7 +581,7 @@ namespace Opc.Ua.PubSub.Server
         }
 
         private static void BindStandardMethod(
-            IDiagnosticsNodeManager diagnosticsNodeManager,
+            IServerNodeManager diagnosticsNodeManager,
             NodeId nodeId,
             AppendOutputMethodHandler handler)
         {
@@ -654,7 +654,7 @@ namespace Opc.Ua.PubSub.Server
         private async ValueTask RebuildConfigurationAddressSpaceAsync(
             CancellationToken cancellationToken)
         {
-            IDiagnosticsNodeManager? diagnosticsNodeManager = m_diagnosticsNodeManager;
+            IServerNodeManager? diagnosticsNodeManager = m_diagnosticsNodeManager;
             if (diagnosticsNodeManager is null)
             {
                 return;
@@ -2281,8 +2281,8 @@ namespace Opc.Ua.PubSub.Server
     internal static partial class PubSubNodeManagerLog
     {
         [LoggerMessage(EventId = PubSubServerEventIds.PubSubNodeManager + 0, Level = LogLevel.Warning,
-            Message = "DiagnosticsNodeManager is not available; PubSub methods will not be bound.")]
-        public static partial void DiagnosticsNodeManagerNotAvailable(this ILogger logger);
+            Message = "ServerNodeManager is not available; PubSub methods will not be bound.")]
+        public static partial void ServerNodeManagerNotAvailable(this ILogger logger);
 
         [LoggerMessage(EventId = PubSubServerEventIds.PubSubNodeManager + 1, Level = LogLevel.Debug,
             Message = "IPubSubApplication implementation does not expose IPubSubDiagnostics; status binding skipped.")]

@@ -239,9 +239,9 @@ namespace Opc.Ua.Server.Tests
         [TestCase(true)]
         public void DisposedMonitoredNodeReleasesPermissionNotificationsAndNodeCallbacks(bool eventOnly)
         {
-            var configuration = new Mock<IConfigurationNodeManager>();
+            var configuration = new Mock<INamespaceMetadataService>();
             var server = new Mock<IServerInternal>();
-            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+            server.SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
             var node = new BaseObjectState(null) { NodeId = new NodeId(1, 1) };
             using var monitored = new MonitoredNode2(Mock.Of<IAsyncNodeManager>(), server.Object, node);
             if (eventOnly)
@@ -278,13 +278,13 @@ namespace Opc.Ua.Server.Tests
         {
             const int kRounds = 200;
             EventHandler? handlers = null;
-            var configuration = new Mock<IConfigurationNodeManager>();
+            var configuration = new Mock<INamespaceMetadataService>();
             configuration.SetupAdd(value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>())
                 .Callback<EventHandler>(handler => handlers += handler);
             configuration.SetupRemove(value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>())
                 .Callback<EventHandler>(handler => handlers -= handler);
             var server = new Mock<IServerInternal>();
-            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+            server.SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
             IAsyncNodeManager nodeManager = Mock.Of<IAsyncNodeManager>();
             IDataChangeMonitoredItem2 probe = CreateDataChangeMonitoredItemMock(uint.MaxValue, Attributes.Value).Object;
             var monitoredNodes = new List<MonitoredNode2>();
@@ -349,7 +349,7 @@ namespace Opc.Ua.Server.Tests
             using var entered = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             EventHandler? handlers = null;
-            var configuration = new Mock<IConfigurationNodeManager>();
+            var configuration = new Mock<INamespaceMetadataService>();
             configuration.SetupAdd(value => value.DefaultPermissionsChanged += It.IsAny<EventHandler>())
                 .Callback<EventHandler>(handler =>
                 {
@@ -358,7 +358,7 @@ namespace Opc.Ua.Server.Tests
                     handlers += handler;
                 });
             var server = new Mock<IServerInternal>();
-            server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+            server.SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
             DefaultPermissionsVersion? firstCache = null;
             DefaultPermissionsVersion? secondCache = null;
             try
@@ -394,8 +394,8 @@ namespace Opc.Ua.Server.Tests
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                var configuration = new Mock<IConfigurationNodeManager>();
-                server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+                var configuration = new Mock<INamespaceMetadataService>();
+                server.SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
                 int calls = 0;
                 var nodeManager = new Mock<IAsyncNodeManager>();
                 nodeManager.Setup(value => value.ValidateRolePermissionsAsync(
@@ -472,8 +472,8 @@ namespace Opc.Ua.Server.Tests
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                var configuration = new Mock<IConfigurationNodeManager>();
-                server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+                var configuration = new Mock<INamespaceMetadataService>();
+                server.SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
                 var node = new BaseDataVariableState(null)
                 {
                     NodeId = new NodeId(1, 1),
@@ -547,8 +547,8 @@ namespace Opc.Ua.Server.Tests
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                var configuration = new Mock<IConfigurationNodeManager>();
-                server.SetupGet(value => value.ConfigurationNodeManager).Returns(configuration.Object);
+                var configuration = new Mock<INamespaceMetadataService>();
+                server.SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
                 var node = new BaseObjectState(null) { NodeId = ObjectIds.Server };
                 Mock.Get(server.Object.NodeManager)
                     .Setup(value => value.FindNodeInAddressSpaceAsync(
@@ -1694,7 +1694,7 @@ namespace Opc.Ua.Server.Tests
 
         /// <summary>
         /// Verifies that the permission cache is invalidated when the
-        /// <see cref="IConfigurationNodeManager.DefaultPermissionsChanged"/> event fires,
+        /// <see cref="INamespaceMetadataService.DefaultPermissionsChanged"/> event fires,
         /// causing <c>ValidateRolePermissions</c> to be called again on the next value change.
         /// </summary>
         [Test]
@@ -1718,8 +1718,8 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            // Set up a ConfigurationNodeManager mock that exposes the DefaultPermissionsChanged event
-            var configNodeManagerMock = new Mock<IConfigurationNodeManager>();
+            // Set up a namespace metadata service mock that exposes the DefaultPermissionsChanged event
+            var configNodeManagerMock = new Mock<INamespaceMetadataService>();
             EventHandler? capturedHandler = null;
             configNodeManagerMock
                 .SetupAdd(m => m.DefaultPermissionsChanged += It.IsAny<EventHandler>())
@@ -1727,7 +1727,7 @@ namespace Opc.Ua.Server.Tests
 
             var serverMock = new Mock<IServerInternal>();
             serverMock.Setup(s => s.Auditing).Returns(false);
-            serverMock.Setup(s => s.ConfigurationNodeManager).Returns(configNodeManagerMock.Object);
+            serverMock.Setup(s => s.NamespaceMetadata).Returns(configNodeManagerMock.Object);
 
             // Signal when QueueValue is called — this guarantees the cache has been populated
             // (QueueValue happens after the permission result is cached).

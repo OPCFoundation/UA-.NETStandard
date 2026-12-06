@@ -34,7 +34,7 @@ namespace Opc.Ua.Server.Tests
             server.Setup(value => value.MessageContext).Returns(ServiceMessageContext.CreateEmpty(telemetry));
             server.Setup(value => value.IdentityRegistry)
                 .Returns(new ServerIdentityRegistry(new AnonymousAuthenticator()));
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
+            var diagnostics = new Mock<IServerDiagnostics>();
             int nextSessionId = 0;
             diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
@@ -44,7 +44,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<DiagnosticsUpdateHandler>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<NodeId>(new NodeId((uint)Interlocked.Increment(ref nextSessionId), 1)));
-            server.Setup(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            server.Setup(value => value.Diagnostics).Returns(diagnostics.Object);
             server.Setup(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             var configuration = new ApplicationConfiguration
             {

@@ -72,17 +72,13 @@ namespace Opc.Ua.Server.Tests.AliasNames
         [Test]
         public async Task MaterializedStandardAliasesRefreshByDefaultAsync()
         {
-            await using var manager = new ConfigurationNodeManager(
+            await using var manager = new ServerNodeManager(
                 m_server,
                 m_configuration,
                 NullLogger.Instance,
                 timeProvider: null,
-                coordinator: null,
-                pendingKeyStore: null,
-                keyGenerator: null,
-                trustListEffectHandler: null,
-                serverConfigurationOptions: null,
-                aliasNameOptions: new AliasNameServerOptions { MaterializeAliasNodes = true });
+                aliasNameOptions: new AliasNameServerOptions { MaterializeAliasNodes = true },
+                pushConfiguration: new PushConfigurationDependencies());
             await AssertMaterializationAsync(manager, enabled: true).ConfigureAwait(false);
             AliasNameCategoryState category =
                 manager.FindPredefinedNode<AliasNameCategoryState>(ObjectIds.TagVariables);
@@ -126,17 +122,16 @@ namespace Opc.Ua.Server.Tests.AliasNames
         [TestCase(true)]
         public async Task ConfigurationManagerHonorsMaterializationOptionAsync(bool enabled)
         {
-            using var manager = new ConfigurationNodeManager(
+            using var manager = new ServerNodeManager(
                 m_server,
                 m_configuration,
                 NullLogger.Instance,
                 timeProvider: null,
-                coordinator: null,
-                pendingKeyStore: null,
-                keyGenerator: null,
-                trustListEffectHandler: null,
-                serverConfigurationOptions: new ServerConfigurationOptions { HasSecureElement = true },
-                aliasNameOptions: new AliasNameServerOptions { MaterializeAliasNodes = enabled });
+                aliasNameOptions: new AliasNameServerOptions { MaterializeAliasNodes = enabled },
+                pushConfiguration: new PushConfigurationDependencies
+                {
+                    Options = new ServerConfigurationOptions { HasSecureElement = true }
+                });
 
             await AssertMaterializationAsync(manager, enabled).ConfigureAwait(false);
 
@@ -153,13 +148,12 @@ namespace Opc.Ua.Server.Tests.AliasNames
             var factory = new MainNodeManagerFactory(
                 m_configuration,
                 m_server,
-                coordinator: null,
-                pendingKeyStore: null,
-                keyGenerator: null,
-                trustListEffectHandler: null,
-                serverConfigurationOptions: new ServerConfigurationOptions { HasSecureElement = true },
+                new PushConfigurationDependencies
+                {
+                    Options = new ServerConfigurationOptions { HasSecureElement = true }
+                },
                 aliasNameOptions: new AliasNameServerOptions { MaterializeAliasNodes = enabled });
-            using var manager = (ConfigurationNodeManager)factory.CreateConfigurationNodeManager();
+            using var manager = (ServerNodeManager)factory.CreateServerNodeManager();
 
             await AssertMaterializationAsync(manager, enabled).ConfigureAwait(false);
 
@@ -173,27 +167,19 @@ namespace Opc.Ua.Server.Tests.AliasNames
         [TestCase(true)]
         public async Task NullOptionsLeaveMaterializationDisabledAsync(bool throughFactory)
         {
-            using ConfigurationNodeManager manager = throughFactory
-                ? (ConfigurationNodeManager)new MainNodeManagerFactory(
+            using ServerNodeManager manager = throughFactory
+                ? (ServerNodeManager)new MainNodeManagerFactory(
                     m_configuration,
                     m_server,
-                    coordinator: null,
-                    pendingKeyStore: null,
-                    keyGenerator: null,
-                    trustListEffectHandler: null,
-                    serverConfigurationOptions: null,
-                    aliasNameOptions: null).CreateConfigurationNodeManager()
-                : new ConfigurationNodeManager(
+                    pushConfiguration: null,
+                    aliasNameOptions: null).CreateServerNodeManager()
+                : new ServerNodeManager(
                     m_server,
                     m_configuration,
                     NullLogger.Instance,
                     timeProvider: null,
-                    coordinator: null,
-                    pendingKeyStore: null,
-                    keyGenerator: null,
-                    trustListEffectHandler: null,
-                    serverConfigurationOptions: null,
-                    aliasNameOptions: null);
+                    aliasNameOptions: null,
+                    pushConfiguration: new PushConfigurationDependencies());
 
             await AssertMaterializationAsync(manager, enabled: false).ConfigureAwait(false);
         }
@@ -201,24 +187,21 @@ namespace Opc.Ua.Server.Tests.AliasNames
         [TestCase(2)]
         [TestCase(3)]
         [TestCase(4)]
-        [TestCase(9)]
-        public async Task ExistingConfigurationConstructorsLeaveMaterializationDisabledAsync(int parameterCount)
+        [TestCase(6)]
+        public async Task ExistingServerNodeManagerConstructorsLeaveMaterializationDisabledAsync(int parameterCount)
         {
-            using ConfigurationNodeManager manager = parameterCount switch
+            using ServerNodeManager manager = parameterCount switch
             {
-                2 => new ConfigurationNodeManager(m_server, m_configuration),
-                3 => new ConfigurationNodeManager(m_server, m_configuration, NullLogger.Instance),
-                4 => new ConfigurationNodeManager(m_server, m_configuration, NullLogger.Instance, timeProvider: null),
-                9 => new ConfigurationNodeManager(
+                2 => new ServerNodeManager(m_server, m_configuration),
+                3 => new ServerNodeManager(m_server, m_configuration, NullLogger.Instance),
+                4 => new ServerNodeManager(m_server, m_configuration, NullLogger.Instance, timeProvider: null),
+                6 => new ServerNodeManager(
                     m_server,
                     m_configuration,
                     NullLogger.Instance,
                     timeProvider: null,
-                    coordinator: null,
-                    pendingKeyStore: null,
-                    keyGenerator: null,
-                    trustListEffectHandler: null,
-                    serverConfigurationOptions: null),
+                    aliasNameOptions: null,
+                    pushConfiguration: new PushConfigurationDependencies()),
                 _ => throw new ArgumentOutOfRangeException(nameof(parameterCount))
             };
 
@@ -226,25 +209,20 @@ namespace Opc.Ua.Server.Tests.AliasNames
         }
 
         [TestCase(2)]
-        [TestCase(3)]
-        [TestCase(7)]
+        [TestCase(4)]
         public async Task ExistingFactoryConstructorsLeaveMaterializationDisabledAsync(int parameterCount)
         {
             MainNodeManagerFactory factory = parameterCount switch
             {
                 2 => new MainNodeManagerFactory(m_configuration, m_server),
-                3 => new MainNodeManagerFactory(m_configuration, m_server, coordinator: null),
-                7 => new MainNodeManagerFactory(
+                4 => new MainNodeManagerFactory(
                     m_configuration,
                     m_server,
-                    coordinator: null,
-                    pendingKeyStore: null,
-                    keyGenerator: null,
-                    trustListEffectHandler: null,
-                    serverConfigurationOptions: null),
+                    new PushConfigurationDependencies(),
+                    aliasNameOptions: null),
                 _ => throw new ArgumentOutOfRangeException(nameof(parameterCount))
             };
-            using var manager = (ConfigurationNodeManager)factory.CreateConfigurationNodeManager();
+            using var manager = (ServerNodeManager)factory.CreateServerNodeManager();
 
             await AssertMaterializationAsync(manager, enabled: false).ConfigureAwait(false);
         }
@@ -271,7 +249,6 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     NamespaceUris = namespaces,
                     ServerUris = serverUris
                 });
-            server.Setup(instance => instance.CoreNodeManager).Returns(Mock.Of<ICoreNodeManager>());
             server.Setup(instance => instance.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
             server.Setup(instance => instance.SubscriptionManager).Returns(Mock.Of<ISubscriptionManager>());
             server.Setup(instance => instance.DefaultSystemContext)
@@ -279,7 +256,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             return server.Object;
         }
 
-        private async Task AssertMaterializationAsync(ConfigurationNodeManager manager, bool enabled)
+        private async Task AssertMaterializationAsync(ServerNodeManager manager, bool enabled)
         {
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalReferences, CancellationToken.None).ConfigureAwait(false);

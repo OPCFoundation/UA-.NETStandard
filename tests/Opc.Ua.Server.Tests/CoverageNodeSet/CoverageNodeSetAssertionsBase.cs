@@ -102,13 +102,13 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
             Assert.That(m_ns, Is.GreaterThan(0),
                 "The coverage model namespace should be registered.");
 
-            IConfigurationNodeManager configuration =
-                m_server.CurrentInstance.ConfigurationNodeManager;
+            INamespaceMetadataService metadata =
+                m_server.CurrentInstance.NamespaceMetadata!;
 
-            NamespaceMetadataState primary = (await configuration
+            NamespaceMetadataState primary = (await metadata
                 .GetNamespaceMetadataStateAsync(CoverageTestCatalogue.NamespaceUri)
                 .ConfigureAwait(false))!;
-            NamespaceMetadataState secondary = (await configuration
+            NamespaceMetadataState secondary = (await metadata
                 .GetNamespaceMetadataStateAsync(CoverageTestCatalogue.SecondaryNamespaceUri)
                 .ConfigureAwait(false))!;
 

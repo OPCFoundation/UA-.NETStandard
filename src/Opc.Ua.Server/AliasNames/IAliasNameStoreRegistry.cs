@@ -12,7 +12,7 @@ namespace Opc.Ua.Server.AliasNames
     /// Server-wide registry of <see cref="IAliasNameStore"/> instances and
     /// a live dispatcher used by both the standalone
     /// <c>AliasNameNodeManager</c> and the standard-node binder in
-    /// <c>DiagnosticsNodeManager</c> to route Part 17 method calls to the
+    /// <c>ServerNodeManager</c> to route Part 17 method calls to the
     /// store that owns the affected category.
     /// </summary>
     /// <remarks>
@@ -25,7 +25,7 @@ namespace Opc.Ua.Server.AliasNames
     /// <para>
     /// Dispatch resolves the owning store at call time, not at registration
     /// time — this allows custom node managers to register their stores
-    /// after <c>DiagnosticsNodeManager</c> has already activated its
+    /// after <c>ServerNodeManager</c> has already activated its
     /// predefined Part 17 nodes. When no store owns the supplied
     /// <c>categoryId</c>, every dispatch method returns
     /// <c>BadNotImplemented</c> (Part 17 §6.3.2 — empty result is also
