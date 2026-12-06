@@ -4373,10 +4373,15 @@ namespace Opc.Ua.Server
                 {
                     MonitoringMode previousMode =
                         monitoredItem.SetMonitoringMode(monitoringMode);
+                    // A custom IMonitoredItem can report an unavailable source without
+                    // the internal binding; it raises its own lost-source notification.
                     if (monitoringMode == MonitoringMode.Reporting &&
-                        previousMode != MonitoringMode.Reporting)
+                        previousMode != MonitoringMode.Reporting &&
+                        MonitoredItemBinding.TryGet(
+                            monitoredItem,
+                            out IMonitoredItemGenerationBinding? binding))
                     {
-                        MonitoredItemBinding.Get(monitoredItem).EnsureLostNodeNotification();
+                        binding.EnsureLostNodeNotification();
                     }
                     errors[ii] = ServiceResult.Good;
                 }

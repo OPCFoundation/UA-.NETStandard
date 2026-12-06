@@ -32,6 +32,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A custom monitored item can report an unavailable source without the internal
+        /// generation binding. Switching it to Reporting must not abort the batch.
+        /// </summary>
+        [Test]
+        public async Task CustomDetachedItemSwitchesToReportingWithoutBindingAsync()
+        {
+            using var harness = new BatchHarness(partial: true);
+            Mock<IMonitoredItem> custom = harness.UseCustomDetachedItem();
+            await harness.SetMonitoringModeAsync(MonitoringMode.Reporting, CancellationToken.None)
+                .ConfigureAwait(false);
+            custom.Verify(item => item.SetMonitoringMode(MonitoringMode.Reporting), Times.Once);
+            Assert.That(harness.Errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(harness.Errors[3].StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
         /// Verifies that one owner's failure preserves completed item results and still dispatches later owners.
         /// </summary>
         [TestCase(false, false)]
@@ -328,6 +344,32 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     await m_master.DeleteMonitoredItemsAsync(context, 1, m_items, Errors, ct).ConfigureAwait(false);
                 }
+            }
+
+            /// <summary>
+            /// Replaces the first item with a custom item whose source is unavailable and that
+            /// has no internal generation binding.
+            /// </summary>
+            public Mock<IMonitoredItem> UseCustomDetachedItem()
+            {
+                var item = new Mock<IMonitoredItem>();
+                item.SetupGet(value => value.Id).Returns(1u);
+                item.SetupGet(value => value.NodeManager).Returns(m_owners[0]);
+                item.SetupGet(value => value.IsSourceUnavailable).Returns(true);
+                item.Setup(value => value.SetMonitoringMode(It.IsAny<MonitoringMode>()))
+                    .Returns(MonitoringMode.Disabled);
+                m_items[0] = item.Object;
+                return item;
+            }
+
+            /// <summary>
+            /// Dispatches a monitoring-mode change of the configured items through the master node manager.
+            /// </summary>
+            public async ValueTask SetMonitoringModeAsync(MonitoringMode mode, CancellationToken ct)
+            {
+                using var context = new OperationContext(
+                    new RequestHeader(), null, RequestType.SetMonitoringMode, RequestLifetime.None);
+                await m_master.SetMonitoringModeAsync(context, mode, m_items, Errors, ct).ConfigureAwait(false);
             }
 
             /// <summary>
