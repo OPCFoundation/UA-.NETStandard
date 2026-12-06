@@ -12,7 +12,7 @@ namespace Opc.Ua.Server.AliasNames
     /// <see cref="IAliasNameStoreRegistry"/> dispatch calls. Provides the
     /// glue used by both <c>AliasNameNodeManager</c> (for its own category
     /// instances) and the standard-node late binder in
-    /// <c>DiagnosticsNodeManager</c> (for the well-known
+    /// <c>ServerNodeManager</c> (for the well-known
     /// <c>Aliases</c>/<c>TagVariables</c>/<c>Topics</c> nodes).
     /// </summary>
     /// <remarks>

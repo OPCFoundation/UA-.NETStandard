@@ -18,7 +18,7 @@ namespace Opc.Ua.Server.AliasNames
     /// <c>AliasNameNodeManager</c> to construct
     /// <c>AliasNameCategoryState</c> instances and wire their method
     /// handlers, and by the standard-node late binder in
-    /// <c>DiagnosticsNodeManager</c> to identify which standard categories
+    /// <c>ServerNodeManager</c> to identify which standard categories
     /// (<c>Aliases</c>, <c>TagVariables</c>, <c>Topics</c> — Part 17 §9) a
     /// store serves.
     /// </para>

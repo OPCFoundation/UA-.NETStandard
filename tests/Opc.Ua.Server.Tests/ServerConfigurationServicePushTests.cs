@@ -19,16 +19,16 @@ namespace Opc.Ua.Server.Tests
 {
     /// <summary>
     /// Tests that exercise the certificate-push method handlers bound by
-    /// <see cref="ConfigurationNodeManager"/> onto the <c>ServerConfiguration</c>
+    /// <see cref="ServerConfigurationService"/> onto the <c>ServerConfiguration</c>
     /// node (UpdateCertificate, CreateSigningRequest, CreateSelfSignedCertificate,
     /// ApplyChanges, GetRejectedList, GetCertificates) as well as the alarm
-    /// monitoring and namespace-metadata cache helpers.
+    /// monitoring and the <see cref="NamespaceMetadataService"/> cache helpers.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [NonParallelizable]
     [Parallelizable(ParallelScope.None)]
-    public class ConfigurationNodeManagerPushTests
+    public class ServerConfigurationServicePushTests
     {
         private static readonly ITelemetryContext s_telemetry = NUnitTelemetryContext.Create();
 
@@ -44,7 +44,8 @@ namespace Opc.Ua.Server.Tests
 
         private ServerFixture<StandardServer> m_fixture;
         private StandardServer m_server;
-        private ConfigurationNodeManager m_configManager;
+        private ServerNodeManager m_serverNodeManager;
+        private ServerConfigurationService m_configManager;
         private ServerConfigurationState m_configNode;
 
         [OneTimeSetUp]
@@ -54,8 +55,10 @@ namespace Opc.Ua.Server.Tests
             m_server = await m_fixture.StartAsync().ConfigureAwait(false);
 
             IServerInternal serverInternal = m_server.CurrentInstance;
-            m_configManager = (serverInternal.ConfigurationNodeManager as ConfigurationNodeManager)!;
-            Assert.That(m_configManager, Is.Not.Null, "ConfigurationNodeManager not found or not of expected type");
+            m_serverNodeManager = (serverInternal.ServerNodeManager as ServerNodeManager)!;
+            Assert.That(m_serverNodeManager, Is.Not.Null, "ServerNodeManager not found or not of expected type");
+            m_configManager = m_serverNodeManager.ServerConfiguration!;
+            Assert.That(m_configManager, Is.Not.Null, "ServerConfigurationService not hosted by the server node manager");
 
             NodeState node = (await serverInternal.NodeManager
                 .FindNodeInAddressSpaceAsync(ObjectIds.ServerConfiguration)
@@ -135,17 +138,17 @@ namespace Opc.Ua.Server.Tests
         // calls GetRejectedList to exercise the non-empty enumeration branch
         // is intentionally NOT included. DirectoryCertificateStore.Load
         // (invoked from GetRejectedList's `store.EnumerateAsync()` at
-        // ConfigurationNodeManager.cs) constructs a Certificate per stored
+        // the push configuration engine) constructs a Certificate per stored
         // entry that is never disposed by the enclosing `using
         // CertificateCollection` -- CertificateCollection.Dispose() does not
         // cascade to its members. This is a genuine, pre-existing resource
-        // leak below ConfigurationNodeManager (in
+        // leak below ServerConfigurationService (in
         // Opc.Ua.Core's DirectoryCertificateStore /
         // CertificateCollection), reproducible deterministically as soon as
         // the rejected store is non-empty. It trips the assembly-wide
         // Opc.Ua.Server.Tests.LeakDetectionSetup certificate-leak assertion
         // and is out of scope to fix here (production code change required,
-        // outside ConfigurationNodeManager.cs). The empty-store success path
+        // outside the push configuration engine). The empty-store success path
         // and the non-admin failure path are still covered below.
 
         [Test]
@@ -417,7 +420,8 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false))!;
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
-                var configManager = server.CurrentInstance.ConfigurationNodeManager as ConfigurationNodeManager;
+                ServerConfigurationService? configManager =
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -524,7 +528,8 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false))!;
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
-                var configManager = server.CurrentInstance.ConfigurationNodeManager as ConfigurationNodeManager;
+                ServerConfigurationService? configManager =
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -707,7 +712,8 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false))!;
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
-                var configManager = server.CurrentInstance.ConfigurationNodeManager as ConfigurationNodeManager;
+                ServerConfigurationService? configManager =
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -855,7 +861,8 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false))!;
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
-                var configManager = server.CurrentInstance.ConfigurationNodeManager as ConfigurationNodeManager;
+                ServerConfigurationService? configManager =
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -1285,7 +1292,8 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false))!;
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
-                var configManager = server.CurrentInstance.ConfigurationNodeManager as ConfigurationNodeManager;
+                ServerConfigurationService? configManager =
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -1710,7 +1718,8 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false))!;
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
-                var configManager = server.CurrentInstance.ConfigurationNodeManager as ConfigurationNodeManager;
+                ServerConfigurationService? configManager =
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
                 ISystemContext context = CreateAdminContext();
 
@@ -2155,7 +2164,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task GetNamespaceMetadataStateWithNullUriReturnsNullAsync()
         {
-            NamespaceMetadataState result = (await m_configManager
+            NamespaceMetadataState result = (await m_serverNodeManager.NamespaceMetadata
                 .GetNamespaceMetadataStateAsync(null!)
                 .ConfigureAwait(false))!;
 
@@ -2170,20 +2179,20 @@ namespace Opc.Ua.Server.Tests
             // CreateNamespaceMetadataStateAsync does not itself register a brand
             // new namespace URI in that table.
             string namespaceUri = m_server.CurrentInstance.NamespaceUris.GetString(1)!;
-            NamespaceMetadataState created = (await m_configManager
+            NamespaceMetadataState created = (await m_serverNodeManager.NamespaceMetadata
                 .CreateNamespaceMetadataStateAsync(namespaceUri!)
                 .ConfigureAwait(false))!;
             Assert.That(created, Is.Not.Null);
 
             ushort namespaceIndex = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(namespaceUri);
 
-            NamespaceMetadataState byIndex = (await m_configManager
+            NamespaceMetadataState byIndex = (await m_serverNodeManager.NamespaceMetadata
                 .GetNamespaceMetadataStateAsync(namespaceIndex)
                 .ConfigureAwait(false))!;
             Assert.That(byIndex, Is.SameAs(created));
 
             // Second call must hit the cache branch.
-            NamespaceMetadataState byIndexCached = (await m_configManager
+            NamespaceMetadataState byIndexCached = (await m_serverNodeManager.NamespaceMetadata
                 .GetNamespaceMetadataStateAsync(namespaceIndex)
                 .ConfigureAwait(false))!;
             Assert.That(byIndexCached, Is.SameAs(created));
@@ -2193,14 +2202,14 @@ namespace Opc.Ua.Server.Tests
         public async Task GetNamespaceMetadataStateCachedReturnsSameInstanceAsync()
         {
             const string namespaceUri = "http://test.org/UA/CachedLookupTest";
-            NamespaceMetadataState created = (await m_configManager
+            NamespaceMetadataState created = (await m_serverNodeManager.NamespaceMetadata
                 .CreateNamespaceMetadataStateAsync(namespaceUri)
                 .ConfigureAwait(false))!;
 
-            NamespaceMetadataState first = (await m_configManager
+            NamespaceMetadataState first = (await m_serverNodeManager.NamespaceMetadata
                 .GetNamespaceMetadataStateAsync(namespaceUri)
                 .ConfigureAwait(false))!;
-            NamespaceMetadataState second = (await m_configManager
+            NamespaceMetadataState second = (await m_serverNodeManager.NamespaceMetadata
                 .GetNamespaceMetadataStateAsync(namespaceUri)
                 .ConfigureAwait(false))!;
 
@@ -2274,12 +2283,15 @@ namespace Opc.Ua.Server.Tests
                     }
                 ];
 
-                using var manager = new ConfigurationNodeManager(
+                using var serverNodeManager = new ServerNodeManager(
                     serverInternal,
                     configuration,
-                    serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>());
+                    serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
+                    timeProvider: null,
+                    aliasNameOptions: null,
+                    pushConfiguration: new PushConfigurationDependencies());
 
-                Assert.That(manager, Is.Not.Null);
+                Assert.That(serverNodeManager.ServerConfiguration, Is.Not.Null);
             }
             finally
             {
@@ -2453,7 +2465,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         private static IPushConfigurationTransactionCoordinator SwapCoordinator(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             IPushConfigurationTransactionCoordinator coordinator)
         {
             IPushConfigurationTransactionCoordinator previous = manager.PushConfiguration.Coordinator;
@@ -2462,69 +2474,64 @@ namespace Opc.Ua.Server.Tests
         }
 
         private static IPushConfigurationTransactionCoordinator GetCoordinatorField(
-            ConfigurationNodeManager manager)
+            ServerConfigurationService manager)
         {
             return manager.PushConfiguration.Coordinator;
         }
 
+        /// <summary>
+        /// Creates a standalone server node manager that hosts a
+        /// <see cref="ServerConfigurationService"/> with the given coordinator
+        /// (or the service's private default when <see langword="null"/>).
+        /// </summary>
+        private static ServerNodeManager CreateServerNodeManager(
+            IServerInternal serverInternal,
+            ApplicationConfiguration configuration,
+            IPushConfigurationTransactionCoordinator? coordinator)
+        {
+            return new ServerNodeManager(
+                serverInternal,
+                configuration,
+                serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
+                timeProvider: null,
+                aliasNameOptions: null,
+                pushConfiguration: new PushConfigurationDependencies { Coordinator = coordinator });
+        }
+
         [Test]
-        public void EachConfigurationNodeManagerOwnsADistinctDefaultCoordinator()
+        public void EachServerConfigurationServiceOwnsADistinctDefaultCoordinator()
         {
             // OPC 10000-12 §§7.10.2-7.10.11: the coordinator is per-server
-            // state, so two ConfigurationNodeManagers (one per server, e.g.
+            // state, so two ServerConfigurationServices (one per server, e.g.
             // two servers built from one DI container) that are not given an
             // injected coordinator must each own a distinct default instance.
             IServerInternal serverInternal = m_server.CurrentInstance;
-            using var managerA = new ConfigurationNodeManager(
-                serverInternal,
-                m_fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null,
-                coordinator: null,
-                pendingKeyStore: null);
-            using var managerB = new ConfigurationNodeManager(
-                serverInternal,
-                m_fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null,
-                coordinator: null,
-                pendingKeyStore: null);
+            using ServerNodeManager hostA = CreateServerNodeManager(serverInternal, m_fixture.Config, null);
+            using ServerNodeManager hostB = CreateServerNodeManager(serverInternal, m_fixture.Config, null);
 
-            IPushConfigurationTransactionCoordinator coordinatorA = GetCoordinatorField(managerA);
-            IPushConfigurationTransactionCoordinator coordinatorB = GetCoordinatorField(managerB);
+            IPushConfigurationTransactionCoordinator coordinatorA = GetCoordinatorField(hostA.ServerConfiguration!);
+            IPushConfigurationTransactionCoordinator coordinatorB = GetCoordinatorField(hostB.ServerConfiguration!);
 
             Assert.That(coordinatorA, Is.Not.Null);
             Assert.That(coordinatorB, Is.Not.Null);
             Assert.That(
                 coordinatorA,
                 Is.Not.SameAs(coordinatorB),
-                "each server's ConfigurationNodeManager must own a distinct default coordinator");
+                "each server's ServerConfigurationService must own a distinct default coordinator");
         }
 
         [Test]
-        public void AnInjectedCoordinatorIsSharedAcrossConfigurationNodeManagers()
+        public void AnInjectedCoordinatorIsSharedAcrossServerConfigurationServices()
         {
             // Custom injection is preserved: an explicitly supplied coordinator
             // is used as-is (the direct-construction fallback path).
             IServerInternal serverInternal = m_server.CurrentInstance;
             var shared = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            using var managerA = new ConfigurationNodeManager(
-                serverInternal,
-                m_fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null,
-                coordinator: shared,
-                pendingKeyStore: null);
-            using var managerB = new ConfigurationNodeManager(
-                serverInternal,
-                m_fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null,
-                coordinator: shared,
-                pendingKeyStore: null);
+            using ServerNodeManager hostA = CreateServerNodeManager(serverInternal, m_fixture.Config, shared);
+            using ServerNodeManager hostB = CreateServerNodeManager(serverInternal, m_fixture.Config, shared);
 
-            Assert.That(GetCoordinatorField(managerA), Is.SameAs(shared));
-            Assert.That(GetCoordinatorField(managerB), Is.SameAs(shared));
+            Assert.That(GetCoordinatorField(hostA.ServerConfiguration!), Is.SameAs(shared));
+            Assert.That(GetCoordinatorField(hostB.ServerConfiguration!), Is.SameAs(shared));
         }
 
         [Test]
@@ -2593,7 +2600,8 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false))!;
                 var configNode = node as ServerConfigurationState;
                 Assert.That(configNode, Is.Not.Null);
-                var configManager = server.CurrentInstance.ConfigurationNodeManager as ConfigurationNodeManager;
+                ServerConfigurationService? configManager =
+                    (server.CurrentInstance.ServerNodeManager as ServerNodeManager)?.ServerConfiguration;
                 Assert.That(configManager, Is.Not.Null);
 
                 ISystemContext context = CreateAdminContext();
@@ -2820,7 +2828,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
         private static async Task InvokeApplyCertificateSlotChangeAsync(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             CertificateIdentifier existingCertIdentifier,
             string removeThumbprint,
             Certificate addCertificateWithKey,
@@ -2848,7 +2856,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
         private static Task<ArrayOf<string>> InvokeApplyCertificateSlotChangeForIssuersAsync(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             object certificateGroup,
             CertificateIdentifier existingCertIdentifier,
             CertificateCollection addIssuerChain)
@@ -2871,7 +2879,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
         private static async Task InvokeRemoveIssuerCertificatesAsync(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             object certificateGroup,
             ArrayOf<string> thumbprints)
         {
@@ -2993,7 +3001,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
         private static Task<ArrayOf<string>> InvokeApplyCertificateSlotChangeFullAsync(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             object certificateGroup,
             CertificateIdentifier existingCertIdentifier,
             string removeThumbprint,
@@ -3378,9 +3386,8 @@ namespace Opc.Ua.Server.Tests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            using var manager = new ConfigurationNodeManager(
-                serverInternal, m_fixture.Config, serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null, coordinator, pendingKeyStore: null);
+            using ServerNodeManager host = CreateServerNodeManager(serverInternal, m_fixture.Config, coordinator);
+            ServerConfigurationService manager = host.ServerConfiguration!;
             var sessionId = new NodeId(Guid.NewGuid(), 1);
             ISystemContext context = CreateAdminContextForSession(sessionId);
             var certificateType = new NodeId(Guid.NewGuid(), 1);
@@ -3445,14 +3452,14 @@ namespace Opc.Ua.Server.Tests
             long outstanding = Certificate.InstancesLeaked;
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new Mock<IPushConfigurationTransactionCoordinator>();
-            using (var manager = new ConfigurationNodeManager(
-                serverInternal, m_fixture.Config, serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null, coordinator.Object, pendingKeyStore: null))
+            using (ServerNodeManager host = CreateServerNodeManager(
+                serverInternal, m_fixture.Config, coordinator.Object))
             using (Certificate certificate = CertificateBuilder
                 .Create("CN=FailedRotation " + Guid.NewGuid().ToString("N")[..8])
                 .SetRSAKeySize(2048)
                 .CreateForRSA())
             {
+                ServerConfigurationService manager = host.ServerConfiguration!;
                 var sessionId = new NodeId(Guid.NewGuid(), 1);
                 var certificateType = new NodeId(Guid.NewGuid(), 1);
                 ISystemContext context = CreateAdminContextForSession(sessionId);
@@ -3497,7 +3504,7 @@ namespace Opc.Ua.Server.Tests
             // collector stays empty, and the first call's rotation
             // survives to be scheduled for deferred apply.
             //
-            // A dedicated coordinator (and ConfigurationNodeManager
+            // A dedicated coordinator (and ServerConfigurationService
             // instance) isolates this test's staged operation from every
             // other test's PushManagement transaction, while still
             // reusing the shared fixture's real, running server so the
@@ -3506,13 +3513,8 @@ namespace Opc.Ua.Server.Tests
             // which already proves that path is safe to drain here).
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
-            using var manager = new ConfigurationNodeManager(
-                serverInternal,
-                m_fixture.Config,
-                serverInternal.Telemetry.CreateLogger<ConfigurationNodeManager>(),
-                timeProvider: null,
-                coordinator,
-                pendingKeyStore: null);
+            using ServerNodeManager host = CreateServerNodeManager(serverInternal, m_fixture.Config, coordinator);
+            ServerConfigurationService manager = host.ServerConfiguration!;
 
             var sessionId = new NodeId(Guid.NewGuid(), 1);
             ISystemContext context = CreateAdminContextForSession(sessionId);
@@ -3581,7 +3583,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
         private static async Task<ServiceResult> InvokeApplyChangesAsync(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             ISystemContext context)
         {
             return await manager.PushConfiguration.ApplyChanges.ApplyChangesAsync(
@@ -3601,7 +3603,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
         private static void InvokeRegisterPendingRotation(
-            ConfigurationNodeManager manager,
+            ServerConfigurationService manager,
             NodeId certificateType,
             Certificate oldCertificateWithKey)
         {

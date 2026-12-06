@@ -25,7 +25,7 @@ namespace Opc.Ua.Redundancy.Server
             var partitionIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (ILocalAddressSpaceSource source in sources ?? server.FindNodeManagers<ILocalAddressSpaceSource>())
             {
-                if (source is ICoreNodeManager or IDiagnosticsNodeManager)
+                if (source is IServerNodeManager)
                 {
                     continue;
                 }

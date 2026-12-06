@@ -227,7 +227,7 @@ namespace Opc.Ua.Server.Network
         {
             foreach (NodeId id in s_lldpLocalVariableIds)
             {
-                BaseVariableState? variable = Server.DiagnosticsNodeManager
+                BaseVariableState? variable = Server.ServerNodeManager
                     .FindPredefinedNode<BaseVariableState>(id);
                 if (variable is not null)
                 {
@@ -236,7 +236,7 @@ namespace Opc.Ua.Server.Network
                         .ConfigureAwait(false);
                 }
             }
-            LldpLocalSystemState? localSystem = Server.DiagnosticsNodeManager
+            LldpLocalSystemState? localSystem = Server.ServerNodeManager
                 .FindPredefinedNode<LldpLocalSystemState>(ObjectIds.LLDP_LocalSystemData);
             if (localSystem?.SystemCapabilitiesSupported is { } supported)
             {
@@ -939,7 +939,7 @@ namespace Opc.Ua.Server.Network
                 : [Variant.From(local.ChassisIdSubtype), local.ChassisId, local.SystemName, local.SystemDescription];
             for (int index = 0; index < s_lldpLocalVariableIds.Length; index++)
             {
-                BaseVariableState variable = Server.DiagnosticsNodeManager
+                BaseVariableState variable = Server.ServerNodeManager
                     .FindPredefinedNode<BaseVariableState>(s_lldpLocalVariableIds[index]) ??
                     throw new ServiceResultException(StatusCodes.BadConfigurationError,
                         "The standard LLDP local-system node is missing.");
@@ -958,7 +958,7 @@ namespace Opc.Ua.Server.Network
             NetworkModelSnapshot snapshot,
             CancellationToken cancellationToken)
         {
-            LldpLocalSystemState localSystem = Server.DiagnosticsNodeManager
+            LldpLocalSystemState localSystem = Server.ServerNodeManager
                 .FindPredefinedNode<LldpLocalSystemState>(ObjectIds.LLDP_LocalSystemData) ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "The standard LLDP local-system object is missing.");
@@ -1527,7 +1527,7 @@ namespace Opc.Ua.Server.Network
         ];
 
         /// <summary>
-        /// Standard LLDP values remain owned and registered by the diagnostics manager.
+        /// Standard LLDP values remain owned and registered by the server node manager.
         /// </summary>
         private static readonly NodeId[] s_lldpLocalVariableIds =
         [

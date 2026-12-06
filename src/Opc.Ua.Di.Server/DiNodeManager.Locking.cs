@@ -226,7 +226,7 @@ namespace Opc.Ua.Di.Server
         /// </summary>
         private async ValueTask EnsureLockTimeoutAsync(TimeSpan duration, CancellationToken cancellationToken)
         {
-            ServerCapabilitiesState capabilities = Server.DiagnosticsNodeManager
+            ServerCapabilitiesState capabilities = Server.ServerNodeManager
                 .FindPredefinedNode<ServerCapabilitiesState>(global::Opc.Ua.ObjectIds.Server_ServerCapabilities) ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError);
             var name = new QualifiedName("MaxInactiveLockTime", Server.NamespaceUris.GetIndexOrAppend(DiNamespaceUri));

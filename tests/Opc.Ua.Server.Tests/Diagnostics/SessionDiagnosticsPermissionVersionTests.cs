@@ -28,15 +28,15 @@ namespace Opc.Ua.Server.Tests.Diagnostics
         {
             Mock<IServerInternal> server = CreateServerMock();
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
-            using var manager = new DiagnosticsNodeManager(server.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(server.Object, config, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
-            Assert.That(manager.DiagnosticsEnabled, Is.True);
+            Assert.That(manager.Diagnostics.DiagnosticsEnabled, Is.True);
 
             long version = NodeState.RolePermissionsVersion;
             long addressSpaceVersion = NodeState.AddressSpaceVersion;
 
-            NodeId sessionId = await manager.CreateSessionDiagnosticsAsync(
+            NodeId sessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                 manager.SystemContext,
                 new SessionDiagnosticsDataType { SessionName = "Probe" },
                 UpdateCallback,
@@ -48,17 +48,17 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             // event type and may have passed one of the new NodeIds while it was unknown.
             Assert.That(NodeState.AddressSpaceVersion, Is.GreaterThan(addressSpaceVersion), "CreateSession");
 
-            NodeId subscriptionId = await manager.CreateSubscriptionDiagnosticsAsync(
+            NodeId subscriptionId = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                 manager.SystemContext,
                 new SubscriptionDiagnosticsDataType { SubscriptionId = 1, SessionId = sessionId },
                 UpdateCallback).ConfigureAwait(false);
             Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version), "CreateSubscription");
 
-            await manager.DeleteSubscriptionDiagnosticsAsync(manager.SystemContext, subscriptionId)
+            await manager.Diagnostics.DeleteSubscriptionDiagnosticsAsync(manager.SystemContext, subscriptionId)
                 .ConfigureAwait(false);
             Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version), "DeleteSubscription");
 
-            await manager.DeleteSessionDiagnosticsAsync(manager.SystemContext, sessionId)
+            await manager.Diagnostics.DeleteSessionDiagnosticsAsync(manager.SystemContext, sessionId)
                 .ConfigureAwait(false);
             Assert.That(NodeState.RolePermissionsVersion, Is.EqualTo(version), "CloseSession");
         }
@@ -74,7 +74,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
         {
             Mock<IServerInternal> server = CreateServerMock();
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
-            using var manager = new DiagnosticsNodeManager(server.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(server.Object, config, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
 
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
         {
             Mock<IServerInternal> server = CreateServerMock();
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
-            using var manager = new DiagnosticsNodeManager(server.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(server.Object, config, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
 
@@ -203,7 +203,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 "replacing the instance retires its verdicts");
         }
 
-        private static BaseInstanceState CreateRestrictedNode(DiagnosticsNodeManager manager, NodeId nodeId)
+        private static BaseInstanceState CreateRestrictedNode(ServerNodeManager manager, NodeId nodeId)
         {
             BaseInstanceState restricted = manager.SystemContext
                 .CreateInstanceOfSessionDiagnosticsObjectType(
@@ -242,17 +242,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 ServerUris = serverUris
             };
 
-            var coreNodeManager = new Mock<ICoreNodeManager>();
-            coreNodeManager.Setup(m => m.ImportNodesAsync(
-                It.IsAny<ISystemContext>(),
-                It.IsAny<IList<NodeState>>(),
-                It.IsAny<bool>(),
-                It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask());
-
             var masterNodeManager = new Mock<IMasterNodeManager>();
-            masterNodeManager.SetupGet(m => m.ConfigurationNodeManager)
-                .Returns(Mock.Of<IConfigurationNodeManager>());
             masterNodeManager.Setup(m => m.RemoveReferencesAsync(
                 It.IsAny<List<LocalReference>>(),
                 It.IsAny<CancellationToken>()))
@@ -264,7 +254,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             server.Setup(s => s.ServerUris).Returns(serverUris);
             server.Setup(s => s.TypeTree).Returns(new TypeTable(namespaces));
             server.Setup(s => s.MessageContext).Returns(messageContext);
-            server.Setup(s => s.CoreNodeManager).Returns(coreNodeManager.Object);
+            server.Setup(s => s.NamespaceMetadata).Returns(Mock.Of<INamespaceMetadataService>());
             server.Setup(s => s.NodeManager).Returns(masterNodeManager.Object);
             server.Setup(s => s.SubscriptionManager).Returns(Mock.Of<ISubscriptionManager>());
             server.Setup(s => s.Factory).Returns(new Mock<IEncodeableFactory>().Object);

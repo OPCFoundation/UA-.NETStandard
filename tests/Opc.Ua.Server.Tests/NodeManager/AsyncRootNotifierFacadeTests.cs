@@ -38,11 +38,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
                 server.SetupGet(value => value.ServerObject).Returns(serverObject);
-                Mock<ICoreNodeManager> core = Mock.Get(server.Object.CoreNodeManager);
-                core.Setup(value => value.GetManagerHandleAsync(
+                Mock<IServerNodeManager> serverNodeManager = Mock.Get(server.Object.ServerNodeManager!);
+                serverNodeManager.Setup(value => value.GetManagerHandleAsync(
                         ObjectIds.Server, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<object?>(serverObject));
-                core.Setup(value => value.AddReferencesAsync(
+                serverNodeManager.Setup(value => value.AddReferencesAsync(
                         It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
                     .Callback<IDictionary<NodeId, IList<IReference>>, CancellationToken>((references, _) =>
                     {
@@ -64,7 +64,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
                 IEventMonitoredItem item = events.CreateMonitoredItem(
-                    context, core.Object, serverObject, 1, new MonitoredItemIdFactory(), TimestampsToReturn.Both, 1000,
+                    context, serverNodeManager.Object, serverObject, 1, new MonitoredItemIdFactory(), TimestampsToReturn.Both, 1000,
                     new MonitoredItemCreateRequest
                     {
                         ItemToMonitor = new ReadValueId
@@ -96,7 +96,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ReferenceTypeIds.HasNotifier, false, root.NodeId), Is.True);
                 Assert.That(root.AreEventsMonitored, Is.True);
                 Assert.That(manager.MonitoredNodes[root.NodeId].EventMonitoredItems[item.Id], Is.SameAs(item));
-                core.Verify(value => value.AddReferencesAsync(
+                serverNodeManager.Verify(value => value.AddReferencesAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()), Times.Once);
                 await manager.SubscribeToAllEventsAsync(context, 1, item, true, null).ConfigureAwait(false);
                 events.DeleteMonitoredItem(item.Id);

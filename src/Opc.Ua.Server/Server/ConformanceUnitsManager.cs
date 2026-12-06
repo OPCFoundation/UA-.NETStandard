@@ -34,7 +34,7 @@ namespace Opc.Ua.Server
     /// so areas that are only enabled at runtime (for example Historical Access
     /// when history archiving is turned on) are advertised only when actually
     /// present. Registrations are aggregated and de-duplicated, then written to
-    /// the address space through the <see cref="IDiagnosticsNodeManager"/>,
+    /// the address space through the <see cref="IServerCapabilitiesRegistry"/>,
     /// mirroring how <see cref="ModellingRulesManager"/> delegates to it.
     /// </para>
     /// <para>
@@ -257,7 +257,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reads every registered contributor again and publishes the
         /// aggregated conformance units and server profiles to the address
-        /// space through the diagnostics node manager.
+        /// space through the server capabilities.
         /// </summary>
         /// <param name="cancellationToken">A cancellation token.</param>
         public ValueTask PublishAsync(CancellationToken cancellationToken = default)
@@ -288,7 +288,7 @@ namespace Opc.Ua.Server
         /// Prepares the catalog read image without changing the current diagnostics values.
         /// </summary>
         internal ConformanceReadImage PrepareReadImage(
-            DiagnosticsNodeManager diagnostics,
+            ServerNodeManager serverNodeManager,
             NodeManagerRoutingTable.RoutingSnapshot routing,
             HashSet<NodeManagerGeneration> retiring,
             Dictionary<NodeManagerGeneration, NodeManagerContribution> staged)
@@ -301,7 +301,7 @@ namespace Opc.Ua.Server
             var contributions = ReadNodeManagerContributions(staged, routing, retiring);
             (ArrayOf<QualifiedName> units, ArrayOf<string> profiles) =
                 AggregateExplicitContributors(contributions, excluded);
-            return new ConformanceReadImage(diagnostics, units, profiles);
+            return new ConformanceReadImage(serverNodeManager, units, profiles);
         }
 
         private static void CollectCleanupContributors(
@@ -326,19 +326,22 @@ namespace Opc.Ua.Server
             await m_publishLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                IDiagnosticsNodeManager diagnostics = m_server.DiagnosticsNodeManager;
+                IServerNodeManager serverNodeManager = m_server.ServerNodeManager;
                 ConformanceReadImage? image = (m_server.TryGetNodeManager() as INodeManagerReadImageSource)
-                    ?.GetReadImage(diagnostics) as ConformanceReadImage;
+                    ?.GetReadImage(serverNodeManager) as ConformanceReadImage;
                 (ArrayOf<QualifiedName> units, ArrayOf<string> profiles) = Aggregate(
                     refreshNodeManagers: true, staged: staged);
-                if (diagnostics is DiagnosticsNodeManager builtIn)
+                // the read image is keyed by the server node manager, so take the image-aware
+                // path only through the capabilities service that manager owns.
+                if (serverNodeManager is ServerNodeManager builtInManager &&
+                    builtInManager.Capabilities is ServerCapabilitiesService builtIn)
                 {
                     await builtIn.PublishConformanceUnitsAsync(units, profiles, image, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 else
                 {
-                    await diagnostics.PublishConformanceUnitsAsync(units, profiles, cancellationToken)
+                    await m_server.Capabilities.PublishConformanceUnitsAsync(units, profiles, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -376,7 +379,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Resolves the dynamic host through the diagnostics NodeManager's slot, which the master binds when
+        /// Resolves the dynamic host through the server node manager's slot, which the master binds when
         /// it registers its system managers, instead of type-testing the server's master NodeManager. The
         /// host is only used while it is still the server's master, so a binding left from an earlier
         /// start is never read.
@@ -384,8 +387,8 @@ namespace Opc.Ua.Server
         /// <returns>The server's bound host, or null when its master does not host live changes.</returns>
         private IDynamicNodeManagerBatchHost? GetBoundHost()
         {
-            IDynamicNodeManagerHost? host = m_server.TryGetDiagnosticsNodeManager() is { } diagnostics
-                ? NodeManagerGenerationRegistry.Of(m_server).GetHost(diagnostics, out _)
+            IDynamicNodeManagerHost? host = m_server.TryGetServerNodeManager() is { } serverNodeManager
+                ? NodeManagerGenerationRegistry.Of(m_server).GetHost(serverNodeManager, out _)
                 : null;
             return host is not null && ReferenceEquals(host, m_server.NodeManager) ? host : null;
         }

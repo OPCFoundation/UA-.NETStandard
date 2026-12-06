@@ -1464,7 +1464,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration[] generations)
         {
             ServerObjectState serverObject =
-                server.DiagnosticsNodeManager.FindPredefinedNode<ServerObjectState>(
+                server.ServerNodeManager.FindPredefinedNode<ServerObjectState>(
                     ObjectIds.Server);
             if (server.NamespaceUris.Count != namespaceCountBefore)
             {
@@ -2419,8 +2419,8 @@ namespace Opc.Ua.Server
             ArrayOf<INodeManagerReadImage> readImages = batch.ReadImages;
             if (batch.Entries.Count != 0 && stagedConformance is not null &&
                 batch.Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
-                batch.Server.TryGetDiagnosticsNodeManager() is DiagnosticsNodeManager diagnostics &&
-                batch.RoutingRevision.TryGetGeneration(diagnostics, out NodeManagerGeneration? diagnosticsOwner))
+                batch.Server.TryGetServerNodeManager() is ServerNodeManager serverNodeManager &&
+                batch.RoutingRevision.TryGetGeneration(serverNodeManager, out NodeManagerGeneration? serverNodeManagerOwner))
             {
                 var retiringGenerations = new HashSet<NodeManagerGeneration>(RefEqualityComparer.Default);
                 foreach (BatchEntry entry in batch.Entries)
@@ -2430,12 +2430,12 @@ namespace Opc.Ua.Server
                         retiringGenerations.Add(current.Registration.Identity);
                     }
                 }
-                if (diagnosticsOwner is not null && !retiringGenerations.Contains(diagnosticsOwner))
+                if (serverNodeManagerOwner is not null && !retiringGenerations.Contains(serverNodeManagerOwner))
                 {
                     readImages =
                     [
                         .. readImages,
-                        catalog.PrepareReadImage(diagnostics, batch.RoutingRevision,
+                        catalog.PrepareReadImage(serverNodeManager, batch.RoutingRevision,
                             retiringGenerations, stagedConformance)
                     ];
                 }
@@ -2955,7 +2955,7 @@ namespace Opc.Ua.Server
                     await reconciliation.RunAsync(
                         NodeManagerReconciliationStage.HistorianCapabilities,
                         candidateGenerations,
-                        () => batch.Server.DiagnosticsNodeManager.UpdateServerEventNotifierAsync(
+                        () => batch.Server.Capabilities.UpdateServerEventNotifierAsync(
                             CancellationToken.None)).ConfigureAwait(false);
                 }
                 // Publication and readiness are complete. Reclamation owns its records and callbacks independently;

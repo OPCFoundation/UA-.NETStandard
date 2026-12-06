@@ -45,7 +45,6 @@ namespace Opc.Ua.Server.Tests.Historian
             server.SetupGet(value => value.TypeTree).Returns(services.Object.TypeTree);
             server.SetupGet(value => value.Telemetry).Returns(services.Object.Telemetry);
             server.SetupGet(value => value.NodeManager).Returns(services.Object.NodeManager);
-            server.SetupGet(value => value.CoreNodeManager).Returns(services.Object.CoreNodeManager);
             server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(queues);
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             var manager = new Mock<IAsyncNodeManager>();

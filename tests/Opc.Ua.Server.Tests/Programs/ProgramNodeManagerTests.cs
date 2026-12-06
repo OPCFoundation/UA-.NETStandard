@@ -379,7 +379,7 @@ namespace Opc.Ua.Server.Tests.Programs
                             Permissions = (uint)PermissionType.Browse
                         }
                     ]);
-            Mock.Get(harness.Manager.SystemContext.Server.NodeManager.ConfigurationNodeManager!)
+            Mock.Get(harness.Manager.SystemContext.Server.NamespaceMetadata!)
                 .Setup(value => value.GetNamespaceMetadataStateAsync(
                     harness.Manager.NamespaceIndex, It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<NamespaceMetadataState?>(metadata));

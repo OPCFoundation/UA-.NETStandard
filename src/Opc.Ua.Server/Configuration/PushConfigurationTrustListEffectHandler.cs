@@ -22,7 +22,7 @@ namespace Opc.Ua.Server
     /// every collaborator it needs (transport listeners, session manager,
     /// certificate validator, session-close delegate) is supplied through
     /// the <see cref="PushConfigurationTrustListEffectContext"/> built by
-    /// <see cref="ConfigurationNodeManager"/>. It can therefore be a shared
+    /// <see cref="ServerConfigurationService"/>. It can therefore be a shared
     /// singleton and is trivially injectable and testable.
     /// </remarks>
     public sealed class PushConfigurationTrustListEffectHandler : IPushConfigurationTrustListEffectHandler

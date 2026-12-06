@@ -142,7 +142,7 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
-                var nodeManager = server.CurrentInstance.DiagnosticsNodeManager as AsyncCustomNodeManager;
+                var nodeManager = server.CurrentInstance.ServerNodeManager as AsyncCustomNodeManager;
                 Assert.That(nodeManager, Is.Not.Null);
 
                 using OperationContext anonymous = CreateContext(ObjectIds.WellKnownRole_Anonymous);
@@ -204,7 +204,7 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
-                var nodeManager = server.CurrentInstance.DiagnosticsNodeManager as AsyncCustomNodeManager;
+                var nodeManager = server.CurrentInstance.ServerNodeManager as AsyncCustomNodeManager;
                 Assert.That(nodeManager, Is.Not.Null);
                 BaseObjectState serverObject = nodeManager.FindPredefinedNode<BaseObjectState>(ObjectIds.Server);
                 Assert.That(serverObject, Is.Not.Null);

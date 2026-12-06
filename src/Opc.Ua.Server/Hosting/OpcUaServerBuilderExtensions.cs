@@ -1663,8 +1663,8 @@ namespace Microsoft.Extensions.DependencyInjection
             // must therefore NOT be a shared singleton: two servers created
             // from the same container (e.g. via IOpcUaServerFactory) would
             // otherwise corrupt each other's transactions. It is deliberately
-            // left unregistered so each server's ConfigurationNodeManager owns
-            // its own instance (see ConfigurationNodeManager's coordinator
+            // left unregistered so each server's ServerConfigurationService owns
+            // its own instance (see ServerConfigurationService's coordinator
             // fallback). A host that wants to observe or replace it can still
             // register a custom IPushConfigurationTransactionCoordinator, which
             // DependencyInjectionStandardServer honors as-is.

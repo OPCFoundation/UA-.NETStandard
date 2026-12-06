@@ -175,8 +175,14 @@ namespace Opc.Ua.Server.Tests
 
             serverMock.Setup(s => s.SubscriptionStore).Returns(new Mock<ISubscriptionStore>().Object);
 
-            var diagMock = new Mock<IDiagnosticsNodeManager>();
-            serverMock.Setup(s => s.DiagnosticsNodeManager).Returns(diagMock.Object);
+            var diagMock = new Mock<IServerNodeManager>();
+            var diagnosticsMock = new Mock<IServerDiagnostics>();
+            var capabilitiesMock = new Mock<IServerCapabilitiesRegistry>();
+            diagMock.Setup(m => m.Diagnostics).Returns(diagnosticsMock.Object);
+            diagMock.Setup(m => m.Capabilities).Returns(capabilitiesMock.Object);
+            serverMock.Setup(s => s.ServerNodeManager).Returns(diagMock.Object);
+            serverMock.Setup(s => s.Diagnostics).Returns(diagnosticsMock.Object);
+            serverMock.Setup(s => s.Capabilities).Returns(capabilitiesMock.Object);
 
             return new ServerMockWrapper { Mock = serverMock, QueueFactory = queueFactory };
         }

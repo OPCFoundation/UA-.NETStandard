@@ -25,7 +25,7 @@ namespace Opc.Ua.Features.Tests
     /// <c>ReferenceServer</c> — exercises the standard well-known
     /// <c>TagVariables</c>/<c>Topics</c> categories whose
     /// <c>FindAlias</c> methods are wired via the
-    /// <c>DiagnosticsNodeManager</c> late binder against the in-memory
+    /// <c>ServerNodeManager</c> late binder against the in-memory
     /// store registered by <c>ReferenceServer.ConfigureAliasNameStore</c>.
     /// </summary>
     [TestFixture]

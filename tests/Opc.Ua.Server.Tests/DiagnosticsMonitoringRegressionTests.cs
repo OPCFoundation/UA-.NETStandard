@@ -16,7 +16,7 @@ namespace Opc.Ua.Server.Tests
     /// Verifies diagnostic monitoring timer ownership and stable array snapshots during concurrent removals.
     /// </summary>
     [TestFixture]
-    [Category("DiagnosticsNodeManager")]
+    [Category("ServerNodeManager")]
     public sealed class DiagnosticsMonitoringRegressionTests
     {
         [Test]
@@ -147,10 +147,10 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(timers.Created, Is.EqualTo(2));
                 await manager.ChangeAsync(firstHandle, first.AsData(), MonitoringMode.Sampling).ConfigureAwait(false);
                 Assert.That(timers.Created, Is.EqualTo(2));
-                await manager.SetDiagnosticsEnabledAsync(
+                await manager.Diagnostics.SetDiagnosticsEnabledAsync(
                     server.Object.DefaultSystemContext, false).ConfigureAwait(false);
                 Assert.That(timers.Active, Is.Zero);
-                await manager.SetDiagnosticsEnabledAsync(
+                await manager.Diagnostics.SetDiagnosticsEnabledAsync(
                     server.Object.DefaultSystemContext, true).ConfigureAwait(false);
                 Assert.That(timers.Active, Is.EqualTo(1));
                 await manager.DeletedAsync(firstHandle, first.AsData()).ConfigureAwait(false);
@@ -182,7 +182,7 @@ namespace Opc.Ua.Server.Tests
                         if (removeOnRead)
                         {
                             removeOnRead = false;
-                            removal = manager.DeleteSessionDiagnosticsAsync(
+                            removal = manager.Diagnostics.DeleteSessionDiagnosticsAsync(
                                 server.Object.DefaultSystemContext, secondId);
                         }
                         return ServiceResult.Good;
@@ -192,13 +192,13 @@ namespace Opc.Ua.Server.Tests
                     value = Variant.FromStructure(new SessionSecurityDiagnosticsDataType());
                     return ServiceResult.Good;
                 }
-                await manager.CreateSessionDiagnosticsAsync(
+                await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                     server.Object.DefaultSystemContext,
                     first,
                     updateFirst,
                     new SessionSecurityDiagnosticsDataType(),
                     UpdateSecurity).ConfigureAwait(false);
-                secondId = await manager.CreateSessionDiagnosticsAsync(
+                secondId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                     server.Object.DefaultSystemContext,
                     second,
                     (ISystemContext _, NodeState _, ref Variant value) =>
@@ -209,14 +209,14 @@ namespace Opc.Ua.Server.Tests
                     new SessionSecurityDiagnosticsDataType(),
                     UpdateSecurity).ConfigureAwait(false);
                 removeOnRead = true;
-                manager.ForceDiagnosticsScan();
+                manager.Diagnostics.ForceDiagnosticsScan();
 
                 ArrayOf<SessionDiagnosticsDataType> during = manager.ReadSessionArray();
                 await removal.ConfigureAwait(false);
                 Assert.That(during, Has.Count.EqualTo(2));
                 Assert.That(during[0].SessionName, Is.EqualTo("first"));
                 Assert.That(during[1].SessionName, Is.EqualTo("second"));
-                manager.ForceDiagnosticsScan();
+                manager.Diagnostics.ForceDiagnosticsScan();
                 ArrayOf<SessionDiagnosticsDataType> after = manager.ReadSessionArray();
                 Assert.That(after, Has.Count.EqualTo(1));
                 Assert.That(after[0].SessionName, Is.EqualTo("first"));
@@ -239,7 +239,7 @@ namespace Opc.Ua.Server.Tests
                 var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var session = new SessionDiagnosticsDataType { SessionName = "removed" };
                 bool pauseOnRead = false;
-                NodeId sessionId = await manager.CreateSessionDiagnosticsAsync(
+                NodeId sessionId = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                     server.Object.DefaultSystemContext,
                     session,
                     (ISystemContext _, NodeState _, ref Variant value) =>
@@ -263,7 +263,7 @@ namespace Opc.Ua.Server.Tests
                         return ServiceResult.Good;
                     }).ConfigureAwait(false);
                 pauseOnRead = true;
-                manager.ForceDiagnosticsScan();
+                manager.Diagnostics.ForceDiagnosticsScan();
                 Task<ArrayOf<SessionDiagnosticsDataType>> read = Task.Run(manager.ReadSessionArray);
                 Task removal = Task.CompletedTask;
                 ArrayOf<SessionDiagnosticsDataType> snapshot;
@@ -271,7 +271,7 @@ namespace Opc.Ua.Server.Tests
                 {
                     await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                     removal = Task.Run(async () =>
-                        await manager.DeleteSessionDiagnosticsAsync(
+                        await manager.Diagnostics.DeleteSessionDiagnosticsAsync(
                             server.Object.DefaultSystemContext, sessionId).ConfigureAwait(false));
                     await removal.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 }
@@ -283,7 +283,7 @@ namespace Opc.Ua.Server.Tests
                 }
                 Assert.That(snapshot, Has.Count.EqualTo(1));
                 Assert.That(snapshot[0].SessionName, Is.EqualTo("removed"));
-                manager.ForceDiagnosticsScan();
+                manager.Diagnostics.ForceDiagnosticsScan();
                 Assert.That(manager.ReadSessionArray().Count, Is.Zero);
             }
         }
@@ -305,7 +305,7 @@ namespace Opc.Ua.Server.Tests
                 NodeId secondId = default;
                 ValueTask removal = default;
                 bool removeOnRead = false;
-                await manager.CreateSubscriptionDiagnosticsAsync(
+                await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                     server.Object.DefaultSystemContext,
                     first,
                     (ISystemContext _, NodeState _, ref Variant value) =>
@@ -314,12 +314,12 @@ namespace Opc.Ua.Server.Tests
                         if (removeOnRead)
                         {
                             removeOnRead = false;
-                            removal = manager.DeleteSubscriptionDiagnosticsAsync(
+                            removal = manager.Diagnostics.DeleteSubscriptionDiagnosticsAsync(
                                 server.Object.DefaultSystemContext, secondId);
                         }
                         return ServiceResult.Good;
                     }).ConfigureAwait(false);
-                secondId = await manager.CreateSubscriptionDiagnosticsAsync(
+                secondId = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
                     server.Object.DefaultSystemContext,
                     second,
                     (ISystemContext _, NodeState _, ref Variant value) =>
@@ -328,13 +328,13 @@ namespace Opc.Ua.Server.Tests
                         return ServiceResult.Good;
                     }).ConfigureAwait(false);
                 removeOnRead = true;
-                manager.ForceDiagnosticsScan();
+                manager.Diagnostics.ForceDiagnosticsScan();
                 ArrayOf<SubscriptionDiagnosticsDataType> during = manager.ReadSubscriptionArray();
                 await removal.ConfigureAwait(false);
                 Assert.That(during, Has.Count.EqualTo(2));
                 Assert.That(during[0].SubscriptionId, Is.EqualTo(11));
                 Assert.That(during[1].SubscriptionId, Is.EqualTo(12));
-                manager.ForceDiagnosticsScan();
+                manager.Diagnostics.ForceDiagnosticsScan();
                 ArrayOf<SubscriptionDiagnosticsDataType> after = manager.ReadSubscriptionArray();
                 Assert.That(after, Has.Count.EqualTo(1));
                 Assert.That(after[0].SubscriptionId, Is.EqualTo(11));
@@ -373,7 +373,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Exposes diagnostic lifecycle callbacks and array reads for deterministic monitoring tests.
         /// </summary>
-        private sealed class DiagnosticHooks : DiagnosticsNodeManager
+        private sealed class DiagnosticHooks : ServerNodeManager
         {
             /// <summary>
             /// Creates a diagnostics manager using the supplied timer provider and server context.
@@ -450,7 +450,7 @@ namespace Opc.Ua.Server.Tests
             {
                 Variant value = default;
                 var node = new BaseDataVariableState(null) { NodeId = nodeId };
-                ServiceResult result = OnReadDiagnosticsArray(null!, node, ref value);
+                ServiceResult result = Diagnostics.OnReadDiagnosticsArray(null!, node, ref value);
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
                 return value;
             }

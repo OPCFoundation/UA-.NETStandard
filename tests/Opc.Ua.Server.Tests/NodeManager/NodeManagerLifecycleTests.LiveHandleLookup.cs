@@ -375,7 +375,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             public OverridingMasterNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, (string?)null)
+                : base(server, configuration)
             {
             }
 

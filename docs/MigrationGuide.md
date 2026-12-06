@@ -18,6 +18,7 @@ migrations, is
 
 - [General principles](#general-principles)
 - [Migrating from 2.0 to 2.1](#migrating-from-20-to-21)
+  - [Migrating code that used the core, diagnostics and configuration node managers](#migrating-code-that-used-the-core-diagnostics-and-configuration-node-managers)
   - [Session callbacks of a published node manager generation](#session-callbacks-of-a-published-node-manager-generation)
   - [Server monitored items](#server-monitored-items)
   - [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
@@ -78,8 +79,8 @@ ready for them:
 
 2.1 also makes most NodeManager lifecycle types internal; see
 [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21).
-The other breaking change on `master` so far is the removal of the obsolete
-API, below.
+The other breaking changes on `master` so far are the removal of the obsolete
+API and the replacement of the built-in system node managers, below.
 
 ### Removed obsolete API
 
@@ -177,6 +178,98 @@ longer contains the 1.5.378 → 2.0 rules (`UA0001`–`UA0030`), their code
 fixes, the `<Type>Collection` generator or the 1.5.378 shim. Migrate 1.x code
 with a 2.0.x version of the package first. Rules for 2.0 → 2.1 start at
 `UA0032`; `UA0031` stays retired.
+
+### Migrating code that used the core, diagnostics and configuration node managers
+
+The built-in address space is no longer split across three system node
+managers. `CoreNodeManager`, `DiagnosticsNodeManager` and
+`ConfigurationNodeManager` (with `ICoreNodeManager`,
+`IDiagnosticsNodeManager` and `IConfigurationNodeManager`) are removed
+without shims. The `MasterNodeManager` now hosts exactly one system manager,
+`ServerNodeManager` (`IServerNodeManager`), which owns namespace 0 and the
+server's diagnostics namespace. The server features it used to implement
+directly are typed services reached through its properties:
+
+| Service | Interface | Concrete class | Reached through |
+| --- | --- | --- | --- |
+| Server, session and subscription diagnostics | `IServerDiagnostics` | `ServerDiagnosticsService` | `IServerNodeManager.Diagnostics`, `IServerInternal.Diagnostics` |
+| Aggregates, modelling rules, conformance units, history capabilities, Server `EventNotifier` | `IServerCapabilitiesRegistry` | `ServerCapabilitiesService` | `IServerNodeManager.Capabilities`, `IServerInternal.Capabilities` |
+| Part 12 `ServerConfiguration` / push management | `IServerConfigurationService` | `ServerConfigurationService` | `IServerNodeManager.ServerConfiguration`, `IServerInternal.ServerConfiguration` (null without push configuration) |
+| `Server/Namespaces` metadata and default permissions | `INamespaceMetadataService` | `NamespaceMetadataService` | `IServerNodeManager.NamespaceMetadata`, `IServerInternal.NamespaceMetadata` |
+
+The services are not node managers. Replace the old names as follows:
+
+| Was | Now |
+| --- | --- |
+| `CoreNodeManager`, `ICoreNodeManager` | removed; `ServerNodeManager` owns every namespace 0 node |
+| `ICoreNodeManager.ImportNodesAsync` | add references to namespace 0 nodes through `MasterNodeManager.AddReferencesAsync`; add nodes through the owning manager's `AddPredefinedNodeAsync` |
+| `DiagnosticsNodeManager`, `ConfigurationNodeManager` (class, base class of a subclass) | `ServerNodeManager` (same constructors as the former `DiagnosticsNodeManager`) |
+| `IDiagnosticsNodeManager`, `IConfigurationNodeManager` | `IServerNodeManager` |
+| `DiagnosticsEnabled`, `SetDiagnosticsEnabledAsync`, `ForceDiagnosticsScan`, `Create*DiagnosticsAsync`, `Delete*DiagnosticsAsync` | `server.Diagnostics.X` (`IServerDiagnostics`) |
+| `AddAggregateFunctionAsync`, `AddModellingRuleAsync`, `PublishConformanceUnitsAsync`, `GetDefaultHistoryCapabilitiesAsync`, `UpdateServerEventNotifierAsync` | `server.Capabilities.X` (`IServerCapabilitiesRegistry`) |
+| `CreateServerConfigurationAsync`, `RecoverConfigurationFileUpdateAsync`, `BindKeyCredentialPushAsync`, `HasApplicationSecureAdminAccess`, `StartAlarmMonitoring`, `StopAlarmMonitoring`, `ApplyChangesGracePeriod`, `DrainPendingApplyChangesAsync` | `server.ServerConfiguration?.X` (`IServerConfigurationService`); the synchronous `CreateServerConfiguration` is gone |
+| `DefaultPermissionsChanged`, `CreateNamespaceMetadataStateAsync`, `GetNamespaceMetadataStateAsync` | `server.NamespaceMetadata?.X` (`INamespaceMetadataService`) |
+| `IServerInternal.CoreNodeManager` | removed |
+| `IServerInternal.DiagnosticsNodeManager`, `IServerInternal.ConfigurationNodeManager` | `IServerInternal.ServerNodeManager`, or the typed accessors above |
+| `IMasterNodeManager.CoreNodeManager`, `.DiagnosticsNodeManager`, `.ConfigurationNodeManager` | `IMasterNodeManager.ServerNodeManager` (`IServerNodeManager?`) |
+| `IMainNodeManagerFactory.CreateCoreNodeManager(ushort)`, `CreateConfigurationNodeManager()` | `IMainNodeManagerFactory.CreateServerNodeManager()`, returning `IServerNodeManager` |
+| `ConfigurationNodeManager` push collaborators (`coordinator`, `pendingKeyStore`, `keyGenerator`, `trustListEffectHandler`, `ServerConfigurationOptions`) | `PushConfigurationDependencies` (`Coordinator`, `PendingKeyStore`, `KeyGenerator`, `TrustListEffectHandler`, `Options`), passed to `MainNodeManagerFactory(configuration, server, pushConfiguration, aliasNameOptions)` or to the `ServerNodeManager` constructor |
+| `MasterNodeManager(server, configuration, dynamicNamespaceUri, …)` | `MasterNodeManager(server, configuration, …)`; drop the `dynamicNamespaceUri` argument |
+| `ServerEventIds.DiagnosticsNodeManager` | `ServerEventIds.ServerNodeManager` (same number) |
+| logger categories `CoreNodeManager`, `DiagnosticsNodeManager`, `ConfigurationNodeManager` | `ServerNodeManager`; push configuration logs under `ServerConfigurationService` |
+
+**Namespace 1 is no longer served by default.** `CoreNodeManager` used to
+own the server's `ApplicationUri` namespace (index 1). Nothing claims it
+now: a NodeId in namespace 1 resolves to `BadNodeIdUnknown` unless an
+application node manager registers that namespace.
+
+To customize the namespace 0 address space, subclass `ServerNodeManager`
+and return it from an `IMainNodeManagerFactory`:
+
+```csharp
+public sealed class MyServerNodeManager : ServerNodeManager
+{
+    public MyServerNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+        : base(
+              server,
+              configuration,
+              server.Telemetry.CreateLogger<MyServerNodeManager>(),
+              timeProvider: null,
+              aliasNameOptions: null,
+              pushConfiguration: new PushConfigurationDependencies())
+    {
+    }
+}
+
+public sealed class MyMainNodeManagerFactory(ApplicationConfiguration configuration, IServerInternal server)
+    : IMainNodeManagerFactory
+{
+    public IServerNodeManager CreateServerNodeManager()
+    {
+        return new MyServerNodeManager(server, configuration);
+    }
+}
+
+// In the StandardServer subclass
+protected override IMainNodeManagerFactory CreateMainNodeManagerFactory(
+    IServerInternal server,
+    ApplicationConfiguration configuration)
+{
+    return new MyMainNodeManagerFactory(configuration, server);
+}
+```
+
+Pass a non-null `PushConfigurationDependencies` to host the Part 12
+`ServerConfiguration`; without it `ServerConfiguration` is null. The
+diagnostics hooks that a `DiagnosticsNodeManager` subclass could override
+(`OnReadDiagnosticsArray`, `OnBeforeReadDiagnostics`) moved into the sealed
+`ServerDiagnosticsService` and are no longer extension points.
+
+Tests that mock `IServerInternal` must set up `ServerNodeManager`,
+`Diagnostics` and `Capabilities` (and `ServerConfiguration` /
+`NamespaceMetadata` when used): the server's session, subscription,
+aggregate and modelling-rule code now calls the typed accessors, and a loose
+mock returns `null` for them at run time.
 
 Changes on `master` since 2.0.3:
 

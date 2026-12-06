@@ -177,16 +177,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<IEventMonitoredItem>(), true, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(new Mock<IServerNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 using var manager = new MasterNodeManager(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null,
-                    [owner.Object]);
+                    owner.Object);
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None);
                 var filter = new EventFilter
@@ -240,10 +237,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues);
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateConfigurationNodeManager())
-                    .Returns(new Mock<IConfigurationNodeManager>().Object);
-                factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                    .Returns(new Mock<ICoreNodeManager>().Object);
+                factory.Setup(value => value.CreateServerNodeManager())
+                    .Returns(new Mock<IServerNodeManager>().Object);
                 server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
                 m_events = new EventManager(server.Object, 100, 100);
                 server.SetupGet(value => value.EventManager).Returns(m_events);
@@ -277,7 +272,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     owners[ownerIndex] = owner.Object;
                 }
                 m_master = new MasterNodeManager(server.Object,
-                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, null, owners);
+                    new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, owners);
                 int[] owningIndices = [0, 1, 1, 2];
                 for (int i = 0; i < m_items.Length; i++)
                 {

@@ -34,14 +34,14 @@ namespace Opc.Ua.Server.AliasNames
     /// <see cref="AliasNameCategoryDescriptor.NodeId"/> must lie in that
     /// namespace — a descriptor pointing anywhere else is skipped with a
     /// warning rather than claiming another manager's ids. Standard
-    /// well-known categories owned by <c>DiagnosticsNodeManager</c> are
+    /// well-known categories owned by <c>ServerNodeManager</c> are
     /// not duplicated — only their methods are wired through the
     /// registry.
     /// </para>
     /// <para>
     /// The address space is built by the same shared
     /// <see cref="AliasNameNodeMaterializer"/> that
-    /// <c>DiagnosticsNodeManager.MaterializeRegisteredAliasNameNodesAsync</c>
+    /// <c>ServerNodeManager.MaterializeRegisteredAliasNameNodesAsync</c>
     /// uses for the standard well-known nodes, so both paths produce
     /// structurally identical Part 17 trees.
     /// </para>

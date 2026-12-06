@@ -101,7 +101,7 @@ namespace Opc.Ua.Server.Tests
                     Is.EqualTo(ObjectTypeIds.BaseObjectType));
 
                 using (var secondary = new MasterNodeManager(
-                    server.CurrentInstance, fixture.Config, (string?)null))
+                    server.CurrentInstance, fixture.Config))
                 {
                     Assert.That(GetRoutingImage(secondary), Is.Not.SameAs(types));
                     Assert.That(GetRoutingImage(secondary).FindSuperType(ObjectTypeIds.FolderType),
@@ -138,7 +138,7 @@ namespace Opc.Ua.Server.Tests
                 var privateType = new NodeId(987654, ns);
                 TypeTable canonicalImage = GetRoutingImage(server.CurrentInstance.NodeManager);
                 using (var secondary = new MasterNodeManager(
-                    server.CurrentInstance, fixture.Config, (string?)null))
+                    server.CurrentInstance, fixture.Config))
                 {
                     var preparation = new ChangePreparer(server.CurrentInstance);
                     using ChangePreparer.StagingServer staging = preparation.CreateServer();
@@ -356,7 +356,7 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 IAsyncNodeManager manager)
-                : base(server, configuration, null, manager)
+                : base(server, configuration, manager)
             {
             }
         }
@@ -383,7 +383,7 @@ namespace Opc.Ua.Server.Tests
                 ApplicationConfiguration configuration,
                 IAsyncNodeManager manager,
                 object handle)
-                : base(server, configuration, null, [manager])
+                : base(server, configuration, manager)
             {
                 Manager = manager;
                 Handle = handle;

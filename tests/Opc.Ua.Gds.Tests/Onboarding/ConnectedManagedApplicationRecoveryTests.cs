@@ -624,7 +624,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var connections = new SessionDeviceRegistrarPushConnectionProvider(
                     m_client.Config, m_client.SessionFactory, async (_, ct) =>
                     {
-                        await ((ConfigurationNodeManager)m_dca.Server.CurrentInstance.ConfigurationNodeManager)
+                        await m_dca.Server.CurrentInstance.ServerConfiguration!
                             .DrainPendingApplyChangesAsync(ct).ConfigureAwait(false);
                         EndpointDescription endpoint = await DiscoverAsync(m_dca).ConfigureAwait(false);
                         NamespaceTable namespaces = m_dca.Server.CurrentInstance.NamespaceUris;
@@ -670,7 +670,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             /// </summary>
             private Task DrainManagedAsync(CancellationToken ct)
             {
-                return ((ConfigurationNodeManager)m_managed.Server.CurrentInstance.ConfigurationNodeManager)
+                return m_managed.Server.CurrentInstance.ServerConfiguration!
                     .DrainPendingApplyChangesAsync(ct);
             }
 
@@ -679,7 +679,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             /// </summary>
             private void ObserveDcaMutations()
             {
-                var manager = (ConfigurationNodeManager)m_dca.Server.CurrentInstance.ConfigurationNodeManager;
+                var manager = (ServerNodeManager)m_dca.Server.CurrentInstance.ServerNodeManager;
                 ServerConfigurationState node =
                     manager.FindPredefinedNode<ServerConfigurationState>(Ua.ObjectIds.ServerConfiguration)!;
                 var csr = node.CreateSigningRequest!.OnCallAsync!;
