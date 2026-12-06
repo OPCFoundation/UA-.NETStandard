@@ -258,10 +258,9 @@ namespace Opc.Ua.Server
                         if (m_monitoredItems.TryGetValue(
                                 linkedItemId,
                                 out LinkedListNode<IMonitoredItem>? linkedNode) &&
-                            linkedNode.Value is ITriggeredMonitoredItem triggeredItem &&
                             linkedIds.Add(linkedItemId))
                         {
-                            triggeredItems.Add(triggeredItem);
+                            triggeredItems.Add(linkedNode.Value);
                             AddTriggeredTarget(linkedItemId);
                         }
                     }
@@ -588,10 +587,7 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 return m_monitoredItems.Values.Any(monitoredItem =>
-                    monitoredItem.Value is not IMonitoredItemGenerationBinding
-                    {
-                        IsSourceUnavailable: true
-                    } &&
+                    !MonitoredItemBinding.IsDetached(monitoredItem.Value) &&
                     IsOwnedBy(monitoredItem.Value, nodeManager));
             }
         }
@@ -713,7 +709,7 @@ namespace Opc.Ua.Server
 
             foreach (IMonitoredItem monitoredItem in monitoredItems)
             {
-                (monitoredItem as MonitoredItem)?.CommitQueueRestore();
+                MonitoredItemBinding.Find(monitoredItem)?.CommitQueueRestore();
             }
         }
 
@@ -749,7 +745,7 @@ namespace Opc.Ua.Server
                 {
                     foreach (IMonitoredItem monitoredItem in monitoredItems)
                     {
-                        (monitoredItem as MonitoredItem)?.AbortQueueRestore();
+                        MonitoredItemBinding.Find(monitoredItem)?.AbortQueueRestore();
                     }
                 }
 
@@ -947,7 +943,7 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// The caller holds <c>m_lock</c>. Only the items that signalled pending
         /// notifications since they were last looked at are checked
-        /// (<see cref="IReadySignalingMonitoredItem"/>), so the cost follows the number of
+        /// (<see cref="IMonitoredItem.IsReadySignaling"/>), so the cost follows the number of
         /// changed items rather than the size of the subscription. A subscription that has
         /// an item which cannot signal scans all items, as before.
         /// </remarks>
@@ -992,7 +988,7 @@ namespace Opc.Ua.Server
                     !ReferenceEquals(node.Value, monitoredItem))
                 {
                     // deleted.
-                    ((IReadySignalingMonitoredItem)monitoredItem).ReleaseReadySignal();
+                    monitoredItem.ReleaseReadySignal();
                     continue;
                 }
 
@@ -1014,7 +1010,7 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                var signaling = (IReadySignalingMonitoredItem)monitoredItem;
+                IMonitoredItem signaling = monitoredItem;
                 bool ready = IsReadyToReport(monitoredItem);
                 if (ready)
                 {
@@ -1070,7 +1066,7 @@ namespace Opc.Ua.Server
                         out LinkedListNode<IMonitoredItem>? node) ||
                     !ReferenceEquals(node.Value, candidate.Item))
                 {
-                    ((IReadySignalingMonitoredItem)candidate.Item).ReleaseReadySignal();
+                    candidate.Item.ReleaseReadySignal();
                     continue;
                 }
                 if (!ReferenceEquals(node.List, m_itemsToCheck))
@@ -1139,10 +1135,12 @@ namespace Opc.Ua.Server
         /// <remarks>The caller holds <c>m_lock</c>.</remarks>
         private void MarkReadyCandidate(IMonitoredItem monitoredItem, bool configurationChanged = true)
         {
-            if (monitoredItem is not IReadySignalingMonitoredItem signaling)
+            if (!monitoredItem.IsReadySignaling)
             {
                 return;
             }
+
+            IMonitoredItem signaling = monitoredItem;
 
             if (signaling.TryAcquireReadySignal())
             {
@@ -1171,8 +1169,8 @@ namespace Opc.Ua.Server
             m_itemsToCheck.Remove(node);
             m_itemsToPublish.AddLast(node);
 
-            if (node.Value is IReadySignalingMonitoredItem signaling &&
-                !signaling.TryAcquireReadySignal())
+            if (node.Value.IsReadySignaling &&
+                !node.Value.TryAcquireReadySignal())
             {
                 m_recheckReadyCandidates = true;
             }
@@ -1189,10 +1187,12 @@ namespace Opc.Ua.Server
         /// </remarks>
         private void MarkPendingCandidate(IMonitoredItem monitoredItem)
         {
-            if (monitoredItem is not IReadySignalingMonitoredItem signaling)
+            if (!monitoredItem.IsReadySignaling)
             {
                 return;
             }
+
+            IMonitoredItem signaling = monitoredItem;
 
             // a value queued after the release signals again; one queued before it is seen
             // by the check.
@@ -1242,7 +1242,7 @@ namespace Opc.Ua.Server
                         out LinkedListNode<IMonitoredItem>? node) ||
                     !ReferenceEquals(node.Value, candidate.Item))
                 {
-                    ((IReadySignalingMonitoredItem)candidate.Item).ReleaseReadySignal();
+                    candidate.Item.ReleaseReadySignal();
                     continue;
                 }
                 m_readyCandidates[kept++] = candidate;
@@ -1275,7 +1275,7 @@ namespace Opc.Ua.Server
         /// <remarks>The caller holds <c>m_lock</c>.</remarks>
         private void OnMonitoredItemAdded(IMonitoredItem monitoredItem)
         {
-            if (monitoredItem is IMonitoredItemGenerationBinding binding)
+            if (MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
             {
                 binding.BindSubscription(this);
             }
@@ -1292,7 +1292,7 @@ namespace Opc.Ua.Server
                     generation.MonitoredItems[monitoredItem] = this;
                 }
             }
-            if (monitoredItem is IReadySignalingMonitoredItem)
+            if (monitoredItem.IsReadySignaling)
             {
                 m_signalingItemCount++;
 
@@ -1308,7 +1308,7 @@ namespace Opc.Ua.Server
         /// <param name="monitoredItem">The item leaving this subscription.</param>
         private void ReleaseMonitoredItemOwnership(IMonitoredItem monitoredItem)
         {
-            if (monitoredItem is IMonitoredItemGenerationBinding binding)
+            if (MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
             {
                 binding.UnbindSubscription(this);
             }
@@ -1606,8 +1606,8 @@ namespace Opc.Ua.Server
             foreach (IMonitoredItem item in monitoredItems)
             {
                 if ((item.MonitoredItemType & MonitoredItemTypeMask.Events) == 0 ||
-                    item is not IEventMonitoredItem ||
-                    item is IMonitoredItemGenerationBinding { IsSourceUnavailable: true })
+                    item.EventItem is null ||
+                    MonitoredItemBinding.IsDetached(item))
                 {
                     continue;
                 }
@@ -1909,7 +1909,7 @@ namespace Opc.Ua.Server
 
                 for (int ii = 0; ii < m_monitoredItems.Count; ii++)
                 {
-                    if (m_monitoredItems[ii] is IMonitoredItemTransferState transferState)
+                    if (MonitoredItemBinding.TryGet(m_monitoredItems[ii], out IMonitoredItemGenerationBinding? transferState))
                     {
                         transferState.RestoreResendDataTrigger(m_resendStates[ii]);
                     }
@@ -2071,7 +2071,7 @@ namespace Opc.Ua.Server
                 m_messageQueue.InvalidateAuthorization();
                 foreach (LinkedListNode<IMonitoredItem> item in m_monitoredItems.Values)
                 {
-                    (item.Value as MonitoredItem)?.EnsureNotificationAuthorization();
+                    MonitoredItemBinding.Find(item.Value)?.EnsureNotificationAuthorization();
                 }
                 lock (m_diagnosticsLock)
                 {
@@ -2457,22 +2457,14 @@ namespace Opc.Ua.Server
                         notificationLimit = (uint)Math.Min(notificationLimit, remaining);
                     }
 
-                    if ((monitoredItem.MonitoredItemType & MonitoredItemTypeMask.DataChange) != 0)
-                    {
-                        hasMoreValuesToPublish = ((IDataChangeMonitoredItem)monitoredItem).Publish(
-                            context,
-                            datachanges,
-                            datachangeDiagnostics,
-                            notificationLimit,
-                            m_logger);
-                    }
-                    else
-                    {
-                        hasMoreValuesToPublish = ((IEventMonitoredItem)monitoredItem).Publish(
-                            context,
-                            events,
-                            notificationLimit);
-                    }
+                    // the item fills the queues for its kind.
+                    hasMoreValuesToPublish = monitoredItem.Publish(
+                        context,
+                        datachanges,
+                        datachangeDiagnostics,
+                        events,
+                        notificationLimit,
+                        m_logger);
 
                     // if item has more values to publish leave it at the front of the list
                     // to execute publish in next cycle, no checking needed
@@ -3048,26 +3040,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    // check if triggering interface is supported.
-
-                    if (node.Value is not ITriggeredMonitoredItem triggeredItem)
-                    {
-                        addResultList[ii] = StatusCodes.BadNotSupported;
-
-                        // update diagnostics.
-                        if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                        {
-                            DiagnosticInfo? diagnosticInfo = ServerUtils.CreateDiagnosticInfo(
-                                m_server,
-                                context,
-                                addResultList[ii],
-                                m_logger);
-                            diagnosticsExist = true;
-                            addDiagnosticInfoList!.Add(diagnosticInfo!);
-                        }
-
-                        continue;
-                    }
+                    ITriggeredMonitoredItem triggeredItem = node.Value;
 
                     // add value if not already in list.
                     if (!linkedIds.Contains(triggeredItem.Id))
@@ -3689,7 +3662,7 @@ namespace Opc.Ua.Server
                     // remove the item from the internal lists.
                     m_monitoredItems.Remove(monitoredItemIds[ii]);
                     ReleaseMonitoredItemOwnership(monitoredItem);
-                    if (monitoredItem is IReadySignalingMonitoredItem)
+                    if (monitoredItem.IsReadySignaling)
                     {
                         m_signalingItemCount--;
                     }
@@ -4001,7 +3974,7 @@ namespace Opc.Ua.Server
                 // build list of items to refresh.
                 foreach (LinkedListNode<IMonitoredItem> monitoredItem in m_monitoredItems.Values)
                 {
-                    if (monitoredItem.Value is IEventMonitoredItem eventMonitoredItem &&
+                    if (monitoredItem.Value.EventItem is { } eventMonitoredItem &&
                         eventMonitoredItem.EventFilter != null)
                     {
                         // add to list that gets reported to the NodeManagers.
@@ -4037,7 +4010,7 @@ namespace Opc.Ua.Server
                     monitoredItemId,
                     out LinkedListNode<IMonitoredItem>? monitoredItem))
                 {
-                    if (monitoredItem.Value is IEventMonitoredItem eventMonitoredItem &&
+                    if (monitoredItem.Value.EventItem is { } eventMonitoredItem &&
                         eventMonitoredItem.EventFilter != null)
                     {
                         // add to list that gets reported to the NodeManagers.

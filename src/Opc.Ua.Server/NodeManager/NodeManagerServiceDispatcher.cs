@@ -3424,10 +3424,8 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                var monitoredItem = new MonitoredItem(
-                    Server,
-                    storedItem);
-                ((IMonitoredItemGenerationBinding)monitoredItem).Invalidate(terminal: true);
+                IMonitoredItemGenerationBinding monitoredItem = MonitoredItem.RestoreUnresolved(Server, storedItem);
+                monitoredItem.Invalidate(terminal: true);
                 monitoredItems[ii] = monitoredItem;
                 storedItem.IsRestored = true;
             }
@@ -3456,10 +3454,8 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                var monitoredItem = new MonitoredItem(
-                    Server,
-                    storedItem);
-                ((IMonitoredItemGenerationBinding)monitoredItem).Invalidate(terminal: false);
+                IMonitoredItemGenerationBinding monitoredItem = MonitoredItem.RestoreUnresolved(Server, storedItem);
+                monitoredItem.Invalidate(terminal: false);
                 storedItem.IsRestored = true;
                 monitoredItems[ii] = monitoredItem;
             }
@@ -3649,23 +3645,16 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                if (monitoredItems[ii] is IMonitoredItemGenerationBinding { IsSourceUnavailable: true } &&
-                    (monitoredItems[ii].MonitoredItemType & MonitoredItemTypeMask.DataChange) != 0)
+                if (MonitoredItemBinding.IsDetached(monitoredItems[ii], out IMonitoredItemGenerationBinding? unresolved) &&
+                    (unresolved.MonitoredItemType & MonitoredItemTypeMask.DataChange) != 0)
                 {
                     itemsToModify[ii].Processed = true;
-                    if (monitoredItems[ii] is MonitoredItem unresolved)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        (ServiceResult? error, MonitoringFilterResult? result) =
-                            unresolved.ModifyUnresolvedAttributes(
-                                context, timestampsToReturn, itemsToModify[ii], m_configuration);
-                        errors[ii] = error!;
-                        filterResults[ii] = result!;
-                    }
-                    else
-                    {
-                        errors[ii] = StatusCodes.BadNotSupported;
-                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                    (ServiceResult? error, MonitoringFilterResult? result) =
+                        unresolved.ModifyUnresolvedAttributes(
+                            context, timestampsToReturn, itemsToModify[ii], m_configuration);
+                    errors[ii] = error!;
+                    filterResults[ii] = result!;
                     continue;
                 }
 
@@ -3733,7 +3722,7 @@ namespace Opc.Ua.Server
                 }
 
                 // all event subscriptions are handled by the event manager.
-                if (monitoredItems[ii] is not IEventMonitoredItem monitoredItem ||
+                if (monitoredItems[ii]?.EventItem is not { } monitoredItem ||
                     (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.Events) == 0)
                 {
                     continue;
@@ -3829,7 +3818,7 @@ namespace Opc.Ua.Server
                     }
                 }
                 // only subscribe to the node manager that owns the node.
-                else if (monitoredItem is not IMonitoredItemGenerationBinding { IsSourceUnavailable: true })
+                else if (!MonitoredItemBinding.IsDetached(monitoredItem))
                 {
                     if (monitoredItem.NodeManager is { } owner && monitoredItem.ManagerHandle is { } handle)
                     {
@@ -3943,10 +3932,7 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < monitoredItems.Count; ii++)
             {
                 IMonitoredItem? monitoredItem = monitoredItems[ii];
-                bool isDetached = monitoredItem is IMonitoredItemGenerationBinding
-                {
-                    IsSourceUnavailable: true
-                };
+                bool isDetached = MonitoredItemBinding.IsDetached(monitoredItem);
                 processedItems.Add(
                     monitoredItem == null ||
                     isDetached);
@@ -4052,10 +4038,7 @@ namespace Opc.Ua.Server
                     {
                         continue;
                     }
-                    if (monitoredItem is IMonitoredItemGenerationBinding
-                        {
-                            IsSourceUnavailable: true
-                        } detachedMonitoredItem)
+                    if (MonitoredItemBinding.IsDetached(monitoredItem, out IMonitoredItemGenerationBinding? detachedMonitoredItem))
                     {
                         detachedMonitoredItem.EnsureLostNodeNotification();
                     }
@@ -4100,10 +4083,7 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < itemsToDelete.Count; ii++)
             {
                 IMonitoredItem? monitoredItem = itemsToDelete[ii];
-                bool isDetached = monitoredItem is IMonitoredItemGenerationBinding
-                {
-                    IsSourceUnavailable: true
-                };
+                bool isDetached = MonitoredItemBinding.IsDetached(monitoredItem);
                 processedItems.Add(
                     ServiceResult.IsBad(errors[ii]) ||
                     monitoredItem == null ||
@@ -4151,11 +4131,8 @@ namespace Opc.Ua.Server
             {
                 // Retirement can release the native source after the initial detached check.
                 // A subscription that already withdrew this item cannot bind it to a new source.
-                if (itemsToDelete[ii] is IMonitoredItemGenerationBinding
-                    {
-                        IsRemoved: true,
-                        IsSourceUnavailable: true
-                    } &&
+                if (itemsToDelete[ii]?.IsRemoved == true &&
+                    MonitoredItemBinding.IsDetached(itemsToDelete[ii]) &&
                     (itemsToDelete[ii].MonitoredItemType & MonitoredItemTypeMask.Events) == 0 &&
                     (ServiceResult.IsGood(errors[ii]) || errors[ii].StatusCode == StatusCodes.BadMonitoredItemIdInvalid))
                 {
@@ -4203,7 +4180,7 @@ namespace Opc.Ua.Server
             {
                 if (!offered[ii] ||
                     (ownedItems[ii] && errors[ii]?.StatusCode != StatusCodes.BadMonitoredItemIdInvalid) ||
-                    itemsToDelete[ii] is not IMonitoredItemGenerationBinding { IsRemoved: true } ||
+                    itemsToDelete[ii]?.IsRemoved != true ||
                     ReferenceEquals(itemsToDelete[ii].NodeManager, owner))
                 {
                     continue;
@@ -4235,7 +4212,7 @@ namespace Opc.Ua.Server
                 }
 
                 // all event subscriptions are handled by the event manager.
-                if (monitoredItems[ii] is not IEventMonitoredItem monitoredItem ||
+                if (monitoredItems[ii]?.EventItem is not { } monitoredItem ||
                     (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.Events) == 0)
                 {
                     continue;
@@ -4359,10 +4336,7 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < itemsToModify.Count; ii++)
             {
                 IMonitoredItem? monitoredItem = itemsToModify[ii];
-                bool isDetached = monitoredItem is IMonitoredItemGenerationBinding
-                {
-                    IsSourceUnavailable: true
-                };
+                bool isDetached = MonitoredItemBinding.IsDetached(monitoredItem);
                 processedItems.Add(
                     ServiceResult.IsBad(errors[ii]) ||
                     monitoredItem == null ||
@@ -4374,7 +4348,7 @@ namespace Opc.Ua.Server
                     if (monitoringMode == MonitoringMode.Reporting &&
                         previousMode != MonitoringMode.Reporting)
                     {
-                        ((IMonitoredItemGenerationBinding)monitoredItem).EnsureLostNodeNotification();
+                        MonitoredItemBinding.Get(monitoredItem).EnsureLostNodeNotification();
                     }
                     errors[ii] = ServiceResult.Good;
                 }
@@ -4436,7 +4410,7 @@ namespace Opc.Ua.Server
                 }
 
                 // all event subscriptions are handled by the event manager.
-                if (monitoredItems[ii] is not IEventMonitoredItem monitoredItem ||
+                if (monitoredItems[ii]?.EventItem is not { } monitoredItem ||
                     (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.Events) == 0)
                 {
                     continue;

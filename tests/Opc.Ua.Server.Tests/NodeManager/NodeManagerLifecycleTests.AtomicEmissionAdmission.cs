@@ -252,7 +252,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 services, valueId, 1).ConfigureAwait(false);
             MonitoredNode2 source = original.GetEmissionSource(valueId);
             BaseVariableState variable = RequireLifecycleValue(original.Find(valueId) as BaseVariableState);
-            IDataChangeMonitoredItem2 item = source.DataChangeMonitoredItems[itemId];
+            ISampledDataChangeMonitoredItem item = source.DataChangeMonitoredItems[itemId];
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             variable.OnReadValueAsync = async (_, _, _, _, token) =>

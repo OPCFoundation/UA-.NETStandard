@@ -59,18 +59,18 @@ namespace Opc.Ua.Server.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             ILogger logger = telemetry.CreateLogger<MonitoredItemTests>();
 
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry);
+            using DataChangeMonitoredItem monitoredItem = CreateMonitoredItem(telemetry);
             Assert.That(monitoredItem, Is.Not.Null);
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
 
             var statuscode = new ServiceResult(StatusCodes.Good);
             var dataValue = new DataValue(new Variant(true));
 
-            monitoredItem.QueueValue(dataValue, statuscode);
+            monitoredItem.AsData().QueueValue(dataValue, statuscode);
 
             var result = new Queue<MonitoredItemNotification>();
             var result2 = new Queue<DiagnosticInfo>();
-            monitoredItem.Publish(new OperationContext(monitoredItem), result, result2, 1, logger);
+            monitoredItem.AsData().Publish(new OperationContext(monitoredItem), result, result2, 1, logger);
 
             Assert.That(result, Is.Not.Empty);
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
@@ -100,7 +100,7 @@ namespace Opc.Ua.Server.Tests
             serverMock.Setup(s => s.ResourceManager).Returns(resourceManager);
             var session = new Mock<ISession>();
             session.Setup(s => s.PreferredLocales).Returns(["de-DE"]);
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -200,7 +200,7 @@ namespace Opc.Ua.Server.Tests
                     }
                 ]
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = TestMonitoredItems.CreateEvent(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -267,7 +267,7 @@ namespace Opc.Ua.Server.Tests
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
 
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, true);
+            using EventMonitoredItem monitoredItem = CreateEventMonitoredItem(telemetry);
             Assert.That(monitoredItem, Is.Not.Null);
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
 
@@ -300,7 +300,7 @@ namespace Opc.Ua.Server.Tests
             twoFields.AddSelectClause(ObjectTypeIds.BaseEventType, QualifiedName.From(BrowseNames.Severity));
             twoFields.AddSelectClause(ObjectTypeIds.BaseEventType, QualifiedName.From(BrowseNames.EventType));
 
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, true, filter: oneField);
+            using EventMonitoredItem monitoredItem = CreateEventMonitoredItem(telemetry, filter: oneField);
             monitoredItem.QueueEvent(new AuditUrlMismatchEventState(null));
             Assert.That(monitoredItem.ItemsInQueue, Is.EqualTo(1));
 
@@ -341,7 +341,7 @@ namespace Opc.Ua.Server.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             ILogger logger = telemetry.CreateLogger<MonitoredItemTests>();
 
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, false, 0);
+            using DataChangeMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize: 0);
 
             Assert.That(monitoredItem.QueueSize, Is.EqualTo(1));
 
@@ -429,7 +429,7 @@ namespace Opc.Ua.Server.Tests
                 AggregateConfiguration = new AggregateConfiguration(),
                 PrimeInitialValue = prime
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -465,11 +465,11 @@ namespace Opc.Ua.Server.Tests
                 liveTime);
 
             monitoredItem.QueueValue(live, ServiceResult.Good);
-            ((IInitialValueMonitoredItem)monitoredItem).QueueInitialValue(
+            monitoredItem.QueueInitialValue(
                 history,
                 ServiceResult.Good,
                 ignoreFilters: false);
-            ((IInitialValueMonitoredItem)monitoredItem).CompleteInitialValue();
+            monitoredItem.CompleteInitialValue();
 
             var notifications = new Queue<MonitoredItemNotification>();
             var diagnostics = new Queue<DiagnosticInfo>();
@@ -523,7 +523,7 @@ namespace Opc.Ua.Server.Tests
                 PrimeInitialValue = true,
                 HistorianKeySelector = ConstantValueKeySelector.Instance
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -561,12 +561,12 @@ namespace Opc.Ua.Server.Tests
 
             monitoredItem.QueueValue(duplicateLive, ServiceResult.Good);
             monitoredItem.QueueValue(distinctLive, ServiceResult.Good);
-            ((IInitialValueMonitoredItem)monitoredItem).QueueInitialValue(
+            monitoredItem.QueueInitialValue(
                 historical,
                 ServiceResult.Good,
                 ignoreFilters: false);
             ServiceResult completion =
-                ((IInitialValueMonitoredItem)monitoredItem)
+                monitoredItem
                     .CompleteInitialValue();
 
             Assert.That(ServiceResult.IsGood(completion), Is.True);
@@ -611,7 +611,7 @@ namespace Opc.Ua.Server.Tests
                 PrimeInitialValue = true,
                 HistorianKeySelector = Int32ValueKeySelector.Instance
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -651,12 +651,12 @@ namespace Opc.Ua.Server.Tests
                     timestamp,
                     timestamp),
                 ServiceResult.Good);
-            ((IInitialValueMonitoredItem)monitoredItem).QueueInitialValue(
+            monitoredItem.QueueInitialValue(
                 historical,
                 ServiceResult.Good,
                 ignoreFilters: false);
             ServiceResult completion =
-                ((IInitialValueMonitoredItem)monitoredItem)
+                monitoredItem
                     .CompleteInitialValue();
 
             Assert.That(ServiceResult.IsGood(completion), Is.True);
@@ -699,7 +699,7 @@ namespace Opc.Ua.Server.Tests
                 AggregateConfiguration = new AggregateConfiguration(),
                 PrimeInitialValue = true
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -740,12 +740,12 @@ namespace Opc.Ua.Server.Tests
 
             monitoredItem.QueueValue(duplicateLive, ServiceResult.Good);
             monitoredItem.QueueValue(distinctLive, ServiceResult.Good);
-            ((IInitialValueMonitoredItem)monitoredItem).QueueInitialValue(
+            monitoredItem.QueueInitialValue(
                 historical,
                 ServiceResult.Good,
                 ignoreFilters: false);
             ServiceResult completion =
-                ((IInitialValueMonitoredItem)monitoredItem)
+                monitoredItem
                     .CompleteInitialValue();
 
             Assert.That(ServiceResult.IsGood(completion), Is.True);
@@ -778,7 +778,7 @@ namespace Opc.Ua.Server.Tests
                 AggregateConfiguration = new AggregateConfiguration(),
                 PrimeInitialValue = true
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -813,12 +813,12 @@ namespace Opc.Ua.Server.Tests
                 timestamp);
 
             monitoredItem.QueueValue(live, ServiceResult.Good);
-            ((IInitialValueMonitoredItem)monitoredItem).QueueInitialValue(
+            monitoredItem.QueueInitialValue(
                 historyError,
                 new ServiceResult(StatusCodes.BadCommunicationError),
                 ignoreFilters: true);
             Assert.That(
-                ((IInitialValueMonitoredItem)monitoredItem)
+                monitoredItem
                     .CompleteInitialValue(),
                 Is.EqualTo(ServiceResult.Good));
             monitoredItem.QueueValue(live, ServiceResult.Good);
@@ -873,7 +873,7 @@ namespace Opc.Ua.Server.Tests
                 AggregateConfiguration = new AggregateConfiguration(),
                 PrimeInitialValue = true
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -901,12 +901,12 @@ namespace Opc.Ua.Server.Tests
                 StatusCodes.BadCommunicationError,
                 timestamp,
                 timestamp);
-            ((IInitialValueMonitoredItem)monitoredItem).QueueInitialValue(
+            monitoredItem.QueueInitialValue(
                 historyError,
                 new ServiceResult(StatusCodes.BadCommunicationError),
                 ignoreFilters: true);
             Assert.That(
-                ((IInitialValueMonitoredItem)monitoredItem)
+                monitoredItem
                     .CompleteInitialValue(),
                 Is.EqualTo(ServiceResult.Good));
             monitoredItem.QueueValue(
@@ -965,8 +965,8 @@ namespace Opc.Ua.Server.Tests
         public void GrowingFromQueueSizeOneDoesNotReinstateNotificationProtection()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize: 1);
-            ((IInitialValueMonitoredItem)monitoredItem).QueueInitialValue(
+            using DataChangeMonitoredItem monitoredItem = CreateMonitoredItem(telemetry, queueSize: 1);
+            monitoredItem.AsData().QueueInitialValue(
                 new DataValue(Variant.Null, StatusCodes.BadCommunicationError),
                 new ServiceResult(StatusCodes.BadCommunicationError),
                 ignoreFilters: true);
@@ -982,10 +982,10 @@ namespace Opc.Ua.Server.Tests
                 2,
                 discardOldest: true)!;
             Assert.That(ServiceResult.IsGood(result), Is.True);
-            monitoredItem.QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
-            monitoredItem.QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
+            monitoredItem.AsData().QueueValue(new DataValue(Variant.From(1)), ServiceResult.Good);
+            monitoredItem.AsData().QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
             var notifications = new Queue<MonitoredItemNotification>();
-            _ = monitoredItem.Publish(
+            _ = monitoredItem.AsData().Publish(
                 new OperationContext(monitoredItem),
                 notifications,
                 new Queue<DiagnosticInfo>(),
@@ -1049,7 +1049,7 @@ namespace Opc.Ua.Server.Tests
                 ProcessingInterval = 1234,
                 AggregateConfiguration = new AggregateConfiguration()
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -1144,7 +1144,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<DataValue>()),
                 Times.Never);
 
-            using var restored = new MonitoredItem(
+            using var restored = new DataChangeMonitoredItem(
                 serverMock.Object,
                 Mock.Of<IAsyncNodeManager>(),
                 null!,
@@ -1174,7 +1174,7 @@ namespace Opc.Ua.Server.Tests
                     Mock.Of<IAggregateCalculator>()).ConfigureAwait(false);
             var originalFilter = new DataChangeFilter { Trigger = DataChangeTrigger.StatusValue };
             var effectiveFilter = new DataChangeFilter { Trigger = DataChangeTrigger.Status };
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 server.Object,
                 Mock.Of<IAsyncNodeManager>(),
                 null!,
@@ -1269,7 +1269,7 @@ namespace Opc.Ua.Server.Tests
                 ProcessingInterval = 1000,
                 AggregateConfiguration = new AggregateConfiguration()
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -1316,7 +1316,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(equivalentFilter.PrimeInitialValue, Is.False);
             Assert.That(monitoredItem.ToStorableMonitoredItem().FilterToUse, Is.SameAs(equivalentFilter));
             Assert.That(
-                ((IInitialValueMonitoredItem)monitoredItem)
+                monitoredItem
                     .CompleteInitialValue(),
                 Is.EqualTo(ServiceResult.Good));
         }
@@ -1357,7 +1357,7 @@ namespace Opc.Ua.Server.Tests
                 ProcessingInterval = 1000,
                 AggregateConfiguration = new AggregateConfiguration()
             };
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -1440,7 +1440,7 @@ namespace Opc.Ua.Server.Tests
                 "OverflowAggregate",
                 (id, start, end, interval, stepped, configuration, context) =>
                     calculator.Object).ConfigureAwait(false);
-            using var monitoredItem = new MonitoredItem(
+            using var monitoredItem = new DataChangeMonitoredItem(
                 serverMock.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -1492,7 +1492,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             Assert.That(
-                ((IInitialValueMonitoredItem)monitoredItem)
+                monitoredItem
                     .CompleteInitialValue().StatusCode,
                 Is.EqualTo(StatusCodes.BadTooManyOperations));
 
@@ -1517,7 +1517,7 @@ namespace Opc.Ua.Server.Tests
             monitoredItem.QueueValue(live, ServiceResult.Good);
 
             Assert.That(
-                ((IInitialValueMonitoredItem)monitoredItem)
+                monitoredItem
                     .CompleteInitialValue(),
                 Is.EqualTo(ServiceResult.Good));
             calculator.Verify(
@@ -1533,7 +1533,7 @@ namespace Opc.Ua.Server.Tests
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
 
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, true, 2);
+            using EventMonitoredItem monitoredItem = CreateEventMonitoredItem(telemetry, 2);
             Assert.That(monitoredItem, Is.Not.Null);
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
 
@@ -1566,7 +1566,7 @@ namespace Opc.Ua.Server.Tests
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
 
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, true, 2);
+            using EventMonitoredItem monitoredItem = CreateEventMonitoredItem(telemetry, 2);
             Assert.That(monitoredItem, Is.Not.Null);
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
 
@@ -1612,7 +1612,7 @@ namespace Opc.Ua.Server.Tests
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
 
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, true, 2, true);
+            using EventMonitoredItem monitoredItem = CreateEventMonitoredItem(telemetry, 2, true);
             Assert.That(monitoredItem, Is.Not.Null);
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
 
@@ -1645,7 +1645,7 @@ namespace Opc.Ua.Server.Tests
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
 
-            using MonitoredItem monitoredItem = CreateMonitoredItem(telemetry, true, 3);
+            using EventMonitoredItem monitoredItem = CreateEventMonitoredItem(telemetry, 3);
             Assert.That(monitoredItem, Is.Not.Null);
             Assert.That(monitoredItem.ItemsInQueue, Is.Zero);
 
@@ -1691,7 +1691,7 @@ namespace Opc.Ua.Server.Tests
             Mock<IServerInternal> serverMock = CreateServerMock(telemetry, queueFactory);
 
             Assert.Throws<ArgumentNullException>(() =>
-                new MonitoredItem(
+                new DataChangeMonitoredItem(
                     serverMock.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     managerHandle: null!,
@@ -1711,12 +1711,30 @@ namespace Opc.Ua.Server.Tests
                     sourceSamplingInterval: 1000));
         }
 
-        private static MonitoredItem CreateMonitoredItem(
+        private static DataChangeMonitoredItem CreateMonitoredItem(
             ITelemetryContext telemetry,
-            bool events = false,
             uint queueSize = 10,
             bool discardOldest = false,
             MonitoringFilter? filter = null)
+        {
+            return (DataChangeMonitoredItem)CreateItem(telemetry, false, queueSize, discardOldest, filter);
+        }
+
+        private static EventMonitoredItem CreateEventMonitoredItem(
+            ITelemetryContext telemetry,
+            uint queueSize = 10,
+            bool discardOldest = false,
+            MonitoringFilter? filter = null)
+        {
+            return (EventMonitoredItem)CreateItem(telemetry, true, queueSize, discardOldest, filter);
+        }
+
+        private static MonitoredItem CreateItem(
+            ITelemetryContext telemetry,
+            bool events,
+            uint queueSize,
+            bool discardOldest,
+            MonitoringFilter? filter)
         {
             filter ??= events ? new EventFilter() : new MonitoringFilter();
 
@@ -1730,7 +1748,7 @@ namespace Opc.Ua.Server.Tests
 
             var nodeMangerMock = new Mock<IAsyncNodeManager>();
 
-            return new MonitoredItem(
+            return MonitoredItem.Create(
                 serverMock.Object,
                 nodeMangerMock.Object,
                 null!,

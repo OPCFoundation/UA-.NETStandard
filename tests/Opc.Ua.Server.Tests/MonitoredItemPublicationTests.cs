@@ -306,7 +306,7 @@ namespace Opc.Ua.Server.Tests
                 Clock = new FakeTimeProvider();
                 m_subscription = new Subscription(
                     server.Object, Session, 1, 100, 100, 10, 1, 0, true, 10, Clock);
-                Item = new MonitoredItem(
+                Item = new DataChangeMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     null!,
@@ -331,7 +331,7 @@ namespace Opc.Ua.Server.Tests
                 };
             }
 
-            public MonitoredItem Item { get; }
+            public DataChangeMonitoredItem Item { get; }
 
             public ISession Session { get; }
 
