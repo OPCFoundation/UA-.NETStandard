@@ -4492,8 +4492,7 @@ namespace Opc.Ua.Server.Tests
                 using MonitoredItem item = eventItem
                     ? CreateEventMonitoredItem(server.Object, nodeManager.Object, new NodeHandle(), node.NodeId)
                     : CreateMonitoredItem(server.Object, nodeManager.Object, new NodeHandle(), node.NodeId);
-                var state = (IMonitoredItemGenerationBinding)item;
-                state.ReleaseSource();
+                ((IMonitoredItemGenerationBinding)item).ReleaseSource();
                 var lifecycle = (IMonitoredItemSourceManager)manager;
                 var handle = new NodeHandle(node.NodeId, node);
                 var failure = new InvalidOperationException("Injected release flush failure.");
@@ -4544,7 +4543,7 @@ namespace Opc.Ua.Server.Tests
                     using (Assert.EnterMultipleScope())
                     {
                         Assert.That(manager.MonitoredItems[item.Id], Is.SameAs(item));
-                        Assert.That(state.IsSourceUnavailable, Is.False);
+                        Assert.That(item.IsSourceUnavailable, Is.False);
                         Assert.That(item.ManagerHandle, Is.SameAs(handle));
                         Assert.That(generation!.MonitoredItems.ContainsKey(item), Is.True);
                         Assert.That(samplingGroups.StartCount, Is.EqualTo(2));
@@ -4559,7 +4558,7 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(changed, Is.True);
                     Assert.That(manager.MonitoredItems, Is.Empty);
                     Assert.That(manager.MonitoredNodes, Is.Empty);
-                    Assert.That(state.IsSourceUnavailable, Is.True);
+                    Assert.That(item.IsSourceUnavailable, Is.True);
                     Assert.That(samplingGroups.ApplyCount, Is.EqualTo(applyCount + (eventItem ? 0 : 3)));
                     Assert.That(samplingGroups.ApplyFailures, Has.Count.EqualTo(eventItem ? 1 : 0));
                 }
