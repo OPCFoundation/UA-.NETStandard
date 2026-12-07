@@ -8,7 +8,7 @@ SPDX-License-Identifier: MIT
 Use the OPC UA GDS onboarding APIs to validate device identities and install a
 Device Configuration Application (DCA) certificate. See the [GDS developer
 guide](GDS.md) for directory and certificate management or the
-[onboarding sample](../samples/Gds/README.md) for a runnable deployment.
+[onboarding sample](../samples/Gds/README.md) to run a registrar and device.
 
 ## Configure onboarding
 
@@ -16,7 +16,7 @@ guide](GDS.md) for directory and certificate management or the
 | --- | --- |
 | Register, validate, persist, or sign onboarding tickets | [Onboarding tickets](#register-and-validate-onboarding-tickets) |
 | Set up the registrar runtime, identity providers, scheduler, or auditing | [Device registrar](#configure-a-device-registrar) |
-| Request a certificate from the registrar or recover a pull request | [Pull DCA](#onboard-a-device-with-pull-dca) |
+| Request a certificate from the registrar or recover an interrupted certificate request | [Pull DCA](#onboard-a-device-with-pull-dca) |
 | Enroll a device from the registrar and configure its managed applications | [Registrar push](#onboard-a-device-with-registrar-push) |
 | Host a provisionable device, install credentials, or reset security | [Provisionable device](#host-a-provisionable-device) |
 | Use an externally installed DCA certificate | [External authentication](#external-authentication-certificate-handoff) |
@@ -1430,8 +1430,8 @@ connections. See the
 
 ## External authentication certificate handoff
 
-Use an externally installed DCA certificate when a service outside OPC UA
-authenticates the device and installs its credential.
+Use this handoff when a service outside OPC UA authenticates the device and
+installs its DCA certificate.
 
 [FDO onboarding](#fdo-onboarding-for-opc-ua-gds)
 
@@ -1532,8 +1532,8 @@ Configure FDO 1.1 or 2.0 to enroll through the opt-in GDS adapter.
 describes an FDO Owner supplying the DCA credential through `fdo.csr`.
 The opt-in `OPCFoundation.NetStandard.Opc.Ua.Gds.Fdo` package connects the
 FDO Owner and Device enrollment callbacks to OPC UA onboarding on .NET 10 and
-.NET 11. While it depends on prerelease `Fdo`, the adapter stays on the preview
-channel even when base GDS ships a stable release.
+.NET 11. The adapter stays on the preview channel while it depends on a
+prerelease of `Fdo`, even when the base GDS packages ship a stable release.
 The base GDS packages, including their .NET Framework 4.8 targets, do not depend
 on FDO.
 
@@ -1582,8 +1582,9 @@ For device-only enrollment against running FDO roles, see the
 
 #### Select the FDO protocol
 
-`Fdo` `0.2.1-preview` is the NuGet dependency version. For the protocol,
-`OnboardingClient` accepts `--fdoVersion 1.1` or `--fdoVersion 2.0`.
+The adapter uses NuGet package `Fdo` version `0.2.1-preview`. In
+`OnboardingClient`, select the protocol with `--fdoVersion 1.1` or
+`--fdoVersion 2.0`.
 
 | FDO protocol | When to select it | ServiceInfo |
 | --- | --- | --- |
@@ -1596,7 +1597,7 @@ records separate.
 
 For version 101, pair `Fdo11DeviceEnrollment` with `Fdo11OwnerEnrollment`
 over HTTP(S). Both peers must support the `opcua.dca` ServiceInfo module.
-It is a paired extension that uses the certificate handoff described in
+The paired extension uses the certificate handoff described in
 [OPC 10000-21 §7.4.2](https://reference.opcfoundation.org/specs/OPC-10000-21/7.4.2),
 not the `fdo.csr` module named by that clause. It supports initial
 certificate-backed enrollment with credential reuse and accepts a DER CSR
@@ -1610,21 +1611,21 @@ host. The Device installs the leaf only after authenticating `Done2`.
 For an already provisioned Device, use `Fdo11InstalledDeviceEnrollment` with a
 host implementation of `IFdo11InitialProvisioningProvider`. The provider opens
 the authorized, still-installed initial record by ID and reopens its ECDSA
-attestation and opaque HMAC handles. Hold the record and key binding through the
-lease until enrollment finishes. Supply the original CBOR voucher-header tag and
+attestation and opaque HMAC handles. Keep the lease on the record and key
+binding until enrollment finishes. Supply the original CBOR voucher-header tag and
 leaf-first certificate array, plus the independently provisioned wire-order
 Device GUID and encoded Manufacturer key digest. A GUID, key digest and secret
 alone cannot reconstruct a version-101 credential. See the [Fdo import
 contract](https://github.com/marcschier/fdo/blob/v0.2.1-preview/docs/Fdo11InitialCredentialImport.md).
 
-Import runs before TO1. It uses the installed FDO credential as-is, without
-rerunning Device Initialize. The host and an installed Device-applicable
-directive must both allow the Rendezvous endpoint. The host separately admits
-an Owner address matching a TO1 candidate; the Device authenticates the redirect signature
-against the voucher-proven Owner during TO2, before it sends its proof or
-CSR. Keep the original HTTPS name for TLS and pin the connection to the
-admitted IP. This path does not use direct bypass and does not support
-credential replacement, EPID, or peers without `opcua.dca`.
+Before TO1, the Device imports its installed FDO credential unchanged, without
+rerunning Device Initialize. Connect only to a Rendezvous endpoint that both
+the host and an installed directive applicable to the Device allow. The host
+separately admits an Owner address matching a TO1 candidate. During TO2, the
+Device authenticates the redirect signature against the voucher-proven Owner
+before sending its proof or CSR. Keep the original HTTPS name for TLS and pin
+the connection to the admitted IP. This path does not use direct bypass and
+does not support credential replacement, EPID, or peers without `opcua.dca`.
 
 #### Configure a single-host deployment
 
@@ -1646,11 +1647,11 @@ writers, fence expired owners, and return success only after durable publication
 To qualify the deployment, run the Owner and Rendezvous separately from the
 Device, with HTTPS and provisioned credentials. Verify that the exact leaf
 persisted with the retained key opens a fresh encrypted OPC UA connection
-and that `GetManagers` succeeds. Repeat with a withheld `Done2` (1.1) or
-`DoneAck20` (2.0) and a
-restart between credential persistence and activation. Verify that neither
-case causes a new issuance automatically. The local demo does not qualify
-this deployment or establish independent FDO interoperability.
+and that `GetManagers` succeeds. In one run, withhold `Done2` (1.1) or
+`DoneAck20` (2.0). In another, restart between credential persistence and
+activation. Verify that neither case causes automatic
+reissuance. The local demo does not qualify this deployment or establish
+independent FDO interoperability.
 
 For provisioned credentials, resolve the attestation and DCA keys through the
 host's certificate management. Assign a protected, versioned voucher secret

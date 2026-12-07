@@ -628,12 +628,12 @@ peer trust.
 
 ### Enroll a provisioned FDO device
 
-The device-only mode runs TO1 and TO2 against running FDO Rendezvous and
-Owner roles. It does not manufacture the Device, start FDO roles, or replace
-its FDO credential. Build for .NET 10 or .NET 11 with
+The device-only mode runs TO1 and TO2 against already-running FDO Rendezvous
+and Owner roles. It uses the Device's existing FDO credential without running
+Device Initialize or replacing the credential. Build for .NET 10 or .NET 11 with
 `EnableFdoOnboarding=true`; the normal client build does not reference `Fdo`.
-Use the [loopback demo](FdoOnboarding/README.md) to try the paired roles or
-for local package restore instructions when NuGet.org is unavailable.
+The [loopback demo](FdoOnboarding/README.md) runs the paired roles and explains
+how to restore packages when NuGet.org is unavailable.
 
 #### FDO 2.0 (default)
 
@@ -682,8 +682,7 @@ Provision a private local directory that only the trusted provisioning
 operator can write and the Device account can read. The sample reads
 `<record-id-in-N-format>.json` and `<secret-id-in-N-format>.hmac` there.
 Use original DI output and independent identity anchors from your
-provisioning system. For example, the manifest has this shape; placeholders
-are not usable credentials:
+provisioning system. The manifest below uses placeholders for those values:
 
 ```json
 {
@@ -705,8 +704,8 @@ are not usable credentials:
 }
 ```
 
-The sample's HMAC file contains the raw 32-byte SHA-256 or 64-byte SHA-384
-secret; do not put those bytes in the manifest, environment, arguments or
+The sample's HMAC file contains 32 raw key bytes for HMAC-SHA-256 or 64 for
+HMAC-SHA-384. Do not put those bytes in the manifest, environment, arguments or
 logs. Use a protected secret registry or hardware handle in a deployed
 provider. If needed, add `PrivateCa` with the base64 DER trust anchor to
 either role individually. The sample uses the exact approved IP for DNS
@@ -716,11 +715,12 @@ network selection, or a CA pin requiring peer-chain evidence needs a
 host-specific transport. Loopback HTTP is for a local demonstration only.
 
 Only the provisioning operator may authorize the installed initial record
-and populate the independent anchors. The sample holds the manifest with
-an exclusive local lease and snapshots the reopened handles. Provisioning
-writers must acquire the same lease before changing the record, its secret
-or key binding, and must not rename or replace files around the lease. Do
-not use the sample directory format as a production secret store.
+and populate the independent anchors. The sample keeps the manifest open
+exclusively while it uses the loaded attestation key and HMAC secret.
+Provisioning writers must acquire the same lease before changing the record,
+its secret or its key binding. They must not bypass the lease by renaming or
+replacing files. Do not use the sample directory format as a production secret
+store.
 
 ```powershell
 dotnet run --project samples\Gds\OnboardingClient -f net10.0 `
@@ -732,9 +732,10 @@ dotnet run --project samples\Gds\OnboardingClient -f net10.0 `
 ```
 
 Do not pass the 2.0 endpoint or credential arguments with 1.1. The client
-installs only after authenticated `Done2`, then checks that the fresh
-encrypted registrar channel actually presents the exact installed leaf
-before calling `GetManagers`. It does not fall back to another FDO version.
+authenticates `Done2` before installing the DCA certificate. Before calling
+`GetManagers`, it checks that it presented that exact certificate on the new
+encrypted connection to the registrar. It does not fall back to another FDO
+version.
 
 ### Recover a lost FinishRequest response
 

@@ -3,9 +3,9 @@
 
 # OPC UA GDS FDO enrollment
 
-This opt-in package connects FIDO Device Onboard (FDO) Device and Owner
-enrollment to OPC UA GDS. It stays on the preview channel even when base GDS
-ships a stable release. The package targets .NET 10 and .NET 11 and uses
+This opt-in package adapts FIDO Device Onboard (FDO) Device and Owner
+enrollment callbacks for OPC UA GDS. It stays on the preview channel even when
+base GDS ships a stable release. The package targets .NET 10 and .NET 11 and uses
 `Fdo` `0.2.1-preview`. Base GDS does not depend on it and still supports .NET
 Framework 4.8, which cannot consume Fdo's .NET Standard 2.1 asset.
 
@@ -17,4 +17,4 @@ running Device Initialize again or replacing the FDO credential.
 See the [onboarding guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/Onboarding.md#fdo-onboarding-for-opc-ua-gds)
 for trust and deployment requirements and the
 [sample](https://github.com/OPCFoundation/UA-.NETStandard/tree/master/samples/Gds/FdoOnboarding)
-for the paired Device, Owner, Rendezvous and OPC UA registrar handoff.
+to run the Device, Owner, Rendezvous and OPC UA registrar on one machine.

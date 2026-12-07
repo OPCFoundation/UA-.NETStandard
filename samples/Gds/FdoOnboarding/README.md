@@ -49,10 +49,10 @@ Use a new state directory for each run. Omit the option or pass
 `--fdoVersion 2.0` to use FDO 2.0. The sample never retries with a different
 version. `--replace` is available only in the 2.0 mode.
 
-If NuGet.org is inaccessible, put the verified `Fdo.0.2.1-preview.nupkg`
-from the [GitHub release](https://github.com/marcschier/fdo/releases/tag/v0.2.1-preview)
-in a private local folder. Compare its SHA-256 with the release asset
-digest before restoring. Pass `-p:RestoreAdditionalProjectSources="$feed"`
+If NuGet.org is inaccessible, download `Fdo.0.2.1-preview.nupkg` from the
+[GitHub release](https://github.com/marcschier/fdo/releases/tag/v0.2.1-preview)
+to a private local folder. Check its SHA-256 against the release asset digest
+before restoring. Pass `-p:RestoreAdditionalProjectSources="$feed"`
 on the `dotnet run` or `dotnet build` command, where `$feed` is that folder.
 This MSBuild option applies to the whole project graph, including the
 projects that consume `Fdo` transitively.
@@ -73,13 +73,14 @@ projects that consume `Fdo` transitively.
    checks its own trust configuration and the committed receipt before allowing
    `GetManagers`. Enrollment does not replace the device's OPC UA peer trust.
 
-In 1.1 mode, synthetic manufacturing first writes the installed record under
-`initial-provisioning`. The Device then reopens both handles and imports that
-record without repeating DI. The separate Rendezvous and Owner listeners
-serve the paired `opcua.dca` exchange. The Owner commits its receipt before
-sending `Done2`; the Device authenticates `Done2`, installs the DCA leaf,
-and verifies that the encrypted `GetManagers` call presents that exact leaf.
-This is a paired demonstration, not independent FDO 1.1 qualification.
+In 1.1 mode, the sample initializes a simulated Device and saves its installed
+record under `initial-provisioning`. The Device reopens both handles and
+imports the record without running Device Initialize again. Separate listeners
+host the Rendezvous and Owner roles. The Owner runs the paired `opcua.dca`
+exchange and commits its receipt before sending `Done2`. Once the Device
+authenticates `Done2`, it installs the DCA certificate. It then checks that
+its fresh encrypted connection presents that certificate before calling
+`GetManagers`.
 
 ## Try replacing the FDO credential
 
