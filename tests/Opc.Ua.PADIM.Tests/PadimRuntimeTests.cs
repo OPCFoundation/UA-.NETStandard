@@ -1289,6 +1289,28 @@ namespace Opc.Ua.PADIM.Tests
         }
 
         /// <summary>
+        /// Enabling writes keeps a read callback the application assigned to the signal.
+        /// </summary>
+        [Test]
+        public async Task EnablingWritesKeepsTheApplicationReadCallback()
+        {
+            (PadimDevice device, BaseVariableState value) = await CreateAnalogAsync("WritesKeepReader");
+            ValueReadCallback read = static (_, _, _) =>
+                new ValueTask<ValueReadResult>(new ValueReadResult(Variant.From(7f)));
+            value.ValueSource = new CallbackValueSource(read);
+            var provider = new Mock<IPadimValueProvider>();
+            var writer = new Mock<IPadimWriteProvider>(MockBehavior.Strict);
+            var authorizer = new Mock<IPadimAuthorizer>(MockBehavior.Strict);
+
+            device.BindValue(value, "temperature", provider.Object).WithWrites(writer.Object, authorizer.Object);
+
+            var source = value.ValueSource as CallbackValueSource;
+            Assert.That(source, Is.Not.Null);
+            Assert.That(source!.Read, Is.SameAs(read));
+            Assert.That(source.Write, Is.Not.Null);
+        }
+
+        /// <summary>
         /// Invalid reconfiguration leaves the installed writer and authorization policy together.
         /// </summary>
         [Test]

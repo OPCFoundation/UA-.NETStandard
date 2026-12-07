@@ -211,7 +211,7 @@ namespace Opc.Ua.PADIM.Server
             {
                 variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
                 variable.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-                variable.ValueSource = new CallbackValueSource(null, async (callContext, node, request) =>
+                variable.OnWrite(async (callContext, node, request) =>
                 {
                     ISystemContext caller = callContext.SystemContext;
                     Variant value = request.Value;
@@ -282,7 +282,8 @@ namespace Opc.Ua.PADIM.Server
             m_authorizer = authorizer;
             Variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
             Variable.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-            Variable.ValueSource = new CallbackValueSource(null, WriteAsync);
+            // Keeps a read callback the application assigned to the signal.
+            Variable.OnWrite(WriteAsync);
             return this;
         }
 

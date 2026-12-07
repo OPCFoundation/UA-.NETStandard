@@ -83,7 +83,7 @@ namespace Opc.Ua.ECM.Server
                     Di.BrowseNames.Lock, context.NamespaceUris.GetIndexOrAppend(Di.Namespaces.OpcUaDi)));
                 Required(Standby.Lock).BindToLockService(Standby.NodeId, exclusiveAccess);
             }
-            Required(Standby.PauseTime).ValueSource = new CallbackValueSource(null, WritePauseTimeAsync);
+            Required(Standby.PauseTime).OnWrite(WritePauseTimeAsync);
             Required(Standby.StartPause).OnCall = async (callContext, method, objectId, pauseTime) =>
             {
                 ISystemContext caller = callContext.SystemContext;

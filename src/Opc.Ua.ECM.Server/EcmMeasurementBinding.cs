@@ -57,7 +57,7 @@ namespace Opc.Ua.ECM.Server
 
             Required(MeasurementPoint.ApplicationTag).AccessLevel = AccessLevels.CurrentReadOrWrite;
             Required(MeasurementPoint.ApplicationTag).UserAccessLevel = AccessLevels.CurrentReadOrWrite;
-            Required(MeasurementPoint.ApplicationTag).ValueSource = new CallbackValueSource(null, WriteApplicationTagAsync);
+            Required(MeasurementPoint.ApplicationTag).OnWrite(WriteApplicationTagAsync);
         }
 
         /// <summary>
