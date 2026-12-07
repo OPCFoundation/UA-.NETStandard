@@ -2,12 +2,341 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 namespace Opc.Ua.Server
 {
-    public partial class MasterNodeManager
+    /// <summary>
+    /// The event-generation state that service dispatch needs: generation admissions for
+    /// all-events and condition-refresh callbacks, the retired generations whose all-events
+    /// bindings are still held, and the reconciler that changes those bindings.
+    /// </summary>
+    /// <remarks>
+    /// This is the only lifecycle-owned state <see cref="NodeManagerServiceDispatcher"/> reaches.
+    /// It exposes no lifecycle semaphore, no routing mutation and no host admission.
+    /// </remarks>
+    internal interface IEventGenerationSource
     {
+        /// <summary>
+        /// Gets the server-owned reconciler shared by lifecycle and request binding dispatch.
+        /// </summary>
+        GenerationReconciler GenerationReconciler { get; }
+
+        /// <summary>
+        /// Gets the retired generations whose all-events binding records have not been released yet.
+        /// </summary>
+        NodeManagerGeneration[] RetiringEventGenerations { get; }
+
+        /// <summary>
+        /// Signals the lifecycle drain observer that a retired generation may have released
+        /// its last monitored item.
+        /// </summary>
+        void NotifyRetiredGenerationDrainObserver();
+
+        /// <summary>
+        /// Acquires generation admissions for all-events callbacks on currently serving managers only.
+        /// </summary>
+        /// <param name="activeNodeManagers">The managers captured by the operation's routing view.</param>
+        /// <returns>The admitted dispatches; the caller disposes them.</returns>
+        NodeManagerEventSources.NotificationDispatchLease[] GetAllEventNotificationDispatches(
+            IReadOnlyList<IAsyncNodeManager> activeNodeManagers);
+
+        /// <summary>
+        /// Acquires generation admissions for condition refresh on currently serving managers only.
+        /// </summary>
+        /// <param name="activeNodeManagers">The managers captured by the operation's routing view.</param>
+        /// <param name="monitoredItems">The monitored items included in the operation.</param>
+        /// <returns>The admitted dispatches; the caller disposes them.</returns>
+        NodeManagerEventSources.NotificationDispatchLease[] GetConditionRefreshDispatches(
+            IReadOnlyList<IAsyncNodeManager> activeNodeManagers,
+            IList<IEventMonitoredItem> monitoredItems);
+
+        /// <summary>
+        /// Acquires generation admissions for all-events unsubscribe on currently serving managers.
+        /// </summary>
+        /// <returns>The admitted dispatches; the caller disposes them.</returns>
+        NodeManagerEventSources.NotificationDispatchLease[] GetAllEventUnsubscribeDispatches();
+    }
+
+    /// <summary>
+    /// Owns event-source emission for one <see cref="MasterNodeManager"/>: which generation a
+    /// notification source belongs to, the striped gate admissions that keep it alive while a
+    /// notification is delivered, the leases for all-events and condition-refresh callbacks,
+    /// and the retired generations whose all-events bindings are still being released.
+    /// </summary>
+    /// <remarks>
+    /// The collaborator reads the routing snapshot and the generation registry. It never
+    /// acquires lifecycle semaphores or mutates routes; the master records retiring generations
+    /// through <see cref="TrackRetiringEventGenerations"/> when a lifecycle change publishes.
+    /// </remarks>
+    internal sealed class NodeManagerEventSources : IEventGenerationSource
+    {
+        /// <summary>
+        /// Creates the event-source collaborator over the master's routing table.
+        /// </summary>
+        /// <param name="nodeManagers">The routing table owned by the master.</param>
+        /// <param name="generationReconciler">The server-owned generation reconciler.</param>
+        public NodeManagerEventSources(
+            NodeManagerRoutingTable nodeManagers,
+            GenerationReconciler generationReconciler)
+        {
+            m_nodeManagers = nodeManagers ?? throw new ArgumentNullException(nameof(nodeManagers));
+            GenerationReconciler = generationReconciler ??
+                throw new ArgumentNullException(nameof(generationReconciler));
+        }
+
+        /// <inheritdoc/>
+        public GenerationReconciler GenerationReconciler { get; }
+
+        /// <summary>
+        /// Gets the generation registry of this server, owned by its routing table.
+        /// </summary>
+        private NodeManagerGenerationRegistry Generations => m_nodeManagers.Generations;
+
+        /// <summary>
+        /// Gets the retired generations whose all-events binding records have not been released yet. Item deletion
+        /// releases its binding on these generations so a deleted item is never retained by a retired manager.
+        /// The array is empty unless a lifecycle change retired a generation.
+        /// </summary>
+        public NodeManagerGeneration[] RetiringEventGenerations => Volatile.Read(ref m_retiringEventGenerations);
+
+        /// <summary>
+        /// Records generations retired by a published lifecycle change.
+        /// </summary>
+        /// <param name="generations">The generations the change retired.</param>
+        internal void TrackRetiringEventGenerations(List<NodeManagerGeneration> generations)
+        {
+            if (generations.Count == 0)
+            {
+                return;
+            }
+            lock (m_retiringEventGenerationsLock)
+            {
+                NodeManagerGeneration[] current = m_retiringEventGenerations;
+                var next = new List<NodeManagerGeneration>(current);
+                foreach (NodeManagerGeneration generation in generations)
+                {
+                    if (!next.Contains(generation))
+                    {
+                        next.Add(generation);
+                    }
+                }
+                Volatile.Write(ref m_retiringEventGenerations, [.. next]);
+            }
+        }
+
+        /// <summary>
+        /// Forgets a retired generation once its all-events binding records were released.
+        /// </summary>
+        /// <param name="generation">The released generation.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="generation"/> is <c>null</c>.</exception>
+        internal void ReleaseRetiringEventGeneration(NodeManagerGeneration generation)
+        {
+            if (generation is null)
+            {
+                throw new ArgumentNullException(nameof(generation));
+            }
+
+            lock (m_retiringEventGenerationsLock)
+            {
+                NodeManagerGeneration[] current = m_retiringEventGenerations;
+                int index = Array.IndexOf(current, generation);
+                if (index < 0)
+                {
+                    return;
+                }
+                var next = new NodeManagerGeneration[current.Length - 1];
+                Array.Copy(current, 0, next, 0, index);
+                Array.Copy(current, index + 1, next, index, next.Length - index);
+                Volatile.Write(ref m_retiringEventGenerations, next);
+            }
+        }
+
+        /// <summary>
+        /// Installs the lifecycle drain observer.
+        /// </summary>
+        /// <param name="observer">The observer, or <c>null</c> to remove it.</param>
+        internal void SetRetiredGenerationDrainObserver(Action? observer)
+        {
+            m_retiredGenerationDrainObserver = observer;
+        }
+
+        /// <inheritdoc/>
+        public void NotifyRetiredGenerationDrainObserver()
+        {
+            m_retiredGenerationDrainObserver?.Invoke();
+        }
+
+        /// <summary>
+        /// Acquires generation admissions for session callbacks on currently serving managers only.
+        /// </summary>
+        /// <param name="activeNodeManagers">The managers captured by the operation's routing view.</param>
+        internal NotificationDispatchLease[] GetSessionNotificationDispatches(
+            IReadOnlyList<IAsyncNodeManager> activeNodeManagers)
+        {
+            return GetActiveNotificationDispatches(activeNodeManagers, []);
+        }
+
+        /// <inheritdoc/>
+        public NotificationDispatchLease[] GetAllEventNotificationDispatches(
+            IReadOnlyList<IAsyncNodeManager> activeNodeManagers)
+        {
+            return GetActiveNotificationDispatches(activeNodeManagers, []);
+        }
+
+        /// <inheritdoc/>
+        public NotificationDispatchLease[] GetConditionRefreshDispatches(
+            IReadOnlyList<IAsyncNodeManager> activeNodeManagers,
+            IList<IEventMonitoredItem> monitoredItems)
+        {
+            return GetActiveNotificationDispatches(activeNodeManagers, [.. monitoredItems]);
+        }
+
+        /// <inheritdoc/>
+        public NotificationDispatchLease[] GetAllEventUnsubscribeDispatches()
+        {
+            return GetActiveNotificationDispatches([.. m_nodeManagers], []);
+        }
+
+        private NotificationDispatchLease[] GetActiveNotificationDispatches(
+            IReadOnlyList<IAsyncNodeManager> activeNodeManagers,
+            IEventMonitoredItem[] monitoredItems)
+        {
+            var dispatches = new List<NotificationDispatchLease>(activeNodeManagers.Count);
+            NodeManagerRoutingTable.RoutingSnapshot revision = m_nodeManagers.Revision;
+            try
+            {
+                foreach (IAsyncNodeManager nodeManager in activeNodeManagers)
+                {
+                    if (revision.TryGetGeneration(nodeManager, out NodeManagerGeneration? generation) &&
+                        generation!.Gate.TryEnter(out int slot))
+                    {
+                        var dispatch = new NotificationDispatchLease(
+                            this, nodeManager, generation, monitoredItems, slot);
+                        try
+                        {
+                            dispatches.Add(dispatch);
+                        }
+                        catch
+                        {
+                            dispatch.Dispose();
+                            throw;
+                        }
+                    }
+                }
+                return [.. dispatches];
+            }
+            catch
+            {
+                DisposeNotificationDispatches(dispatches);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Releases all notification dispatch leases in the supplied collection.
+        /// </summary>
+        /// <param name="dispatches">The notification dispatch leases associated with the operation.</param>
+        internal static void DisposeNotificationDispatches(
+            IReadOnlyList<NotificationDispatchLease> dispatches)
+        {
+            foreach (NotificationDispatchLease dispatch in dispatches)
+            {
+                dispatch.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Retains an admitted node-manager generation while a control-plane callback is dispatched.
+        /// </summary>
+        internal sealed class NotificationDispatchLease : IDisposable
+        {
+            /// <summary>
+            /// Captures one generation admission and the monitored items covered by the dispatch.
+            /// </summary>
+            /// <param name="owner">The master node manager responsible for releasing this dispatch lease.</param>
+            /// <param name="nodeManager">The exact routed manager receiving the callback.</param>
+            /// <param name="generation">The generation admitted by the lease.</param>
+            /// <param name="monitoredItems">The monitored items included in the operation.</param>
+            /// <param name="slot">The striped generation gate slot released by this lease.</param>
+            public NotificationDispatchLease(
+                NodeManagerEventSources owner,
+                IAsyncNodeManager nodeManager,
+                NodeManagerGeneration generation,
+                IEventMonitoredItem[] monitoredItems,
+                int slot)
+            {
+                m_nodeManager = nodeManager;
+                Generation = generation;
+                MonitoredItems = monitoredItems;
+                var emission = new SourceEmissionAdmission(owner, generation, slot);
+                m_origin = emission.TransferToOrigin();
+            }
+
+            /// <summary>
+            /// Gets the node manager receiving the notification dispatch.
+            /// </summary>
+            /// <exception cref="ObjectDisposedException">The notification dispatch lease has been released.</exception>
+            public IAsyncNodeManager NodeManager => Volatile.Read(ref m_nodeManager) ??
+                throw new ObjectDisposedException(nameof(NotificationDispatchLease));
+
+            /// <summary>
+            /// Gets the exact generation protected by this lease.
+            /// </summary>
+            public NodeManagerGeneration Generation { get; }
+
+            /// <summary>
+            /// Gets the monitored items included in this dispatch.
+            /// </summary>
+            public IEventMonitoredItem[] MonitoredItems { get; }
+
+            /// <summary>
+            /// Gets whether the lease still retains its dispatch owner.
+            /// </summary>
+            public bool IsActive => m_origin.IsActive;
+
+            /// <summary>
+            /// Creates invocation-scoped targets that carry this dispatch's exact source admission.
+            /// </summary>
+            /// <param name="context">The request identity that authorized the refresh.</param>
+            /// <returns>The event targets for this callback.</returns>
+            internal IEventMonitoredItem[] CreateRefreshTargets(OperationContext context)
+            {
+                var targets = new IEventMonitoredItem[MonitoredItems.Length];
+                for (int ii = 0; ii < targets.Length; ii++)
+                {
+                    targets[ii] = new ConditionRefreshTarget(
+                        MonitoredItems[ii], m_origin, context.Session, context.NotificationAuthorization);
+                }
+                return targets;
+            }
+
+            /// <inheritdoc />
+            public void Dispose()
+            {
+                try
+                {
+                    m_origin.Dispose();
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref m_nodeManager, null);
+                }
+            }
+
+            /// <summary>
+            /// The routed callback owner, released when the dispatch ends.
+            /// </summary>
+            private IAsyncNodeManager? m_nodeManager;
+
+            /// <summary>
+            /// Owns the dispatch admission and revokes any escaped refresh targets.
+            /// </summary>
+            private readonly SourceEmissionOrigin m_origin;
+        }
+
+
         /// <summary>
         /// Determines whether a source generation may currently emit notifications.
         /// </summary>
@@ -67,7 +396,7 @@ namespace Opc.Ua.Server
             IAsyncNodeManager nodeManager,
             OperationContext? operationContext = null)
         {
-            if (server.TryGetNodeManager() is MasterNodeManager master)
+            if (server.TryGetNodeManager() is MasterNodeManager { EventSources: { } master })
             {
                 NodeManagerRoutingTable.RoutingSnapshot routing =
                     operationContext?.RoutingSnapshot ?? master.m_nodeManagers.Revision;
@@ -167,7 +496,7 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            if (server.TryGetNodeManager() is not MasterNodeManager master)
+            if (server.TryGetNodeManager() is not MasterNodeManager { EventSources: { } master })
             {
                 return true;
             }
@@ -204,7 +533,7 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            if (server.TryGetNodeManager() is not MasterNodeManager master)
+            if (server.TryGetNodeManager() is not MasterNodeManager { EventSources: { } master })
             {
                 return true;
             }
@@ -262,7 +591,7 @@ namespace Opc.Ua.Server
             out SourceEmissionAdmission? admission)
         {
             admission = null;
-            if (server.TryGetNodeManager() is not MasterNodeManager master)
+            if (server.TryGetNodeManager() is not MasterNodeManager { EventSources: { } master })
             {
                 return true;
             }
@@ -323,7 +652,7 @@ namespace Opc.Ua.Server
             /// Initializes an admitted source emission.
             /// </summary>
             internal SourceEmissionAdmission(
-                MasterNodeManager owner,
+                NodeManagerEventSources owner,
                 NodeManagerGeneration generation,
                 int slot,
                 bool trackReadinessEvents = true)
@@ -350,7 +679,7 @@ namespace Opc.Ua.Server
             /// Initializes a child admission propagated from an existing source event.
             /// </summary>
             internal SourceEmissionAdmission(
-                MasterNodeManager owner,
+                NodeManagerEventSources owner,
                 NodeManagerGeneration generation,
                 int slot,
                 long readinessEventId,
@@ -422,7 +751,7 @@ namespace Opc.Ua.Server
             /// <summary>The process-wide event identity sequence.</summary>
             private static long s_nextReadinessEventId;
 
-            private readonly MasterNodeManager m_owner;
+            private readonly NodeManagerEventSources m_owner;
             private readonly int m_slot;
             private readonly bool m_tracksReadiness;
         }
@@ -442,7 +771,7 @@ namespace Opc.Ua.Server
             /// <param name="readinessPending">Whether readiness was pending at source admission.</param>
             /// <param name="tracksReadiness">Whether this origin owns a readiness-drain admission.</param>
             internal SourceEmissionOrigin(
-                MasterNodeManager owner,
+                NodeManagerEventSources owner,
                 NodeManagerGeneration generation,
                 int slot,
                 long readinessEventId,
@@ -477,7 +806,7 @@ namespace Opc.Ua.Server
                 }
                 try
                 {
-                    MasterNodeManager? owner = Volatile.Read(ref m_owner);
+                    NodeManagerEventSources? owner = Volatile.Read(ref m_owner);
                     IAsyncNodeManager? nodeManager = item.NodeManager;
                     return owner is not null &&
                         nodeManager is not null &&
@@ -517,7 +846,7 @@ namespace Opc.Ua.Server
             /// <param name="emission">The child admission owned by the consumer.</param>
             /// <returns>Whether this origin admitted the consumer.</returns>
             internal bool TryCapture(
-                MasterNodeManager owner,
+                NodeManagerEventSources owner,
                 IAsyncNodeManager nodeManager,
                 NodeManagerGenerationReference? reference,
                 bool globalSink,
@@ -560,7 +889,7 @@ namespace Opc.Ua.Server
             /// Validates and registers a child while the caller owns a capture claim.
             /// </summary>
             private bool TryCaptureCore(
-                MasterNodeManager owner,
+                NodeManagerEventSources owner,
                 IAsyncNodeManager nodeManager,
                 NodeManagerGenerationReference? reference,
                 bool globalSink,
@@ -657,7 +986,7 @@ namespace Opc.Ua.Server
             private const int ClosedMask = int.MinValue;
 
             /// <summary>The routing owner, released when the source callback finishes.</summary>
-            private MasterNodeManager? m_owner;
+            private NodeManagerEventSources? m_owner;
 
             /// <summary>The exact source, released when the source callback finishes.</summary>
             private NodeManagerGeneration? m_generation;
@@ -723,5 +1052,10 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public ITelemetryContext Telemetry => context.Telemetry;
         }
+
+        private readonly NodeManagerRoutingTable m_nodeManagers;
+        private readonly Lock m_retiringEventGenerationsLock = new();
+        private NodeManagerGeneration[] m_retiringEventGenerations = [];
+        private volatile Action? m_retiredGenerationDrainObserver;
     }
 }

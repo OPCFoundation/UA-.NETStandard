@@ -362,14 +362,14 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Returns a controlled owner through a legacy virtual lookup override.
+        /// Returns a controlled owner through an installed custom handle lookup.
         /// </summary>
         // TODO: Remove when CA1812 recognizes construction by the NUnit test methods.
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Performance",
             "CA1812:Avoid uninstantiated internal classes",
             Justification = "The test methods instantiate this private helper directly.")]
-        private sealed class OverridingMasterNodeManager : MasterNodeManager
+        private sealed class OverridingMasterNodeManager : MasterNodeManager, INodeManagerHandleLookup
         {
             /// <summary>
             /// Initializes a derived master with the supplied owner and handle.
@@ -385,6 +385,7 @@ namespace Opc.Ua.Server.Tests
                 NodeHandle handle)
                 : base(server, configuration, manager)
             {
+                SetHandleLookup(this);
                 Manager = manager;
                 Handle = handle;
             }
@@ -400,10 +401,10 @@ namespace Opc.Ua.Server.Tests
             public ExecutionContext? CapturedContext { get; private set; }
 
             /// <inheritdoc/>
-            public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> INodeManagerHandleLookup.GetManagerHandleAsync(
                 OperationContext? context,
                 NodeId nodeId,
-                CancellationToken cancellationToken = default)
+                CancellationToken cancellationToken)
             {
                 LookupCount++;
                 CapturedContext = ExecutionContext.Capture();

@@ -1027,9 +1027,9 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(instance));
             }
             bool capturedSourceEmission = admittedGeneration is not null;
-            MasterNodeManager.SourceEmissionAdmission? emission = null;
+            NodeManagerEventSources.SourceEmissionAdmission? emission = null;
             bool admitted = capturedSourceEmission ||
-                MasterNodeManager.TryCaptureSourceEmission(
+                NodeManagerEventSources.TryCaptureSourceEmission(
                     m_server,
                     NodeManager,
                     out emission,
@@ -1158,9 +1158,9 @@ namespace Opc.Ua.Server
             NodeManagerGeneration? admittedGeneration)
         {
             bool capturedSourceEmission = admittedGeneration is not null;
-            MasterNodeManager.SourceEmissionAdmission? emission = null;
+            NodeManagerEventSources.SourceEmissionAdmission? emission = null;
             bool admitted = capturedSourceEmission ||
-                MasterNodeManager.TryCaptureSourceEmission(
+                NodeManagerEventSources.TryCaptureSourceEmission(
                     m_server,
                     NodeManager,
                     out emission,

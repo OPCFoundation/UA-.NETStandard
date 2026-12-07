@@ -361,7 +361,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             "Performance",
             "CA1812:Avoid uninstantiated internal classes",
             Justification = "The test methods instantiate this private helper directly.")]
-        private sealed class OverridingMasterNodeManager : MasterNodeManager
+        private sealed class OverridingMasterNodeManager : MasterNodeManager, INodeManagerHandleLookup
         {
             /// <summary>
             /// Creates an overriding master with an explicitly owned routing table.
@@ -372,11 +372,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 NodeManagerRoutingTable routingTable)
                 : base(server, configuration, routingTable)
             {
+                SetHandleLookup(this);
             }
 
             public OverridingMasterNodeManager(IServerInternal server, ApplicationConfiguration configuration)
                 : base(server, configuration)
             {
+                SetHandleLookup(this);
             }
 
             public int LookupCount { get; private set; }
@@ -391,10 +393,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public IAsyncNodeManager? LookupManager { get; set; }
 
-            public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            /// <inheritdoc/>
+            ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> INodeManagerHandleLookup.GetManagerHandleAsync(
                 OperationContext? context,
                 NodeId nodeId,
-                CancellationToken cancellationToken = default)
+                CancellationToken cancellationToken)
             {
                 LookupCount++;
                 return new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((LookupHandle, LookupManager));

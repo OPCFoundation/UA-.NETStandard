@@ -130,7 +130,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(intermediate.AllEventsUnsubscribeCount, Is.EqualTo(1));
                     Assert.That(intermediate.DisposeCount, Is.EqualTo(1));
                     Assert.That(intermediateRegistration.Identity.Gate.ActiveCount, Is.Zero);
-                    Assert.That(((MasterNodeManager)server.NodeManager).RetiringEventGenerations,
+                    Assert.That(((MasterNodeManager)server.NodeManager).EventSources.RetiringEventGenerations,
                         Has.None.SameAs(intermediateRegistration.Identity));
                 }
                 IEventMonitoredItem item = server.EventManager.GetMonitoredItems()
@@ -270,7 +270,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Assert.That(record.State, Is.EqualTo(GenerationEventBindingState.Removed),
                             "A sealed generation may retain only its released tombstone, not an active binding.");
                     }
-                    Assert.That(master.RetiringEventGenerations, Has.None.SameAs(registration.Identity));
+                    Assert.That(master.EventSources.RetiringEventGenerations, Has.None.SameAs(registration.Identity));
                     Assert.That(target.Identity.EventBindings.ContainsKey(item), Is.EqualTo(!deleteDuringCallback));
                     if (!deleteDuringCallback)
                     {

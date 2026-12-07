@@ -119,7 +119,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public static bool HasImplicitEventSource(IServerInternal server, IAsyncNodeManager source)
         {
             var master = (MasterNodeManager)server.NodeManager;
-            if (!MasterNodeManager.TryCaptureSourceEmission(
+            if (!NodeManagerEventSources.TryCaptureSourceEmission(
                 server, master.ServerNodeManager!, out var probe, isGlobalServerEventSink: true))
             {
                 throw new InvalidOperationException("The serving server event source unexpectedly refused the probe.");

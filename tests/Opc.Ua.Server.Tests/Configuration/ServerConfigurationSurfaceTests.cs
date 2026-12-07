@@ -3379,7 +3379,7 @@ namespace Opc.Ua.Server.Tests
                             : await harness.Manager.GetNodeMetadataAsync(operation, handle, BrowseResultMask.NodeClass)
                                 .ConfigureAwait(false);
                         Assert.That(permissions, Is.Not.Null);
-                        result = MasterNodeManager.ValidateRolePermissions(operation, permissions!, permission);
+                        result = NodeManagerRequestValidation.ValidateRolePermissions(operation, permissions!, permission);
                     }
                     else
                     {
@@ -3425,7 +3425,7 @@ namespace Opc.Ua.Server.Tests
                             {
                                 advertised.UserRolePermissions = userPermissions;
                             }
-                            result = MasterNodeManager.ValidateRolePermissions(operation, advertised, permission);
+                            result = NodeManagerRequestValidation.ValidateRolePermissions(operation, advertised, permission);
                         }
                     }
                 }
