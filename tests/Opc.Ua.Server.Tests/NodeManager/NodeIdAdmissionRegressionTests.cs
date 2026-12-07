@@ -711,9 +711,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Registers a predefined node directly to exercise intentional runtime replacement.
             /// </summary>
-            public ValueTask RegisterAsync(NodeState node)
+            public async ValueTask RegisterAsync(NodeState node)
             {
-                return AddPredefinedNodeAsync(node);
+                await AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -730,24 +730,26 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Pauses one registration at the behavior hook so another AddNodes request can race admission.
+            /// Pauses one registration at an instance hook so another AddNodes request can race admission.
             /// </summary>
-            protected override async ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState predefinedNode,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                if (PauseNextRegistration)
-                {
-                    PauseNextRegistration = false;
-                    Entered.TrySetResult(true);
-                    await Release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-                }
-                if (RegistrationFailure is { } failure)
-                {
-                    throw failure;
-                }
-                return predefinedNode;
+                base.DefineAddressSpace(definition);
+                definition.OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.BaseObjectType,
+                    async (hookContext, _) =>
+                    {
+                        if (PauseNextRegistration)
+                        {
+                            PauseNextRegistration = false;
+                            Entered.TrySetResult(true);
+                            await Release.Task.WaitAsync(hookContext.CancellationToken).ConfigureAwait(false);
+                        }
+                        if (RegistrationFailure is { } failure)
+                        {
+                            throw failure;
+                        }
+                    });
             }
         }
     }

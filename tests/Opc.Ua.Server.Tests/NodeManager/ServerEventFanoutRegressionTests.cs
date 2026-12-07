@@ -793,7 +793,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 else
                 {
-                    Assert.That(await manager.DeleteNodeAsync(manager.SystemContext, deletedId)
+                    Assert.That(await manager.AddressSpace.RemoveNodeAsync(deletedId)
                         .ConfigureAwait(false), Is.True);
                 }
 
@@ -1147,7 +1147,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public async ValueTask RegisterRootAsync(BaseObjectState root)
             {
-                await AddNodeAsync(SystemContext, NodeId.Null, root).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(root, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
                 await AddRootNotifierAsync(root).ConfigureAwait(false);
             }
 

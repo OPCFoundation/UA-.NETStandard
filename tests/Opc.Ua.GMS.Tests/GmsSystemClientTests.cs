@@ -195,7 +195,7 @@ namespace Opc.Ua.GMS.Tests
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             };
-            await fixture.Manager.AddPredefinedNodeAsync(vendor, CancellationToken.None).ConfigureAwait(false);
+            await fixture.Manager.AddressSpace.AddNodeAsync(vendor, CancellationToken.None).ConfigureAwait(false);
             await using GmsHandle handle = await GmsSystemTests.Builder(context, "VendorInstance",
                 new InMemoryGmsProvider(new GmsSystemSnapshot()))
                 .WithResults(new InMemoryGmsResultStore(ModelTestContext.CreateMessageContext()))
@@ -212,7 +212,7 @@ namespace Opc.Ua.GMS.Tests
                 await client.ReadSnapshotAsync(handle.State.Equipment!.NodeId).ConfigureAwait(false));
             Assert.Throws<ArgumentException>(() => client.GetProxy(NodeId.Null));
             await handle.DisposeAsync().ConfigureAwait(false);
-            await fixture.Manager.DeleteNodeAsync(fixture.Manager.SystemContext, vendor.NodeId, CancellationToken.None)
+            await fixture.Manager.AddressSpace.RemoveNodeAsync(vendor.NodeId, CancellationToken.None)
                 .ConfigureAwait(false);
         }
 

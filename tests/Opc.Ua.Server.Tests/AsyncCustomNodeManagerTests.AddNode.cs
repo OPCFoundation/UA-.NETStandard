@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Tests
             string[] asyncOrder = TakeNotifications(manager);
 
             BaseObjectState viaAddNode = CreateObjectWithProperties("ViaAddNode", 2000, namespaceIndex);
-            manager.AddNode(viaAddNode);
+            manager.AddressSpace.AddNode(viaAddNode);
             string[] addNodeOrder = TakeNotifications(manager);
 
             Assert.Multiple(() =>
@@ -75,7 +75,7 @@ namespace Opc.Ua.Server.Tests
             };
             root.AddChild(child);
 
-            manager.AddNode(root);
+            manager.AddressSpace.AddNode(root);
 
             Assert.Multiple(() =>
             {

@@ -87,10 +87,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             int added = 0;
             using var manager = new PipelineTestManager(builder =>
-                builder.AddFolder("Devices").OnNodeAdded((_, _) => added++))
-            {
-                NotifyFromHook = true
-            };
+                builder.AddFolder("Devices").OnNodeAdded((_, _) => added++));
 
             await manager.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
@@ -114,22 +111,12 @@ namespace Opc.Ua.Server.Tests.Fluent
             public int ConfigureCount { get; private set; }
 
             /// <summary>
-            /// Wires <c>OnPredefinedNodeAdded</c> as the generated template does.
+            /// Raises the per-node registration observer the base class wires to the
+            /// builder's <c>OnNodeAdded</c> callbacks.
             /// </summary>
-            public bool NotifyFromHook { get; init; }
-
             public void NotifyAdded(NodeState node)
             {
-                NotifyPredefinedNodeAdded(m_builder!, SystemContext, node);
-            }
-
-            protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
-            {
-                base.OnPredefinedNodeAdded(context, node);
-                if (NotifyFromHook && m_builder is { } builder)
-                {
-                    NotifyPredefinedNodeAdded(builder, context, node);
-                }
+                OnPredefinedNodeAdded(SystemContext, node);
             }
 
             public NodeState? FindByBrowseName(string name)

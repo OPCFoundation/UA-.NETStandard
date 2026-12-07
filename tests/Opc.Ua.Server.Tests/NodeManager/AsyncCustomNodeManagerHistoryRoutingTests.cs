@@ -43,7 +43,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using Harness h = await CreateHarnessAsync().ConfigureAwait(false);
 
             BaseDataVariableState variable = CreateHistoryReadVariable(h, "RelCp");
-            await h.Manager.AddNodeAsync(h.Context, default, variable).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(variable, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             var nodesToRead = new List<HistoryReadValueId>
             {
@@ -77,7 +77,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using Harness h = await CreateHarnessAsync().ConfigureAwait(false);
 
             BaseDataVariableState variable = CreateHistoryReadVariable(h, "RawRead");
-            await h.Manager.AddNodeAsync(h.Context, default, variable).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(variable, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(variable.NodeId, provider);
@@ -150,8 +150,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             annotProp.AccessLevel = AccessLevels.HistoryRead;
             annotProp.UserAccessLevel = AccessLevels.HistoryRead;
 
-            await h.Manager.AddNodeAsync(h.Context, default, parent).ConfigureAwait(false);
-            await h.Manager.AddNodeAsync(h.Context, default, annotProp).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(parent, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(annotProp, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(parent.NodeId, provider);
@@ -490,7 +490,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Historian.HistoricalEventAuthorizationTestHelper.RegisterUnrestrictedEventNodes(
                 h.Context, [ObjectTypeIds.BaseEventType]);
 
-            await h.Manager.AddNodeAsync(h.Context, default, notifier).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(notifier, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(notifier.NodeId, provider);
@@ -554,7 +554,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 BrowseName = new QualifiedName("MixedEventReads", namespaceIndex),
                 EventNotifier = EventNotifiers.HistoryRead
             };
-            await h.Manager.AddNodeAsync(h.Context, default, notifier).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(notifier, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
             using InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(notifier.NodeId, provider);
             provider.Register(notifier.NodeId, CreateEventCapabilities());
@@ -599,7 +599,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using Harness h = await CreateHarnessAsync().ConfigureAwait(false);
 
             BaseDataVariableState variable = CreateHistoryReadVariable(h, "TsInvalid");
-            await h.Manager.AddNodeAsync(h.Context, default, variable).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(variable, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(variable.NodeId, provider);
@@ -632,7 +632,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using Harness h = await CreateHarnessAsync().ConfigureAwait(false);
 
             BaseDataVariableState variable = CreateHistoryReadVariable(h, "NoTs");
-            await h.Manager.AddNodeAsync(h.Context, default, variable).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(variable, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(variable.NodeId, provider);
@@ -667,8 +667,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             BaseDataVariableState node1 = CreateHistoryReadVariable(h, "EqualTimesA");
             BaseDataVariableState node2 = CreateHistoryReadVariable(h, "EqualTimesB");
-            await h.Manager.AddNodeAsync(h.Context, default, node1).ConfigureAwait(false);
-            await h.Manager.AddNodeAsync(h.Context, default, node2).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(node1, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(node2, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(node1.NodeId, provider);
@@ -714,7 +714,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using Harness h = await CreateHarnessAsync().ConfigureAwait(false);
 
             BaseDataVariableState variable = CreateHistoryWriteVariable(h, "InsertData");
-            await h.Manager.AddNodeAsync(h.Context, default, variable).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(variable, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(variable.NodeId, provider);
@@ -770,7 +770,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using Harness h = await CreateHarnessAsync().ConfigureAwait(false);
 
             BaseDataVariableState variable = CreateHistoryWriteVariable(h, "DeleteRaw");
-            await h.Manager.AddNodeAsync(h.Context, default, variable).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(variable, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(variable.NodeId, provider);
@@ -837,7 +837,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             notifier.BrowseName = new QualifiedName("EventUpdNotifier", nsIdx);
             notifier.EventNotifier = EventNotifiers.HistoryRead | EventNotifiers.HistoryWrite;
 
-            await h.Manager.AddNodeAsync(h.Context, default, notifier).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(notifier, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(notifier.NodeId, provider);
@@ -911,7 +911,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using Harness h = await CreateHarnessAsync().ConfigureAwait(false);
 
             BaseDataVariableState variable = CreateHistoryWriteVariable(h, "NoProvider");
-            await h.Manager.AddNodeAsync(h.Context, default, variable).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(variable, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             // Intentionally do NOT register a provider.
 
@@ -1001,8 +1001,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             annotProp.AccessLevel = AccessLevels.HistoryRead | AccessLevels.HistoryWrite;
             annotProp.UserAccessLevel = AccessLevels.HistoryRead | AccessLevels.HistoryWrite;
 
-            await h.Manager.AddNodeAsync(h.Context, default, parent).ConfigureAwait(false);
-            await h.Manager.AddNodeAsync(h.Context, default, annotProp).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(parent, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
+            await h.Manager.AddressSpace.AddNodeAsync(annotProp, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
 
             InMemoryHistorianProvider provider = CreateProvider();
             h.RegisterProvider(parent.NodeId, provider);

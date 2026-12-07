@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     BrowseName = new QualifiedName("InitialFacadeRoot", manager.NamespaceIndex),
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
-                await manager.AddPredefinedNodeAsync(root).ConfigureAwait(false);
+                await manager.AddressSpace.AddNodeAsync(root).ConfigureAwait(false);
                 Assert.That(ChangePreparer.GetServer(manager), Is.Null);
                 Assert.That(item.MonitoringAllEvents, Is.True);
                 Assert.That(root.AreEventsMonitored, Is.False);

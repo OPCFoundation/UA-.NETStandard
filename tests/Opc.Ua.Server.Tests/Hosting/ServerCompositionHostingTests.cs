@@ -1781,9 +1781,15 @@ namespace Opc.Ua.Server.Tests.Hosting
         {
             public bool Disposed { get; private set; }
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure(AddMarkerAsync);
+            }
+
+            private async ValueTask AddMarkerAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
             {
                 var variable = new BaseDataVariableState(null)
                 {
@@ -1797,16 +1803,10 @@ namespace Opc.Ua.Server.Tests.Hosting
                     UserAccessLevel = AccessLevels.CurrentRead,
                     Value = marker
                 };
+                // the activation's reverse-reference pass publishes the forward
+                // Organizes reference on the Objects folder.
                 variable.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
-                if (!externalReferences.TryGetValue(ObjectIds.ObjectsFolder, out IList<IReference>? references))
-                {
-                    references = [];
-                    externalReferences[ObjectIds.ObjectsFolder] = references;
-                }
-                references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, variable.NodeId));
-                await AddPredefinedNodeAsync(
-                    SystemContext, variable, PredefinedNodeRegistration.TopLevel, cancellationToken)
-                    .ConfigureAwait(false);
+                await activation.Editor.AddNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
 
             protected override void Dispose(bool disposing)

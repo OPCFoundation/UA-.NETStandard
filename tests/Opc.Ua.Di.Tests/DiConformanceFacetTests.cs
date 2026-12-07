@@ -121,7 +121,7 @@ namespace Opc.Ua.Di.Tests
             LockingServicesState lockState = CreateLockingServicesState(context.Manager, device.Device);
             lockState.BindToLockService(device.Device.NodeId, new DefaultLockService());
             device.Device.AddChild(lockState);
-            await context.Manager.AddPredefinedNodeAsync(lockState, context.CancellationToken)
+            await context.Manager.AddressSpace.AddNodeAsync(lockState, context.CancellationToken)
                 .ConfigureAwait(false);
         }
 

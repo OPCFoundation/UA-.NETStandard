@@ -1,0 +1,528 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+// CA2000: test code; the harness owns and disposes the managers it creates.
+#pragma warning disable CA2000
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Moq;
+using NUnit.Framework;
+
+namespace Opc.Ua.Server.Tests.NodeManager
+{
+    /// <summary>
+    /// Tests of the declarative address space build: the immutable
+    /// <see cref="AddressSpaceDefinition"/>, its one-step activation, the
+    /// <c>OnInstanceOf</c> / <c>OnNode</c> hooks and the
+    /// <see cref="IAddressSpaceEditor"/>.
+    /// </summary>
+    [TestFixture]
+    [Category("NodeManager")]
+    [Parallelizable(ParallelScope.All)]
+    public sealed class AddressSpaceDefinitionTests
+    {
+        private const string TestNamespaceUri = "http://test.org/UA/AddressSpaceDefinition/";
+
+        private static readonly string[] s_treeIds = ["Root", "Root.A", "Root.A.Leaf", "Root.B"];
+        private static readonly string[] s_activationOrder = ["instance", "configure", "node", "activated"];
+        private static readonly string[] s_exactTypeOnly = ["Base"];
+        private static readonly string[] s_remainingIds = ["Root", "Root.B"];
+        private static readonly string[] s_removedIds = ["Root.A", "Root.A.Leaf"];
+        private static readonly string[] s_remainingChildren = ["B"];
+
+        [Test]
+        public void DefinitionIsBuiltOnceAndFrozen()
+        {
+            using Harness h = CreateHarness(definition => definition.AddNodes(_ => []));
+
+            AddressSpaceDefinition first = h.Manager.Definition;
+
+            Assert.That(h.Manager.Definition, Is.SameAs(first));
+            Assert.That(first.NodeSources, Has.Count.EqualTo(1));
+            Assert.That(first.NamespaceUris, Is.EqualTo(new[] { TestNamespaceUri }));
+
+            var builder = new AddressSpaceDefinitionBuilder();
+            builder.Build();
+            Assert.That(() => builder.Build(), Throws.InvalidOperationException);
+            Assert.That(() => builder.AddNodes(_ => []), Throws.InvalidOperationException);
+        }
+
+        [Test]
+        public async Task ActivationYieldsTheSameAddressSpaceAsRuntimeRegistrationAsync()
+        {
+            using Harness built = CreateHarness(
+                definition => definition.AddNodes(context => [CreateTree(context, 0)]));
+            await built.ActivateAsync().ConfigureAwait(false);
+
+            using Harness edited = CreateHarness();
+            await edited.ActivateAsync().ConfigureAwait(false);
+            await edited.Manager.AddressSpace
+                .AddNodeAsync(CreateTree(edited.Context, edited.Namespace))
+                .ConfigureAwait(false);
+
+            string[] builtIds = Ids(built.Manager);
+            Assert.That(builtIds, Is.EquivalentTo(Ids(edited.Manager)));
+            Assert.That(builtIds, Is.EquivalentTo(s_treeIds));
+
+            var root = (BaseObjectState)built.Manager.AddressSpace.Find(new NodeId("Root", built.Namespace))!;
+            NodeState leaf = built.Manager.AddressSpace.Find(new NodeId("Root.A.Leaf", built.Namespace))!;
+            Assert.That(((BaseInstanceState)((BaseInstanceState)leaf).Parent!).Parent, Is.SameAs(root));
+        }
+
+        [Test]
+        public async Task ActivationRunsStepsAndHooksInOrderAsync()
+        {
+            var order = new List<string>();
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context => [CreateTree(context, 0)])
+                .OnActivated((_, _) =>
+                {
+                    order.Add("activated");
+                    return default;
+                })
+                .OnNode<BaseObjectState>(
+                    new ExpandedNodeId("Root", TestNamespaceUri),
+                    (_, _) => order.Add("node"))
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    (context, _) => order.Add(context.IsActivation ? "instance" : "instance-runtime"),
+                    includeSubtypes: false)
+                .Configure((activation, _) =>
+                {
+                    Assert.That(activation.Editor.Find(new NodeId("Root", activation.NamespaceIndexes[0])), Is.Not.Null,
+                        "Configure steps run against the indexed source nodes");
+                    order.Add("configure");
+                    return default;
+                }));
+
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            Assert.That(order, Is.EqualTo(s_activationOrder));
+        }
+
+        [Test]
+        public async Task OnInstanceOfMatchesSubtypesAtActivationAndRuntimeAsync()
+        {
+            var seen = new List<(string Name, bool Activation)>();
+            using Harness h = CreateHarness();
+            NodeId baseType = new("BaseMachineType", h.Namespace);
+            NodeId subType = new("SubMachineType", h.Namespace);
+            h.Types.AddSubtype(baseType, ObjectTypeIds.BaseObjectType);
+            h.Types.AddSubtype(subType, baseType);
+            h.Define = definition => definition
+                .AddNodes(context =>
+                [
+                    CreateObject(context, "BuiltBase", h.Namespace, baseType),
+                    CreateObject(context, "BuiltSub", h.Namespace, subType),
+                    CreateObject(context, "Unrelated", h.Namespace, ObjectTypeIds.FolderType)
+                ])
+                .OnInstanceOf<BaseObjectState>(
+                    baseType,
+                    (context, node) => seen.Add((node.BrowseName.Name!, context.IsActivation)));
+
+            await h.ActivateAsync().ConfigureAwait(false);
+            await h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "RuntimeSub", h.Namespace, subType))
+                .ConfigureAwait(false);
+            h.Manager.AddressSpace.AddNode(CreateObject(h.Context, "SyncSub", h.Namespace, subType));
+
+            Assert.That(seen, Is.EquivalentTo(new[]
+            {
+                ("BuiltBase", true),
+                ("BuiltSub", true),
+                ("RuntimeSub", false),
+                ("SyncSub", false)
+            }));
+        }
+
+        [Test]
+        public async Task OnInstanceOfWithoutSubtypesMatchesExactTypeOnlyAsync()
+        {
+            var seen = new List<string>();
+            using Harness h = CreateHarness();
+            NodeId baseType = new("BaseMachineType", h.Namespace);
+            NodeId subType = new("SubMachineType", h.Namespace);
+            h.Types.AddSubtype(baseType, ObjectTypeIds.BaseObjectType);
+            h.Types.AddSubtype(subType, baseType);
+            h.Define = definition => definition
+                .AddNodes(context =>
+                [
+                    CreateObject(context, "Base", h.Namespace, baseType),
+                    CreateObject(context, "Sub", h.Namespace, subType)
+                ])
+                .OnInstanceOf<BaseObjectState>(
+                    baseType,
+                    (_, node) => seen.Add(node.BrowseName.Name!),
+                    includeSubtypes: false);
+
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            Assert.That(seen, Is.EqualTo(s_exactTypeOnly));
+        }
+
+        [Test]
+        public async Task OnInstanceOfUpgradesPassiveNodesAsync()
+        {
+            using Harness h = CreateHarness();
+            h.Define = definition => definition
+                .AddNodes(context =>
+                {
+                    BaseObjectState parent = CreateObject(context, "Parent", h.Namespace, ObjectTypeIds.BaseObjectType);
+                    BaseObjectState passive = CreateObject(context, "Folder", h.Namespace, ObjectTypeIds.FolderType);
+                    passive.ReferenceTypeId = ReferenceTypeIds.Organizes;
+                    parent.AddChild(passive);
+                    return [parent];
+                })
+                .OnInstanceOf<FolderState>(
+                    ObjectTypeIds.FolderType,
+                    (_, folder) => folder.EventNotifier = EventNotifiers.SubscribeToEvents,
+                    create: parent => new FolderState(parent));
+
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            NodeState? active = h.Manager.AddressSpace.Find(new NodeId("Folder", h.Namespace));
+            Assert.That(active, Is.InstanceOf<FolderState>());
+            Assert.That(((FolderState)active!).EventNotifier, Is.EqualTo(EventNotifiers.SubscribeToEvents));
+            var parentNode = (BaseObjectState)h.Manager.AddressSpace.Find(new NodeId("Parent", h.Namespace))!;
+            var children = new List<BaseInstanceState>();
+            parentNode.GetChildren(h.Context, children);
+            Assert.That(children, Has.Member(active), "The parent holds the upgraded node");
+        }
+
+        [Test]
+        public async Task OnNodeForMissingNodeFailsActivationUnlessOptionalAsync()
+        {
+            using Harness required = CreateHarness(definition => definition
+                .OnNode<BaseObjectState>(new NodeId("Missing", 1), (_, _) => { }));
+            ServiceResultException? ex = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await required.ActivateAsync().ConfigureAwait(false));
+            Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+
+            using Harness optional = CreateHarness(definition => definition
+                .OnNode<BaseObjectState>(new NodeId("Missing", 1), (_, _) => { }, optional: true));
+            await Assert.DoesNotThrowAsync(async () => await optional.ActivateAsync().ConfigureAwait(false));
+        }
+
+        [Test]
+        public async Task EditorAddUnderParentKeepsReferencesAndEmitsModelChangeAsync()
+        {
+            using Harness h = CreateHarness(definition => definition
+                .AddNodes(context => [CreateObject(context, "Parent", 0, ObjectTypeIds.FolderType)]));
+            await h.ActivateAsync().ConfigureAwait(false);
+            NodeState parent = h.Manager.AddressSpace.Find(h.Manager.PredefinedNodes.Keys.Single())!;
+            Assert.That(h.Events, Is.Empty, "Activation emits no model change");
+
+            BaseObjectState child = CreateObject(h.Context, "Child", h.Namespace, ObjectTypeIds.BaseObjectType);
+            NodeState added = await h.Manager.AddressSpace
+                .AddNodeAsync(child, new AddNodeOptions { ParentId = parent.NodeId })
+                .ConfigureAwait(false);
+
+            Assert.That(added, Is.SameAs(child));
+            Assert.That(child.Parent, Is.SameAs(parent));
+            Assert.That(child.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.HasComponent));
+            var children = new List<BaseInstanceState>();
+            parent.GetChildren(h.Context, children);
+            Assert.That(children, Has.Member(child));
+            Assert.That(h.Events.OfType<GeneralModelChangeEventState>().Count(), Is.EqualTo(1));
+
+            await h.Manager.AddressSpace
+                .AddNodeAsync(
+                    CreateObject(h.Context, "Silent", h.Namespace, ObjectTypeIds.BaseObjectType),
+                    new AddNodeOptions { ParentId = parent.NodeId, EmitModelChange = false })
+                .ConfigureAwait(false);
+            Assert.That(h.Events, Has.Count.EqualTo(1), "EmitModelChange = false suppresses the event");
+        }
+
+        [Test]
+        public async Task EditorRemoveDropsSubtreeAndNotifiesObserversAsync()
+        {
+            using Harness h = CreateHarness(
+                definition => definition.AddNodes(context => [CreateTree(context, 0)]));
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            bool removed = await h.Manager.AddressSpace
+                .RemoveNodeAsync(new NodeId("Root.A", h.Namespace))
+                .ConfigureAwait(false);
+
+            Assert.That(removed, Is.True);
+            Assert.That(Ids(h.Manager), Is.EquivalentTo(s_remainingIds));
+            Assert.That(
+                h.Manager.Removed.Select(id => Name(id)),
+                Is.EquivalentTo(s_removedIds));
+            var root = (BaseObjectState)h.Manager.AddressSpace.Find(new NodeId("Root", h.Namespace))!;
+            var children = new List<BaseInstanceState>();
+            root.GetChildren(h.Context, children);
+            Assert.That(children.Select(c => c.BrowseName.Name), Is.EqualTo(s_remainingChildren));
+            Assert.That(h.Events.OfType<GeneralModelChangeEventState>().Count(), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task EditorReferencesStayConsistentAsync()
+        {
+            using Harness h = CreateHarness(definition => definition.AddNodes(context =>
+            [
+                CreateObject(context, "Source", 0, ObjectTypeIds.BaseObjectType),
+                CreateObject(context, "Target", 0, ObjectTypeIds.BaseObjectType)
+            ]));
+            await h.ActivateAsync().ConfigureAwait(false);
+            NodeState source = h.Manager.AddressSpace.Find(new NodeId("Source", h.Namespace))!;
+            NodeState target = h.Manager.AddressSpace.Find(new NodeId("Target", h.Namespace))!;
+
+            await h.Manager.AddressSpace
+                .AddReferenceAsync(source.NodeId, ReferenceTypeIds.Organizes, false, target.NodeId)
+                .ConfigureAwait(false);
+
+            Assert.That(source.ReferenceExists(ReferenceTypeIds.Organizes, false, target.NodeId), Is.True);
+            Assert.That(target.ReferenceExists(ReferenceTypeIds.Organizes, true, source.NodeId), Is.True);
+
+            bool removed = await h.Manager.AddressSpace
+                .RemoveReferenceAsync(source.NodeId, ReferenceTypeIds.Organizes, false, target.NodeId)
+                .ConfigureAwait(false);
+
+            Assert.That(removed, Is.True);
+            Assert.That(source.ReferenceExists(ReferenceTypeIds.Organizes, false, target.NodeId), Is.False);
+            Assert.That(target.ReferenceExists(ReferenceTypeIds.Organizes, true, source.NodeId), Is.False);
+        }
+
+        [Test]
+        public async Task EditorInsideInstanceHookIsRejectedAsync()
+        {
+            using Harness h = CreateHarness(definition => definition
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    (context, _) => context.NodeManager.AddressSpace.AddNode(
+                        CreateObject(context.SystemContext, "Nested", 1, ObjectTypeIds.BaseObjectType)),
+                    includeSubtypes: false));
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "Folder", h.Namespace, ObjectTypeIds.FolderType))
+                .ConfigureAwait(false));
+        }
+
+        [Test]
+        public async Task SynchronousAddRejectsAsynchronousHooksAsync()
+        {
+            using Harness h = CreateHarness(definition => definition
+                .OnInstanceOf<BaseObjectState>(
+                    ObjectTypeIds.FolderType,
+                    async (_, _) => await Task.Delay(10).ConfigureAwait(false),
+                    includeSubtypes: false));
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            ServiceResultException? ex = Assert.Throws<ServiceResultException>(() => h.Manager.AddressSpace
+                .AddNode(CreateObject(h.Context, "Folder", h.Namespace, ObjectTypeIds.FolderType)));
+            Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+
+            NodeState added = await h.Manager.AddressSpace
+                .AddNodeAsync(CreateObject(h.Context, "AsyncFolder", h.Namespace, ObjectTypeIds.FolderType))
+                .ConfigureAwait(false);
+            Assert.That(h.Manager.AddressSpace.Find(added.NodeId), Is.SameAs(added));
+        }
+
+        [Test]
+        public async Task ConfigureStepEditsDoNotEmitModelChangesAsync()
+        {
+            using Harness h = CreateHarness(definition => definition.Configure(async (activation, ct) =>
+                await activation.Editor
+                    .AddNodeAsync(
+                        CreateObject(activation.SystemContext, "Configured", activation.NamespaceIndexes[0],
+                            ObjectTypeIds.BaseObjectType),
+                        ct)
+                    .ConfigureAwait(false)));
+
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            Assert.That(h.Manager.AddressSpace.Find(new NodeId("Configured", h.Namespace)), Is.Not.Null);
+            Assert.That(h.Events, Is.Empty);
+        }
+
+        private static string[] Ids(DefinitionTestNodeManager manager)
+        {
+            return [.. manager.PredefinedNodes.Keys.Select(id => Name(id))];
+        }
+
+        private static string Name(NodeId id)
+        {
+            return id.TryGetValue(out string name) ? name : id.ToString();
+        }
+
+        private static BaseObjectState CreateTree(ISystemContext context, ushort ns)
+        {
+            BaseObjectState root = CreateObject(context, "Root", ns, ObjectTypeIds.FolderType);
+            BaseObjectState a = CreateObject(context, "Root.A", ns, ObjectTypeIds.BaseObjectType, "A");
+            BaseObjectState b = CreateObject(context, "Root.B", ns, ObjectTypeIds.BaseObjectType, "B");
+            BaseObjectState leaf = CreateObject(context, "Root.A.Leaf", ns, ObjectTypeIds.BaseObjectType, "Leaf");
+            root.AddChild(a);
+            root.AddChild(b);
+            a.AddChild(leaf);
+            return root;
+        }
+
+        private static BaseObjectState CreateObject(
+            ISystemContext context,
+            string id,
+            ushort ns,
+            NodeId typeDefinitionId,
+            string? browseName = null)
+        {
+            if (ns == 0)
+            {
+                ns = (ushort)context.NamespaceUris!.GetIndex(TestNamespaceUri);
+            }
+            var node = new BaseObjectState(null);
+            node.CreateAsPredefinedNode(context);
+            node.NodeId = new NodeId(id, ns);
+            node.BrowseName = new QualifiedName(browseName ?? id, ns);
+            node.DisplayName = new LocalizedText(browseName ?? id);
+            node.TypeDefinitionId = typeDefinitionId;
+            node.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+            return node;
+        }
+
+        private static Harness CreateHarness(Action<AddressSpaceDefinitionBuilder>? define = null)
+        {
+            var mockServer = new Mock<IServerInternal>();
+            var mockMasterNodeManager = new Mock<IMasterNodeManager>();
+            var mockTelemetry = new Mock<ITelemetryContext>();
+
+            var namespaceTable = new NamespaceTable();
+            namespaceTable.Append(TestNamespaceUri);
+
+            var types = new TypeTable(namespaceTable);
+            types.AddSubtype(ObjectTypeIds.BaseObjectType, NodeId.Null);
+            types.AddSubtype(ObjectTypeIds.FolderType, ObjectTypeIds.BaseObjectType);
+
+            var events = new List<IFilterTarget>();
+            mockServer.Setup(s => s.NamespaceUris).Returns(namespaceTable);
+            mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
+            mockServer.Setup(s => s.TypeTree).Returns(types);
+            mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
+            mockServer.Setup(s => s.NodeManager).Returns(mockMasterNodeManager.Object);
+            mockServer.Setup(s => s.NamespaceMetadata).Returns(new Mock<INamespaceMetadataService>().Object);
+            mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
+            var queueFactory = new MonitoredItemQueueFactory(mockTelemetry.Object);
+            mockServer.Setup(s => s.MonitoredItemQueueFactory).Returns(queueFactory);
+            mockServer.Setup(s => s.ReportEvent(It.IsAny<IFilterTarget>()))
+                .Callback<IFilterTarget>(e =>
+                {
+                    lock (events)
+                    {
+                        events.Add(e);
+                    }
+                });
+            mockMasterNodeManager
+                .Setup(m => m.AddReferencesAsync(
+                    It.IsAny<NodeId>(),
+                    It.IsAny<IList<IReference>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask());
+            mockMasterNodeManager
+                .Setup(m => m.RemoveReferencesAsync(
+                    It.IsAny<List<LocalReference>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask());
+
+            var context = new ServerSystemContext(mockServer.Object);
+            mockServer.Setup(s => s.DefaultSystemContext).Returns(context);
+
+            var configuration = new ApplicationConfiguration
+            {
+                ServerConfiguration = new ServerConfiguration { MaxNotificationQueueSize = 100 }
+            };
+            var manager = new DefinitionTestNodeManager(
+                mockServer.Object,
+                configuration,
+                new Mock<ILogger>().Object,
+                TestNamespaceUri)
+            {
+                RequireNodeVersionForModelChange = false
+            };
+            var harness = new Harness(manager, queueFactory, types, events);
+            harness.Define = define;
+            return harness;
+        }
+
+        private sealed class Harness : IDisposable
+        {
+            public Harness(
+                DefinitionTestNodeManager manager,
+                MonitoredItemQueueFactory queueFactory,
+                TypeTable types,
+                List<IFilterTarget> events)
+            {
+                Manager = manager;
+                m_queueFactory = queueFactory;
+                Types = types;
+                Events = events;
+            }
+
+            public DefinitionTestNodeManager Manager { get; }
+
+            public ServerSystemContext Context => Manager.SystemContext;
+
+            public ushort Namespace => Manager.NamespaceIndexes[0];
+
+            public TypeTable Types { get; }
+
+            public List<IFilterTarget> Events { get; }
+
+            public Action<AddressSpaceDefinitionBuilder>? Define
+            {
+                get => Manager.Define;
+                set => Manager.Define = value;
+            }
+
+            public ValueTask ActivateAsync()
+            {
+                return Manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>());
+            }
+
+            public void Dispose()
+            {
+                Manager.Dispose();
+                m_queueFactory.Dispose();
+            }
+
+            private readonly MonitoredItemQueueFactory m_queueFactory;
+        }
+
+        private sealed class DefinitionTestNodeManager : AsyncCustomNodeManager
+        {
+            public DefinitionTestNodeManager(
+                IServerInternal server,
+                ApplicationConfiguration configuration,
+                ILogger logger,
+                params string[] namespaceUris)
+                : base(server, configuration, logger, namespaceUris)
+            {
+            }
+
+            public Action<AddressSpaceDefinitionBuilder>? Define { get; set; }
+
+            public new PredefinedNodeDictionary PredefinedNodes => base.PredefinedNodes;
+
+            public List<NodeId> Removed { get; } = [];
+
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                Define?.Invoke(definition);
+            }
+
+            protected override void OnPredefinedNodeRemoved(ISystemContext context, NodeState node)
+            {
+                lock (Removed)
+                {
+                    Removed.Add(node.NodeId);
+                }
+                base.OnPredefinedNodeRemoved(context, node);
+            }
+        }
+    }
+}

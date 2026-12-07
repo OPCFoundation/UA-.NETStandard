@@ -1457,9 +1457,15 @@ namespace Opc.Ua.Server.Tests.Hosting
             /// <summary>
             /// Creates and registers the historizing double variable with current-read and history-read access.
             /// </summary>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure(AddHistorizedVariableAsync);
+            }
+
+            private async ValueTask AddHistorizedVariableAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
             {
                 var variable = new BaseDataVariableState(null);
                 variable.CreateAsPredefinedNode(SystemContext, cancellationToken);
@@ -1475,11 +1481,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 variable.Historizing = true;
                 Variable = variable;
 
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    variable,
-                    PredefinedNodeRegistration.TopLevel,
-                    cancellationToken).ConfigureAwait(false);
+                await activation.Editor.AddNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
         }
 

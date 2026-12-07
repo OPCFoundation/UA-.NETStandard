@@ -766,7 +766,7 @@ namespace Opc.Ua.AMB.Tests
                 standaloneUri.BrowseName = new QualifiedName("ProductInstanceUri", di);
                 standaloneUri.NodeId = context.Manager.New(context.Manager.SystemContext, standaloneUri);
                 standaloneUri.WrappedValue = Variant.From(productInstanceUri);
-                context.Manager.AddNode(standaloneUri);
+                context.Manager.AddressSpace.AddNode(standaloneUri);
                 return standalone;
             }
             var part = new BaseObjectState(machine)
@@ -785,7 +785,7 @@ namespace Opc.Ua.AMB.Tests
             uri.BrowseName = new QualifiedName("ProductInstanceUri", di);
             uri.NodeId = context.Manager.New(context.Manager.SystemContext, uri);
             uri.WrappedValue = Variant.From(productInstanceUri);
-            context.Manager.AddNode(part);
+            context.Manager.AddressSpace.AddNode(part);
             return context.Builder.Node<BaseObjectState>(part.NodeId);
         }
 
@@ -821,7 +821,7 @@ namespace Opc.Ua.AMB.Tests
             hours.BrowseName = new QualifiedName("OperationDuration", di);
             hours.NodeId = context.Manager.New(context.Manager.SystemContext, hours);
             hours.WrappedValue = Variant.From(3_600_000d);
-            context.Manager.AddNode(counters);
+            context.Manager.AddressSpace.AddNode(counters);
         }
 
         /// <summary>

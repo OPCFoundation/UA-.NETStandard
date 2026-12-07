@@ -370,10 +370,10 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             // Both must also be invoked so a user that only implements one
             // gets their wiring run; the runtime treats unimplemented
             // partials as no-ops.
-            Assert.That(mgr, Does.Contain("Configure(__m_builder);"),
-                "Plain Configure call must be present in CreateAddressSpaceAsync");
-            Assert.That(mgr, Does.Match(@"Configure\(\s*new\s+\w+NodeManagerTypedBuilder\(__m_builder\)\s*\)"),
-                "Typed Configure call must be present in CreateAddressSpaceAsync");
+            Assert.That(mgr, Does.Contain("Configure(__builder);"),
+                "Plain Configure call must be present in DefineAddressSpace");
+            Assert.That(mgr, Does.Match(@"Configure\(\s*new\s+\w+NodeManagerTypedBuilder\(__builder\)\s*\)"),
+                "Typed Configure call must be present in DefineAddressSpace");
         }
 
         [Test]

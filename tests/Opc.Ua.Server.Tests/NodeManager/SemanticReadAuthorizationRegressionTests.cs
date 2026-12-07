@@ -483,9 +483,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Registers an exact source and its semantic property.
             /// </summary>
-            public ValueTask RegisterAsync(NodeState node)
+            public async ValueTask RegisterAsync(NodeState node)
             {
-                return AddPredefinedNodeAsync(SystemContext, node, PredefinedNodeRegistration.TopLevel);
+                await AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
             }
 
             /// <summary>

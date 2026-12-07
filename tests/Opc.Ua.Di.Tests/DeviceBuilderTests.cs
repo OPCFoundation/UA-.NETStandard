@@ -67,7 +67,7 @@ namespace Opc.Ua.Di.Tests
                 BrowseName = new QualifiedName("CustomDeviceParent", ns),
                 DisplayName = new LocalizedText("CustomDeviceParent")
             };
-            await m_fixture.Manager.AddPredefinedNodeAsync(parent)
+            await m_fixture.Manager.AddressSpace.AddNodeAsync(parent)
                 .ConfigureAwait(false);
 
             IDeviceBuilder<DeviceState> builder = await m_fixture.Manager

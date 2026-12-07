@@ -298,7 +298,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.ServerNodeManager).Returns(manager);
             server.Setup(s => s.Diagnostics).Returns(manager.Diagnostics);
             server.Setup(s => s.Capabilities).Returns(manager.Capabilities);
-            server.Setup(s => s.FindNodeManagers<IPredefinedNodeSubtypeReplacer>()).Returns([manager]);
+            server.Setup(s => s.FindNodeManagers<IAddressSpaceEditorProvider>()).Returns([manager]);
             return new LoadedDiagnosticsServer(server, manager);
         }
 

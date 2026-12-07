@@ -254,13 +254,16 @@ namespace Opc.Ua.Di.Tests
                 {
                     foreach (NodeState node in new NodeStateCollection().AddOpcUa(harness.m_core.SystemContext))
                     {
-                        await harness.m_core.AddPredefinedNodeAsync(node).ConfigureAwait(false);
+                        await harness.m_core.AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
                     }
                     await harness.Manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                         .ConfigureAwait(false);
                     harness.Transfer = harness.Manager.SystemContext.CreateInstanceOfTemporaryFileTransferType(
                         null!, new QualifiedName("Transfer", harness.Manager.DiNamespaceIndex));
                     harness.Transfer.NodeId = new NodeId("R17Transfer", harness.Manager.DiNamespaceIndex);
+                    // the transient files are added under the transfer object, which the
+                    // address space editor requires to be a node of the manager.
+                    await harness.Manager.AddressSpace.AddNodeAsync(harness.Transfer).ConfigureAwait(false);
                     harness.m_transfer = new SoftwareUpdateFileTransferManager(
                         harness.Transfer, harness.Manager, harness.Store.Object,
                         harness.m_server.Object.Telemetry.CreateLogger<SoftwareUpdateFileTransferSecurityTests>());

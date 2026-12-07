@@ -612,7 +612,7 @@ namespace Opc.Ua.AutoID.Tests
                     NodeId = new NodeId(name + "." + componentsName, fixture.Manager.MachineryInstanceNamespaceIndex)
                 });
             }
-            await fixture.Manager.AddPredefinedNodeAsync(machine);
+            await fixture.Manager.AddressSpace.AddNodeAsync(machine);
             return machine;
         }
 
@@ -695,15 +695,13 @@ namespace Opc.Ua.AutoID.Tests
             }
 
             /// <inheritdoc/>
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context,
-                CancellationToken cancellationToken = default)
+            protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
             {
                 if (!context.EncodeableFactory.ContainsEncodeableType(DataTypeIds.ScanSettings))
                 {
                     context.EncodeableFactory.Builder.AddAutoIdTypeSystem().Commit();
                 }
-                return new ValueTask<NodeStateCollection>(new NodeStateCollection().AddAutoIdTypeSystem(context));
+                return new NodeStateCollection().AddAutoIdTypeSystem(context);
             }
 
             /// <inheritdoc/>

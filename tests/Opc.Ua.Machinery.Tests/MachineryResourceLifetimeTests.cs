@@ -160,7 +160,7 @@ namespace Opc.Ua.Machinery.Tests
                 NodeId = new NodeId("machine-root", 1),
                 BrowseName = new QualifiedName("MachineRoot")
             };
-            await manager.AddPredefinedNodeAsync(root).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(root).ConfigureAwait(false);
             await coordinator.AdoptMachineResourcesAsync(manager, root, [first, second]).ConfigureAwait(false);
 
             await manager.DisposeAsync().ConfigureAwait(false);
@@ -242,7 +242,7 @@ namespace Opc.Ua.Machinery.Tests
                 NodeId = new NodeId(name, 1),
                 BrowseName = new QualifiedName(name)
             };
-            await manager.AddPredefinedNodeAsync(root).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(root).ConfigureAwait(false);
             await coordinator.AdoptMachineResourcesAsync(manager, root, [resource]).ConfigureAwait(false);
         }
 

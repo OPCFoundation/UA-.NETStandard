@@ -166,11 +166,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public int EventReads => Volatile.Read(ref m_eventReads);
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                base.DefineAddressSpace(definition);
+                definition.Configure(AddNotifierAsync);
+            }
+
+            private async ValueTask AddNotifierAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
+            {
                 ushort namespaceIndex = NamespaceIndexes[0];
                 var notifier = new BaseObjectState(null)
                 {
@@ -180,9 +185,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     TypeDefinitionId = ObjectTypeIds.BaseObjectType,
                     EventNotifier = EventNotifiers.SubscribeToEvents | EventNotifiers.HistoryRead
                 };
-                await AddPredefinedNodeAsync(
-                    SystemContext, notifier, PredefinedNodeRegistration.TopLevel, cancellationToken)
-                    .ConfigureAwait(false);
+                await activation.Editor.AddNodeAsync(notifier, cancellationToken).ConfigureAwait(false);
             }
 
             protected override ValueTask HistoryReadEventsAsync(

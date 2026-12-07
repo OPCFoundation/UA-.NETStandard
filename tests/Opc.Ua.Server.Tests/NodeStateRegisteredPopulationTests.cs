@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -200,8 +201,8 @@ namespace Opc.Ua.Server.Tests
 
             public async ValueTask RegisterAsync()
             {
-                await RegisterAuthoredNodesAsync(m_builder!).ConfigureAwait(false);
-                await CompleteConfigureAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+                await m_builder!.RegisterAuthoredNodesAsync(RegisterRootAsync).ConfigureAwait(false);
+                await AddReverseReferencesAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
                 await m_builder!.SealAsync().ConfigureAwait(false);
                 m_builder = null;
             }
@@ -209,6 +210,12 @@ namespace Opc.Ua.Server.Tests
             public ValueTask RemoveAsync()
             {
                 return RemovePredefinedNodeAsync(SystemContext, Root, []);
+            }
+
+            private async ValueTask RegisterRootAsync(NodeState node, CancellationToken cancellationToken)
+            {
+                await RegisterSubtreeAsync(SystemContext, node, PredefinedNodeRegistration.TopLevel, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             public bool Contains(NodeId id)

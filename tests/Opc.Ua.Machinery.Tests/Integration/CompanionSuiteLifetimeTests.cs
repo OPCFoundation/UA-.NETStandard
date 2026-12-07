@@ -330,8 +330,7 @@ namespace Opc.Ua.Machinery.Tests.Integration
             Task<MachineToolDataObservation> observation = observer.ObserveDataAsync(fixture.Machines[1].NodeId,
                 new MachineToolObservationOptions { Window = TimeSpan.FromSeconds(5), MaximumNotifications = 1 }, ct)
                 .AsTask();
-            await fixture.Context.Manager.DeleteNodeAsync(fixture.Context.Manager.SystemContext,
-                fixture.Systems[0].NodeId, ct).ConfigureAwait(false);
+            await fixture.Context.Manager.AddressSpace.RemoveNodeAsync(fixture.Systems[0].NodeId, ct).ConfigureAwait(false);
             Assert.That(() => pending, Throws.InstanceOf<OperationCanceledException>());
             Assert.That(finished.Task.IsCompleted, Is.True);
             Assert.That(fixture.Systems[0].ConformanceUnits, Is.Empty);

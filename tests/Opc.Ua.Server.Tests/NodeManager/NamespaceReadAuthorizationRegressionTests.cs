@@ -294,9 +294,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Registers the protected instance.
             /// </summary>
-            public ValueTask RegisterAsync()
+            public async ValueTask RegisterAsync()
             {
-                return AddPredefinedNodeAsync(SystemContext, Node, PredefinedNodeRegistration.TopLevel);
+                await AddressSpace.AddNodeAsync(Node).ConfigureAwait(false);
             }
 
             /// <summary>

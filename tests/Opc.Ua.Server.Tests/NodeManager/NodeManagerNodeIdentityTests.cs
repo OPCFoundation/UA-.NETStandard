@@ -37,33 +37,25 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var original = new IdentityProbeNode(id, compareByNodeId);
                 var replacement = new IdentityProbeNode(id, compareByNodeId);
                 manager.Index(original);
-                var entered = new TaskCompletionSource<NodeState>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                manager.BeforeRemoval = async (node, cancellationToken) =>
+                NodeState? entered = null;
+                // the deletion snapshots the indexed node and walks its subtree before
+                // it removes it; the replacement is indexed in that window. Model change
+                // emission is off so no walk runs before the snapshot.
+                original.BeforeRemoval = node =>
                 {
-                    entered.TrySetResult(node);
-                    await release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-                };
-                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                Task<bool> deletion = manager.DeleteNodeAsync(manager.SystemContext, id, deadline.Token).AsTask();
-                try
-                {
-                    Assert.That(
-                        await entered.Task.WaitAsync(deadline.Token).ConfigureAwait(false), Is.SameAs(original));
+                    entered = node;
                     if (replace)
                     {
                         Assert.That(original.Equals(replacement), Is.EqualTo(compareByNodeId));
                         manager.IndexViaBase(replacement);
                     }
-                    release.TrySetResult(true);
-                    await deletion.WaitAsync(deadline.Token).ConfigureAwait(false);
-                    Assert.That(manager.Find(id), replace ? Is.SameAs(replacement) : Is.Null);
-                }
-                finally
-                {
-                    release.TrySetResult(true);
-                    await deletion.WaitAsync(deadline.Token).ConfigureAwait(false);
-                }
+                };
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await manager.AddressSpace
+                    .RemoveNodeAsync(id, new RemoveNodeOptions { EmitModelChange = false }, deadline.Token)
+                    .ConfigureAwait(false);
+                Assert.That(entered, Is.SameAs(original));
+                Assert.That(manager.Find(id), replace ? Is.SameAs(replacement) : Is.Null);
             }
         }
 
@@ -94,7 +86,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Exposes the existing protected node index and a barrier before asynchronous removal.
+        /// Exposes the existing protected node index.
         /// </summary>
         private sealed class AsyncIdentityManager : AsyncCustomNodeManager
         {
@@ -105,11 +97,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 : base(server, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
             {
             }
-
-            /// <summary>
-            /// Gets or sets the callback invoked before removing the captured node.
-            /// </summary>
-            public Func<NodeState, CancellationToken, ValueTask>? BeforeRemoval { get; set; }
 
             /// <summary>
             /// Indexes a node using the protected dictionary.
@@ -134,21 +121,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 ((IDictionary<NodeId, NodeState>)PredefinedNodes)[node.NodeId] = node;
             }
-
-            /// <inheritdoc/>
-            protected override async ValueTask RemovePredefinedNodeAsync(
-                ISystemContext context,
-                NodeState node,
-                List<LocalReference> referencesToRemove,
-                CancellationToken cancellationToken = default)
-            {
-                if (BeforeRemoval is { } beforeRemoval)
-                {
-                    await beforeRemoval(node, cancellationToken).ConfigureAwait(false);
-                }
-                await base.RemovePredefinedNodeAsync(context, node, referencesToRemove, cancellationToken)
-                    .ConfigureAwait(false);
-            }
         }
 
         /// <summary>
@@ -170,6 +142,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Gets or sets the callback invoked after address-space deletion visits this node.
             /// </summary>
             public Action? AfterDelete { get; set; }
+
+            /// <summary>
+            /// Gets or sets the callback invoked once, the first time a deletion walks this
+            /// node's children: after the deletion captured the node, before it is removed.
+            /// </summary>
+            public Action<NodeState>? BeforeRemoval { get; set; }
+
+            /// <inheritdoc/>
+            public override void GetChildren(ISystemContext context, IList<BaseInstanceState> children)
+            {
+                Action<NodeState>? beforeRemoval = BeforeRemoval;
+                BeforeRemoval = null;
+                beforeRemoval?.Invoke(this);
+                base.GetChildren(context, children);
+            }
 
             /// <inheritdoc/>
             public override bool Equals(object? obj)

@@ -1123,19 +1123,21 @@ namespace Opc.Ua.Client.Tests
                 IServerInternal server = m_server.CurrentInstance;
                 ServerObjectState serverObject = server.ServerObject;
                 ServerSystemContext context = server.DefaultSystemContext;
-                var replacer = (IPredefinedNodeSubtypeReplacer)server.ServerNodeManager;
+                IAddressSpaceEditor editor = ((IAddressSpaceEditorProvider)server.ServerNodeManager).AddressSpace;
                 NonTransparentRedundancyState subtype = context.CreateInstanceOfNonTransparentRedundancyType();
                 subtype.AddRedundantServerArray(context);
-                var replaced = (NonTransparentRedundancyState)await replacer.ReplacePredefinedInstanceSubtypeAsync(
-                    context,
+                var replaced = (NonTransparentRedundancyState)await editor.ReplaceInstanceAsync(
                     serverObject.ServerRedundancy!,
                     subtype,
-                    new Dictionary<QualifiedName, NodeId>
+                    new ReplaceInstanceOptions
                     {
-                        [new QualifiedName(BrowseNames.ServerUriArray, 0)] =
-                            VariableIds.Server_ServerRedundancy_ServerUriArray
+                        NewChildNodeIds = new Dictionary<QualifiedName, NodeId>
+                        {
+                            [new QualifiedName(BrowseNames.ServerUriArray, 0)] =
+                                VariableIds.Server_ServerRedundancy_ServerUriArray
+                        },
+                        OnReplaced = node => serverObject.ServerRedundancy = (ServerRedundancyState)node
                     },
-                    node => serverObject.ServerRedundancy = (ServerRedundancyState)node,
                     ct).ConfigureAwait(false);
                 replaced.RedundancySupport!.Value = RedundancySupport.Warm;
                 replaced.ServerUriArray!.Value = peerUris;

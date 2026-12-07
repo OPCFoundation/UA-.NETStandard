@@ -540,6 +540,9 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             server.SetupGet(value => value.Factory).Returns(EncodeableFactory.Create());
             server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
+            // the editor asks the master whether another manager serves the
+            // in-memory parent; none does here.
+            server.SetupGet(value => value.NodeManager).Returns(new Mock<IMasterNodeManager>().Object);
             var owner = new DatasetSecurityOwner(server.Object);
             try
             {

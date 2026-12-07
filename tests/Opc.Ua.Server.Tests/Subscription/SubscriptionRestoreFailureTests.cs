@@ -973,7 +973,7 @@ namespace Opc.Ua.Server.Tests
                     NullLogger.Instance,
                     DeterministicServerMock.TestNamespaceUri)
             {
-                AddPredefinedNodeSynchronously(CreationFailingVariable.Create());
+                AddressSpace.AddNode(CreationFailingVariable.Create());
             }
 
             public uint FailCreationOf { get; set; }

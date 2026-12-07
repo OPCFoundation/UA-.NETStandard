@@ -87,9 +87,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public NodeState CachedNode => LookupNodeInComponentCache(SystemContext, Handle())!;
 
-            public ValueTask InitializeAsync()
+            public async ValueTask InitializeAsync()
             {
-                return AddPredefinedNodeAsync(SystemContext, m_node, PredefinedNodeRegistration.TopLevel);
+                await AddressSpace.AddNodeAsync(m_node).ConfigureAwait(false);
             }
 
             public void HoldCacheReference()

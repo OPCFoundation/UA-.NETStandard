@@ -298,8 +298,7 @@ namespace Opc.Ua.Pumps.Tests
         {
             IPumpGroupBuilder measurements = m_pump.Measurements.SetAnalog(BrowseNames.MassFlow, 2);
             var variable = (BaseVariableState)measurements.Child(BrowseNames.MassFlow)!;
-            await m_fixture.Manager.DeleteNodeAsync(
-                m_fixture.Manager.SystemContext, variable.NodeId, CancellationToken.None);
+            await m_fixture.Manager.AddressSpace.RemoveNodeAsync(variable.NodeId, CancellationToken.None);
             var sample = new DataValue(Variant.From(12.5));
             await Assert.ThrowsAsync<ArgumentException>(async () =>
                 await m_fixture.Manager.Runtime.PublishValueAsync(measurements, BrowseNames.MassFlow, sample));

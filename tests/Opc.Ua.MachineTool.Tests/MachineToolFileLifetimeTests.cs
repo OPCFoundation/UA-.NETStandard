@@ -80,10 +80,13 @@ namespace Opc.Ua.MachineTool.Tests
                     directory,
                     CreateProvider(),
                     context.Context,
-                    registerNode: (node, ct) => server.Manager.AddPredefinedNodeAsync(node, ct),
+                    registerNode: async (node, ct) =>
+                    {
+                        await server.Manager.AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false);
+                    },
                     deregisterNode: async (node, ct) =>
                     {
-                        await server.Manager.DeleteNodeAsync(server.Manager.SystemContext, node.NodeId, ct)
+                        await server.Manager.AddressSpace.RemoveNodeAsync(node.NodeId, ct)
                             .ConfigureAwait(false);
                     }).ConfigureAwait(false);
                 var children = new List<BaseInstanceState>();

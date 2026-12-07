@@ -547,7 +547,7 @@ namespace Opc.Ua.CranesHoists.Tests
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             };
-            await m_server.Manager.AddPredefinedNodeAsync(type).ConfigureAwait(false);
+            await m_server.Manager.AddressSpace.AddNodeAsync(type).ConfigureAwait(false);
             NodeId original = m_crane.State.TypeDefinitionId;
             m_crane.State.TypeDefinitionId = type.NodeId;
             m_first.Session.NodeCache.InvalidateNode(m_crane.NodeId);
@@ -618,7 +618,7 @@ namespace Opc.Ua.CranesHoists.Tests
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             };
-            await m_server.Manager.AddPredefinedNodeAsync(type).ConfigureAwait(false);
+            await m_server.Manager.AddressSpace.AddNodeAsync(type).ConfigureAwait(false);
             Assert.That(m_first.Session.TryGetSubscriptionManager(out ISubscriptionManager? manager), Is.True);
             int before = manager!.Count;
             Task<CraneObservation> operation = m_client.ObserveEventsAsync(m_crane.EventNotifierId,

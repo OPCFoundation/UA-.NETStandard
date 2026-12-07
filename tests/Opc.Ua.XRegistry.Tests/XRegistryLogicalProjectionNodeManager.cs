@@ -37,21 +37,19 @@ namespace Opc.Ua.XRegistry.Tests
         /// </summary>
         public ResourceState? LogicalResource { get; private set; }
 
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<NodeStateCollection>(
-                new NodeStateCollection().AddOpcUaXRegistry(context));
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(static context => new NodeStateCollection().AddOpcUaXRegistry(context))
+                .Configure((_, ct) => ProjectAsync(ct));
         }
 
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Adds the test registry and attaches the projection engine to it.
+        /// </summary>
+        private async ValueTask ProjectAsync(CancellationToken cancellationToken)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-
             ushort ns = (ushort)Server.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri);
             var registry = new RegistryState(null)
             {
@@ -72,20 +70,20 @@ namespace Opc.Ua.XRegistry.Tests
                 ns,
                 async (node, ct) =>
                 {
-                    await AddPredefinedNodeAsync(node, ct).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false);
                     if (node is ResourceState resource && resource.Versions is not null)
                     {
                         LogicalResource = resource;
                     }
                 },
-                async (nodeId, ct) => await DeleteNodeAsync(SystemContext, nodeId, ct).ConfigureAwait(false),
+                async (nodeId, ct) => await AddressSpace.RemoveNodeAsync(nodeId, ct).ConfigureAwait(false),
                 (ctx, operation) => ServiceResult.Good);
             m_engine = new XRegistryProjectionEngine(
                 context,
                 new Strategy(ns, m_groupId, m_resourceId),
                 "TestRegistry");
 
-            await AddPredefinedNodeAsync(registry, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(registry, cancellationToken).ConfigureAwait(false);
             await m_engine.AttachAsync(registry, cancellationToken).ConfigureAwait(false);
         }
 
