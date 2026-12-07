@@ -98,8 +98,11 @@ namespace Opc.Ua.MachineTool.Server
                 _ => throw new ServiceResultException(
                     StatusCodes.BadNodeIdUnknown, "Unknown capability declaration field.")
             };
-            node.Timestamp = DateTimeUtc.Now;
-            return new ValueTask<ValueReadResult>(new ValueReadResult(value));
+            // Return the acquisition time with the stored status: without a timestamp
+            // the read reports the one cached before this callback ran.
+            DateTimeUtc now = DateTimeUtc.Now;
+            node.Timestamp = now;
+            return new ValueTask<ValueReadResult>(new ValueReadResult(value, node.StatusCode, now));
         }
 
         /// <summary>

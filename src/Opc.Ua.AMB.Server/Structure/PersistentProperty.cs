@@ -240,7 +240,10 @@ namespace Opc.Ua.AMB.Server.Structure
                 variable.UserAccessLevel |= AccessLevels.CurrentReadOrWrite;
             }
             var binding = new PersistentProperty(variable, store, productInstanceUri, name, codec, maxLength, logger);
-            variable.ValueSource = new CallbackValueSource(null, binding.OnWriteAsync);
+            // Only the write direction is persisted: a callback reader stays in place.
+            variable.ValueSource = new CallbackValueSource(
+                (variable.ValueSource as CallbackValueSource)?.Read,
+                binding.OnWriteAsync);
             return binding;
         }
 

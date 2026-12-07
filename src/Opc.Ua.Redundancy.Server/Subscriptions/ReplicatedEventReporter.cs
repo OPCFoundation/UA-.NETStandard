@@ -249,6 +249,10 @@ namespace Opc.Ua.Redundancy.Server
                     "Migrate native Acknowledge and Confirm callbacks to the trusted authority before binding.");
             }
             AddCommentMethodState? confirm = condition.Confirm;
+            if (!acknowledge.CanBindDefaultOnCall || confirm is { CanBindDefaultOnCall: false })
+            {
+                throw new InvalidOperationException("The condition already has an application method binding.");
+            }
 
             condition.AutoReportStateChanges = false;
             BindConditionMethod(acknowledge, condition, ReplicatedConditionMethod.Acknowledge);
@@ -257,7 +261,6 @@ namespace Opc.Ua.Redundancy.Server
                 BindConditionMethod(confirm, condition, ReplicatedConditionMethod.Confirm);
             }
         }
-
 
         private void BindConditionMethod(
             AddCommentMethodState node,

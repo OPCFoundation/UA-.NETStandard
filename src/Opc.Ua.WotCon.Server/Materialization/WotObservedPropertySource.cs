@@ -662,7 +662,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 value = m_last;
             }
-            Variant payload = value.WrappedValue;
+            // IndexRangeApplied also skips the framework's copy on read, so copy here:
+            // the cached payload is shared with every reader and with Queue.
+            Variant payload = value.WrappedValue.Copy();
             ServiceResult status = StatusCode.IsBad(value.StatusCode)
                 ? new ServiceResult(value.StatusCode)
                 : BaseVariableState.ApplyIndexRangeAndDataEncoding(

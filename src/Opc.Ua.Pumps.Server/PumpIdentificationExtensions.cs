@@ -119,10 +119,12 @@ namespace Opc.Ua.Pumps.Server
                     }
                 }
                 var previous = new DataValue[fields.Length];
+                var sources = new VariableValueSource[fields.Length];
                 var access = new byte[fields.Length];
                 var userAccess = new byte[fields.Length];
                 for (int i = 0; i < variables.Length; i++)
                 {
+                    sources[i] = variables[i].ValueSource;
                     previous[i] = new DataValue(
                         variables[i].WrappedValue, variables[i].StatusCode, variables[i].Timestamp);
                     access[i] = variables[i].AccessLevel;
@@ -148,7 +150,7 @@ namespace Opc.Ua.Pumps.Server
                 {
                     for (int i = 0; i < fields.Length; i++)
                     {
-                        variables[i].ValueSource = VariableValueSource.Stored;
+                        variables[i].ValueSource = sources[i];
                         variables[i].WrappedValue = previous[i].WrappedValue;
                         variables[i].StatusCode = previous[i].StatusCode;
                         variables[i].Timestamp = previous[i].SourceTimestamp;
