@@ -28,23 +28,12 @@ namespace Opc.Ua.Server.Fluent
     /// </summary>
     public interface IVirtualNodeBuilder
     {
-        /// <summary>
-        /// Reads the value of the materialized variables through
-        /// <paramref name="handler"/>.
-        /// </summary>
-        IVirtualNodeBuilder OnRead(ValueReadHandler handler);
 
         /// <summary>
         /// Reads the value of the materialized variables through the
         /// asynchronous <paramref name="handler"/>.
         /// </summary>
         IVirtualNodeBuilder OnRead(ValueReadCallback handler);
-
-        /// <summary>
-        /// Passes values written to the materialized variables to
-        /// <paramref name="handler"/>.
-        /// </summary>
-        IVirtualNodeBuilder OnWrite(ValueWriteHandler handler);
 
         /// <summary>
         /// Passes values written to the materialized variables to the
@@ -61,12 +50,6 @@ namespace Opc.Ua.Server.Fluent
         /// Assigns <see cref="MethodState.OnCall"/> of the materialized methods.
         /// </summary>
         IVirtualNodeBuilder OnCall(MethodCallHandler handler);
-
-        /// <summary>
-        /// Assigns <see cref="MethodState.OnCall"/> of the materialized methods from a
-        /// handler that completes synchronously (see <see cref="MethodCall.FromSync"/>).
-        /// </summary>
-        IVirtualNodeBuilder OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult> handler);
 
         /// <summary>
         /// Routes history reads for the virtual family.
@@ -188,21 +171,11 @@ namespace Opc.Ua.Server.Fluent
 
         public MonitoringModeChangedHandler? MonitoringModeChanged { get; private set; }
 
-        public IVirtualNodeBuilder OnRead(ValueReadHandler handler)
-        {
-            return OnRead(FluentValueSlots.ToCallback(handler));
-        }
-
         public IVirtualNodeBuilder OnRead(ValueReadCallback handler)
         {
             ThrowIfValueSourceRegistered("OnRead");
             m_read = SetOnce(m_read, handler, "OnRead");
             return this;
-        }
-
-        public IVirtualNodeBuilder OnWrite(ValueWriteHandler handler)
-        {
-            return OnWrite(FluentValueSlots.ToCallback(handler));
         }
 
         public IVirtualNodeBuilder OnWrite(ValueWriteCallback handler)
@@ -233,11 +206,6 @@ namespace Opc.Ua.Server.Fluent
             Owner.ThrowIfSealed();
             m_call = SetOnce(m_call, handler, "OnCall");
             return this;
-        }
-
-        public IVirtualNodeBuilder OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult> handler)
-        {
-            return OnCall(MethodCall.FromSync(handler));
         }
 
         private void ThrowIfValueSourceRegistered(string name)

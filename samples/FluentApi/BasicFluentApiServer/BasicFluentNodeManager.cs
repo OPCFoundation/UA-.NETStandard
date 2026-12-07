@@ -83,17 +83,22 @@ namespace BasicFluentApiServer
             return default;
         }
 
-        private ServiceResult OnAdd(NodeCallbackContext context, MethodCall call)
+        private ServiceResult OnAdd(
+            ISystemContext context,
+            MethodState method,
+            NodeId oid,
+            ArrayOf<Variant> inputArguments,
+            List<Variant> outputArguments)
         {
-            if (call.InputArguments.Count < 2 ||
-                !call.InputArguments[0].TryGetValue(out int a) ||
-                !call.InputArguments[1].TryGetValue(out int b))
+            if (inputArguments.Count < 2 ||
+                !inputArguments[0].TryGetValue(out int a) ||
+                !inputArguments[1].TryGetValue(out int b))
             {
                 return StatusCodes.BadInvalidArgument;
             }
 
             int result = a + b;
-            call.OutputArguments[0] = result;
+            outputArguments[0] = result;
 
             if (lastResult is null)
             {
@@ -104,22 +109,27 @@ namespace BasicFluentApiServer
             lastResult.Timestamp = DateTime.UtcNow;
             lastResult.StatusCode = StatusCodes.Good;
 
-            lastResult.ClearChangeMasks(context.SystemContext, false);
+            lastResult.ClearChangeMasks(context, false);
 
             return ServiceResult.Good;
         }
 
-        private ServiceResult OnMultiply(NodeCallbackContext context, MethodCall call)
+        private ServiceResult OnMultiply(
+            ISystemContext context,
+            MethodState method,
+            NodeId oid,
+            ArrayOf<Variant> inputArguments,
+            List<Variant> outputArguments)
         {
-            if (call.InputArguments.Count < 2 ||
-                !call.InputArguments[0].TryGetValue(out int a) ||
-                !call.InputArguments[1].TryGetValue(out int b))
+            if (inputArguments.Count < 2 ||
+                !inputArguments[0].TryGetValue(out int a) ||
+                !inputArguments[1].TryGetValue(out int b))
             {
                 return StatusCodes.BadInvalidArgument;
             }
 
             int result = a * b;
-            call.OutputArguments[0] = result;
+            outputArguments[0] = result;
 
             if (lastResult is null)
             {
@@ -130,14 +140,14 @@ namespace BasicFluentApiServer
             lastResult.Timestamp = DateTime.UtcNow;
             lastResult.StatusCode = StatusCodes.Good;
 
-            lastResult.ClearChangeMasks(context.SystemContext, false);
+            lastResult.ClearChangeMasks(context, false);
 
             return ServiceResult.Good;
         }
 
         private ServiceResult OnWriteLastResult(
-            NodeCallbackContext context,
-            BaseVariableState node,
+            ISystemContext context,
+            NodeState node,
             ref Variant value)
         {
             try

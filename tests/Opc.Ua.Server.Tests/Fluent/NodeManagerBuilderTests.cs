@@ -235,7 +235,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
 
-            static ServiceResult handler(NodeCallbackContext c, BaseVariableState n, ref Variant val)
+            static ServiceResult handler(ISystemContext c, NodeState n, ref Variant val)
             {
                 val = new Variant(7);
                 return ServiceResult.Good;
@@ -302,7 +302,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             v.AccessLevel = AccessLevels.CurrentReadOrWrite;
             v.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
 
-            static ServiceResult handler(NodeCallbackContext c, BaseVariableState n, ref Variant value)
+            static ServiceResult handler(ISystemContext c, NodeState n, ref Variant value)
             {
                 value = new Variant(value.GetInt32() * 2);
                 return ServiceResult.Good;
@@ -329,14 +329,15 @@ namespace Opc.Ua.Server.Tests.Fluent
         public void WithValueSourceOnOccupiedVariableThrowsBadConfigurationError()
         {
             (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
-            static ServiceResult noop(NodeCallbackContext c, BaseVariableState n, ref Variant value) =>
+            static ServiceResult noop(ISystemContext c, NodeState n, ref Variant value) =>
                 ServiceResult.Good;
 
             INodeBuilder nb = b.Node("Root/Var1").OnRead(noop);
             VariableValueSource installed = v.ValueSource;
 
             ServiceResultException ex = Assert.Throws<ServiceResultException>(
-                () => nb.WithValueSource(VariableValueSource.Callback(noop)));
+                () => nb.WithValueSource(VariableValueSource.Callback(
+                    static (NodeCallbackContext c, BaseVariableState n, ref Variant value) => ServiceResult.Good)));
             Assert.That(ex.StatusCode, Is.EqualTo((uint)StatusCodes.BadConfigurationError));
             Assert.That(v.ValueSource, Is.SameAs(installed));
         }
@@ -345,9 +346,10 @@ namespace Opc.Ua.Server.Tests.Fluent
         public void OnReadAfterWithValueSourceThrowsBadConfigurationError()
         {
             (NodeManagerBuilder b, _, BaseDataVariableState v, _) = CreateBuilderWithGraph();
-            static ServiceResult noop(NodeCallbackContext c, BaseVariableState n, ref Variant value) =>
+            static ServiceResult noop(ISystemContext c, NodeState n, ref Variant value) =>
                 ServiceResult.Good;
-            CallbackValueSource source = VariableValueSource.Callback(null, (ValueWriteHandler)noop);
+            CallbackValueSource source = VariableValueSource.Callback(
+                null, static (NodeCallbackContext c, BaseVariableState n, ref Variant value) => ServiceResult.Good);
 
             INodeBuilder nb = b.Node("Root/Var1").WithValueSource(source);
 
@@ -362,7 +364,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             (NodeManagerBuilder b, _, _, MethodState m) = CreateBuilderWithGraph();
 
-            static ServiceResult noop(NodeCallbackContext c, BaseVariableState n, ref Variant v) =>
+            static ServiceResult noop(ISystemContext c, NodeState n, ref Variant v) =>
                 ServiceResult.Good;
 
             ServiceResultException ex = Assert.Throws<ServiceResultException>(
@@ -374,7 +376,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         public void OnSimpleReadCalledTwiceThrowsBadConfigurationError()
         {
             (NodeManagerBuilder b, _, _, _) = CreateBuilderWithGraph();
-            static ServiceResult noop(NodeCallbackContext c, BaseVariableState n, ref Variant v) =>
+            static ServiceResult noop(ISystemContext c, NodeState n, ref Variant v) =>
                 ServiceResult.Good;
 
             INodeBuilder nb = b.Node("Root/Var1").OnRead(noop);
@@ -624,7 +626,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             (NodeManagerBuilder b, _, _, _) = CreateBuilderWithGraph();
 
             Assert.Throws<ArgumentNullException>(
-                () => b.Node("Root/Var1").OnRead((ValueReadHandler)null!));
+                () => b.Node("Root/Var1").OnRead((NodeValueSimpleEventHandler)null!));
         }
 
         [Test]

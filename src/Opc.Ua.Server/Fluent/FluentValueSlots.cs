@@ -14,30 +14,6 @@ namespace Opc.Ua.Server.Fluent
     internal static class FluentValueSlots
     {
         /// <summary>
-        /// Adapts a synchronous read handler.
-        /// </summary>
-        public static ValueReadCallback ToCallback(ValueReadHandler handler)
-        {
-            if (handler == null)
-            {
-                throw new ArgumentNullException(nameof(handler));
-            }
-            return CallbackValueSource.FromHandlers(handler).Read!;
-        }
-
-        /// <summary>
-        /// Adapts a synchronous write handler.
-        /// </summary>
-        public static ValueWriteCallback ToCallback(ValueWriteHandler handler)
-        {
-            if (handler == null)
-            {
-                throw new ArgumentNullException(nameof(handler));
-            }
-            return CallbackValueSource.FromHandlers(null, handler).Write!;
-        }
-
-        /// <summary>
         /// Adds a read or a write callback to the value source of a variable.
         /// </summary>
         /// <param name="node">The node, which must be a variable.</param>
@@ -49,17 +25,23 @@ namespace Opc.Ua.Server.Fluent
         public static void AddCallback(NodeState node, ValueReadCallback? read, ValueWriteCallback? write)
         {
             BaseVariableState variable = RequireVariable(node, read != null ? "OnRead" : "OnWrite");
+            // A write handler that receives the index range (NodeValueEventHandler and
+            // NodeValueWriteEventHandlerAsync) accepts index range writes.
+            bool rangeWrites = FluentCallbackAdapters.AcceptsIndexRangeWrites(write);
             switch (variable.ValueSource)
             {
                 case StoredValueSource:
-                    variable.ValueSource = new CallbackValueSource(read, write);
+                    variable.ValueSource = new CallbackValueSource(read, write)
+                    {
+                        SupportsIndexRangeWrites = rangeWrites
+                    };
                     return;
                 case CallbackValueSource callback when
                     (read == null || callback.Read == null) &&
                     (write == null || callback.Write == null):
                     variable.ValueSource = new CallbackValueSource(read ?? callback.Read, write ?? callback.Write)
                     {
-                        SupportsIndexRangeWrites = callback.SupportsIndexRangeWrites
+                        SupportsIndexRangeWrites = rangeWrites || callback.SupportsIndexRangeWrites
                     };
                     return;
                 default:

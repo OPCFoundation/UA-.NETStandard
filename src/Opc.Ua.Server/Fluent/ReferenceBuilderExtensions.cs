@@ -348,21 +348,9 @@ namespace Opc.Ua.Server.Fluent
             }
 
             /// <inheritdoc/>
-            public INodeBuilder OnRead(ValueReadHandler handler)
-            {
-                return OnRead(FluentValueSlots.ToCallback(handler));
-            }
-
-            /// <inheritdoc/>
             public INodeBuilder OnRead(ValueReadCallback handler)
             {
                 return Wire(node => FluentValueSlots.AddCallback(node, handler ?? throw new ArgumentNullException(nameof(handler)), null));
-            }
-
-            /// <inheritdoc/>
-            public INodeBuilder OnWrite(ValueWriteHandler handler)
-            {
-                return OnWrite(FluentValueSlots.ToCallback(handler));
             }
 
             /// <inheritdoc/>
@@ -381,12 +369,6 @@ namespace Opc.Ua.Server.Fluent
             public INodeBuilder OnCall(MethodCallHandler handler)
             {
                 return Wire(node => FluentValueSlots.SetCall(node, handler));
-            }
-
-            /// <inheritdoc/>
-            public INodeBuilder OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult> handler)
-            {
-                return OnCall(MethodCall.FromSync(handler));
             }
 
             /// <inheritdoc/>

@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System;
-
 namespace Opc.Ua.Server.Fluent
 {
     /// <summary>
@@ -53,25 +51,12 @@ namespace Opc.Ua.Server.Fluent
         INodeBuilder<TState> As<TState>() where TState : NodeState;
 
         /// <summary>
-        /// Reads the value of the variable through <paramref name="handler"/>
-        /// (a <see cref="CallbackValueSource"/>). Combines with one
-        /// <c>OnWrite</c> into the single value source of the variable.
-        /// </summary>
-        INodeBuilder OnRead(ValueReadHandler handler);
-
-        /// <summary>
         /// Reads the value of the variable through the asynchronous
         /// <paramref name="handler"/>. The handler runs without a lock held,
         /// so it can <c>await</c> freely. The framework applies index range,
         /// data encoding and copy policy to the returned value.
         /// </summary>
         INodeBuilder OnRead(ValueReadCallback handler);
-
-        /// <summary>
-        /// Passes written values to <paramref name="handler"/> before the
-        /// variable stores them.
-        /// </summary>
-        INodeBuilder OnWrite(ValueWriteHandler handler);
 
         /// <summary>
         /// Passes written values to the asynchronous <paramref name="handler"/>
@@ -90,12 +75,6 @@ namespace Opc.Ua.Server.Fluent
         /// Assigns <see cref="MethodState.OnCall"/>.
         /// </summary>
         INodeBuilder OnCall(MethodCallHandler handler);
-
-        /// <summary>
-        /// Assigns <see cref="MethodState.OnCall"/> from a handler that completes
-        /// synchronously (see <see cref="MethodCall.FromSync"/>).
-        /// </summary>
-        INodeBuilder OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult> handler);
 
         /// <summary>
         /// Adds attribute middleware to the node (see

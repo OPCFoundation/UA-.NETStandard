@@ -448,8 +448,8 @@ namespace Opc.Ua.Server.Tests.Fluent
             INodeBuilder<MethodState> methodBuilder = parent.Child<MethodState>(method.BrowseName);
 
             static ServiceResult read(
-                NodeCallbackContext c,
-                BaseVariableState n,
+                ISystemContext c,
+                NodeState n,
                 ref Variant value) =>
                 ServiceResult.Good;
             static ValueTask<AttributeWriteResult> writeAsync(

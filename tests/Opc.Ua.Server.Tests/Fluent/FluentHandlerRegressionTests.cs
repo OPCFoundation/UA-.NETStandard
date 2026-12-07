@@ -175,7 +175,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         /// <summary>
         /// Supplies a successful value callback for read and write handler-registration checks.
         /// </summary>
-        private static ServiceResult ReadOrWrite(NodeCallbackContext context, BaseVariableState node, ref Variant value)
+        private static ServiceResult ReadOrWrite(ISystemContext context, NodeState node, ref Variant value)
         {
             return ServiceResult.Good;
         }

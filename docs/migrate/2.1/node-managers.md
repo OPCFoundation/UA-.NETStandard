@@ -221,9 +221,9 @@ silently returning the stored value. Every service uses the asynchronous path.
 
 | 2.0 | 2.1 |
 | --- | --- |
-| `OnCallMethod`, `OnCallMethod2` (sync, `List<Variant>` outputs) | `OnCall = MethodCall.FromSync((context, call) => ...)`, or fluent `.OnCall((context, call) => ...)`; outputs are `call.OutputArguments[i] = ...` (pre-sized, never `Add`), the object is `call.ObjectId` |
+| `OnCallMethod`, `OnCallMethod2` (sync, `List<Variant>` outputs) | `OnCall = MethodCall.FromSync((context, call) => ...)` (fluent `.OnCall` keeps the 2.0 shapes); outputs are `call.OutputArguments[i] = ...` (pre-sized, never `Add`), the object is `call.ObjectId` |
 | `OnCallMethod2Async` | `OnCall = async (context, call) => ...` (`MethodCallHandler`) |
-| `OnCallMethodWithResultAsync`, fluent `OnCallWithResult` | `OnCall = async (context, call) => call.Complete(await InvokeAsync(...))` |
+| `OnCallMethodWithResultAsync` (fluent `OnCallWithResult` is unchanged) | `OnCall = async (context, call) => call.Complete(await InvokeAsync(...))` |
 | generated `x.OnCall` (sync, `ref` outputs) + `x.OnCallAsync` | generated typed `x.OnCall`: `ValueTask<XMethodStateResult>(NodeCallbackContext, XMethodState, NodeId objectId, inputs...)`; outputs are properties of the result, and a `ServiceResult` / `StatusCode` converts to it |
 | `GenericMethodCalledEventHandler*`, `MethodCalledWithResultEventHandlerAsync` | `MethodCallHandler` |
 | sync `MethodState.Call(...)` | `await MethodState.CallAsync(...)` |
@@ -263,22 +263,23 @@ every manager.
 
 ### Fluent API
 
-`INodeBuilder` has `OnRead(ValueReadHandler)`, `OnRead(ValueReadCallback)`,
-`OnWrite(ValueWriteHandler)`, `OnWrite(ValueWriteCallback)`,
-`WithValueSource(VariableValueSource)`, `OnCall(MethodCallHandler)`, the
-synchronous `OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult>)` and
-`UseMiddleware(AttributeMiddleware)`. One `OnRead` and one `OnWrite` combine
-into one callback source; a second read, write or source on the same node
-throws `Bad_ConfigurationError`. Lambdas change their parameter types:
-`.OnRead((ISystemContext c, NodeState n, ref Variant v) => ...)` becomes
-`.OnRead((c, n, ref v) => ...)` (`NodeCallbackContext`, `BaseVariableState`).
-A synchronous method handler such as
-`ServiceResult OnAdd(NodeCallbackContext context, MethodCall call)` binds with
-`.OnCall(OnAdd)`; read the inputs from `call.InputArguments` and set
-`call.OutputArguments[i]`.
-The typed `IVariableBuilder<T>` getters and setters that took an
-`ISystemContext` take a `NodeCallbackContext`. Generated typed `OnCall`
-wrappers are unchanged for callers.
+Fluent code compiles unchanged. Every 2.0 `OnRead`, `OnWrite`, `OnCall` and
+`OnCallWithResult` shape is still accepted, with the same delegate types
+(`NodeValueSimpleEventHandler`, `NodeValueEventHandler`, the `...Async` read and
+write handlers, `AttributeReadResult`, `AttributeSimpleReadResult`,
+`GenericMethodCalledEventHandler2[Async]`,
+`MethodCalledWithResultEventHandlerAsync`), now in `Opc.Ua.Server.Fluent`. The
+typed `IVariableBuilder<T>` getters and setters keep their `ISystemContext`
+shapes, and the generated typed `OnCall` wrappers are unchanged.
+
+The builder interfaces take the new objects: `OnRead(ValueReadCallback)`,
+`OnWrite(ValueWriteCallback)`, `WithValueSource(VariableValueSource)` and
+`OnCall(MethodCallHandler)`. `FluentCallbackExtensions` adapts every other shape
+to them, and adds a synchronous `OnCall((context, call) => ...)`. The shapes
+differ in parameter count, `ref` parameters or return type, so a lambda or
+method group binds without a cast. One `OnRead` and one `OnWrite` still combine
+into one value source, and a second read, write, source or call binding on the
+same node throws `Bad_ConfigurationError`, as before.
 
 ## Behaviour changes
 

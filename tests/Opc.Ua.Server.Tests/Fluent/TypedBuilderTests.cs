@@ -186,9 +186,9 @@ namespace Opc.Ua.Server.Tests.Fluent
                 CreateBuilderForVariable<int>(DataTypeIds.Int32);
 
             ISystemContext? seenContext = null;
-            b.Variable<int>("Root/Var").OnRead((NodeCallbackContext c) =>
+            b.Variable<int>("Root/Var").OnRead(c =>
             {
-                seenContext = c.SystemContext;
+                seenContext = c;
                 return 7;
             });
 
@@ -209,7 +209,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             IVariableBuilder<int> tb = b.Variable<int>("Root/Var");
 
             Assert.Throws<ArgumentNullException>(() => tb.OnRead((Func<int>)null!));
-            Assert.Throws<ArgumentNullException>(() => tb.OnRead((Func<NodeCallbackContext, int>)null!));
+            Assert.Throws<ArgumentNullException>(() => tb.OnRead((Func<ISystemContext, int>)null!));
         }
 
         // -----------------------------------------------------------------
@@ -310,9 +310,9 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             ISystemContext? seenContext = null;
             double captured = 0;
-            b.Variable<double>("Root/Var").OnWrite((NodeCallbackContext c, double x) =>
+            b.Variable<double>("Root/Var").OnWrite((c, x) =>
             {
-                seenContext = c.SystemContext;
+                seenContext = c;
                 captured = x;
             });
 
@@ -336,7 +336,7 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             Assert.Throws<ArgumentNullException>(() => tb.OnWrite((Action<double>)null!));
             Assert.Throws<ArgumentNullException>(
-                () => tb.OnWrite((Action<NodeCallbackContext, double>)null!));
+                () => tb.OnWrite((Action<ISystemContext, double>)null!));
         }
 
         // -----------------------------------------------------------------
@@ -383,7 +383,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             b.Variable<double>("Root/Var").OnWrite(
                 (c, x, ct) =>
                 {
-                    seenContext = c.SystemContext;
+                    seenContext = c;
                     seenToken = ct;
                     return default;
                 });

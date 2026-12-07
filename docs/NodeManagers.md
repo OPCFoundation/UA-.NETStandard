@@ -524,7 +524,9 @@ asynchronous path. To validate a value before it is stored, override
 Callbacks receive a `NodeCallbackContext` instead of an `ISystemContext`. It
 carries the `SystemContext`, the request `CancellationToken`, the
 `OperationContext`, `UserId`, `SessionId` and `UserIdentity`; `Opc.Ua.Server`
-adds `ServerContext`, `Server`, `RequestContext` and `Session`.
+adds `ServerContext`, `Server`, `RequestContext` and `Session`. The fluent
+builders also accept the 2.0 `ISystemContext` callback shapes and adapt them to
+these callbacks (see [the 2.1 migration guide](migrate/2.1/node-managers.md#fluent-api)).
 
 #### Attribute middleware
 

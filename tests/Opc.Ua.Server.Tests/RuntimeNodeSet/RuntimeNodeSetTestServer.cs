@@ -91,7 +91,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                     // configure path and parent-child browse resolution work.
                     builder
                         .Node("ComplexTypesTestData/ColorValue")
-                        .OnRead(static (NodeCallbackContext c, BaseVariableState n, ref Variant v) =>
+                        .OnRead(static (ISystemContext c, NodeState n, ref Variant v) =>
                         {
                             Interlocked.Increment(ref ColorValueReadCallbackCount);
                             return ServiceResult.Good;
