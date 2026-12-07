@@ -173,8 +173,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                     historian.Object),
                 Is.True);
             Assert.That(
-                RegistryCaptureServer.StartedInstance?
-                    .HistoryContinuationPointStore,
+                ((IHistoryContinuationPointStoreProvider)server).HistoryContinuationPointStore,
                 Is.SameAs(continuationStore));
 
             Assert.That(
@@ -309,8 +308,9 @@ namespace Opc.Ua.Server.Tests.Hosting
                     services.AddLogging(builder => builder.AddProvider(loggerProvider));
                     services.AddSingleton<ITransportBindingRegistry>(TestTransportBindings.WithAllSchemes());
                     services.AddSingleton(new ServerComplexTypeOptions { Enabled = false });
-                    services.AddSingleton(Mock.Of<IUserDatabase>());
-                    services.AddSingleton(Mock.Of<IUserManagement>());
+                    services.AddSingleton<IUserDatabase>(new LinqUserDatabase());
+                    // the server binds the registered user management into its address space, so it must be a working one.
+                    services.AddSingleton<IUserManagement>(sp => new Opc.Ua.Server.UserManagement.UserManagement(sp.GetRequiredService<IUserDatabase>()));
                     services.AddOpcUa()
                         .AddServer<RegistryCaptureServer>(o =>
                         {
@@ -428,8 +428,9 @@ namespace Opc.Ua.Server.Tests.Hosting
                     services.AddLogging();
                     services.AddSingleton<ITransportBindingRegistry>(TestTransportBindings.WithAllSchemes());
                     services.AddSingleton(new ServerComplexTypeOptions { Enabled = false });
-                    services.AddSingleton(Mock.Of<IUserDatabase>());
-                    services.AddSingleton(Mock.Of<IUserManagement>());
+                    services.AddSingleton<IUserDatabase>(new LinqUserDatabase());
+                    // the server binds the registered user management into its address space, so it must be a working one.
+                    services.AddSingleton<IUserManagement>(sp => new Opc.Ua.Server.UserManagement.UserManagement(sp.GetRequiredService<IUserDatabase>()));
                     services.AddOpcUa()
                         .AddServer<RegistryCaptureServer>(o =>
                         {
@@ -690,7 +691,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
         /// <summary>
         /// A plain <see cref="StandardServer"/> (i.e. not a
-        /// <see cref="DependencyInjectionStandardServer"/>) whose
+        /// <see cref="StandardServer"/>) whose
         /// <c>CurrentInstance</c> is the stock <c>ServerInternalData</c>,
         /// which implements <see cref="IHistorianRegistryProvider"/> and
         /// <see cref="IAliasNameStoreRegistryProvider"/>. The hosted service

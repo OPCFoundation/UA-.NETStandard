@@ -255,10 +255,9 @@ namespace Opc.Ua.Server.Hosting
             StandardServer server = m_server;
             m_nodeManagerLifecycle.Attach(
                 server.NodeManagerLifecycle, () => ResumeServerDisposalAsync(server));
-            if (m_server is not DependencyInjectionStandardServer)
-            {
-                OpcUaServerRegistrationStaging.Apply(m_server, m_services);
-            }
+            // Every server type resolves its components from the container; a factory
+            // that already did this leaves it unchanged.
+            m_server.UseServices(m_services);
 
             // Complex-type loading is on by default (StandardServer.LoadComplexTypes);
             // build and register stand-in encodeables for runtime-loaded custom
@@ -274,17 +273,11 @@ namespace Opc.Ua.Server.Hosting
                 m_server.LoadComplexTypes = complexTypeOptions.Enabled;
             }
 
-            m_server.SessionManagerFactory = m_services.GetService<ISessionManagerFactory>();
-            if (m_services.GetService<EventIdentityAdmissionOptions>() is { } eventIdentityOptions)
-            {
-                m_server.EventIdentityAdmissionOptions = eventIdentityOptions;
-            }
+            // The session manager, subscription store, monitored item queue factory,
+            // continuation point store and event identity options are server components:
+            // the server resolves them from the container itself (StandardServer.Services).
             m_server.RedundantServerSetProvider = m_services.GetService<IRedundantServerSetProvider>();
             m_server.GetEndpointsDirector = m_services.GetService<IGetEndpointsDirector>();
-            m_server.SubscriptionStore = m_services.GetService<ISubscriptionStore>();
-            m_server.HistoryContinuationPointStore =
-                m_services.GetService<IHistoryContinuationPointStore>();
-            m_server.MonitoredItemQueueFactory = m_services.GetService<IMonitoredItemQueueFactory>();
             ApplyRequestParking(m_server, m_services);
             if (m_services.GetService<ITransportBindingRegistry>() is { } transportBindings)
             {

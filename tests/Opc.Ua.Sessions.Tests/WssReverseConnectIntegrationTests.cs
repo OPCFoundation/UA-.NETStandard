@@ -92,7 +92,7 @@ namespace Opc.Ua.Sessions.Tests
                     $"opc.wss://localhost:{m_serverFixture.Port.ToString(CultureInfo.InvariantCulture)}/" +
                     nameof(ReferenceServer)));
 
-            m_server.AddReverseConnection(
+            m_server.ReverseConnect.AddReverseConnection(
                 new Uri(m_clientFixture.ReverseConnectUri),
                 kMaxTimeout);
         }

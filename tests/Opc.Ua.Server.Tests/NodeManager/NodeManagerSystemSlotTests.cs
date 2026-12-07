@@ -714,8 +714,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Hosts only the protected roles with an injected server node manager implementation.
         /// </summary>
-        private sealed class SystemLifetimeServer(ITelemetryContext telemetry) : StandardServer(telemetry)
+        private sealed class SystemLifetimeServer : StandardServer
         {
+            /// <summary>
+            /// Creates the server with the injected server node manager and session manager.
+            /// </summary>
+            public SystemLifetimeServer(ITelemetryContext telemetry)
+                : base(telemetry)
+            {
+                Services
+                    .AddComponent<IMainNodeManagerFactory>((server, configuration) =>
+                    {
+                        var factory = new Mock<IMainNodeManagerFactory>();
+                        factory.Setup(value => value.CreateServerNodeManager())
+                            .Returns(() => ServerNodeManager = new SystemLifetimeServerNodeManager(server, configuration)
+                            {
+                                ReadinessCallback = ReadinessCallback
+                            });
+                        return factory.Object;
+                    })
+                    .AddComponent<ISessionManager>((server, configuration) =>
+                        Sessions = new SystemLifetimeSessions(server, configuration));
+            }
             /// <summary>
             /// Gets the injected server node manager generation.
             /// </summary>
@@ -787,27 +807,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await base.OnServerStoppingAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            /// <inheritdoc/>
-            protected override IMainNodeManagerFactory CreateMainNodeManagerFactory(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(value => value.CreateServerNodeManager())
-                    .Returns(() => ServerNodeManager = new SystemLifetimeServerNodeManager(server, configuration)
-                    {
-                        ReadinessCallback = ReadinessCallback
-                    });
-                return factory.Object;
-            }
-
-            /// <inheritdoc/>
-            protected override ISessionManager CreateSessionManager(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return Sessions = new SystemLifetimeSessions(server, configuration);
-            }
 
             /// <summary>Number of admitted owner shutdown attempts.</summary>
             private int m_stopCount;

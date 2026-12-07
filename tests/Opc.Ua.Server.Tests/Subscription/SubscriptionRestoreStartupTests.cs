@@ -121,9 +121,13 @@ namespace Opc.Ua.Server.Tests
                 : base(telemetry)
             {
                 m_state = state;
+                Services
+                    .AddComponent<ISessionManager>(CreateTrackingSessionManager)
+                    .AddComponent<ISubscriptionManager>(CreateTrackingSubscriptionManager)
+                    .AddComponent<ISubscriptionStore>((_, _) => m_state.Store.Object);
             }
 
-            protected override ISessionManager CreateSessionManager(
+            private TrackingSessionManager CreateTrackingSessionManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration)
             {
@@ -132,20 +136,13 @@ namespace Opc.Ua.Server.Tests
                 return manager;
             }
 
-            protected override ISubscriptionManager CreateSubscriptionManager(
+            private TrackingSubscriptionManager CreateTrackingSubscriptionManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration)
             {
                 var manager = new TrackingSubscriptionManager(server, configuration, m_state);
                 m_state.SubscriptionManagers.Add(manager);
                 return manager;
-            }
-
-            protected override ISubscriptionStore? CreateSubscriptionStore(
-                IServerInternal server,
-                ApplicationConfiguration configuration)
-            {
-                return m_state.Store.Object;
             }
         }
 

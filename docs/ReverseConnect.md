@@ -10,10 +10,12 @@ SPDX-License-Identifier: MIT
 The stack supports Reverse Connect through these components:
 
 - The C# stack implements the `ReverseHello` message for clients and servers.
-- The server library provides server-initiated connections through
-  `ReverseConnectServer`. The regular dependency-injection server uses this
-  support automatically. Configuration options control client locations
-  and timeouts, and the API lets applications manage client connections.
+- The server library provides server-initiated connections through the
+  `StandardServer.ReverseConnect` component (`IReverseConnectService`). Every
+  server starts it when `ServerConfiguration.ReverseConnect` is set; a server
+  that never configures or uses reverse connect does not create it.
+  Configuration options control client locations and timeouts, and the API
+  lets applications manage client connections.
 - The client library provides `ReverseConnectManager` to accept
   `ReverseHello` messages. Applications can register for connections by
   callback or wait for a message matching a server endpoint and application
@@ -203,10 +205,10 @@ Start the service and register waiting connections with `StartServiceAsync` and 
 
 ## Server-side dependency injection
 
-The regular `AddServer(...)` host uses
-`DependencyInjectionStandardServer`, which derives from
-`ReverseConnectServer`. Configured outbound reverse connections start
-and stop with the hosted server. Existing DI hooks for node managers,
+The regular `AddServer(...)` host uses a `StandardServer`, whose
+`ReverseConnect` component runs the configured outbound reverse
+connections. They start and stop with the hosted server. Existing DI
+hooks for node managers,
 session and subscription services, identity, and startup tasks coexist
 with reverse connect; an application does not need a server subclass.
 Queued callbacks from disposed or superseded retry timers are ignored,
@@ -264,10 +266,19 @@ services.AddOpcUa().AddServer(options =>
 });
 ```
 
-The ordinary `StandardServer` is unchanged. Applications constructing
-servers manually still choose `ReverseConnectServer` explicitly when
-they need server-initiated connections; setting reverse-connect
-configuration alone does not add that behavior to `StandardServer`.
+Applications that construct a `StandardServer` without a host get the
+same behaviour: the server starts the connections listed in
+`ServerConfiguration.ReverseConnect` once it is running, and
+`server.ReverseConnect.AddReverseConnection(...)`,
+`RemoveReverseConnection(...)` and `GetReverseConnections()` manage
+connections at run time:
+
+```csharp
+var server = new StandardServer(telemetry);
+await application.StartAsync(server);
+server.ReverseConnect.AddReverseConnection(new Uri("opc.tcp://client.example.com:65300"));
+```
+
 See [Dependency Injection](DependencyInjection.md#server-side-reverse-connect)
 for the complete options shape and other hosted-server customization.
 

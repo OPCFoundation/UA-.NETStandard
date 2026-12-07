@@ -265,24 +265,23 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// An optional subscription store used to persist subscriptions and (for high
-        /// availability) restore monitored-item queues. When <c>null</c> (the default) no
-        /// subscription persistence is used unless a subclass overrides
-        /// <see cref="CreateSubscriptionStore"/>. Set this before the server starts (the
-        /// hosting layer wires it from dependency injection).
+        /// availability) restore monitored-item queues. Used when <see cref="Services"/>
+        /// resolves no <see cref="ISubscriptionStore"/>; when <c>null</c> (the default) no
+        /// subscription persistence is used. Set this before the server starts.
         /// </summary>
         public ISubscriptionStore? SubscriptionStore { get; set; }
 
         /// <summary>
-        /// Optional durable store for portable HistoryRead continuation points.
+        /// Optional durable store for portable HistoryRead continuation points. Used when
+        /// <see cref="Services"/> resolves no <see cref="IHistoryContinuationPointStore"/>.
         /// </summary>
         public IHistoryContinuationPointStore? HistoryContinuationPointStore { get; set; }
 
         /// <summary>
-        /// An optional monitored-item queue factory. When <c>null</c> (the default) the
-        /// built-in <see cref="Server.MonitoredItemQueueFactory"/> is used unless a
-        /// subclass overrides <see cref="CreateMonitoredItemQueueFactory"/>. Set this before
-        /// the server starts (the hosting layer wires it from dependency injection) to plug in
-        /// a custom factory, e.g. a shared-store mirror for high availability.
+        /// An optional monitored-item queue factory, owned by the caller. Used when
+        /// <see cref="Services"/> resolves no <see cref="IMonitoredItemQueueFactory"/>; when
+        /// <c>null</c> (the default) the built-in <see cref="Server.MonitoredItemQueueFactory"/>
+        /// is used. Set this before the server starts.
         /// </summary>
         public IMonitoredItemQueueFactory? MonitoredItemQueueFactory { get; set; }
 
@@ -375,6 +374,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async Task DisposeCoreAsync()
         {
+            Volatile.Read(ref m_reverseConnect)?.Dispose();
             var failures = new List<Exception>();
             await RunShutdownStageAsync(failures, () => new ValueTask(LifecycleWaitDiagnostics.WaitAsync(
                 StopAsync(CancellationToken.None).AsTask(),
@@ -2262,13 +2262,16 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// The <see cref="ServerState"/> the server enters once it has
-        /// started. <see cref="ServerState.Running"/> by default; a server that
-        /// starts in the application setup state (OPC 10000-12 Annex G.2,
-        /// for example to wait for its certificates and TrustList to be
-        /// provisioned) returns <see cref="ServerState.NoConfiguration"/>.
+        /// started. <see cref="ServerState.Running"/> by default, or
+        /// <see cref="ServerState.NoConfiguration"/> when the registered
+        /// <see cref="ServerConfigurationOptions.InApplicationSetup"/> is
+        /// <see langword="true"/>; a server that starts in the application
+        /// setup state (OPC 10000-12 Annex G.2, for example to wait for its
+        /// certificates and TrustList to be provisioned) returns
+        /// <see cref="ServerState.NoConfiguration"/>.
         /// The server accepts requests in both states.
         /// </summary>
-        protected virtual ServerState StartupServerState => ServerState.Running;
+        protected virtual ServerState StartupServerState => ConfiguredStartupServerState;
 
         /// <summary>
         /// Updates the server state.
@@ -2820,11 +2823,12 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        protected override ValueTask OnUpdateConfigurationAsync(
+        protected override async ValueTask OnUpdateConfigurationAsync(
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
-            return m_configurationReload.ApplyAsync(configuration, cancellationToken);
+            await m_configurationReload.ApplyAsync(configuration, cancellationToken).ConfigureAwait(false);
+            ReloadReverseConnect(configuration);
         }
 
         /// <summary>
@@ -3110,6 +3114,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         protected override ValueTask OnServerStoppingAsync(CancellationToken cancellationToken = default)
         {
+            Volatile.Read(ref m_reverseConnect)?.Stop();
             return m_lifecycle.StopAsync(cancellationToken);
         }
 
@@ -3242,98 +3247,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Creates the request manager for the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>
-        /// Returns an object that manages requests from within the server, return type is <seealso cref="RequestManager"/>.
-        /// </returns>
-        protected virtual RequestManager CreateRequestManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return new RequestManager(server);
-        }
-
-        /// <summary>
-        /// Creates the aggregate manager used by the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The application configuration.</param>
-        /// <param name="cancellationToken">A token to monitor for cancellation requests.</param>
-        /// <returns>The manager.</returns>
-        protected virtual async ValueTask<AggregateManager> CreateAggregateManagerAsync(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            CancellationToken cancellationToken = default)
-        {
-            var manager = new AggregateManager(server);
-
-            await manager.RegisterStandardAggregatesAsync(cancellationToken).ConfigureAwait(false);
-
-            return manager;
-        }
-
-        /// <summary>
-        /// Creates the modelling rules manager used by the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The application configuration.</param>
-        /// <param name="cancellationToken">The cancellation Token</param>
-        /// <returns>The manager.</returns>
-        protected virtual async ValueTask<ModellingRulesManager> CreateModellingRulesManagerAsync(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            CancellationToken cancellationToken = default)
-        {
-            var manager = new ModellingRulesManager(server);
-
-            await manager.RegisterModellingRuleAsync(ObjectIds.ModellingRule_Mandatory, BrowseNames.ModellingRule_Mandatory, cancellationToken)
-                .ConfigureAwait(false);
-            await manager.RegisterModellingRuleAsync(ObjectIds.ModellingRule_Optional, BrowseNames.ModellingRule_Optional, cancellationToken)
-                .ConfigureAwait(false);
-            await manager.RegisterModellingRuleAsync(ObjectIds.ModellingRule_ExposesItsArray, BrowseNames.ModellingRule_ExposesItsArray, cancellationToken)
-                .ConfigureAwait(false);
-            await manager.RegisterModellingRuleAsync(
-                ObjectIds.ModellingRule_OptionalPlaceholder,
-                BrowseNames.ModellingRule_OptionalPlaceholder,
-                cancellationToken).ConfigureAwait(false);
-            await manager.RegisterModellingRuleAsync(
-                ObjectIds.ModellingRule_MandatoryPlaceholder,
-                BrowseNames.ModellingRule_MandatoryPlaceholder,
-                cancellationToken).ConfigureAwait(false);
-
-            return manager;
-        }
-
-        /// <summary>
-        /// Creates the conformance units manager used by the server.
-        /// </summary>
-        /// <remarks>
-        /// The default implementation aggregates the conformance units and
-        /// server profiles from every registered node manager implementing
-        /// <see cref="IConformanceContributor"/> and publishes them to the
-        /// address space. Servers that advertise a fixed set may override this to
-        /// register additional units before publishing.
-        /// </remarks>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The application configuration.</param>
-        /// <param name="cancellationToken">The cancellation Token</param>
-        /// <returns>The manager.</returns>
-        protected virtual async ValueTask<ConformanceUnitsManager> CreateConformanceUnitsManagerAsync(
-            IServerInternal server,
-            ApplicationConfiguration configuration,
-            CancellationToken cancellationToken = default)
-        {
-            var manager = new ConformanceUnitsManager(server);
-
-            await manager.PublishAsync(cancellationToken).ConfigureAwait(false);
-
-            return manager;
-        }
-
-        /// <summary>
         /// Publishes a <c>NamespaceMetadataType</c> Object under
         /// <c>Server/Namespaces</c> for every namespace in the server's
         /// <c>NamespaceArray</c>.
@@ -3352,24 +3265,6 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             return new NamespaceMetadataPublisher(server).PublishAsync(cancellationToken);
-        }
-
-        /// <summary>
-        /// Creates the resource manager for the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns an object that manages access to localized resources, the return type is <seealso cref="ResourceManager"/>.</returns>
-        protected virtual ResourceManager CreateResourceManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            var resourceManager = new ResourceManager(configuration);
-
-            // load default text for all status codes.
-            resourceManager.LoadDefaultText();
-
-            return resourceManager;
         }
 
         /// <summary>
@@ -3417,38 +3312,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Creates the master node manager for the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns the master node manager for the server, the return type is <seealso cref="MasterNodeManager"/>.</returns>
-        protected virtual IMainNodeManagerFactory CreateMainNodeManagerFactory(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return new MainNodeManagerFactory(configuration, server);
-        }
-
-        /// <summary>
-        /// Creates the event manager for the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns an object that manages all events raised within the server, the return type is <seealso cref="EventManager"/>.</returns>
-        protected virtual EventManager CreateEventManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return new EventManager(
-                server,
-                (uint)configuration.ServerConfiguration!.MaxEventQueueSize,
-                (uint)configuration.ServerConfiguration.MaxDurableEventQueueSize,
-                EventIdentityAdmissionOptions);
-        }
-
-        /// <summary>
         /// Gets or sets the bounded event identity policy used when creating the
-        /// server's event manager. Set before startup, or register the options in DI.
+        /// server's event manager, when <see cref="Services"/> resolves none. Set before startup.
         /// </summary>
         public EventIdentityAdmissionOptions EventIdentityAdmissionOptions { get; set; } = new();
 
@@ -3465,174 +3330,13 @@ namespace Opc.Ua.Server
         public ArrayOf<RolePermissionType> NamespaceDefaultRolePermissions { get; set; }
 
         /// <summary>
-        /// An optional factory used to build the server's session manager. When
-        /// <c>null</c> (the default), the built-in <see cref="SessionManager"/>
-        /// is used. Set this before the server starts (the hosting layer wires
-        /// it from dependency injection) to plug in a custom session manager,
-        /// e.g. a distributed one for high availability.
+        /// An optional factory used to build the server's session manager, e.g. a
+        /// distributed one for high availability. Used when <see cref="Services"/>
+        /// resolves no <see cref="ISessionManager"/> and no <see cref="ISessionManagerFactory"/>;
+        /// when <c>null</c> (the default), the built-in <see cref="SessionManager"/>
+        /// is used. Set this before the server starts.
         /// </summary>
         public ISessionManagerFactory? SessionManagerFactory { get; set; }
-
-        /// <summary>
-        /// Creates the role manager for the server before the RoleSet address space is bound.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns an object that manages Part 18 role mappings.</returns>
-        protected virtual IRoleManager CreateRoleManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return server.RoleManager;
-        }
-
-        /// <summary>
-        /// Creates the user management model for the server before the address space is bound.
-        /// </summary>
-        /// <remarks>
-        /// Returns <c>null</c> when the server does not expose the OPC UA Part 18 §5
-        /// user-management model. Override to supply a concrete implementation, or register
-        /// an <see cref="UserManagement.IUserManagement"/> in the service container when
-        /// hosting through dependency injection.
-        /// </remarks>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns the user management model, or <c>null</c>.</returns>
-        protected virtual UserManagement.IUserManagement? CreateUserManagement(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return null;
-        }
-
-        /// <summary>
-        /// Creates the authorization policy that every administrator check of the server consults.
-        /// </summary>
-        /// <remarks>
-        /// Returns <see cref="ServerAuthorizationPolicy.Default"/>. Override to supply host rules,
-        /// or register an <see cref="IServerAuthorizationPolicy"/> in the service container when
-        /// hosting through dependency injection.
-        /// </remarks>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>The authorization policy.</returns>
-        protected virtual IServerAuthorizationPolicy CreateAuthorizationPolicy(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return ServerAuthorizationPolicy.Default;
-        }
-
-        /// <summary>
-        /// Creates the sink that receives the audit events of the server.
-        /// </summary>
-        /// <remarks>
-        /// Returns <paramref name="addressSpaceSink"/>, which publishes each event to subscribed
-        /// clients. Override to forward events elsewhere as well (wrap it in a
-        /// <see cref="CompositeAuditEventSink"/>) or, deliberately, instead.
-        /// </remarks>
-        /// <param name="server">The server.</param>
-        /// <param name="addressSpaceSink">The default sink that publishes in the address space.</param>
-        /// <returns>The audit event sink.</returns>
-        protected virtual IAuditEventSink CreateAuditEventSink(
-            IServerInternal server,
-            IAuditEventSink addressSpaceSink)
-        {
-            return addressSpaceSink;
-        }
-
-        /// <summary>
-        /// Creates the session manager for the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns a generic session manager object for a server, the return type is <seealso cref="ISessionManager"/>.</returns>
-        protected virtual ISessionManager CreateSessionManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            if (SessionManagerFactory != null)
-            {
-                return SessionManagerFactory.Create(
-                    server, configuration, TimeProvider, GetInstanceCertificateForPolicy);
-            }
-            return new SessionManager(server, configuration, TimeProvider);
-        }
-
-        /// <summary>
-        /// Resolves the server's instance certificate for a security policy URI,
-        /// for use by a custom session manager factory.
-        /// </summary>
-        private Certificate? GetInstanceCertificateForPolicy(string securityPolicyUri)
-        {
-            // Acquire a caller-owned handle for the policy's instance certificate
-            // and return an independent ref-counted handle to the session manager,
-            // which disposes it after the restored session takes its own reference
-            // (the Session constructor AddRefs the server certificate).
-            CertificateManager? certificates = CertificateManager;
-            if (certificates == null)
-            {
-                return null;
-            }
-            EndpointDescription? endpoint = Endpoints.Find(
-                candidate => candidate.SecurityPolicyUri == securityPolicyUri);
-            using CertificateEntry? entry = endpoint == null
-                ? certificates.AcquireApplicationCertificateBySecurityPolicy(securityPolicyUri)
-                : AcquireEndpointCertificate(endpoint, certificates, SecurityPolicyRegistry);
-            return entry?.Certificate?.AddRef();
-        }
-
-        /// <summary>
-        /// Creates the session manager for the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns a generic session manager object for a server, the return type is <seealso cref="SubscriptionManager"/>.</returns>
-        protected virtual ISubscriptionManager CreateSubscriptionManager(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return new SubscriptionManager(server, configuration);
-        }
-
-        /// <summary>
-        /// Creates the (durable) monitored item queue factory for the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns a (durable) monitored item queue factory for a server, the return type is <seealso cref="IMonitoredItemQueueFactory"/>.</returns>
-        protected virtual IMonitoredItemQueueFactory? CreateMonitoredItemQueueFactory(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return MonitoredItemQueueFactory
-                ?? new MonitoredItemQueueFactory(MessageContext.Telemetry);
-        }
-
-        /// <summary>
-        /// Whether the server owns (and disposes on stop) the factory returned by
-        /// <see cref="CreateMonitoredItemQueueFactory"/>. A factory supplied through
-        /// <see cref="MonitoredItemQueueFactory"/> is owned by the caller.
-        /// </summary>
-        /// <param name="factory">The factory returned by <see cref="CreateMonitoredItemQueueFactory"/>.</param>
-        /// <returns><c>true</c> when the server disposes the factory on shutdown.</returns>
-        protected virtual bool OwnsMonitoredItemQueueFactory(IMonitoredItemQueueFactory factory)
-        {
-            return !ReferenceEquals(factory, MonitoredItemQueueFactory);
-        }
-
-        /// <summary>
-        /// Creates the subscriptionStore for the server.
-        /// </summary>
-        /// <param name="server">The server.</param>
-        /// <param name="configuration">The configuration.</param>
-        /// <returns>Returns a subscriptionStore for a server, the return type is <seealso cref="ISubscriptionStore"/>.</returns>
-        protected virtual ISubscriptionStore? CreateSubscriptionStore(
-            IServerInternal server,
-            ApplicationConfiguration configuration)
-        {
-            return SubscriptionStore;
-        }
 
         /// <summary>
         /// Called after the node managers have been started.

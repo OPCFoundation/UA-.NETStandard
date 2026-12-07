@@ -29,10 +29,10 @@ namespace Opc.Ua.Server
         /// shutdown that retains completed stages across stop attempts.
         /// </summary>
         /// <remarks>
-        /// Nested in <see cref="StandardServer"/> because the startup builds the server
-        /// through the protected virtual factory methods (CreateMasterNodeManagerAsync,
-        /// CreateSessionManager, OnServerStarted and so on) that derived servers override.
-        /// The order of the start sequence is unchanged.
+        /// Nested in <see cref="StandardServer"/> because the startup resolves the server
+        /// components through <see cref="Services"/> and calls the protected virtual hooks
+        /// (CreateMasterNodeManagerAsync, OnServerStarted and so on) that derived servers
+        /// override. The order of the start sequence is unchanged.
         /// </remarks>
         private sealed class ServerLifecycle
         {
@@ -54,6 +54,11 @@ namespace Opc.Ua.Server
             /// </summary>
             /// <param name="configuration">The configuration of the server.</param>
             /// <param name="cancellationToken">Cancels the startup.</param>
+            [SuppressMessage(
+                "Reliability",
+                "CA2000:Dispose objects before losing scope",
+                Justification = "The managers are bound to the server internals, which own them; " +
+                    "CleanupFailedStartupAsync releases those a failed startup did not bind.")]
             public async ValueTask StartAsync(ApplicationConfiguration configuration, CancellationToken cancellationToken)
             {
                 m_server.m_nodeManagerLifecycle.PrepareForStartup();
@@ -173,9 +178,7 @@ namespace Opc.Ua.Server
 
                     // create the manager responsible for incoming requests.
                     m_server.m_logger.ServerCreateRequestManager();
-                    RequestManager requestManager = m_server.CreateRequestManager(
-                        m_server.m_serverInternal,
-                        configuration);
+                    RequestManager requestManager = CreateRequestManager(m_server.m_serverInternal);
 
                     // bound before the node managers are created, like the session manager.
                     m_server.m_serverInternal.BindRequestManagers(resourceManager, requestManager);
@@ -242,9 +245,8 @@ namespace Opc.Ua.Server
 
                     // create the manager responsible for aggregates.
                     m_server.m_logger.ServerCreateAggregateManager();
-                    AggregateManager aggregateManager = await m_server.CreateAggregateManagerAsync(
+                    AggregateManager aggregateManager = await CreateAggregateManagerAsync(
                         m_server.m_serverInternal,
-                        configuration,
                         cancellationToken).ConfigureAwait(false);
                     if (configuration.ServerConfiguration is { } serverConfiguration)
                     {
@@ -258,12 +260,12 @@ namespace Opc.Ua.Server
                     // create the manager responsible for modelling rules.
                     m_server.m_logger.ServerCreateModellingRulesManager();
                     m_server.m_serverInternal.SetModellingRulesManager(
-                        await m_server.CreateModellingRulesManagerAsync(m_server.m_serverInternal, configuration, cancellationToken).ConfigureAwait(false));
+                        await CreateModellingRulesManagerAsync(m_server.m_serverInternal, cancellationToken).ConfigureAwait(false));
 
                     // create the manager responsible for conformance units / server profiles.
                     m_server.m_logger.ServerCreateConformanceUnitsManager();
                     m_server.m_serverInternal.SetConformanceUnitsManager(
-                        await m_server.CreateConformanceUnitsManagerAsync(m_server.m_serverInternal, configuration, cancellationToken).ConfigureAwait(false));
+                        await CreateConformanceUnitsManagerAsync(m_server.m_serverInternal, cancellationToken).ConfigureAwait(false));
 
                     // describe every namespace the server exposes with a
                     // NamespaceMetadata Object (OPC 10000-5) so clients can
@@ -272,17 +274,17 @@ namespace Opc.Ua.Server
                         .ConfigureAwait(false);
 
                     //create the MonitoredItemQueueFactory
-                    IMonitoredItemQueueFactory? monitoredItemQueueFactory
+                    IMonitoredItemQueueFactory monitoredItemQueueFactory
                         = m_server.CreateMonitoredItemQueueFactory(
                         m_server.m_serverInternal,
-                        configuration);
+                        configuration,
+                        out bool ownsMonitoredItemQueueFactory);
 
                     //add the MonitoredItemQueueFactory to the datastore; a factory the server
                     //does not own (e.g. supplied by the caller) survives restarts.
                     m_server.m_serverInternal.SetMonitoredItemQueueFactory(
-                        monitoredItemQueueFactory!,
-                        ownsFactory: monitoredItemQueueFactory != null &&
-                            m_server.OwnsMonitoredItemQueueFactory(monitoredItemQueueFactory));
+                        monitoredItemQueueFactory,
+                        ownsFactory: ownsMonitoredItemQueueFactory);
 
                     //create the SubscriptionStore
                     ISubscriptionStore? subscriptionStore = m_server.CreateSubscriptionStore(
@@ -293,8 +295,10 @@ namespace Opc.Ua.Server
                     m_server.m_serverInternal.SetSubscriptionStore(subscriptionStore!);
 
                     IHistoryContinuationPointStore? historyContinuationPointStore =
-                        m_server.HistoryContinuationPointStore ??
-                        subscriptionStore as IHistoryContinuationPointStore;
+                        m_server.CreateHistoryContinuationPointStore(
+                            m_server.m_serverInternal,
+                            configuration,
+                            subscriptionStore);
                     if (historyContinuationPointStore != null)
                     {
                         m_server.m_serverInternal.SetHistoryContinuationPointStore(
@@ -441,6 +445,9 @@ namespace Opc.Ua.Server
 
                 // Endpoint-dependent contributors cannot advertise security profiles during the earlier address-space pass.
                 await m_server.m_serverInternal.ConformanceUnitsManager.PublishAsync(cancellationToken).ConfigureAwait(false);
+
+                // the reverse connections skip their ticks until the server accepts connections.
+                m_server.StartReverseConnect(configuration);
 
                 m_server.OnServerStarted(m_server.m_serverInternal);
 

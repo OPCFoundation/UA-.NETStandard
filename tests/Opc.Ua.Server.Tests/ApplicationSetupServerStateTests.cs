@@ -87,8 +87,13 @@ namespace Opc.Ua.Server.Tests
                 services.AddSingleton(new ServerConfigurationOptions { InApplicationSetup = inApplicationSetup });
             }
             using ServiceProvider provider = services.BuildServiceProvider();
-            var fixture = new ServerFixture<DependencyInjectionStandardServer>(
-                telemetry => new DependencyInjectionStandardServer(provider, telemetry, TimeProvider.System))
+            var fixture = new ServerFixture<StandardServer>(
+                telemetry =>
+                {
+                    var server = new StandardServer(telemetry, TimeProvider.System);
+                    server.UseServices(provider);
+                    return server;
+                })
             {
                 SecurityNone = true
             };
