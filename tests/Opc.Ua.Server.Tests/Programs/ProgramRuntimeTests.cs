@@ -141,7 +141,7 @@ namespace Opc.Ua.Server.Tests.Programs
                 fixture.Runtime.RegisterDiagnosticReadAuthorization(owner);
                 Mock.Get(server.Object.NodeManager)
                     .Setup(value => value.GetManagerHandleAsync(variable.NodeId, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
+                    .Returns(new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
                         (new NodeHandle(variable.NodeId, variable), owner)));
                 var deniedValues = new ConcurrentQueue<DataValue>();
                 var adminValues = new ConcurrentQueue<DataValue>();

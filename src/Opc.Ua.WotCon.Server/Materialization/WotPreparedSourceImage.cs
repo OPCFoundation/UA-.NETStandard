@@ -90,18 +90,18 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// <param name="server">The server internal.</param>
         /// <param name="nodeId">The node identifier.</param>
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
-        internal async ValueTask<(object? Handle, IAsyncNodeManager? Owner)> FindAsync(
+        internal async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Owner)> FindAsync(
             IServerInternal server, NodeId nodeId, CancellationToken cancellationToken)
         {
             if (m_server is not null && !ReferenceEquals(m_server.NodeManager, server.NodeManager))
             {
                 throw new ArgumentException("The prepared source image belongs to another server.");
             }
-            object? found = null;
+            NodeHandle? found = null;
             IAsyncNodeManager? owner = null;
             foreach (IAsyncNodeManager candidate in m_candidates)
             {
-                object? handle = await candidate.GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
+                NodeHandle? handle = await candidate.GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
                 if (handle is null)
                 {
                     continue;
@@ -123,7 +123,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 Readiness = readiness.Scope
             };
-            (object? liveHandle, IAsyncNodeManager? liveOwner) = await server.NodeManager
+            (NodeHandle? liveHandle, IAsyncNodeManager? liveOwner) = await server.NodeManager
                 .ResolveManagerHandleAsync(context, nodeId, cancellationToken).ConfigureAwait(false);
             return liveOwner is null || m_removed.Contains(liveOwner) ? (null, null) : (liveHandle, liveOwner);
         }

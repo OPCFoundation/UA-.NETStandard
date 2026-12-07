@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -244,7 +245,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Mock.Get(Server.Object.NodeManager)
                     .Setup(master => master.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns<NodeId, CancellationToken>((id, _) =>
-                        new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
+                        new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
                             id == Node.NodeId ? (new NodeHandle(id, Node), Manager) :
                             id == Range.NodeId ? (new NodeHandle(id, Range), Manager) : (null, null)));
             }

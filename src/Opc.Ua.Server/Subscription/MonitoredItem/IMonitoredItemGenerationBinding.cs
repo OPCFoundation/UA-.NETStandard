@@ -93,7 +93,7 @@ namespace Opc.Ua.Server
         bool TryBindSource(
             long sourceRevision,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             NodeManagerGeneration sourceGeneration,
             out long boundRevision);
 
@@ -130,7 +130,7 @@ namespace Opc.Ua.Server
         bool TryBindSource(
             long sourceRevision,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             out long boundRevision,
             MonitoredItemAdoption? adoption = null);
 

@@ -292,7 +292,7 @@ namespace Opc.Ua.Server.Tests
             if (matchesOwner)
             {
                 ServiceResultException failure = Assert.Throws<ServiceResultException>(() =>
-                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object()));
+                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle()));
                 Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
                 Assert.That(() => binding.BindSubscription(owner), Throws.InvalidOperationException);
                 Assert.That(item.NodeManager, Is.SameAs(original.NodeManager));
@@ -301,7 +301,7 @@ namespace Opc.Ua.Server.Tests
             }
             else
             {
-                ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
+                ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
                 binding.BindSubscription(owner);
                 Assert.That(replacement.MonitoredItems.TryGetValue(item, out ISubscription? actualOwner), Is.True);
                 Assert.That(actualOwner, Is.SameAs(owner));
@@ -325,7 +325,7 @@ namespace Opc.Ua.Server.Tests
             ((IMonitoredItemGenerationBinding)item).BindSubscription(owner);
             uint id = item.Id;
 
-            ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
+            ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
 
             Assert.That(original.MonitoredItems, Is.Empty);
             Assert.That(replacement.MonitoredItems, Has.Count.EqualTo(1));
@@ -353,7 +353,7 @@ namespace Opc.Ua.Server.Tests
             var binding = (IMonitoredItemGenerationBinding)item;
             binding.BindSubscription(owner);
             long preparedRevision = binding.SourceRevision;
-            var handle = new object();
+            var handle = new NodeHandle();
             Assert.That(
                 binding.TryBindSource(preparedRevision, replacement.NodeManager, handle, out long boundRevision),
                 Is.True);
@@ -362,7 +362,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(boundRevision, Is.Not.EqualTo(preparedRevision));
                 Assert.That(binding.SourceRevision, Is.EqualTo(boundRevision));
                 Assert.That(binding.TryClearSource(preparedRevision), Is.False);
-                Assert.That(binding.TryBindSource(preparedRevision, original.NodeManager, new object(), out _),
+                Assert.That(binding.TryBindSource(preparedRevision, original.NodeManager, new NodeHandle(), out _),
                     Is.False);
                 Assert.That(item.NodeManager, Is.SameAs(replacement.NodeManager));
                 Assert.That(item.ManagerHandle, Is.SameAs(handle));
@@ -378,7 +378,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(replacement.MonitoredItems, Is.Empty);
                 Assert.That(replacement.Slot.UnresolvedItems.TryGetValue(item, out ISubscription? actualOwner), Is.True);
                 Assert.That(actualOwner, Is.SameAs(owner));
-                Assert.That(binding.TryBindSource(preparedRevision, original.NodeManager, new object(), out _),
+                Assert.That(binding.TryBindSource(preparedRevision, original.NodeManager, new NodeHandle(), out _),
                     Is.False);
             });
             Assert.That(binding.TryBindSource(boundRevision, replacement.NodeManager, handle, out _), Is.True);
@@ -462,13 +462,13 @@ namespace Opc.Ua.Server.Tests
             {
                 binding.UnbindSubscription(owner);
                 ServiceResultException failure = Assert.Throws<ServiceResultException>(() =>
-                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object()));
+                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle()));
                 Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
                 Assert.That(item.NodeManager, Is.SameAs(original.NodeManager));
             }
             else
             {
-                ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
+                ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
             }
 
             binding.UnbindSubscription(owner);
@@ -503,7 +503,7 @@ namespace Opc.Ua.Server.Tests
                 {
                     try
                     {
-                        ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
+                        ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
                     }
                     catch (ServiceResultException failure) when (
                         failure.StatusCode == StatusCodes.BadMonitoredItemIdInvalid)
@@ -540,7 +540,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(binding.IsDisposed, Is.True);
             Assert.That(binding.IsRemoved, Is.True);
             ServiceResultException failure = Assert.Throws<ServiceResultException>(() =>
-                ((IMonitoredItemGenerationBinding)item).BindSource(new Mock<IAsyncNodeManager>().Object, new object()));
+                ((IMonitoredItemGenerationBinding)item).BindSource(new Mock<IAsyncNodeManager>().Object, new NodeHandle()));
             Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
             Assert.That(item.NodeManager, Is.SameAs(generation.NodeManager));
             Assert.That(() => binding.BindSubscription(owner), Throws.TypeOf<ObjectDisposedException>());
@@ -568,7 +568,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(generation.MonitoredItems, Is.Empty);
             Assert.That(NodeManagerLifecycle.HasActiveMonitoredItems(server.Object, manager), Is.False);
-            ((IMonitoredItemGenerationBinding)item).BindSource(manager, new object());
+            ((IMonitoredItemGenerationBinding)item).BindSource(manager, new NodeHandle());
             Assert.That(NodeManagerLifecycle.HasActiveMonitoredItems(server.Object, manager), Is.True);
         }
 
@@ -613,7 +613,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(item.NodeManager, Is.Null, "A lost item has no synthetic parking manager.");
             Assert.That(item.Generation, Is.Null);
 
-            lifecycle.BindSource(replacement.NodeManager, new object());
+            lifecycle.BindSource(replacement.NodeManager, new NodeHandle());
 
             Assert.That(original.Slot.UnresolvedItems, Is.Empty);
             Assert.That(replacement.MonitoredItems.ContainsKey(item), Is.True);
@@ -678,14 +678,14 @@ namespace Opc.Ua.Server.Tests
             Assert.That(slot.UnresolvedItems, Is.Empty);
             Assert.That(
                 () => ((IMonitoredItemGenerationBinding)item).BindSource(
-                    new Mock<IAsyncNodeManager>().Object, new object()),
+                    new Mock<IAsyncNodeManager>().Object, new NodeHandle()),
                 Throws.InvalidOperationException);
             IStoredMonitoredItem stored = item.ToStorableMonitoredItem();
             Assert.That(((IStoredMonitoredItemInvalidation)stored).IsTerminal, Is.True);
             using var restored = new DataChangeMonitoredItem(
                 CreateServer(telemetry, queueFactory).Object,
                 generation.NodeManager,
-                new object(),
+                new NodeHandle(),
                 stored,
                 null);
             restored.SubscriptionCallback = owner;
@@ -695,7 +695,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(slot.UnresolvedItems, Is.Empty);
             Assert.That(restoredBinding.IsDisposed, Is.False);
             Assert.That(
-                () => ((IMonitoredItemGenerationBinding)restored).BindSource(generation.NodeManager, new object()),
+                () => ((IMonitoredItemGenerationBinding)restored).BindSource(generation.NodeManager, new NodeHandle()),
                 Throws.InvalidOperationException);
         }
 
@@ -730,14 +730,14 @@ namespace Opc.Ua.Server.Tests
             using var item = new DataChangeMonitoredItem(
                 CreateServer(telemetry, queueFactory).Object,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                new NodeHandle(),
                 stored,
                 null);
 
             Assert.That(((IMonitoredItemGenerationBinding)item).IsTerminal, Is.False);
             DataChangeMonitoredItem lifecycle = item;
             var replacement = new Mock<IAsyncNodeManager>().Object;
-            var handle = new object();
+            var handle = new NodeHandle();
             lifecycle.BindSource(replacement, handle);
             Assert.Multiple(() =>
             {
@@ -825,7 +825,7 @@ namespace Opc.Ua.Server.Tests
             lifecycle.Invalidate(terminal: false);
             Assert.That(slot.UnresolvedItems, Has.Count.EqualTo(1));
 
-            lifecycle.BindSource(new Mock<IAsyncNodeManager>().Object, new object());
+            lifecycle.BindSource(new Mock<IAsyncNodeManager>().Object, new NodeHandle());
             Assert.That(slot.UnresolvedItems, Is.Empty);
         }
 
@@ -853,7 +853,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(lifecycle.IsSourceUnavailable, Is.True);
             Assert.That(slot.UnresolvedItems.ContainsKey(item), Is.True);
 
-            lifecycle.BindSource(new Mock<IAsyncNodeManager>().Object, new object());
+            lifecycle.BindSource(new Mock<IAsyncNodeManager>().Object, new NodeHandle());
             Assert.That(lifecycle.IsSourceUnavailable, Is.False);
             Assert.That(slot.UnresolvedItems, Is.Empty);
         }
@@ -913,7 +913,7 @@ namespace Opc.Ua.Server.Tests
             };
 
             var manager = new Mock<IAsyncNodeManager>().Object;
-            var handle = new object();
+            var handle = new NodeHandle();
             IServerInternal server = CreateServer(telemetry, queueFactory).Object;
             using var item = new DataChangeMonitoredItem(
                 server,

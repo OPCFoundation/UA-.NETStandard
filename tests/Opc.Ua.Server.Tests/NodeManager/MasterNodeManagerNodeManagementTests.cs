@@ -1235,8 +1235,9 @@ namespace Opc.Ua.Server.Tests
             harness.TargetMetadata.NodeClass = NodeClass.Method;
             harness.SetTargetPermissions(PermissionType.None);
             harness.SourceManager.Setup(manager => manager.FindMethodStateAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<CallMethodRequest>(), It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<MethodState>(new MethodState(null) { NodeId = harness.TargetNodeId }));
+                    It.IsAny<OperationContext>(), It.IsAny<CallMethodRequest>(),
+                    It.IsAny<NodeHandle?>(), It.IsAny<NodeState?>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<MethodState?>(new MethodState(null) { NodeId = harness.TargetNodeId }));
             using OperationContext context = harness.CreateIdentityContext(RequestType.Call, requestKind);
 
             (ArrayOf<CallMethodResult> results, _) = await harness.Sut.CallAsync(
@@ -1424,7 +1425,7 @@ namespace Opc.Ua.Server.Tests
             harness.SourceManager.Verify(
                 manager => manager.GetPermissionMetadataAsync(
                     harness.DeleteNodesContext,
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(),
                     It.IsAny<Dictionary<NodeId, Variant[]>>(),
                     true,
@@ -1602,7 +1603,7 @@ namespace Opc.Ua.Server.Tests
             harness.TargetManager.Verify(
                 manager => manager.GetPermissionMetadataAsync(
                     It.IsAny<OperationContext>(),
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(),
                     It.IsAny<Dictionary<NodeId, Variant[]>>(),
                     It.IsAny<bool>(),
@@ -2105,7 +2106,7 @@ namespace Opc.Ua.Server.Tests
             harness.TargetManager.Verify(
                 manager => manager.GetPermissionMetadataAsync(
                     It.IsAny<OperationContext>(),
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(),
                     It.IsAny<Dictionary<NodeId, Variant[]>>(),
                     It.IsAny<bool>(),
@@ -2381,7 +2382,7 @@ namespace Opc.Ua.Server.Tests
             harness.TargetManager.Verify(
                 manager => manager.GetPermissionMetadataAsync(
                     It.IsAny<OperationContext>(),
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(),
                     It.IsAny<Dictionary<NodeId, Variant[]>>(),
                     It.IsAny<bool>(),
@@ -2622,7 +2623,7 @@ namespace Opc.Ua.Server.Tests
             manager
                 .Setup(nodeManager => nodeManager.GetPermissionMetadataAsync(
                     It.IsAny<OperationContext>(),
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(),
                     It.IsAny<Dictionary<NodeId, Variant[]>>(),
                     It.IsAny<bool>(),
@@ -2631,7 +2632,7 @@ namespace Opc.Ua.Server.Tests
             manager
                 .Setup(nodeManager => nodeManager.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<NodeMetadata?>((NodeMetadata)null!));
@@ -3162,13 +3163,13 @@ namespace Opc.Ua.Server.Tests
             NodeId targetNodeId)
         {
             Mock<INodeManagerWithNodeManagement> manager = CreateNodeManagementManager(true);
-            object sourceHandle = new();
-            object targetHandle = new();
+            NodeHandle sourceHandle = new();
+            NodeHandle targetHandle = new();
 
             manager.Setup(m => m.GetManagerHandleAsync(sourceNodeId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(sourceHandle));
+                .Returns(new ValueTask<NodeHandle?>(sourceHandle));
             manager.Setup(m => m.GetManagerHandleAsync(targetNodeId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(targetHandle));
+                .Returns(new ValueTask<NodeHandle?>(targetHandle));
             manager
                 .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
@@ -3209,9 +3210,9 @@ namespace Opc.Ua.Server.Tests
             ushort namespaceIndex)
         {
             var parentNodeId = new NodeId("Parent", namespaceIndex);
-            object parentHandle = new();
+            NodeHandle parentHandle = new();
             manager.Setup(m => m.GetManagerHandleAsync(parentNodeId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(parentHandle));
+                .Returns(new ValueTask<NodeHandle?>(parentHandle));
             manager
                 .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
@@ -3290,11 +3291,11 @@ namespace Opc.Ua.Server.Tests
 
                 SourceNodeId = new NodeId("Source", SourceNamespaceIndex);
                 TargetNodeId = new NodeId("Target", TargetNamespaceIndex);
-                SourceMetadata = new NodeMetadata(SourceNodeId, SourceNodeId)
+                SourceMetadata = new NodeMetadata(new NodeHandle { NodeId = SourceNodeId }, SourceNodeId)
                 {
                     NodeClass = NodeClass.Object
                 };
-                TargetMetadata = new NodeMetadata(TargetNodeId, TargetNodeId)
+                TargetMetadata = new NodeMetadata(new NodeHandle { NodeId = TargetNodeId }, TargetNodeId)
                 {
                     NodeClass = NodeClass.Variable
                 };
@@ -3638,7 +3639,7 @@ namespace Opc.Ua.Server.Tests
                 manager
                     .Setup(nodeManager => nodeManager.GetPermissionMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<Dictionary<NodeId, Variant[]>>(),
                         It.IsAny<bool>(),
@@ -3661,12 +3662,12 @@ namespace Opc.Ua.Server.Tests
                         It.IsAny<NodeId>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((NodeId requestedNodeId, CancellationToken _) =>
-                        new ValueTask<object?>(
-                            requestedNodeId == nodeId ? nodeId : null!));
+                        new ValueTask<NodeHandle?>(
+                            requestedNodeId == nodeId ? new NodeHandle { NodeId = nodeId } : null!));
                 manager
                     .Setup(nodeManager => nodeManager.GetPermissionMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<Dictionary<NodeId, Variant[]>>(),
                         It.IsAny<bool>(),
@@ -3682,7 +3683,7 @@ namespace Opc.Ua.Server.Tests
                 manager
                     .Setup(nodeManager => nodeManager.GetNodeMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NodeMetadata?>(metadata));

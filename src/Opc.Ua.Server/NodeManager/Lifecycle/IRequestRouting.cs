@@ -32,7 +32,7 @@ namespace Opc.Ua.Server
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+        ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
             OperationContext context,
             NodeId nodeId,
             CancellationToken cancellationToken);
@@ -63,7 +63,7 @@ namespace Opc.Ua.Server
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        internal static ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> ResolveManagerHandleAsync(
+        internal static ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> ResolveManagerHandleAsync(
             this IMasterNodeManager master,
             OperationContext? context,
             NodeId nodeId,

@@ -40,7 +40,7 @@ namespace Opc.Ua.Server
         public DataChangeMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             uint subscriptionId,
             uint id,
             ReadValueId itemToMonitor,
@@ -87,7 +87,7 @@ namespace Opc.Ua.Server
         internal DataChangeMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             uint subscriptionId,
             uint id,
             ReadValueId itemToMonitor,
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server
         public DataChangeMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider = null)
             : this(
@@ -175,7 +175,7 @@ namespace Opc.Ua.Server
         internal DataChangeMonitoredItem(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
-            object managerHandle,
+            NodeHandle managerHandle,
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider,
             NodeManagerGeneration sourceGeneration)
@@ -205,7 +205,7 @@ namespace Opc.Ua.Server
             IStoredMonitoredItem storedMonitoredItem,
             TimeProvider? timeProvider,
             IAsyncNodeManager? nodeManager,
-            object? managerHandle,
+            NodeHandle? managerHandle,
             NodeManagerGeneration? sourceGeneration)
             : base(
                 server, RequireDataChangeItem(storedMonitoredItem), timeProvider,
@@ -627,7 +627,7 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                var readValueId = new ReadValueId
+                return new ReadValueId
                 {
                     NodeId = NodeId,
                     AttributeId = AttributeId,
@@ -635,11 +635,6 @@ namespace Opc.Ua.Server
                     ParsedIndexRange = m_parsedIndexRange,
                     DataEncoding = DataEncoding
                 };
-                if (ManagerHandle is { } handle)
-                {
-                    readValueId.Handle = handle;
-                }
-                return readValueId;
             }
         }
 

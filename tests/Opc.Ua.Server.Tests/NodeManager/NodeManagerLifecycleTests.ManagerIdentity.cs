@@ -1409,12 +1409,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <inheritdoc/>
-            public override async ValueTask<object?> GetManagerHandleAsync(
+            public override async ValueTask<NodeHandle?> GetManagerHandleAsync(
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
             {
-                object? handle = await base.GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
-                return UseOpaqueSourceHandle && nodeId == Source.NodeId && handle is NodeHandle
+                NodeHandle? handle = await base.GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
+                return UseOpaqueSourceHandle && nodeId == Source.NodeId && handle is not null
                     ? new OpaqueSourceHandle(handle)
                     : handle;
             }
@@ -1433,7 +1433,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <inheritdoc/>
             public override async ValueTask<ServiceResult> DeleteReferenceAsync(
-                object sourceHandle,
+                NodeHandle sourceHandle,
                 NodeId referenceTypeId,
                 bool isInverse,
                 ExpandedNodeId targetId,
@@ -1500,7 +1500,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Holds a source handle without exposing its node to the master manager.
             /// </summary>
-            private sealed record OpaqueSourceHandle(object Handle);
+            private sealed class OpaqueSourceHandle : NodeHandle
+            {
+                public OpaqueSourceHandle(NodeHandle handle)
+                {
+                    NodeId = handle.NodeId;
+                    Handle = handle;
+                }
+
+                public NodeHandle Handle { get; }
+            }
         }
 
         /// <summary>

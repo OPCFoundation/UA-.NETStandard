@@ -72,7 +72,7 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         public override async ValueTask<ServiceResult> DeleteReferenceAsync(
-            object sourceHandle,
+            NodeHandle sourceHandle,
             NodeId referenceTypeId,
             bool isInverse,
             ExpandedNodeId targetId,

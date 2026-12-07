@@ -400,7 +400,7 @@ namespace Opc.Ua.Server.Tests
                         out ArrayOf<RolePermissionType> permissions), Is.True);
                     Assert.That(permissions.ToList().Any(permission =>
                         permission.RoleId == ObjectIds.WellKnownRole_Observer), Is.True);
-                    object? handle = await harness.Manager.GetManagerHandleAsync(harness.Node.NodeId)
+                    NodeHandle? handle = await harness.Manager.GetManagerHandleAsync(harness.Node.NodeId)
                         .ConfigureAwait(false);
                     Assert.That(handle, Is.Not.Null);
                     (bool handled, ServiceResult? authorization) =
@@ -835,7 +835,7 @@ namespace Opc.Ua.Server.Tests
                     SessionSystemContext context = CreateContext(
                         UserTokenType.UserName, MessageSecurityMode.SignAndEncrypt,
                         ObjectIds.WellKnownRole_Observer);
-                    object? handle = await harness.Manager.GetManagerHandleAsync(harness.Node.NodeId)
+                    NodeHandle? handle = await harness.Manager.GetManagerHandleAsync(harness.Node.NodeId)
                         .ConfigureAwait(false);
                     Assert.That(handle, Is.Not.Null);
                     if (attributeRead)
@@ -3347,7 +3347,7 @@ namespace Opc.Ua.Server.Tests
             StatusCode expectedStatus,
             Dictionary<NodeId, Variant[]>? sharedCache = null)
         {
-            object? handle = await harness.Manager.GetManagerHandleAsync(node.NodeId).ConfigureAwait(false);
+            NodeHandle? handle = await harness.Manager.GetManagerHandleAsync(node.NodeId).ConfigureAwait(false);
             Assert.That(handle, Is.Not.Null);
             for (int path = 0; path < 5; path++)
             {
@@ -3412,7 +3412,7 @@ namespace Opc.Ua.Server.Tests
                                 server, ToServerContext(server, context), node.NodeId.NamespaceIndex)
                                 .ConfigureAwait(false);
                             Assert.That(defaults.Status, Is.EqualTo(StatusCodes.Good));
-                            var advertised = new NodeMetadata(node, node.NodeId)
+                            var advertised = new NodeMetadata(new NodeHandle(node.NodeId, node), node.NodeId)
                             {
                                 DefaultRolePermissions = defaults.DefaultRolePermissions,
                                 DefaultUserRolePermissions = defaults.DefaultUserRolePermissions

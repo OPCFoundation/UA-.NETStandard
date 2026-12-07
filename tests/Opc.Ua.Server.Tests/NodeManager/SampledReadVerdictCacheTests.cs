@@ -789,7 +789,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             internal NodeHandle? ItemHandle { get; set; }
 
             /// <inheritdoc/>
-            protected override NodeHandle? IsHandleInNamespace(object? managerHandle)
+            protected override NodeHandle? IsHandleInNamespace(NodeHandle? managerHandle)
             {
                 if (managerHandle is NodeHandle && !ReferenceEquals(managerHandle, ItemHandle))
                 {

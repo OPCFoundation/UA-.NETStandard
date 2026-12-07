@@ -16,7 +16,7 @@ namespace Opc.Ua.Server.Fluent
     /// <remarks>
     /// <para>
     /// The dispatcher is intentionally additive — it does not modify
-    /// <c>CustomNodeManager2</c>. Generated <c>NodeManagerBase</c> classes
+    /// <c>AsyncCustomNodeManager</c>. Generated <c>NodeManagerBase</c> classes
     /// (Phase 2) override the relevant virtuals and delegate per-node
     /// dispatch here. Hand-written managers can do the same to opt in.
     /// </para>

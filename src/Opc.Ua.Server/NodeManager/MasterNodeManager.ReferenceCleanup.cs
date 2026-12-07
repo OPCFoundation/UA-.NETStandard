@@ -46,12 +46,12 @@ namespace Opc.Ua.Server
             context.PinRouting(m_nodeManagers);
             NodeManagerRoutingTable.RoutingSnapshot view = context.RoutingSnapshot!;
             var targets = new Dictionary<NodeId, IAsyncNodeManager?>();
-            var sources = new Dictionary<NodeId, (object? Handle, IAsyncNodeManager? Owner)>();
+            var sources = new Dictionary<NodeId, (NodeHandle? Handle, IAsyncNodeManager? Owner)>();
             var removals = new Dictionary<NodeState, List<IReference>>(RefEqualityComparer.Default);
             var updates = new List<NodeState.ReferenceUpdate>();
             var owners = new HashSet<IAsyncNodeManager>(RefEqualityComparer.Default);
             var admissions = new List<(GenerationGate Gate, int Slot)>();
-            var external = new List<(IAsyncNodeManager Owner, object Handle, LocalReference Reference)>();
+            var external = new List<(IAsyncNodeManager Owner, NodeHandle Handle, LocalReference Reference)>();
             var inherited = new List<(IAsyncNodeManager Owner, LocalReference Reference)>();
             bool transferred = false;
             bool mutationHeld = false;
@@ -62,7 +62,7 @@ namespace Opc.Ua.Server
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!targets.TryGetValue(reference.TargetId, out IAsyncNodeManager? targetOwner))
                     {
-                        (object? target, targetOwner) = await m_serviceDispatch.GetManagerHandleAsync(
+                        (NodeHandle? target, targetOwner) = await m_serviceDispatch.GetManagerHandleAsync(
                             context, reference.TargetId, cancellationToken).ConfigureAwait(false);
                         bool serving = false;
                         if (target is not null && targetOwner is not null)
@@ -91,7 +91,7 @@ namespace Opc.Ua.Server
                     }
                     if (!sources.TryGetValue(reference.SourceId, out var source))
                     {
-                        (object? candidateHandle, IAsyncNodeManager? candidateOwner) =
+                        (NodeHandle? candidateHandle, IAsyncNodeManager? candidateOwner) =
                             await m_serviceDispatch.GetManagerHandleAsync(
                                 context, reference.SourceId, cancellationToken).ConfigureAwait(false);
                         if (candidateHandle is null || candidateOwner is null ||
@@ -138,7 +138,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
                     if (UsesDirectReferenceStorage(owner) &&
-                        handle is NodeHandle { Validated: true, Node: { } node })
+                        handle is { Validated: true, Node: { } node })
                     {
                         if (!removals.TryGetValue(node, out List<IReference>? pending))
                         {
@@ -247,7 +247,7 @@ namespace Opc.Ua.Server
         private sealed class DestroyedReferenceCleanupPlan(
             List<NodeState.ReferenceUpdate> updates,
             List<(GenerationGate Gate, int Slot)> admissions,
-            List<(IAsyncNodeManager Owner, object Handle, LocalReference Reference)> external) : IDisposable
+            List<(IAsyncNodeManager Owner, NodeHandle Handle, LocalReference Reference)> external) : IDisposable
         {
             /// <summary>
             /// Notifies in-memory observers and completes legacy external-owner deletion outside publication.

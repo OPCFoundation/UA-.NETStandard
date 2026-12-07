@@ -182,7 +182,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(4);
             item.Setup(m => m.SetMonitoringMode(MonitoringMode.Reporting))
                 .Returns(MonitoringMode.Disabled);
-            item.SetupGet(m => m.ManagerHandle).Returns(new object());
+            item.SetupGet(m => m.ManagerHandle).Returns(new NodeHandle());
             item.SetupGet(m => m.AttributeId).Returns(Attributes.Value);
             manager.MonitoredItems[4] = item.Object;
 

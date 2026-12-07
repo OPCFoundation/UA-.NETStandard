@@ -949,7 +949,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         {
             try
             {
-                (object? handle, IAsyncNodeManager? manager) = await m_server.NodeManager
+                (NodeHandle? handle, IAsyncNodeManager? manager) = await m_server.NodeManager
                     .GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
                 if (handle is null || manager is null)
                 {

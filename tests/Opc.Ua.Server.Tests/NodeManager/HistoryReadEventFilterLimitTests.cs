@@ -189,17 +189,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ServerSystemContext context,
                 ReadEventDetails details,
                 TimestampsToReturn timestampsToReturn,
-                ArrayOf<HistoryReadValueId> nodesToRead,
-                IList<HistoryReadResult> results,
-                IList<ServiceResult> errors,
-                List<NodeHandle> nodesToProcess,
+                IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)> nodesToProcess,
                 IDictionary<NodeId, NodeState> cache,
                 CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref m_eventReads);
-                foreach (NodeHandle handle in nodesToProcess)
+                foreach ((HistoryReadOperation operation, NodeHandle _) in nodesToProcess)
                 {
-                    errors[handle.Index] = ServiceResult.Good;
+                    operation.SetError(ServiceResult.Good);
                     if (IssueContinuationPoints &&
                         context.OperationContext is { Session: not null } operationContext)
                     {
@@ -207,7 +204,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         var point = new ContinuationPoint();
 #pragma warning restore CA2000
                         operationContext.SaveHistoryContinuationPoint(point);
-                        results[handle.Index].ContinuationPoint = point.Id.ToByteArray().ToByteString();
+                        operation.Result!.ContinuationPoint = point.Id.ToByteArray().ToByteString();
                     }
                 }
                 return default;

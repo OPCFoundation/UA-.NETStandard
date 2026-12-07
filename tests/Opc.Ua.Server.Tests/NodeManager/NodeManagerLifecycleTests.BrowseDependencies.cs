@@ -1050,7 +1050,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await AddPredefinedNodeAsync(target, cancellationToken).ConfigureAwait(false);
             }
 
-            public override async ValueTask<object?> GetManagerHandleAsync(
+            public override async ValueTask<NodeHandle?> GetManagerHandleAsync(
                 NodeId nodeId,
                 CancellationToken cancellationToken = default)
             {

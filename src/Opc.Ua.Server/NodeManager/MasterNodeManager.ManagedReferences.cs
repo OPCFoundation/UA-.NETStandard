@@ -85,14 +85,14 @@ namespace Opc.Ua.Server
                         bool retained = false;
                         try
                         {
-                            object? handle = await source.GetManagerHandleAsync(reference.SourceId, cancellationToken)
+                            NodeHandle? handle = await source.GetManagerHandleAsync(reference.SourceId, cancellationToken)
                                 .ConfigureAwait(false);
                             if (handle is null)
                             {
                                 continue;
                             }
                             found = true;
-                            if (handle is not NodeHandle { Validated: true, Node: { } node })
+                            if (handle is not { Validated: true, Node: { } node })
                             {
                                 opaque = true;
                                 break;
@@ -151,11 +151,11 @@ namespace Opc.Ua.Server
                             CreateReferenceAddition(reference), cancellationToken).ConfigureAwait(false);
                         if (IsCurrentLiveReferenceSource(source))
                         {
-                            object? current = await source.Owner.GetManagerHandleAsync(
+                            NodeHandle? current = await source.Owner.GetManagerHandleAsync(
                                 reference.SourceId, cancellationToken).ConfigureAwait(false);
                             if (IsCurrentLiveReferenceSource(source))
                             {
-                                if (current is not NodeHandle { Validated: true, Node: { } node } ||
+                                if (current is not { Validated: true, Node: { } node } ||
                                     !ReferenceEquals(node, source.Node))
                                 {
                                     throw new InvalidOperationException(
@@ -294,9 +294,9 @@ namespace Opc.Ua.Server
                 }
                 try
                 {
-                    object? current = await source.Owner.GetManagerHandleAsync(
+                    NodeHandle? current = await source.Owner.GetManagerHandleAsync(
                         reference.SourceId, CancellationToken.None).ConfigureAwait(false);
-                    if (current is not NodeHandle { Validated: true, Node: { } currentNode } ||
+                    if (current is not { Validated: true, Node: { } currentNode } ||
                         !ReferenceEquals(currentNode, source.Node) ||
                         HasReferenceContribution(reference) ||
                         ReplacementOwnsReference(owner, target, reference))
@@ -355,9 +355,9 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            object? current = await source.Owner.GetManagerHandleAsync(
+            NodeHandle? current = await source.Owner.GetManagerHandleAsync(
                 reference.SourceId, CancellationToken.None).ConfigureAwait(false);
-            if (current is not NodeHandle { Validated: true, Node: { } node } ||
+            if (current is not { Validated: true, Node: { } node } ||
                 !ReferenceEquals(node, source.Node))
             {
                 throw new InvalidOperationException(
@@ -477,7 +477,7 @@ namespace Opc.Ua.Server
             IAsyncNodeManager owner,
             NodeManagerGeneration generation,
             int slot,
-            object handle,
+            NodeHandle handle,
             NodeState node)
         {
             /// <summary>
@@ -498,7 +498,7 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets the source handle used for rollback.
             /// </summary>
-            public object Handle { get; } = handle;
+            public NodeHandle Handle { get; } = handle;
 
             /// <summary>
             /// Gets the physical source node.

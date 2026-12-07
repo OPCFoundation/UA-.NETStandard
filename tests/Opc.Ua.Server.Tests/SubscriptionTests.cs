@@ -12,6 +12,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -1693,7 +1694,7 @@ namespace Opc.Ua.Server.Tests
             using var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 10,
                 new ReadValueId
@@ -1728,22 +1729,8 @@ namespace Opc.Ua.Server.Tests
             var releaseTransfer = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             itemOwner
-                .Setup(nodeManager => nodeManager.TransferMonitoredItemsAsync(
-                    It.IsAny<OperationContext>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<IList<IMonitoredItem>>(),
-                    It.IsAny<IList<bool>>(),
-                    It.IsAny<IList<ServiceResult>>(),
-                    It.IsAny<MonitoredItemTransferOptions>(),
-                    It.IsAny<CancellationToken>()))
-                .Returns<
-                    OperationContext,
-                    bool,
-                    IList<IMonitoredItem>,
-                    IList<bool>,
-                    IList<ServiceResult>,
-                    MonitoredItemTransferOptions,
-                    CancellationToken>(async (_, sendInitialValues, monitoredItems, processedItems, errors, transferOptions, cancellationToken) =>
+                .SetupTransferMonitoredItems(
+                    async (_, sendInitialValues, monitoredItems, processedItems, errors, transferOptions, cancellationToken) =>
                     {
                         for (int ii = 0; ii < monitoredItems.Count; ii++)
                         {
@@ -1798,9 +1785,7 @@ namespace Opc.Ua.Server.Tests
                     nodeManager => nodeManager.TransferMonitoredItemsAsync(
                         It.IsAny<OperationContext>(),
                         true,
-                        It.IsAny<IList<IMonitoredItem>>(),
-                        It.IsAny<IList<bool>>(),
-                        It.IsAny<IList<ServiceResult>>(),
+                        It.IsAny<ReadOnlyMemory<MonitoredItemOperation>>(),
                         It.Is<MonitoredItemTransferOptions>(options => options.DeferInitialValues),
                         It.IsAny<CancellationToken>()),
                     Times.Once);
@@ -1863,7 +1848,7 @@ namespace Opc.Ua.Server.Tests
             using var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 11,
                 new ReadValueId
@@ -2033,7 +2018,7 @@ namespace Opc.Ua.Server.Tests
             using var monitoredItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 12,
                 new ReadValueId
@@ -2055,7 +2040,7 @@ namespace Opc.Ua.Server.Tests
             using var linkedItem = new DataChangeMonitoredItem(
                 m_serverMock.Object,
                 itemOwner.Object,
-                new object(),
+                new NodeHandle(),
                 subscription.Id,
                 id: 14,
                 new ReadValueId

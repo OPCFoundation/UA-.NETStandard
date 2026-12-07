@@ -157,7 +157,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Returns node handle and its node manager.
         /// </summary>
-        ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default);
+        ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Reads the history of a set of items.

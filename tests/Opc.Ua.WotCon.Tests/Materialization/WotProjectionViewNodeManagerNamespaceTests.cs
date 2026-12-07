@@ -35,7 +35,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             ushort viewNamespaceIndex = namespaces.GetIndexOrAppend(viewNamespaceUri);
             var master = new Mock<IMasterNodeManager>();
             master.Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>((null, null)));
+                .Returns(new ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)>((null, null)));
             master.Setup(value => value.RegisterNamespaceManager(viewNamespaceUri, It.IsAny<IAsyncNodeManager>()))
                 .Throws(new InvalidOperationException("Registration reached the master."));
             WotProjectionViewNodeManager manager = CreateManager(namespaces, master.Object);

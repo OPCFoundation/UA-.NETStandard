@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -210,7 +211,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var errors = new List<ServiceResult> { null! };
                 var filterErrors = new List<MonitoringFilterResult> { null! };
                 var items = new List<IMonitoredItem> { null! };
-                await CreateMonitoredItemsAsync(
+                await this.CreateMonitoredItemsAsync(
                     context, 1, 1000, TimestampsToReturn.Both, [request],
                     errors, filterErrors, items, false, m_ids).ConfigureAwait(false);
                 return (errors[0], items[0]);

@@ -145,7 +145,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Finds the actual initializer, not an adapter that exposes an optional callback.
+        /// Finds the manager's readiness initializer.
         /// </summary>
         internal static INodeManagerReadinessInitializer? FindInitializer(IAsyncNodeManager nodeManager)
         {

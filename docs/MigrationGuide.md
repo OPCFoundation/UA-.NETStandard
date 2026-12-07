@@ -159,6 +159,18 @@ uses the replacements:
   `TypeInfo`, and an `ExtensionObject` with a body but no type id, can no
   longer be built through the public API.
 
+### Node manager service contract
+
+Service dispatch routes each operation once to the node manager that owns it.
+The service methods of `IAsyncNodeManager` and `AsyncCustomNodeManager`
+(`ReadAsync`, `WriteAsync`, `CallAsync`, `HistoryReadAsync`,
+`HistoryUpdateAsync` and the monitored-item methods) receive only that
+manager's operations as `ReadOnlyMemory<…Operation>`, and the `Processed`
+claim flag and `ReadValueId.Handle` are removed from the request types.
+Node manager handles are typed as `NodeHandle` instead of `object`.
+Managers that only override per-node hooks usually need no change. See
+[Node managers in 2.1](migrate/2.1/node-managers.md).
+
 ### Kept for now
 
 These members stay `[Obsolete]` in 2.1 because the runtime or a protocol
@@ -468,7 +480,7 @@ failed to dispose. Restart the server process to clear it.
 
 | From | To | Where to read |
 | --- | --- | --- |
-| `2.0.x` | `2.1` | [§ above](#migrating-from-20-to-21) — includes [§ NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21): 36 lifecycle types are internal; `NodeManagerSlot` is the only registration handle. |
+| `2.0.x` | `2.1` | [§ above](#migrating-from-20-to-21) and [`migrate/2.1/`](migrate/2.1/README.md) — includes [§ NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21): 36 lifecycle types are internal; `NodeManagerSlot` is the only registration handle. The synchronous node manager API is removed, and node managers receive only their own routed operations (`ReadOnlyMemory<ReadOperation>` etc.) with typed `NodeHandle` handles; `Processed` is gone from the request types. |
 | `2.0.2` | `2.0.3` | [`migrate/2.0.3/`](migrate/2.0.3/README.md) — deprecations: `[Obsolete]` warnings (`UA0031`) point at the replacement APIs. The PubSub, WoT connectivity and Boiler sample factories are now asynchronous only, so direct `Create(...)` calls must move to `CreateAsync(...)`. |
 | `1.5.378` | `2.0.x` | [`migrate/2.0.x/`](migrate/2.0.x/README.md) — landing page and symptom-based thematic sub-doc index. The migration analyzer and the `opcua-v20-migration` skill use these documents. |
 | `1.05.377` | `1.05.378` | [2.0 guide on `release/2.0`](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md#migrating-from-105377-to-105378). |
