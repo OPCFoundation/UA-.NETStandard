@@ -187,7 +187,8 @@ namespace Opc.Ua.Server
                 m_maxContinuationPointsPerBrowse,
                 m_logger);
             m_referenceCleanup = new NodeManagerReferenceCleanup(
-                server, m_nodeManagers, m_serviceDispatch, m_dynamicMutationSemaphore);
+                server, m_nodeManagers, m_serviceDispatch,
+                new AddressSpaceMutationAdmission(m_dynamicMutationSemaphore));
         }
 
         /// <summary>

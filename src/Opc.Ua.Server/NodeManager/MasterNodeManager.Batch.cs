@@ -16,6 +16,36 @@ namespace Opc.Ua.Server
     public partial class MasterNodeManager : IDynamicNodeManagerBatchHost, INodeManagerReadImageSource
     {
         /// <summary>
+        /// Admits address-space mutations for collaborators while the semaphore stays private to the master.
+        /// </summary>
+        private sealed class AddressSpaceMutationAdmission : IAddressSpaceMutationAdmission
+        {
+            /// <summary>
+            /// Creates the admission over the master's private mutation semaphore.
+            /// </summary>
+            /// <param name="semaphore">The master's address-space mutation semaphore.</param>
+            internal AddressSpaceMutationAdmission(SemaphoreSlim semaphore)
+            {
+                m_semaphore = semaphore;
+            }
+
+            /// <inheritdoc/>
+            public async ValueTask WaitUntilIdleAsync(CancellationToken cancellationToken)
+            {
+                await m_semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+                m_semaphore.Release();
+            }
+
+            /// <inheritdoc/>
+            public IDisposable? TryAdmit(CancellationToken cancellationToken)
+            {
+                return m_semaphore.Wait(0, cancellationToken) ? new BatchAdmission(m_semaphore, null) : null;
+            }
+
+            private readonly SemaphoreSlim m_semaphore;
+        }
+
+        /// <summary>
         /// Holds host-private synchronization while exposing only lifecycle admission capabilities.
         /// </summary>
         private sealed class BatchAdmission : INodeManagerBatchAdmission

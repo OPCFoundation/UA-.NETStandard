@@ -16,7 +16,7 @@ namespace Opc.Ua.Server
     /// Cleanup is prepared against one serving image under a routing reservation, without invoking
     /// observers, and completed after the owner is withdrawn. A cleanup that could not complete is retained
     /// until its retired manager is reclaimed, so a retry replays exactly the same edits. The collaborator
-    /// resolves handles through service dispatch and waits on the master's address-space mutation semaphore,
+    /// resolves handles through service dispatch and waits for address-space mutation admission from the master,
     /// but holds no other lifecycle state.
     /// </remarks>
     internal sealed class NodeManagerReferenceCleanup
@@ -27,18 +27,18 @@ namespace Opc.Ua.Server
         /// <param name="server">The hosting server.</param>
         /// <param name="nodeManagers">The routing table owned by the master.</param>
         /// <param name="serviceDispatch">The dispatcher that resolves node handles.</param>
-        /// <param name="dynamicMutationSemaphore">The master's address-space mutation semaphore.</param>
+        /// <param name="mutationAdmission">Admits address-space mutations on behalf of the master.</param>
         public NodeManagerReferenceCleanup(
             IServerInternal server,
             NodeManagerRoutingTable nodeManagers,
             NodeManagerServiceDispatcher serviceDispatch,
-            SemaphoreSlim dynamicMutationSemaphore)
+            IAddressSpaceMutationAdmission mutationAdmission)
         {
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_nodeManagers = nodeManagers ?? throw new ArgumentNullException(nameof(nodeManagers));
             m_serviceDispatch = serviceDispatch ?? throw new ArgumentNullException(nameof(serviceDispatch));
-            m_dynamicMutationSemaphore = dynamicMutationSemaphore ??
-                throw new ArgumentNullException(nameof(dynamicMutationSemaphore));
+            m_mutationAdmission = mutationAdmission ??
+                throw new ArgumentNullException(nameof(mutationAdmission));
         }
 
         /// <summary>
@@ -111,8 +111,7 @@ namespace Opc.Ua.Server
             while (true)
             {
                 await ready.WaitAsync(cancellationToken).ConfigureAwait(false);
-                await m_dynamicMutationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-                m_dynamicMutationSemaphore.Release();
+                await m_mutationAdmission.WaitUntilIdleAsync(cancellationToken).ConfigureAwait(false);
                 (DestroyedReferenceCleanupPlan? plan, ready) = await TryPrepareDestroyedReferenceCleanupAsync(
                     references, cancellationToken).ConfigureAwait(false);
                 if (plan is not null)
@@ -143,7 +142,7 @@ namespace Opc.Ua.Server
             var external = new List<(IAsyncNodeManager Owner, NodeHandle Handle, LocalReference Reference)>();
             var inherited = new List<(IAsyncNodeManager Owner, LocalReference Reference)>();
             bool transferred = false;
-            bool mutationHeld = false;
+            IDisposable? mutation = null;
             try
             {
                 foreach (LocalReference reference in references)
@@ -243,11 +242,11 @@ namespace Opc.Ua.Server
                 }
                 if (removals.Count != 0 || external.Count != 0 || inherited.Count != 0)
                 {
-                    if (!await m_dynamicMutationSemaphore.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+                    mutation = m_mutationAdmission.TryAdmit(cancellationToken);
+                    if (mutation is null)
                     {
                         return (null, Task.CompletedTask);
                     }
-                    mutationHeld = true;
                     using NodeManagerRoutingTable.PreparedRoutes reservation = m_nodeManagers.PrepareBatch(
                         [], [], static _ => [], m_server.TypeTree, view.Factory);
                     if (!reservation.TryReserve(out Task ready))
@@ -293,10 +292,7 @@ namespace Opc.Ua.Server
                 {
                     update.Dispose();
                 }
-                if (mutationHeld)
-                {
-                    m_dynamicMutationSemaphore.Release();
-                }
+                mutation?.Dispose();
                 if (!transferred)
                 {
                     foreach ((GenerationGate gate, int slot) in admissions)
@@ -400,6 +396,6 @@ namespace Opc.Ua.Server
         private readonly IServerInternal m_server;
         private readonly NodeManagerRoutingTable m_nodeManagers;
         private readonly NodeManagerServiceDispatcher m_serviceDispatch;
-        private readonly SemaphoreSlim m_dynamicMutationSemaphore;
+        private readonly IAddressSpaceMutationAdmission m_mutationAdmission;
     }
 }
