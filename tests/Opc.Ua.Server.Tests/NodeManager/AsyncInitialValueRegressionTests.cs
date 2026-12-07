@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -79,7 +80,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
                 BaseDataVariableState probeNode = await AddVariableAsync(manager, "RegistryProbe").ConfigureAwait(false);
-                using MonitoredItem item = await CreateItemAsync(manager, node, mode: MonitoringMode.Disabled)
+                using var item = await CreateItemAsync(manager, node, mode: MonitoringMode.Disabled)
                     .ConfigureAwait(false);
                 AttachSession(item);
                 int reads = 0;
@@ -122,7 +123,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
                 BaseDataVariableState probeNode = await AddVariableAsync(manager, "RegistryProbe").ConfigureAwait(false);
                 node.OnReadValueAsync = (_, _, _, _, _) => new ValueTask<AttributeReadResult>(CurrentValue(1));
-                using MonitoredItem item = await CreateItemAsync(manager, node).ConfigureAwait(false);
+                using var item = await CreateItemAsync(manager, node).ConfigureAwait(false);
                 AttachSession(item);
                 var lifecycle = (INodeManagerMonitoredItemSource)manager;
                 Assert.That((await lifecycle.ReleaseSourceAsync(item).ConfigureAwait(false)).StatusCode,
@@ -172,7 +173,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 BaseDataVariableState node = await AddVariableAsync(manager).ConfigureAwait(false);
                 node.OnReadValueAsync = (_, _, _, _, _) => new ValueTask<AttributeReadResult>(CurrentValue(1));
-                using MonitoredItem item = await CreateItemAsync(manager, node).ConfigureAwait(false);
+                using var item = await CreateItemAsync(manager, node).ConfigureAwait(false);
                 AttachSession(item);
                 var lifecycle = (INodeManagerMonitoredItemSource)manager;
                 Assert.That((await lifecycle.ReleaseSourceAsync(item).ConfigureAwait(false)).StatusCode,
@@ -258,7 +259,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             finally
             {
                 release.TrySetResult(true);
-                using MonitoredItem item = await create.ConfigureAwait(false);
+                using var item = await create.ConfigureAwait(false);
                 if (disposal != null)
                 {
                     await disposal.ConfigureAwait(false);
@@ -341,7 +342,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             finally
             {
                 release.TrySetResult(true);
-                using MonitoredItem item = await create.ConfigureAwait(false);
+                using var item = await create.ConfigureAwait(false);
                 if (mutation != null)
                 {
                     await mutation.ConfigureAwait(false);
@@ -373,7 +374,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 cancellation.Cancel();
                 try
                 {
-                    using MonitoredItem item = await create.ConfigureAwait(false);
+                    using var item = await create.ConfigureAwait(false);
                     Assert.Fail("Initial provider cancellation must propagate.");
                 }
                 catch (OperationCanceledException error)
@@ -523,7 +524,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 item.SetupResendDataTrigger();
             }
-            item.Publish(context, notifications, new Queue<DiagnosticInfo>(), 100, NullLogger.Instance);
+            item.AsData().Publish(context, notifications, new Queue<DiagnosticInfo>(), 100, NullLogger.Instance);
             return notifications;
         }
     }

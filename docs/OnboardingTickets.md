@@ -73,10 +73,8 @@ trusting its root CA is sufficient only for tickets supplied out of band.
 The handlers pass request cancellation to the validator and `ITicketStore`,
 retain validated ticket metadata, and return a status for each input.
 An invalid ticket returns `BadTicketInvalid` without entering the store.
-The obsolete binding overload without a validator returns
-`BadConfigurationError` for registration; it does not accept unverified
-tickets. Removing a stored ticket does not revoke a device that was
-already accepted.
+`BindToTicketStore` requires a validator. Removing a stored ticket does not
+revoke a device that was already accepted.
 
 ## Persist tickets
 
@@ -164,9 +162,7 @@ The writer and default reader share limits of 64 signatures, 16 certificates
 per signing chain, and 1,048,576 characters per encoded ticket. Appending a
 signature that would exceed either envelope limit returns `BadTicketInvalid`.
 
-The obsolete `OnboardingClient` byte-input overloads decode UTF-8 before
-dispatching String inputs. Invalid UTF-8 is rejected locally; the wire
-representation is never changed back to ByteString.
+Pass encoded tickets to `OnboardingClient` as `ArrayOf<string>`.
 See the runnable
 [`samples/Gds` onboarding demo](../samples/Gds/README.md) for a secure
 registrar/client round trip.

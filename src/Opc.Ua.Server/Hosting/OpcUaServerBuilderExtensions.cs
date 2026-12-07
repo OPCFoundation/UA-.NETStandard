@@ -1663,8 +1663,8 @@ namespace Microsoft.Extensions.DependencyInjection
             // must therefore NOT be a shared singleton: two servers created
             // from the same container (e.g. via IOpcUaServerFactory) would
             // otherwise corrupt each other's transactions. It is deliberately
-            // left unregistered so each server's ConfigurationNodeManager owns
-            // its own instance (see ConfigurationNodeManager's coordinator
+            // left unregistered so each server's ServerConfigurationService owns
+            // its own instance (see ServerConfigurationService's coordinator
             // fallback). A host that wants to observe or replace it can still
             // register a custom IPushConfigurationTransactionCoordinator, which
             // DependencyInjectionStandardServer honors as-is.
@@ -2417,23 +2417,6 @@ namespace Microsoft.Extensions.DependencyInjection
             public IOpcUaServerBuilder AddNodeManager(string namespaceUri, Action<INodeManagerBuilder> build)
             {
                 return RegisterFluentNodeManager(this, namespaceUri, build);
-            }
-
-#if NET5_0_OR_GREATER
-            [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory,
-                DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-                UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-            [Obsolete(SyncNodeManagerDeprecation.SyncNodeManagerFactory)]
-#endif
-            public IOpcUaServerBuilder AddSyncNodeManager<
-                [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TFactory>()
-                where TFactory : class, INodeManagerFactory
-            {
-                Services.AddSingleton<TFactory>();
-                Services.AddSingleton(sp => new OpcUaServerNodeManagerRegistration(
-                    sp.GetRequiredService<TFactory>()));
-                return this;
             }
         }
 

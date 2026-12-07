@@ -49,8 +49,7 @@ namespace Opc.Ua.Client
             public bool KeepAliveStopped => m_session.KeepAliveStopped;
 
             /// <inheritdoc/>
-            public bool HasAcknowledgementPolicy =>
-                m_session.m_PublishSequenceNumbersToAcknowledge != null;
+            public bool HasAcknowledgementPolicy => false;
 
             /// <inheritdoc/>
             public SessionAcknowledgements? Acknowledgements => m_session.Acknowledgements;
@@ -250,42 +249,7 @@ namespace Opc.Ua.Client
                     List<SubscriptionAcknowledgement>
                         currentAcknowledgements)
             {
-                PublishSequenceNumbersToAcknowledgeEventHandler?
-                    callback =
-                        m_session
-                            .m_PublishSequenceNumbersToAcknowledge;
-
-                List<SubscriptionAcknowledgement>?
-                    acknowledgementsToSend = null;
-
-                if (callback != null)
-                {
-                    // A handler can move entries and then throw; restore the original set
-                    // so falling back to sending all acknowledgements loses none of them.
-                    var snapshot = new List<SubscriptionAcknowledgement>(
-                        currentAcknowledgements);
-                    try
-                    {
-                        var deferred =
-                            new List<SubscriptionAcknowledgement>();
-                        callback(
-                            m_session,
-                            new PublishSequenceNumbersToAcknowledgeEventArgs(
-                                currentAcknowledgements,
-                                deferred));
-                        acknowledgementsToSend =
-                            currentAcknowledgements;
-                        return (acknowledgementsToSend, deferred);
-                    }
-                    catch (Exception e)
-                    {
-                        m_session.m_logger.PublishSequenceNumbersToAcknowledgeHandlerError(e);
-                        currentAcknowledgements.Clear();
-                        currentAcknowledgements.AddRange(snapshot);
-                    }
-                }
-
-                // No callback or callback threw — send all acks.
+                // The session has no acknowledgement deferral policy: send all acks.
                 return (currentAcknowledgements, []);
             }
 
@@ -406,12 +370,6 @@ namespace Opc.Ua.Client
         [LoggerMessage(EventId = ClientEventIds.Session + 69, Level = LogLevel.Error,
             Message = "Session: Unexpected error invoking PublishErrorCallback.")]
         public static partial void SessionUnexpectedErrorInvokingPublishErrorCallback(
-            this ILogger logger,
-            Exception? exception);
-
-        [LoggerMessage(EventId = ClientEventIds.Session + 70, Level = LogLevel.Error,
-            Message = "Session: Unexpected error invoking PublishSequenceNumbersToAcknowledgeEventArgs.")]
-        public static partial void PublishSequenceNumbersToAcknowledgeHandlerError(
             this ILogger logger,
             Exception? exception);
 

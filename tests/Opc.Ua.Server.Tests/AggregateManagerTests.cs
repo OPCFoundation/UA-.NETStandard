@@ -19,20 +19,20 @@ namespace Opc.Ua.Server.Tests
     {
         private ITelemetryContext m_telemetry;
         private Mock<IServerInternal> m_server;
-        private Mock<IDiagnosticsNodeManager> m_diagnostics;
+        private Mock<IServerCapabilitiesRegistry> m_capabilities;
 
         [SetUp]
         public void SetUp()
         {
             m_telemetry = NUnitTelemetryContext.Create();
-            m_diagnostics = new Mock<IDiagnosticsNodeManager>();
-            m_diagnostics
+            m_capabilities = new Mock<IServerCapabilitiesRegistry>();
+            m_capabilities
                 .Setup(d => d.AddAggregateFunctionAsync(
                     It.IsAny<NodeId>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
             m_server = new Mock<IServerInternal>();
             m_server.SetupGet(s => s.Telemetry).Returns(m_telemetry);
-            m_server.SetupGet(s => s.DiagnosticsNodeManager).Returns(m_diagnostics.Object);
+            m_server.SetupGet(s => s.Capabilities).Returns(m_capabilities.Object);
         }
 
         private AggregateManager CreateManager()
@@ -162,7 +162,7 @@ namespace Opc.Ua.Server.Tests
                 configuration)!;
 
             Assert.That(calculator, Is.Not.Null);
-            m_diagnostics.Verify(
+            m_capabilities.Verify(
                 d => d.AddAggregateFunctionAsync(aggregateId, "Average", true, It.IsAny<CancellationToken>()),
                 Times.Once);
         }

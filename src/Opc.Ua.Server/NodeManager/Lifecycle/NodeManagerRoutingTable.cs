@@ -415,25 +415,20 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Stops routing a namespace index to a NodeManager. The NodeManager may be identified by
-        /// its async form or by the synchronous NodeManager an adapter wraps.
+        /// Stops routing a namespace index to a NodeManager.
         /// </summary>
         /// <param name="namespaceIndex">The namespace index to stop routing.</param>
-        /// <param name="asyncNodeManager">The async NodeManager, if known.</param>
-        /// <param name="nodeManager">The synchronous NodeManager, if known.</param>
+        /// <param name="nodeManager">The NodeManager.</param>
         /// <returns><c>true</c> if a route was removed.</returns>
         public bool UnregisterNamespace(
             int namespaceIndex,
-            IAsyncNodeManager? asyncNodeManager,
-#pragma warning disable CS0618, UA0031 // Unregistration still accepts the legacy node manager identity.
-            INodeManager? nodeManager)
-#pragma warning restore CS0618, UA0031
+            IAsyncNodeManager nodeManager)
         {
             lock (m_lock)
             {
                 EnsureMutable();
                 RoutingSnapshot? next = PrepareNamespaceUnregistration(
-                    m_snapshot, namespaceIndex, asyncNodeManager, nodeManager);
+                    m_snapshot, namespaceIndex, nodeManager);
                 if (next is null)
                 {
                     return false;
@@ -473,34 +468,20 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Prepares an alias removal without modifying its source routing image.
         /// </summary>
-#pragma warning disable CS0618, UA0031 // Preserve identity-based unregistration for legacy synchronous callers.
-        // TODO: Remove the synchronous identity parameter when that overload is removed.
         private static RoutingSnapshot? PrepareNamespaceUnregistration(
             RoutingSnapshot snapshot,
             int namespaceIndex,
-            IAsyncNodeManager? asyncNodeManager,
-            INodeManager? nodeManager)
-#pragma warning restore CS0618, UA0031
+            IAsyncNodeManager nodeManager)
         {
             if (!snapshot.Routes.TryGetValue(namespaceIndex, out RoutingOwner[]? existing))
             {
                 return null;
             }
-            RoutingOwner[] updated;
-            if (asyncNodeManager is not null)
+            if (!RoutingSnapshot.TryResolve(existing, nodeManager, out RoutingOwner? owner))
             {
-                if (!RoutingSnapshot.TryResolve(existing, asyncNodeManager, out RoutingOwner? owner))
-                {
-                    return null;
-                }
-                updated = Without(existing, owner!.Generation);
+                return null;
             }
-            else
-            {
-                updated = [.. existing.Where(owner =>
-                    owner.Manager.SyncNodeManager is not { } syncNodeManager ||
-                    !ReferenceEquals(syncNodeManager, nodeManager))];
-            }
+            RoutingOwner[] updated = Without(existing, owner!.Generation);
             if (updated.Length == existing.Length)
             {
                 return null;
@@ -1111,13 +1092,10 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
-            /// Finds the registered owner for an exact manager or a transparent stack adapter.
+            /// Finds the registered owner for an exact manager.
             /// </summary>
-            /// <param name="nodeManager">The manager or standard adapter to resolve.</param>
+            /// <param name="nodeManager">The manager to resolve.</param>
             /// <returns>The exact registered owner, or null when it is absent.</returns>
-            /// <exception cref="InvalidOperationException">
-            /// A standard adapter matches more than one registered owner by generation identity.
-            /// </exception>
             internal IAsyncNodeManager? FindRegisteredOwner(IAsyncNodeManager nodeManager)
             {
                 foreach (RoutingOwner owner in Owners)
@@ -1127,24 +1105,7 @@ namespace Opc.Ua.Server
                         return owner.Manager;
                     }
                 }
-
-                IAsyncNodeManager key = GetGenerationIdentity(nodeManager);
-                bool adapter = IsStandardAdapter(nodeManager);
-                RoutingOwner? match = null;
-                foreach (RoutingOwner owner in Owners)
-                {
-                    if ((!adapter && !IsStandardAdapter(owner.Manager)) || !ReferenceEquals(owner.LookupKey, key))
-                    {
-                        continue;
-                    }
-                    if (match is not null)
-                    {
-                        throw new InvalidOperationException(
-                            "A standard adapter matches more than one registered NodeManager.");
-                    }
-                    match = owner;
-                }
-                return match?.Manager;
+                return null;
             }
 
             /// <summary>
@@ -1198,41 +1159,7 @@ namespace Opc.Ua.Server
                         return false;
                     }
                 }
-                bool adapter = IsStandardAdapter(nodeManager);
-                IAsyncNodeManager key = GetGenerationIdentity(nodeManager);
-                IAsyncNodeManager sourceResource = GetIdentity(nodeManager);
-                if (adapter &&
-                    ReferenceEquals(key, GetGenerationIdentity(sourceResource)) &&
-                    resources.TryGetValue(sourceResource, out NodeManagerGeneration? shared) &&
-                    shared is null)
-                {
-                    return false;
-                }
-                if (adapter)
-                {
-                    foreach (RoutingOwner owner in Owners)
-                    {
-                        if ((includeHidden || !IsHidden(owner.Generation)) &&
-                            ReferenceEquals(owner.LookupKey, key))
-                        {
-                            if (generation is not null && !ReferenceEquals(generation, owner.Generation))
-                            {
-                                generation = null;
-                                return false;
-                            }
-                            generation = owner.Generation;
-                        }
-                    }
-                    if (generation is not null)
-                    {
-                        return true;
-                    }
-                }
-                if (!ReferenceEquals(key, GetGenerationIdentity(sourceResource)))
-                {
-                    return false;
-                }
-                return resources.TryGetValue(sourceResource, out generation) && generation is not null;
+                return resources.TryGetValue(nodeManager, out generation) && generation is not null;
             }
 
             /// <summary>
@@ -1876,7 +1803,7 @@ namespace Opc.Ua.Server
                     }
                     RoutingSnapshot? serving = register
                         ? m_owner.PrepareNamespaceRegistration(m_previous, namespaceIndex, nodeManager, visible)
-                        : PrepareNamespaceUnregistration(m_previous, namespaceIndex, nodeManager, null);
+                        : PrepareNamespaceUnregistration(m_previous, namespaceIndex, nodeManager);
                     if (serving is null)
                     {
                         return false;
@@ -1886,7 +1813,7 @@ namespace Opc.Ua.Server
                     {
                         successor = (register
                             ? m_owner.PrepareNamespaceRegistration(m_next, namespaceIndex, nodeManager, visible)
-                            : PrepareNamespaceUnregistration(m_next, namespaceIndex, nodeManager, null)) ??
+                            : PrepareNamespaceUnregistration(m_next, namespaceIndex, nodeManager)) ??
                             throw new InvalidOperationException("The reserved namespace routes are inconsistent.");
                     }
                     catch

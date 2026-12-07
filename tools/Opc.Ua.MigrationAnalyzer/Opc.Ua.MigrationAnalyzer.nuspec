@@ -3,7 +3,7 @@
   <metadata minClientVersion="2.12">
     <id>OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer</id>
     <version>$version$</version>
-    <title>OPC UA .NET Standard 1.5.378 to 2.0 migration analyzers, code fixers, and compatibility shim</title>
+    <title>OPC UA .NET Standard 2.0 to 2.1 migration analyzers and code fixers</title>
     <authors>OPC Foundation</authors>
     <owners>OPC Foundation</owners>
     <requireLicenseAcceptance>true</requireLicenseAcceptance>
@@ -11,39 +11,17 @@
     <projectUrl>https://github.com/OPCFoundation/UA-.NETStandard</projectUrl>
     <icon>images/logo.jpg</icon>
     <readme>NugetREADME.md</readme>
-    <description>26 OPC UA analyzers (through UA0030, with gaps), code fixes, and a 1.5.378 API shim.</description>
+    <description>OPC UA migration analyzers and code fixes for moving from 2.0 to 2.1. The 1.5.378 to 2.0 analyzers and shim ship in the 2.0.x versions of this package.</description>
     <copyright>Copyright (c) 2005-2026, OPC Federation AISBL</copyright>
-    <tags>OPCFoundation OPC UA analyzer codefix roslyn migration shim</tags>
+    <tags>OPCFoundation OPC UA analyzer codefix roslyn migration</tags>
     <developmentDependency>true</developmentDependency>
     <repository type="git" url="https://github.com/OPCFoundation/UA-.NETStandard" />
-    <dependencies>
-      <group targetFramework="net48">
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Client" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Configuration" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Gds.Client" version="$version$" />
-      </group>
-      <group targetFramework="net10.0">
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Core.Types" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Client" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Configuration" version="$version$" />
-        <dependency id="OPCFoundation.NetStandard.Opc.Ua.Gds.Client" version="$version$" />
-      </group>
-    </dependencies>
   </metadata>
   <files>
     <file src="$analyzerDllVS2026$" target="analyzers\dotnet\$roslynFolderVS2026$\cs\Opc.Ua.MigrationAnalyzer.dll" />
     <file src="$codeFixesDllVS2026$" target="analyzers\dotnet\$roslynFolderVS2026$\cs\Opc.Ua.MigrationAnalyzer.CodeFixer.dll" />
-    <file src="$generatorDllVS2026$" target="analyzers\dotnet\$roslynFolderVS2026$\cs\Opc.Ua.MigrationAnalyzer.Generator.dll" />
     <file src="$analyzerDllVS2022$" target="analyzers\dotnet\$roslynFolderVS2022$\cs\Opc.Ua.MigrationAnalyzer.dll" />
     <file src="$codeFixesDllVS2022$" target="analyzers\dotnet\$roslynFolderVS2022$\cs\Opc.Ua.MigrationAnalyzer.CodeFixer.dll" />
-    <file src="$generatorDllVS2022$" target="analyzers\dotnet\$roslynFolderVS2022$\cs\Opc.Ua.MigrationAnalyzer.Generator.dll" />
-    <file src="$shimBin$\net48\Opc.Ua.MigrationAnalyzer.Core.dll" target="lib\net48\Opc.Ua.MigrationAnalyzer.Core.dll" />
-    <file src="$shimBin$\net10.0\Opc.Ua.MigrationAnalyzer.Core.dll" target="lib\net10.0\Opc.Ua.MigrationAnalyzer.Core.dll" />
     <file src="$propsFile$" target="build\OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer.props" />
     <file src="$repoRoot$\nuget\logo.jpg" target="images\logo.jpg" />
     <file src="$readme$" target="NugetREADME.md" />

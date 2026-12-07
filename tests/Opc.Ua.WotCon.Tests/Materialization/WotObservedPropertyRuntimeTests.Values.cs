@@ -50,10 +50,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             channels.SetChannel(observe, channel);
             await WithProjectionAsync([observe], channels, async (session, _) =>
             {
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingEnabled = true,
-                    PublishingInterval = 50
+                    PublishingInterval = 50,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 MonitoredItem whole = CreateItem(session, subscription);
                 MonitoredItem slice = CreateItem(session, subscription);
@@ -160,10 +163,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 channels, options: new WotProjectionBindingRuntimeOptions { MaxQueuedPropertyValues = 1 });
             await WithProjectionAsync([observe], channels, async (session, _) =>
             {
-                using var subscription = new Subscription(session.DefaultSubscription)
+                using var subscription = new Subscription(session.MessageContext.Telemetry)
                 {
                     PublishingEnabled = true,
-                    PublishingInterval = 50
+                    PublishingInterval = 50,
+                    KeepAliveCount = 10,
+                    LifetimeCount = 1000,
+                    Priority = 255
                 };
                 MonitoredItem item = CreateItem(session, subscription);
                 ChannelReader<DataValue> values = Watch(item);

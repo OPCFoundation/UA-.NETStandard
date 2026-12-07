@@ -16,7 +16,7 @@ namespace Opc.Ua.Server.Tests
     /// generated private key rather than merely validated for length.
     /// </summary>
     [TestFixture]
-    [Category("ConfigurationNodeManager")]
+    [Category("ServerConfigurationService")]
     [Parallelizable(ParallelScope.All)]
     public class AdditionalEntropyCertificateKeyGeneratorTests
     {

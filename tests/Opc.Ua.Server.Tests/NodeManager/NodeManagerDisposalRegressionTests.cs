@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -184,27 +185,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task DisposalWaitsForAdmittedDiagnosticsRestorationAsync()
         {
             IServerInternal server = NewServer();
-            var manager = new BlockingDiagnosticsNodeManager(
+            var manager = new BlockingServerNodeManager(
                 server, new ApplicationConfiguration { ServerConfiguration = new() });
             Task? enable = null;
             Task? disposal = null;
             try
             {
-                await manager.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
+                await manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, false).ConfigureAwait(false);
 
                 static ServiceResult UpdateCallback(ISystemContext context, NodeState node, ref Variant value)
                 {
                     return ServiceResult.Good;
                 }
 
-                _ = await manager.CreateSessionDiagnosticsAsync(
+                _ = await manager.Diagnostics.CreateSessionDiagnosticsAsync(
                     manager.SystemContext,
                     new SessionDiagnosticsDataType { SessionName = "Shutdown" },
                     UpdateCallback,
                     new SessionSecurityDiagnosticsDataType(),
                     UpdateCallback).ConfigureAwait(false);
 
-                enable = manager.SetDiagnosticsEnabledAsync(manager.SystemContext, true).AsTask();
+                enable = manager.Diagnostics.SetDiagnosticsEnabledAsync(manager.SystemContext, true).AsTask();
                 await manager.RestorationEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 disposal = DisposeAsync(manager);
                 Assert.That(disposal.IsCompleted, Is.False);
@@ -231,13 +232,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             IServerInternal server = NewServer();
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager()).Returns(Mock.Of<IConfigurationNodeManager>());
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(Mock.Of<ICoreNodeManager>());
+            factory.Setup(value => value.CreateServerNodeManager()).Returns(Mock.Of<IServerNodeManager>());
             Mock.Get(server).SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var child = new BlockingNodeManager(server);
             var master = new MasterNodeManager(server,
                 new ApplicationConfiguration { ServerConfiguration = new() },
-                null, new IAsyncNodeManager[] { child });
+                new IAsyncNodeManager[] { child });
             Task operation = WriteAsync(child, CancellationToken.None);
             Task? disposal = null;
             try
@@ -282,14 +282,20 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Write, RequestLifetime.None);
-            return manager.WriteAsync(context, [
-                new WriteValue
-                {
-                    NodeId = new NodeId(1u, 1),
-                    AttributeId = Attributes.Value,
-                    Value = new DataValue(new Variant(1))
-                }
-            ], new List<ServiceResult> { ServiceResult.Good }, ct).AsTask();
+
+            // an unresolved handle is validated by the node manager while the write is admitted.
+            WriteOperation[] operations = NodeManagerOperations.CreateWrite(
+                [
+                    new WriteValue
+                    {
+                        NodeId = new NodeId(1u, 1),
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(new Variant(1))
+                    }
+                ],
+                [new NodeHandle { NodeId = new NodeId(1u, 1) }],
+                out _);
+            return manager.WriteAsync(context, operations, ct).AsTask();
         }
 
         /// <summary>
@@ -336,13 +342,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public int RetainedNodes => PredefinedNodes.Count;
 
             /// <summary>
-            /// Gets the signal raised when a write enters the blocking handle lookup.
+            /// Gets the signal raised when a write enters the blocking node validation.
             /// </summary>
             public TaskCompletionSource<bool> Entered { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             /// <summary>
-            /// Gets the gate allowing the admitted handle lookup to finish.
+            /// Gets the gate allowing the admitted node validation to finish.
             /// </summary>
             public TaskCompletionSource<bool> Release { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -399,11 +405,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Pauses handle resolution until released or cancelled, keeping the write admitted for the lifetime test.
+            /// Pauses node validation until released or cancelled, keeping the write admitted for the lifetime test.
             /// </summary>
-            protected override async ValueTask<NodeHandle> GetManagerHandleAsync(
+            protected override async ValueTask<NodeState> ValidateNodeAsync(
                 ServerSystemContext context,
-                NodeId nodeId,
+                NodeHandle handle,
                 IDictionary<NodeId, NodeState> cache,
                 CancellationToken cancellationToken = default)
             {
@@ -460,14 +466,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Pauses restoration of a session diagnostics node during a diagnostics transition.
         /// </summary>
-        private sealed class BlockingDiagnosticsNodeManager : DiagnosticsNodeManager
+        private sealed class BlockingServerNodeManager : ServerNodeManager
         {
             /// <summary>
-            /// Initializes a diagnostics manager that can pause restoration.
+            /// Initializes a server node manager that can pause diagnostics restoration.
             /// </summary>
             /// <param name="server">The internal server.</param>
             /// <param name="configuration">The application configuration.</param>
-            public BlockingDiagnosticsNodeManager(
+            public BlockingServerNodeManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration)
                 : base(server, configuration)

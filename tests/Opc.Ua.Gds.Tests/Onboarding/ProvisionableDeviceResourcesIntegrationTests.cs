@@ -365,15 +365,19 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     runtime => runtime.RequestTicketsAsync(It.IsAny<CancellationToken>()), Times.Once);
 
                 Assert.That(
-                    added.Registrations[0].TryGetRegistration(out NodeManagerRegistration? original), Is.True);
+                    slot1.TryGetCurrent(out NodeManagerSlotSnapshot original), Is.True);
                 var replacementFactory = new ProvisionableDeviceNodeManagerFactory(runtime1.Object);
+                Assert.That(
+                    replacementFactory.QueueReplacement(
+                        Mock.Of<INodeManagerLifecycle>(), original, cancellationToken),
+                    Is.EqualTo(StatusCodes.BadNotSupported));
                 long originalRevision = server.NodeManagerLifecycle.Revision;
                 Assert.That(
-                    replacementFactory.QueueReplacement(server.NodeManagerLifecycle, original!, cancellationToken),
+                    replacementFactory.QueueReplacement(server.NodeManagerLifecycle, original, cancellationToken),
                     Is.EqualTo(StatusCodes.Good));
                 while (server.NodeManagerLifecycle.Revision == originalRevision ||
                     !slot1.TryGetCurrent(out NodeManagerSlotSnapshot replacement) ||
-                    replacement.Generation == original!.Generation)
+                    replacement.Generation == original.Generation)
                 {
                     await Task.Delay(10, cancellationToken).ConfigureAwait(false);
                 }
@@ -446,7 +450,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 await AssertResourcesBindingAsync(
                     server, requestHeader, secureChannelContext, expectedPresent: false, cancellationToken)
                     .ConfigureAwait(false);
-                NodeState resourcesNode = server.CurrentInstance.DiagnosticsNodeManager
+                NodeState resourcesNode = server.CurrentInstance.ServerNodeManager
                     .FindPredefinedNode<NodeState>(Ua.ObjectIds.Resources) ??
                     throw new AssertionException("The standard Resources node must remain available.");
                 Assert.That(
@@ -690,7 +694,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 var methodId = new NodeId(29880u);
                 (_, IAsyncNodeManager? fallbackOwner) = await server.CurrentInstance.NodeManager
                     .GetManagerHandleAsync(singletonId, cancellationToken).ConfigureAwait(false);
-                Assert.That(fallbackOwner, Is.TypeOf<ReferenceServerConfigurationNodeManager>());
+                Assert.That(fallbackOwner, Is.TypeOf<ReferenceServerSystemNodeManager>());
                 DataValue fallbackRead = await ReadSingletonAsync(
                     server, requestHeader, secureChannelContext, cancellationToken).ConfigureAwait(false);
                 CallMethodResult fallbackCall = await RequestTicketsAsync(
@@ -724,7 +728,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(removed.CleanupFailure, Is.Null);
                 Assert.That(pinnedCall.IsCompleted, Is.False);
                 Assert.That(removed.Retired.IsCompleted, Is.False);
-                NodeState resources = server.CurrentInstance.DiagnosticsNodeManager
+                NodeState resources = server.CurrentInstance.ServerNodeManager
                     .FindPredefinedNode<NodeState>(Ua.ObjectIds.Resources) ??
                     throw new AssertionException("The standard Resources node must remain available.");
                 Assert.That(resources.ReferenceExists(

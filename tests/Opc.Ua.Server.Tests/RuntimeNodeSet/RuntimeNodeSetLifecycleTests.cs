@@ -601,7 +601,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                 trackedReferences[rootNodeId][0].TargetId,
                 Is.EqualTo(new ExpandedNodeId(ObjectIds.Server)));
 
-            object? sourceHandle = await runtimeManager
+            NodeHandle? sourceHandle = await runtimeManager
                 .GetManagerHandleAsync(rootNodeId)
                 .ConfigureAwait(false);
             Assert.That(sourceHandle, Is.Not.Null);

@@ -79,8 +79,7 @@ across industrial control, manufacturing, energy, and IoT systems.
   LLMs / Copilot can drive an OPC UA client.
 
 For the full feature breakdown see
-**[OPC UA Profiles and Facets](docs/Profiles.md)** and the
-**[What's New in 2.0](docs/WhatsNewIn2.0.md)** tour.
+**[OPC UA Profiles and Facets](docs/Profiles.md)**.
 
 ## 🚀 Getting started
 
@@ -162,21 +161,25 @@ the companion
   provide GDS/credential issuance, roles/users, files, alarms, history, schemas,
   and host-authorized PubSub and live WoT execution.
 
-## 🔧 Migrating from 1.5.378 to 2.0
+## 🔧 Migrating to 2.1
 
-The 2.0 release introduces breaking API changes, and comes with a full
-[prescriptive migration guide](docs/MigrationGuide.md) that links to
-[per-area documentation](docs/migrate/2.0.x/README.md) for the migration
-sub-topics.
+Coming from 2.0? Update to the latest 2.0.x release, fix its `[Obsolete]`
+warnings, then follow the [Migration Guide](docs/MigrationGuide.md), which
+covers the changes from 2.0 to 2.1. The complete 2.0 migration notes stay on
+the [`release/2.0`](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md) branch.
 
-Most of the mechanical migration work is automated:
+Coming from 1.5.378? Migrate to 2.0 first with the
+[per-area 2.0 migration documents](docs/migrate/2.0.x/README.md). Most of
+the mechanical work is automated:
 
-- **`OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` NuGet** —
-  install it in your project to get 26 analyzer rules through `UA0030`
-  (excluding `UA0013`, `UA0016`, `UA0017`, and the shim-only `UA0029`) plus
-  one-click code fixes for the patterns in the guide. Setup steps
-  are in the package's
-  [NugetREADME.md](tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md).
+- **`OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` NuGet, version
+  2.0.x** — install it in your project to get 26 analyzer rules through
+  `UA0030` (excluding `UA0013`, `UA0016`, `UA0017`, and the shim-only
+  `UA0029`) plus one-click code fixes for the patterns in the guide. Setup
+  steps are in the 2.0 package's
+  [NugetREADME.md](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/tools/Opc.Ua.MigrationAnalyzer/NugetREADME.md).
+  The 1.5.378 rules, code fixes, generator and shim are not part of the
+  2.1 package.
 - **Migration agent skill** — the
   [`opcua-v20-migration`](.agents/skills/opcua-v20-migration/SKILL.md)
   skill walks Copilot / Claude / any coding agent through installing
@@ -217,13 +220,13 @@ vulnerabilities via the process documented in
   one-line description.
 - [ISA-95 Job Control](docs/ISA95.md#server-independent-job-control) — reuse orders, responses,
   conversions, and lifecycle rules without hosting an OPC UA server.
-- [What's New in 2.0](docs/WhatsNewIn2.0.md) — narrative tour of the
-  1.5.378 → 2.0 changes grouped by theme and layer.
 - [OPC UA Profiles and Facets](docs/Profiles.md) — facets / transports /
   security policies the stack implements.
-- [Migration Guide](docs/MigrationGuide.md) — prescriptive
-  per-version migration reference (links to
+- [Migration Guide](docs/MigrationGuide.md) — migrating from 2.0 to 2.1,
+  and the per-version index (1.5.378 → 2.0 in
   [`docs/migrate/2.0.x/`](docs/migrate/2.0.x/README.md)).
+- [What's New in 2.0](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/WhatsNewIn2.0.md) — narrative tour of the
+  1.5.378 → 2.0 changes, on `release/2.0`.
 - [OPC UA Online Reference](https://reference.opcfoundation.org/) —
   the official OPC 10000 series specification index.
 - [Preview Nuget package feed](https://nuget.pkg.github.com/OPCFoundation/index.json) —

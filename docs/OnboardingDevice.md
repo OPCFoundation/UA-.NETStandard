@@ -252,7 +252,9 @@ existing write handle. Closing a handle without applying it remains available.
 ## Apply push credentials
 
 Direct hosts set `ServerConfigurationOptions.PushAuthorization` to the state
-owner when constructing their `ConfigurationNodeManager`. A custom policy can
+owner and pass the options as `PushConfigurationDependencies.Options` when
+constructing their `ServerNodeManager` (or `MainNodeManagerFactory`), which
+hosts the server's `ServerConfigurationService`. A custom policy can
 implement `IPushConfigurationAuthorization` without referencing the onboarding
 library. `TrustList.SetWriteAuthorization` supplies the corresponding awaited
 write policy for custom TrustList hosts; it replaces the constructor's write
@@ -319,7 +321,8 @@ connections. See the
 A host can replace the address-space manager for a running
 `ProvisionableDevice` without replacing its runtime or its managed
 applications. Use `ProvisionableDeviceNodeManagerFactory.QueueReplacement` from
-host control-plane code with the exact current `NodeManagerRegistration`.
+host control-plane code with the exact current `NodeManagerSlotSnapshot`,
+captured with `NodeManagerSlot.TryGetCurrent`.
 This applies to a single replacement on the standard server. Generic
 `PrepareAsync` and `ApplyAsync` are not the handoff entry points.
 

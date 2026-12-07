@@ -88,11 +88,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             nodeManager
                 .Setup(m => m.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(),
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(),
                     It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, object handle, BrowseResultMask _, CancellationToken _) =>
-                    new ValueTask<NodeMetadata?>(new NodeMetadata(handle, (NodeId)handle)
+                .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, CancellationToken _) =>
+                    new ValueTask<NodeMetadata?>(new NodeMetadata(handle, handle.NodeId)
                     {
                         NodeClass = NodeClass.ObjectType,
                         BrowseName = new QualifiedName("BaseObjectType")
@@ -102,10 +102,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             master
                 .Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns((NodeId nodeId, CancellationToken _) =>
-                    new ValueTask<(object?, IAsyncNodeManager?)>(
+                    new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(
                         nodeId == Opc.Ua.ObjectTypeIds.BaseObjectType
-                            ? (nodeId, nodeManager.Object)
-                            : ((object?)null, (IAsyncNodeManager?)null)));
+                            ? (new NodeHandle { NodeId = nodeId }, nodeManager.Object)
+                            : ((NodeHandle?)null, (IAsyncNodeManager?)null)));
             master
                 .Setup(m => m.BrowseAsync(
                     It.IsAny<OperationContext>(),

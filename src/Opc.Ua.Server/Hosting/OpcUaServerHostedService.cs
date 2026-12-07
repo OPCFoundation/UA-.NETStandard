@@ -331,13 +331,6 @@ namespace Opc.Ua.Server.Hosting
                         throw new InvalidOperationException(
                             "The node-manager factories callback returned a null factory."));
                 }
-
-#pragma warning disable CS0618, UA0031 // Hosted legacy INodeManagerFactory registrations still start.
-                if (reg.SyncFactory is not null)
-                {
-                    m_server.AddNodeManager(reg.SyncFactory);
-                }
-#pragma warning restore CS0618, UA0031
             }
 
             RegisterIdentityAuthenticators();
@@ -513,16 +506,35 @@ namespace Opc.Ua.Server.Hosting
             return [];
         }
 
-        private async Task BindKeyCredentialPushAsync(CancellationToken ct)
+        private Task BindKeyCredentialPushAsync(CancellationToken ct)
         {
-            if (m_server == null)
-            {
-                return;
-            }
+            return m_server == null
+                ? Task.CompletedTask
+                : BindKeyCredentialPushAsync(m_server.CurrentInstance, m_keyCredentialPushSubjects, ct);
+        }
 
-            foreach (KeyCredentialPushSubject subject in m_keyCredentialPushSubjects)
+        /// <summary>
+        /// Binds the registered KeyCredential push subjects to the push configuration of
+        /// <paramref name="server"/>. Without subjects it does nothing, so a server that hosts
+        /// no push configuration starts.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// A subject is registered, but the server hosts no push configuration.
+        /// </exception>
+        internal static async Task BindKeyCredentialPushAsync(
+            IServerInternal server,
+            IEnumerable<KeyCredentialPushSubject> subjects,
+            CancellationToken ct)
+        {
+            IServerConfigurationService? serverConfiguration = null;
+            foreach (KeyCredentialPushSubject subject in subjects)
             {
-                await m_server.CurrentInstance.ConfigurationNodeManager
+                // only a registered subject needs the push configuration; a server without it
+                // and without subjects starts as before.
+                serverConfiguration ??= server.ServerConfiguration ??
+                    throw new InvalidOperationException(
+                        "A KeyCredential push subject is registered, but the server hosts no push configuration.");
+                await serverConfiguration
                     .BindKeyCredentialPushAsync(subject, ct)
                     .ConfigureAwait(false);
             }

@@ -283,7 +283,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 throw new ArgumentNullException(nameof(handler));
             }
-            // OnReportEvent is also used by CustomNodeManager2 for root notifier
+            // OnReportEvent is also used by AsyncCustomNodeManager for root notifier
             // wiring — replacing it would silently break server event propagation.
             ThrowIfSlotOccupied(Node.OnReportEvent, "OnEvent (NodeState.OnReportEvent)");
             Node.OnReportEvent = (ctx, n, e) => handler(ctx, n, e);

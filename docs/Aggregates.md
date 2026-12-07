@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Aggregates (OPC UA Part 13)
 
 ## Overview
@@ -47,7 +52,7 @@ status-code rules, and special cases.
 ```mermaid
 flowchart TD
     request["HistoryRead<br/>(ReadProcessedDetails)"]
-    manager["AsyncCustomNodeManager / CustomNodeManager2"]
+    manager["AsyncCustomNodeManager"]
     dispatch["HistorianDispatcher.DispatchProcessedReadAsync"]
     native{"Provider implements<br/>IHistorianProcessedProvider?"}
     pushdown["Native push-down"]
@@ -107,7 +112,7 @@ extremum returns `Bad_NoData`; the separate Minimum2/Maximum2 families also cons
 > **Migration note:** in earlier builds the server default used `TreatUncertainAsBad = false`. Clients that
 > require the old behaviour should send an explicit `AggregateConfiguration` with
 > `TreatUncertainAsBad = false` rather than relying on `UseServerCapabilitiesDefaults`. See the
-> [Migration Guide](MigrationGuide.md).
+> [Migration Guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md).
 
 `AggregateManager.MinimumProcessingInterval` bounds the smallest interval the server will accept.
 
@@ -128,7 +133,7 @@ await foreach (DataValue value in session.Historian().ReadProcessedAsync(
     endTime: end,
     processingInterval: 60_000 /* ms */))
 {
-    Console.WriteLine($"{value.SourceTimestamp:O}: {value.Value} ({value.StatusCode})");
+    Console.WriteLine($"{value.SourceTimestamp:O}: {value.WrappedValue} ({value.StatusCode})");
 }
 ```
 
@@ -168,4 +173,4 @@ Call `session.Historian().GetServerCapabilitiesAsync(...)` to discover supported
 
 - OPC 10000-13 (Aggregates) v1.05.07: https://reference.opcfoundation.org/Core/Part13/v105/docs/
 - [Historical Access (Part 11)](HistoricalAccess.md)
-- [Migration Guide](MigrationGuide.md)
+- [Migration Guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/release/2.0/docs/MigrationGuide.md)

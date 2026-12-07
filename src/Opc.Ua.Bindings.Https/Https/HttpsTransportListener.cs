@@ -1316,7 +1316,7 @@ namespace Opc.Ua.Bindings
 
             // Nothing to do if the listener was never opened. This keeps
             // the call safe to invoke unconditionally from the
-            // ConfigurationNodeManager fan-out.
+            // ServerConfigurationService fan-out.
             if (m_descriptions == null)
             {
                 return [];
@@ -4111,13 +4111,6 @@ namespace Opc.Ua.Bindings
                     "Reverse-connect WSS channels do not support reconnect-to-existing-channel.");
             }
 
-#pragma warning disable CS0618 // Type or member is obsolete
-            public Task<bool> TransferListenerChannel(uint channelId, string serverUri, Uri endpointUrl)
-            {
-                return TransferListenerChannelAsync(channelId, serverUri, endpointUrl);
-            }
-#pragma warning restore CS0618
-
             public Task<bool> TransferListenerChannelAsync(uint channelId, string serverUri, Uri endpointUrl)
             {
                 return Task.FromResult(false);
@@ -4293,12 +4286,6 @@ namespace Opc.Ua.Bindings
                 throw new ServiceResultException(
                     StatusCodes.BadTcpSecureChannelUnknown,
                     "Reconnect is not supported on the WSS transport.");
-            }
-
-            [Obsolete("Use TransferListenerChannelAsync instead.")]
-            public Task<bool> TransferListenerChannel(uint channelId, string serverUri, Uri endpointUrl)
-            {
-                return TransferListenerChannelAsync(channelId, serverUri, endpointUrl);
             }
 
             /// <summary>

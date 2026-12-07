@@ -493,9 +493,29 @@ over `CustomNodeManager2`:
   compatibility.
 - Takes `ILogger` in constructor for structured logging.
 
-### `CoreNodeManager` + `DiagnosticsNodeManager` now extend `AsyncCustomNodeManager`
+### `CoreNodeManager` / `DiagnosticsNodeManager` / `ConfigurationNodeManager` → `ServerNodeManager`
 
-If you previously subclassed either, you inherit the new async base.
+The three built-in system managers are removed. One `ServerNodeManager`
+(`IServerNodeManager`, an `AsyncCustomNodeManager`) owns namespace 0 and the
+diagnostics namespace, and hosts typed services that are not node managers:
+
+| Before | After |
+|---|---|
+| `class X : DiagnosticsNodeManager` / `: ConfigurationNodeManager` | `class X : ServerNodeManager`, returned from `IMainNodeManagerFactory.CreateServerNodeManager()` |
+| `CoreNodeManager`, `ICoreNodeManager.ImportNodes(Async)` | removed — `ServerNodeManager` owns all ns0 nodes; use `MasterNodeManager.AddReferencesAsync` / the owning manager's `AddPredefinedNodeAsync` |
+| `server.DiagnosticsNodeManager.CreateSessionDiagnosticsAsync(…)`, `DiagnosticsEnabled`, `SetDiagnosticsEnabledAsync`, … | `server.Diagnostics.X` (`IServerDiagnostics`) |
+| `server.DiagnosticsNodeManager.AddModellingRuleAsync(…)`, `AddAggregateFunctionAsync`, `PublishConformanceUnitsAsync`, `GetDefaultHistoryCapabilitiesAsync`, `UpdateServerEventNotifierAsync` | `server.Capabilities.X` (`IServerCapabilitiesRegistry`) |
+| `IConfigurationNodeManager` push / admin members (`CreateServerConfiguration(Async)`, `HasApplicationSecureAdminAccess`, `StartAlarmMonitoring`, …) | `server.ServerConfiguration?.X` (`IServerConfigurationService`, async only) |
+| `IConfigurationNodeManager.GetNamespaceMetadataState(Async)`, `CreateNamespaceMetadataState(Async)`, `DefaultPermissionsChanged` | `server.NamespaceMetadata?.X` (`INamespaceMetadataService`) |
+| `IMasterNodeManager.CoreNodeManager` / `.DiagnosticsNodeManager` / `.ConfigurationNodeManager` | `IMasterNodeManager.ServerNodeManager` |
+| `IServerInternal.CoreNodeManager` / `.DiagnosticsNodeManager` / `.ConfigurationNodeManager` | `IServerInternal.ServerNodeManager` (+ `Diagnostics`, `Capabilities`, `ServerConfiguration`, `NamespaceMetadata`) |
+| `IMainNodeManagerFactory.CreateCoreNodeManager(ushort)` / `CreateConfigurationNodeManager()` | `IMainNodeManagerFactory.CreateServerNodeManager()` |
+| `new MasterNodeManager(server, config, dynamicNamespaceUri, …)` | `new MasterNodeManager(server, config, …)` — drop the URI; a bare `null` third argument is now ambiguous |
+
+Namespace 1 (the server `ApplicationUri` namespace) is no longer served by a
+built-in manager; register an application manager for it if you put nodes
+there. Full details:
+[`stack-migration/node-states.md`](stack-migration/node-states.md#core-diagnostics-and-configuration-managers).
 
 ## 9. Client-side Session / Subscription
 

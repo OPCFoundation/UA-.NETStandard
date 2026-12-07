@@ -44,7 +44,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         /// <summary>
         /// The TCP listener implements the optional peer-trust rotation
-        /// capability so <c>ConfigurationNodeManager.ApplyChanges</c> can fan
+        /// capability so <c>ServerConfigurationService.ApplyChanges</c> can fan
         /// out post-response channel cuts for untrusted peers, and advertises
         /// the <see cref="TrustListIdentifier.Peers"/> scope so an
         /// HTTPS-group change is never routed to it.

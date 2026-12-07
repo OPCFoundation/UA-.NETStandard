@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Support of the TAP (Task Asynchronous Pattern) for server operations
 
 The OPC UA .NET Standard stack has long supported asynchronous server
@@ -16,19 +21,10 @@ The server library provides these TAP features:
 - Task-based `RequestQueue` and `TransportListenerCallback`
 - Generated code and `MasterNodeManager` support Task-based operations.
 - The `IAsyncNodeManager` interface supports fully asynchronous node managers.
-- `AsyncNodeManagerAdapter` and `SyncNodeManagerAdapter` let synchronous
-  and asynchronous node managers run side by side. `AsyncNodeManagerAdapter`
-  only serves the deprecated synchronous `INodeManager` and is obsolete
-  since 2.0.3.
 
-> [!IMPORTANT]
-> Since 2.0.3 the synchronous node manager API (`CustomNodeManager2`,
-> `INodeManager`, `INodeManager2`, `INodeManager3`, `INodeManagerFactory`) is
-> marked `[Obsolete]` with diagnostic `UA0031`. It keeps working and will be
-> removed in a later major version. New code derives from
-> `AsyncCustomNodeManager` or uses `FluentNodeManagerBase` / the `[NodeManager]`
-> source generator. See
-> [Migrating to the asynchronous node manager API](migrate/2.0.3/node-managers.md).
+Node managers derive from `AsyncCustomNodeManager` or use
+`FluentNodeManagerBase` / the `[NodeManager]` source generator. To move an
+existing synchronous node manager, see the [Migration Guide](MigrationGuide.md).
 
 ## Contents
 
@@ -37,7 +33,7 @@ The server library provides these TAP features:
 - [AsyncCustomNodeManager](#asynccustomnodemanager)
   - [Registering an AsyncCustomNodeManager](#registering-an-asynccustomnodemanager)
   - [Async browse iteration](#async-browse-iteration)
-  - [Locking strategy vs CustomNodeManager2](#locking-strategy-vs-customnodemanager2)
+  - [Locking strategy](#locking-strategy)
     - [1. Global write semaphore — `m_writeSemaphore`](#1-global-write-semaphore--m_writesemaphore)
     - [2. Monitored-item semaphore — `m_monitoredItemSemaphore`](#2-monitored-item-semaphore--m_monitoreditemsemaphore)
     - [3. Per-node locking for read and attribute access](#3-per-node-locking-for-read-and-attribute-access)
@@ -48,67 +44,33 @@ The server library provides these TAP features:
 ## Upgrading an existing server
 
 - Derive from `AsyncCustomNodeManager`, the base class for fully asynchronous
-  node managers; see [AsyncCustomNodeManager](#asynccustomnodemanager) and the
-  [2.0.3 migration notes](migrate/2.0.3/node-managers.md), which map every
-  `CustomNodeManager2` hook to its asynchronous equivalent.
-- Register it through an `IAsyncNodeManagerFactory`, not an
-  `INodeManagerFactory`.
-- Until you have migrated, an existing `CustomNodeManager2` keeps working
-  (with `UA0031` warnings). It can implement the asynchronous interfaces your
-  server needs one service at a time:
-  - `IAsyncNodeManager` for full async support
-  - `ICallAsyncNodeManager` for async method calls
-  - `IReadAsyncNodeManager` for async reading
-  - `IWriteAsyncNodeManager` for async writing
-  - `IHistoryReadAsyncNodeManager` for async history read
-  - `IHistoryUpdateAsyncNodeManager` for async history update
-  - `IConditionRefreshAsyncNodeManager` for async condition refresh
-  - `ITranslateBrowsePathAsyncNodeManager` for async translate browse path
-  - `IBrowseAsyncNodeManager` for async browsing
-  - `ISetMonitoringModeAsyncNodeManager` for async monitoring mode changes
-  - `ITransferMonitoredItemsAsyncNodeManager` for async monitored item transfer
-  - `IDeleteMonitoredItemsAsyncNodeManager` for async monitored item deletion
-  - `IModifyMonitoredItemsAsyncNodeManager` for async monitored item modification
-  - `ICreateMonitoredItemsAsyncNodeManager` for async monitored item creation
-
-> `MasterNodeManager` detects which asynchronous interfaces a node manager
-> implements. It uses an asynchronous implementation when available and
-> otherwise falls back to the synchronous implementation.
-
+  node managers; see [AsyncCustomNodeManager](#asynccustomnodemanager).
+- Register it through an `IAsyncNodeManagerFactory`.
+- `IAsyncNodeManager` combines the per-service asynchronous interfaces, such as
+  `ICallAsyncNodeManager`, `IReadAsyncNodeManager`, `IWriteAsyncNodeManager`,
+  `IHistoryReadAsyncNodeManager`, `IBrowseAsyncNodeManager` and the
+  monitored-item interfaces, so `MasterNodeManager` calls every service
+  asynchronously.
 - The server supports fully asynchronous node managers that implement
   `IAsyncNodeManager`. Register one with
   `StandardServer.AddNodeManager(IAsyncNodeManagerFactory)` or, in a hosted
-  server, `IOpcUaServerBuilder.AddNodeManager<TFactory>()`.
-  `IAsyncNodeManager.SyncNodeManager` is still required, because the runtime
-  uses it for identity comparisons and the remaining legacy lookups.
-  `AsyncCustomNodeManager` provides it. A direct `IAsyncNodeManager`
-  implementation creates the adapter once with `this.ToSyncNodeManager()`
-  (`SyncNodeManagerAdapter`) in its constructor and returns that same
-  instance on every access; `ToSyncNodeManager()` creates a new adapter each
-  time it is called.
+  server, `IOpcUaServerBuilder.AddNodeManager<TFactory>()`. The runtime
+  identifies a node manager by its instance: a wrapper around another manager
+  is a separate manager.
 
 ## Async method calls
 
-`AsyncCustomNodeManager` dispatches method calls asynchronously. A legacy
-`CustomNodeManager2` supports asynchronous method callbacks only when it also
-implements `ICallAsyncNodeManager`. Generated method
+`AsyncCustomNodeManager` dispatches method calls asynchronously. Generated method
 state classes expose asynchronous callbacks such as
 `UpdateCertificateMethodState.OnCallAsync`; the server uses these callbacks
-when the node manager implements the interface. For a generic method handler,
+when the node manager dispatches calls asynchronously. For a generic method handler,
 use `MethodState.OnCallMethod2Async`.
 
 ## AsyncCustomNodeManager
 
 `AsyncCustomNodeManager` is the recommended base class for building fully async, TAP-native node managers.
-Unlike the older `CustomNodeManager2`, it implements `IAsyncNodeManager` **directly** rather than
-`INodeManager3`. This has two practical consequences:
-
-- All virtual methods are `async ValueTask`-returning from the start, so there is no boilerplate
-  wrapping of synchronous code inside `Task.Run` or similar helpers.
-- The `SyncNodeManager` property (required by `IAsyncNodeManager`) is satisfied automatically: the
-  constructor calls `this.ToSyncNodeManager()` and stores the resulting `INodeManager3` adapter.
-  Callers that still require an `INodeManager3` reference (e.g. legacy subscription code) use that
-  adapter; the node manager itself never needs to implement the synchronous interface.
+It implements `IAsyncNodeManager` **directly**, and all virtual methods are `async ValueTask`-returning,
+so there is no boilerplate wrapping of synchronous code inside `Task.Run` or similar helpers.
 
 ### Registering an AsyncCustomNodeManager
 
@@ -147,10 +109,9 @@ provided by the stack and existing custom browsers continue to work.
 See [NodeManagers.md](NodeManagers.md#threading-contract-for-nodes-and-browsers)
 for the browser contract.
 
-### Locking strategy vs CustomNodeManager2
+### Locking strategy
 
-The synchronous `CustomNodeManager2` service paths use coarse-grained manager
-synchronization. `AsyncCustomNodeManager` instead coordinates writes and
+`AsyncCustomNodeManager` coordinates writes and
 monitored-item management with awaitable semaphores while leaving node-state
 synchronization inside `NodeState`.
 
@@ -188,14 +149,6 @@ an atomic multi-attribute transaction.
 
 See the [threading contract for nodes and browsers](NodeManagers.md#threading-contract-for-nodes-and-browsers)
 for supported operations, snapshot boundaries, and browser ownership.
-
-| Concern                          | `CustomNodeManager2`       | `AsyncCustomNodeManager`           |
-|----------------------------------|----------------------------|------------------------------------|
-| Address-space reads              | Manager synchronization   | Internally synchronized node APIs |
-| Write service operations         | Manager synchronization   | Awaitable write serialization     |
-| Monitored-item management        | Manager synchronization   | Awaitable monitored-item serialization |
-| Awaiting asynchronous handlers   | Use the asynchronous path | Supported by asynchronous operations |
-| Implemented interface            | `INodeManager3`            | `IAsyncNodeManager`                |
 
 ### Monitored-item manager selection
 

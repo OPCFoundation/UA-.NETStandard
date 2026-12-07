@@ -57,19 +57,13 @@ namespace Opc.Ua.Gds.Server
 
         protected string SubjectName { get; }
 
-        [Obsolete("Use CertificateGroup(TelemetryContext) instead")]
-        public CertificateGroup()
-            : this(null!)
-        {
-        }
-
         public CertificateGroup(ITelemetryContext telemetry)
         {
             m_telemetry = telemetry;
             m_logger = telemetry.CreateLogger<CertificateGroup>();
             UpdateRequired = false;
             // Configuration/SubjectName/AuthoritiesStore/Certificates are populated by the
-            // protected constructor used by Create(); the parameterless ctor is a factory shim.
+            // protected constructor used by Create(); this constructor is a factory shim.
             Configuration = null!;
             SubjectName = null!;
             AuthoritiesStore = null!;

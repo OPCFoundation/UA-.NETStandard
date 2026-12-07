@@ -30,7 +30,7 @@ namespace Opc.Ua.Server.Tests
             bool independentReclamation)
         {
             using MonitoredItemQueueFactory queues = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queues));
+            using var item = CreateItem(CreateServer(telemetry, queues));
             NodeManagerGeneration generation = GetBoundGeneration(item);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var finish = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -87,7 +87,7 @@ namespace Opc.Ua.Server.Tests
         public async Task PendingSourceCleanupJoinedFailureRemainsOwnedForRetryAsync()
         {
             using MonitoredItemQueueFactory queues = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queues));
+            using var item = CreateItem(CreateServer(telemetry, queues));
             NodeManagerGeneration generation = GetBoundGeneration(item);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var finish = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -132,7 +132,7 @@ namespace Opc.Ua.Server.Tests
         public async Task PendingSourceCleanupCancellationPreservesWorkWithoutInvokingProviderAsync()
         {
             using MonitoredItemQueueFactory queues = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queues));
+            using var item = CreateItem(CreateServer(telemetry, queues));
             NodeManagerGeneration generation = GetBoundGeneration(item);
             int calls = 0;
             generation.RetainSourceRelease(item, 0, _ =>
@@ -157,7 +157,7 @@ namespace Opc.Ua.Server.Tests
         public async Task PendingSourceCleanupPreservesDistinctWorkOnTheSameRevisionAsync()
         {
             using MonitoredItemQueueFactory queues = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queues));
+            using var item = CreateItem(CreateServer(telemetry, queues));
             NodeManagerGeneration generation = GetBoundGeneration(item);
             var completed = new List<int>();
             generation.RetainSourceRelease(item, 0, _ =>
@@ -185,7 +185,7 @@ namespace Opc.Ua.Server.Tests
         public async Task PendingSourceCleanupRetainsFailuresWithoutStarvingOtherItemsAsync()
         {
             using MonitoredItemQueueFactory queues = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queues));
+            using var item = CreateItem(CreateServer(telemetry, queues));
             NodeManagerGeneration generation = GetBoundGeneration(item);
             var other = new Mock<IMonitoredItem>().Object;
             var failure = new InvalidOperationException("Injected source-provider cleanup failure.");
@@ -230,7 +230,7 @@ namespace Opc.Ua.Server.Tests
         public void NewItemHasNoUnresolvedClaim()
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
 
             Assert.That(GetBoundGeneration(item).Slot.UnresolvedItems, Is.Empty);
             Assert.That(((IMonitoredItemGenerationBinding)item).IsRemoved, Is.False);
@@ -243,7 +243,7 @@ namespace Opc.Ua.Server.Tests
         public void SubscriptionClaimTracksTheExactGenerationAndOwner()
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration generation = GetBoundGeneration(item);
             var owner = new Mock<ISubscription>().Object;
             var binding = (IMonitoredItemGenerationBinding)item;
@@ -272,7 +272,7 @@ namespace Opc.Ua.Server.Tests
         public void UnclaimedItemReleaseUsesExactSubscriptionIdentity(bool failedClaim, bool matchesOwner)
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
@@ -292,7 +292,7 @@ namespace Opc.Ua.Server.Tests
             if (matchesOwner)
             {
                 ServiceResultException failure = Assert.Throws<ServiceResultException>(() =>
-                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object()));
+                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle()));
                 Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
                 Assert.That(() => binding.BindSubscription(owner), Throws.InvalidOperationException);
                 Assert.That(item.NodeManager, Is.SameAs(original.NodeManager));
@@ -301,7 +301,7 @@ namespace Opc.Ua.Server.Tests
             }
             else
             {
-                ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
+                ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
                 binding.BindSubscription(owner);
                 Assert.That(replacement.MonitoredItems.TryGetValue(item, out ISubscription? actualOwner), Is.True);
                 Assert.That(actualOwner, Is.SameAs(owner));
@@ -316,7 +316,7 @@ namespace Opc.Ua.Server.Tests
         public void RebindTransfersSubscriptionMembershipToTheReplacementGeneration()
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
@@ -325,7 +325,7 @@ namespace Opc.Ua.Server.Tests
             ((IMonitoredItemGenerationBinding)item).BindSubscription(owner);
             uint id = item.Id;
 
-            ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
+            ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
 
             Assert.That(original.MonitoredItems, Is.Empty);
             Assert.That(replacement.MonitoredItems, Has.Count.EqualTo(1));
@@ -343,7 +343,7 @@ namespace Opc.Ua.Server.Tests
         public void SourceRevisionRejectsStaleBindingAndCleanup(bool sameGeneration)
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = sameGeneration
                 ? original
@@ -353,7 +353,7 @@ namespace Opc.Ua.Server.Tests
             var binding = (IMonitoredItemGenerationBinding)item;
             binding.BindSubscription(owner);
             long preparedRevision = binding.SourceRevision;
-            var handle = new object();
+            var handle = new NodeHandle();
             Assert.That(
                 binding.TryBindSource(preparedRevision, replacement.NodeManager, handle, out long boundRevision),
                 Is.True);
@@ -362,7 +362,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(boundRevision, Is.Not.EqualTo(preparedRevision));
                 Assert.That(binding.SourceRevision, Is.EqualTo(boundRevision));
                 Assert.That(binding.TryClearSource(preparedRevision), Is.False);
-                Assert.That(binding.TryBindSource(preparedRevision, original.NodeManager, new object(), out _),
+                Assert.That(binding.TryBindSource(preparedRevision, original.NodeManager, new NodeHandle(), out _),
                     Is.False);
                 Assert.That(item.NodeManager, Is.SameAs(replacement.NodeManager));
                 Assert.That(item.ManagerHandle, Is.SameAs(handle));
@@ -378,7 +378,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(replacement.MonitoredItems, Is.Empty);
                 Assert.That(replacement.Slot.UnresolvedItems.TryGetValue(item, out ISubscription? actualOwner), Is.True);
                 Assert.That(actualOwner, Is.SameAs(owner));
-                Assert.That(binding.TryBindSource(preparedRevision, original.NodeManager, new object(), out _),
+                Assert.That(binding.TryBindSource(preparedRevision, original.NodeManager, new NodeHandle(), out _),
                     Is.False);
             });
             Assert.That(binding.TryBindSource(boundRevision, replacement.NodeManager, handle, out _), Is.True);
@@ -396,7 +396,7 @@ namespace Opc.Ua.Server.Tests
         public void ConditionalInvalidationPreservesNewerBinding(bool sameGeneration, bool terminal)
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = sameGeneration
                 ? original
@@ -450,7 +450,7 @@ namespace Opc.Ua.Server.Tests
         public void SubscriptionReleaseAndRebindCannotResurrectMembership(bool releaseFirst)
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
@@ -462,13 +462,13 @@ namespace Opc.Ua.Server.Tests
             {
                 binding.UnbindSubscription(owner);
                 ServiceResultException failure = Assert.Throws<ServiceResultException>(() =>
-                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object()));
+                    ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle()));
                 Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
                 Assert.That(item.NodeManager, Is.SameAs(original.NodeManager));
             }
             else
             {
-                ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
+                ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
             }
 
             binding.UnbindSubscription(owner);
@@ -489,7 +489,7 @@ namespace Opc.Ua.Server.Tests
         public async Task SubscriptionReleaseRacingRebindLeavesNoGenerationMembershipAsync()
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
@@ -503,7 +503,7 @@ namespace Opc.Ua.Server.Tests
                 {
                     try
                     {
-                        ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new object());
+                        ((IMonitoredItemGenerationBinding)item).BindSource(replacement.NodeManager, new NodeHandle());
                     }
                     catch (ServiceResultException failure) when (
                         failure.StatusCode == StatusCodes.BadMonitoredItemIdInvalid)
@@ -527,7 +527,7 @@ namespace Opc.Ua.Server.Tests
         public void DisposedItemCannotReenterGenerationMembership()
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration generation = GetBoundGeneration(item);
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -540,7 +540,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(binding.IsDisposed, Is.True);
             Assert.That(binding.IsRemoved, Is.True);
             ServiceResultException failure = Assert.Throws<ServiceResultException>(() =>
-                ((IMonitoredItemGenerationBinding)item).BindSource(new Mock<IAsyncNodeManager>().Object, new object()));
+                ((IMonitoredItemGenerationBinding)item).BindSource(new Mock<IAsyncNodeManager>().Object, new NodeHandle()));
             Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
             Assert.That(item.NodeManager, Is.SameAs(generation.NodeManager));
             Assert.That(() => binding.BindSubscription(owner), Throws.TypeOf<ObjectDisposedException>());
@@ -555,7 +555,7 @@ namespace Opc.Ua.Server.Tests
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             Mock<IServerInternal> server = CreateServer(telemetry, queueFactory);
-            using MonitoredItem item = CreateItem(server);
+            using var item = CreateItem(server);
             NodeManagerGeneration generation = GetBoundGeneration(item);
             IAsyncNodeManager manager = generation.NodeManager;
             var owner = new Mock<ISubscription>().Object;
@@ -568,7 +568,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(generation.MonitoredItems, Is.Empty);
             Assert.That(NodeManagerLifecycle.HasActiveMonitoredItems(server.Object, manager), Is.False);
-            ((IMonitoredItemGenerationBinding)item).BindSource(manager, new object());
+            ((IMonitoredItemGenerationBinding)item).BindSource(manager, new NodeHandle());
             Assert.That(NodeManagerLifecycle.HasActiveMonitoredItems(server.Object, manager), Is.True);
         }
 
@@ -594,8 +594,7 @@ namespace Opc.Ua.Server.Tests
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             Mock<IServerInternal> server = CreateServer(telemetry, queueFactory);
-            server.Setup(value => value.CoreNodeManager).Returns(new Mock<ICoreNodeManager>().Object);
-            using MonitoredItem item = CreateItem(server);
+            using var item = CreateItem(server);
             NodeManagerGeneration original = GetBoundGeneration(item);
             NodeManagerGeneration replacement = original.Registry!.CreateReplacement(
                 original, new Mock<IAsyncNodeManager>().Object);
@@ -614,7 +613,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(item.NodeManager, Is.Null, "A lost item has no synthetic parking manager.");
             Assert.That(item.Generation, Is.Null);
 
-            lifecycle.BindSource(replacement.NodeManager, new object());
+            lifecycle.BindSource(replacement.NodeManager, new NodeHandle());
 
             Assert.That(original.Slot.UnresolvedItems, Is.Empty);
             Assert.That(replacement.MonitoredItems.ContainsKey(item), Is.True);
@@ -628,7 +627,7 @@ namespace Opc.Ua.Server.Tests
         public void LostItemReleasesSlotOwnershipWhenDeleted(bool dispose)
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerSlot slot = GetBoundGeneration(item).Slot;
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -657,7 +656,7 @@ namespace Opc.Ua.Server.Tests
         public void TerminalInvalidationRejectsRebindingAndRemovesRecoveryClaim(bool alreadyLost)
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerGeneration generation = GetBoundGeneration(item);
             NodeManagerSlot slot = generation.Slot;
             var owner = new Mock<ISubscription>().Object;
@@ -679,14 +678,14 @@ namespace Opc.Ua.Server.Tests
             Assert.That(slot.UnresolvedItems, Is.Empty);
             Assert.That(
                 () => ((IMonitoredItemGenerationBinding)item).BindSource(
-                    new Mock<IAsyncNodeManager>().Object, new object()),
+                    new Mock<IAsyncNodeManager>().Object, new NodeHandle()),
                 Throws.InvalidOperationException);
             IStoredMonitoredItem stored = item.ToStorableMonitoredItem();
             Assert.That(((IStoredMonitoredItemInvalidation)stored).IsTerminal, Is.True);
-            using var restored = new MonitoredItem(
+            using var restored = new DataChangeMonitoredItem(
                 CreateServer(telemetry, queueFactory).Object,
                 generation.NodeManager,
-                new object(),
+                new NodeHandle(),
                 stored,
                 null);
             restored.SubscriptionCallback = owner;
@@ -696,7 +695,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(slot.UnresolvedItems, Is.Empty);
             Assert.That(restoredBinding.IsDisposed, Is.False);
             Assert.That(
-                () => ((IMonitoredItemGenerationBinding)restored).BindSource(generation.NodeManager, new object()),
+                () => ((IMonitoredItemGenerationBinding)restored).BindSource(generation.NodeManager, new NodeHandle()),
                 Throws.InvalidOperationException);
         }
 
@@ -728,17 +727,17 @@ namespace Opc.Ua.Server.Tests
                 IsDetached = true
             };
             Assert.That(stored, Is.Not.InstanceOf<IStoredMonitoredItemInvalidation>());
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 CreateServer(telemetry, queueFactory).Object,
                 new Mock<IAsyncNodeManager>().Object,
-                new object(),
+                new NodeHandle(),
                 stored,
                 null);
 
             Assert.That(((IMonitoredItemGenerationBinding)item).IsTerminal, Is.False);
-            var lifecycle = (IMonitoredItemGenerationBinding)item;
+            DataChangeMonitoredItem lifecycle = item;
             var replacement = new Mock<IAsyncNodeManager>().Object;
-            var handle = new object();
+            var handle = new NodeHandle();
             lifecycle.BindSource(replacement, handle);
             Assert.Multiple(() =>
             {
@@ -757,7 +756,7 @@ namespace Opc.Ua.Server.Tests
         public void RepeatedInvalidationPublishesOneBadNodeIdUnknown(bool terminal)
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             var binding = (IMonitoredItemGenerationBinding)item;
             binding.Invalidate(terminal);
             binding.Invalidate(terminal);
@@ -786,7 +785,7 @@ namespace Opc.Ua.Server.Tests
         public void TemporarySourceReleaseDoesNotInventLostNodeNotification()
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             var binding = (IMonitoredItemGenerationBinding)item;
             Assert.That(binding.TryClearSource(binding.SourceRevision), Is.True);
             binding.EnsureLostNodeNotification();
@@ -812,7 +811,7 @@ namespace Opc.Ua.Server.Tests
         public void RepeatedDeletionKeepsOneUnresolvedClaimUntilRebound()
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             var lifecycle = (IMonitoredItemGenerationBinding)item;
             NodeManagerSlot slot = GetBoundGeneration(item).Slot;
             var owner = new Mock<ISubscription>().Object;
@@ -826,7 +825,7 @@ namespace Opc.Ua.Server.Tests
             lifecycle.Invalidate(terminal: false);
             Assert.That(slot.UnresolvedItems, Has.Count.EqualTo(1));
 
-            lifecycle.BindSource(new Mock<IAsyncNodeManager>().Object, new object());
+            lifecycle.BindSource(new Mock<IAsyncNodeManager>().Object, new NodeHandle());
             Assert.That(slot.UnresolvedItems, Is.Empty);
         }
 
@@ -838,9 +837,8 @@ namespace Opc.Ua.Server.Tests
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
             Mock<IServerInternal> server = CreateServer(telemetry, queueFactory);
-            server.Setup(s => s.CoreNodeManager).Returns(new Mock<ICoreNodeManager>().Object);
-            using MonitoredItem item = CreateItem(server);
-            var lifecycle = (IMonitoredItemGenerationBinding)item;
+            using var item = CreateItem(server);
+            MonitoredItem lifecycle = item;
             NodeManagerSlot slot = GetBoundGeneration(item).Slot;
 
             var binding = (IMonitoredItemGenerationBinding)item;
@@ -855,7 +853,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(lifecycle.IsSourceUnavailable, Is.True);
             Assert.That(slot.UnresolvedItems.ContainsKey(item), Is.True);
 
-            lifecycle.BindSource(new Mock<IAsyncNodeManager>().Object, new object());
+            lifecycle.BindSource(new Mock<IAsyncNodeManager>().Object, new NodeHandle());
             Assert.That(lifecycle.IsSourceUnavailable, Is.False);
             Assert.That(slot.UnresolvedItems, Is.Empty);
         }
@@ -867,7 +865,7 @@ namespace Opc.Ua.Server.Tests
         public void DisposedItemCannotReclaimUnresolvedOwnership()
         {
             using MonitoredItemQueueFactory queueFactory = CreateQueueFactory(out ITelemetryContext telemetry);
-            using MonitoredItem item = CreateItem(CreateServer(telemetry, queueFactory));
+            using var item = CreateItem(CreateServer(telemetry, queueFactory));
             NodeManagerSlot slot = GetBoundGeneration(item).Slot;
             var owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
@@ -915,9 +913,9 @@ namespace Opc.Ua.Server.Tests
             };
 
             var manager = new Mock<IAsyncNodeManager>().Object;
-            var handle = new object();
+            var handle = new NodeHandle();
             IServerInternal server = CreateServer(telemetry, queueFactory).Object;
-            using var item = new MonitoredItem(
+            using var item = new DataChangeMonitoredItem(
                 server,
                 manager,
                 handle,
@@ -969,13 +967,20 @@ namespace Opc.Ua.Server.Tests
             server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
             server.Setup(s => s.MonitoredItemQueueFactory).Returns(queueFactory);
             server.Setup(s => s.SubscriptionStore).Returns(new Mock<ISubscriptionStore>().Object);
-            server.Setup(s => s.DiagnosticsNodeManager).Returns(new Mock<IDiagnosticsNodeManager>().Object);
+            var diagnostics = new Mock<IServerDiagnostics>();
+            var capabilities = new Mock<IServerCapabilitiesRegistry>();
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.Setup(m => m.Diagnostics).Returns(diagnostics.Object);
+            serverNodeManager.Setup(m => m.Capabilities).Returns(capabilities.Object);
+            server.Setup(s => s.ServerNodeManager).Returns(serverNodeManager.Object);
+            server.Setup(s => s.Diagnostics).Returns(diagnostics.Object);
+            server.Setup(s => s.Capabilities).Returns(capabilities.Object);
             return server;
         }
 
-        private static MonitoredItem CreateItem(Mock<IServerInternal> server)
+        private static DataChangeMonitoredItem CreateItem(Mock<IServerInternal> server)
         {
-            return new MonitoredItem(
+            return new DataChangeMonitoredItem(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,

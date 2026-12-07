@@ -28,31 +28,7 @@ namespace Opc.Ua.Server
         protected internal static PermissionType DetermineHistoryAccessPermission(
             HistoryUpdateDetails historyUpdateDetails)
         {
-            Type detailsType = historyUpdateDetails.GetType();
-
-            if (detailsType == typeof(UpdateDataDetails))
-            {
-                var updateDataDetails = (UpdateDataDetails)historyUpdateDetails;
-                return GetHistoryPermissionType(updateDataDetails.PerformInsertReplace);
-            }
-            else if (detailsType == typeof(UpdateStructureDataDetails))
-            {
-                var updateStructureDataDetails = (UpdateStructureDataDetails)historyUpdateDetails;
-                return GetHistoryPermissionType(updateStructureDataDetails.PerformInsertReplace);
-            }
-            else if (detailsType == typeof(UpdateEventDetails))
-            {
-                var updateEventDetails = (UpdateEventDetails)historyUpdateDetails;
-                return GetHistoryPermissionType(updateEventDetails.PerformInsertReplace);
-            }
-            else if (detailsType == typeof(DeleteRawModifiedDetails) ||
-                detailsType == typeof(DeleteAtTimeDetails) ||
-                detailsType == typeof(DeleteEventDetails))
-            {
-                return PermissionType.DeleteHistory;
-            }
-
-            return PermissionType.ModifyHistory;
+            return NodeManagerRequestValidation.DetermineHistoryAccessPermission(historyUpdateDetails);
         }
 
         /// <summary>
@@ -61,20 +37,7 @@ namespace Opc.Ua.Server
         /// <returns>The corresponding PermissionType</returns>
         protected static PermissionType GetHistoryPermissionType(PerformUpdateType updateType)
         {
-            switch (updateType)
-            {
-                case PerformUpdateType.Insert:
-                    return PermissionType.InsertHistory;
-                case PerformUpdateType.Update:
-                    return PermissionType.InsertHistory | PermissionType.ModifyHistory;
-                case PerformUpdateType.Replace:
-                    return PermissionType.ModifyHistory;
-                case PerformUpdateType.Remove:
-                    return PermissionType.DeleteHistory;
-                default:
-                    Debug.Fail($"Unexpected update type {updateType}");
-                    return PermissionType.ModifyHistory;
-            }
+            return NodeManagerRequestValidation.GetHistoryPermissionType(updateType);
         }
 
         /// <inheritdoc/>
@@ -98,7 +61,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> IRequestRouting.GetManagerHandleAsync(
+        ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> IRequestRouting.GetManagerHandleAsync(
             OperationContext context,
             NodeId nodeId,
             CancellationToken cancellationToken)
@@ -115,68 +78,49 @@ namespace Opc.Ua.Server
             return m_serviceDispatch.FindNodeInAddressSpaceAsync(context, nodeId, cancellationToken);
         }
 
-        /// <inheritdoc/>
-#if NET5_0_OR_GREATER
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager,
-            DiagnosticId = SyncNodeManagerDeprecation.DiagnosticId,
-            UrlFormat = SyncNodeManagerDeprecation.UrlFormat)]
-#else
-        [Obsolete(SyncNodeManagerDeprecation.MasterSyncNodeManager)]
-#endif
-        public virtual object? GetManagerHandle(NodeId nodeId, out INodeManager? nodeManager)
-        {
-            return m_serviceDispatch.GetManagerHandle(nodeId, out nodeManager);
-        }
-
-        /// <inheritdoc/>
-        [Obsolete("Use GetManagerHandleAsync instead.")]
-        public virtual object? GetManagerHandle(NodeId nodeId, out IAsyncNodeManager? nodeManager)
-        {
-            (object? handle, IAsyncNodeManager? nodeManager) result =
-                GetManagerHandleAsync(nodeId).AsTask().GetAwaiter().GetResult();
-
-            nodeManager = result.nodeManager;
-
-            return result.handle;
-        }
-
         /// <summary>
-        /// Resolves a node's handle and owning node manager on live routing.
+        /// Resolves a node's handle and owning node manager on live routing, through the custom lookup
+        /// installed with <see cref="SetHandleLookup"/> when there is one.
         /// </summary>
-        /// <remarks>
-        /// This is the implementation of <see cref="IMasterNodeManager.GetManagerHandleAsync"/>, which remains
-        /// the context-free lookup for callers. Overriding it is obsolete: the override receives no operation
-        /// context, so service dispatch cannot pass the operation's routing image or readiness through it, and a
-        /// call to the base implementation resolves on live routing. Override
-        /// <see cref="GetManagerHandleAsync(OperationContext, NodeId, CancellationToken)"/> instead. The base
-        /// implementation calls that overload without a context.
-        /// </remarks>
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        [Obsolete("Override GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken) instead; this " +
-            "overload receives no routing image. Callers use IMasterNodeManager.GetManagerHandleAsync or the " +
-            "context overload.")]
-        public virtual ValueTask<(object? handle, IAsyncNodeManager? nodeManager)>
-            GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default)
+        ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> IMasterNodeManager.GetManagerHandleAsync(
+            NodeId nodeId,
+            CancellationToken cancellationToken)
         {
-            return GetManagerHandleAsync(null, nodeId, cancellationToken);
+            return m_serviceDispatch.GetLiveManagerHandleAsync(nodeId, cancellationToken);
         }
 
         /// <summary>
-        /// Resolves a node's handle and owning node manager for an operation.
+        /// Installs or removes the custom handle lookup that service dispatch consults before the
+        /// namespace routing table.
         /// </summary>
         /// <remarks>
-        /// Service dispatch calls this overload with the operation's context, so an override that delegates to
-        /// the base implementation resolves through the routing image the operation pinned and the readiness it
-        /// carries. A null context resolves on live routing, which is what the context-free lookup
-        /// <see cref="IMasterNodeManager.GetManagerHandleAsync"/> does.
+        /// This is the explicit opt-in for custom handle resolution: service dispatch never detects a
+        /// lookup by inspecting the type of the master node manager. Install the lookup before the server
+        /// starts; requests already being dispatched may still use the previous lookup.
+        /// </remarks>
+        /// <param name="lookup">The lookup, or <c>null</c> to resolve through the routing table only.</param>
+        public void SetHandleLookup(INodeManagerHandleLookup? lookup)
+        {
+            m_serviceDispatch.SetHandleLookup(lookup);
+        }
+
+        /// <summary>
+        /// Resolves a node's handle and owning node manager through the namespace routing table only,
+        /// without the custom lookup installed with <see cref="SetHandleLookup"/>.
+        /// </summary>
+        /// <remarks>
+        /// A custom <see cref="INodeManagerHandleLookup"/> falls back to this method for the nodes it does
+        /// not handle. With an operation context it resolves through the routing image the operation pinned
+        /// and the readiness it carries; a null context resolves on live routing.
         /// </remarks>
         /// <param name="context">The operation selecting routes, or null for live routing.</param>
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        public virtual ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+        public ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> ResolveManagerHandleAsync(
             OperationContext? context,
             NodeId nodeId,
             CancellationToken cancellationToken = default)
@@ -185,16 +129,37 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Performs a context-free lookup through the overridable lookup chain.
+        /// Resolves a node's handle and owning node manager through the namespace routing table only.
+        /// </summary>
+        /// <remarks>
+        /// Overriding this method no longer changes service dispatch. Implement
+        /// <see cref="INodeManagerHandleLookup"/> and install it with <see cref="SetHandleLookup"/>.
+        /// </remarks>
+        /// <param name="context">The operation selecting routes, or null for live routing.</param>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The handle and owning manager, if found.</returns>
+        [Obsolete("Overriding this method no longer changes service dispatch. Implement INodeManagerHandleLookup " +
+            "and install it with SetHandleLookup; call ResolveManagerHandleAsync for routing-table resolution.")]
+        public virtual ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            OperationContext? context,
+            NodeId nodeId,
+            CancellationToken cancellationToken = default)
+        {
+            return ResolveManagerHandleAsync(context, nodeId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Performs a context-free lookup through the custom lookup, if any, on live routing.
         /// </summary>
         /// <param name="nodeId">The node to resolve.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
-        private ValueTask<(object? handle, IAsyncNodeManager? nodeManager)> LookupManagerHandleAsync(
+        private ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> LookupManagerHandleAsync(
             NodeId nodeId,
             CancellationToken cancellationToken)
         {
-            // Honors an override of either overload; the obsolete overload forwards to the context overload.
+            // Honors a reimplementation of the interface lookup.
             return ((IMasterNodeManager)this).GetManagerHandleAsync(nodeId, cancellationToken);
         }
 
@@ -216,7 +181,7 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             CancellationToken cancellationToken = default)
         {
-            (object? handle, IAsyncNodeManager? _) = await LookupManagerHandleAsync(nodeId, cancellationToken)
+            (NodeHandle? handle, IAsyncNodeManager? _) = await LookupManagerHandleAsync(nodeId, cancellationToken)
                 .ConfigureAwait(false);
             return handle is not null;
         }
@@ -273,23 +238,6 @@ namespace Opc.Ua.Server
                     processedNodes);
             }
             */
-        }
-
-        /// <summary>
-        /// Translates a start node id plus a relative paths into a node id.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="browsePaths"/> is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("Use TranslateBrowsePathsToNodeIdsAsync instead.")]
-        public virtual void TranslateBrowsePathsToNodeIds(
-            OperationContext context,
-            ArrayOf<BrowsePath> browsePaths,
-            out ArrayOf<BrowsePathResult> results,
-            out ArrayOf<DiagnosticInfo> diagnosticInfos)
-        {
-            (results, diagnosticInfos) = TranslateBrowsePathsToNodeIdsAsync(
-                context,
-                browsePaths).AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
@@ -546,36 +494,6 @@ namespace Opc.Ua.Server
             return m_serviceDispatch.ConditionRefreshAsync(context, monitoredItems, cancellationToken);
         }
 
-        /// <summary>
-        /// Creates a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentOutOfRangeException"></exception>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("Use CreateMonitoredItemsAsync")]
-        public virtual void CreateMonitoredItems(
-            OperationContext context,
-            uint subscriptionId,
-            double publishingInterval,
-            TimestampsToReturn timestampsToReturn,
-            ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterResults,
-            IList<IMonitoredItem> monitoredItems,
-            bool createDurable)
-        {
-            CreateMonitoredItemsAsync(
-                context,
-                subscriptionId,
-                publishingInterval,
-                timestampsToReturn,
-                itemsToCreate,
-                errors,
-                filterResults,
-                monitoredItems,
-                createDurable).AsTask().GetAwaiter().GetResult();
-        }
-
         /// <inheritdoc/>
         public virtual ValueTask CreateMonitoredItemsAsync(
             OperationContext context,
@@ -616,29 +534,6 @@ namespace Opc.Ua.Server
                 cancellationToken);
         }
 
-        /// <summary>
-        /// Modifies a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException"></exception>
-        [Obsolete("Use ModifyMonitoredItemsAsync")]
-        public virtual void ModifyMonitoredItems(
-            OperationContext context,
-            TimestampsToReturn timestampsToReturn,
-            IList<IMonitoredItem> monitoredItems,
-            ArrayOf<MonitoredItemModifyRequest> itemsToModify,
-            IList<ServiceResult> errors,
-            IList<MonitoringFilterResult> filterResults)
-        {
-            ModifyMonitoredItemsAsync(
-                context,
-                timestampsToReturn,
-                monitoredItems,
-                itemsToModify,
-                errors,
-                filterResults).AsTask().GetAwaiter().GetResult();
-        }
-
         /// <inheritdoc/>
         public virtual ValueTask ModifyMonitoredItemsAsync(
             OperationContext context,
@@ -659,46 +554,6 @@ namespace Opc.Ua.Server
                 cancellationToken);
         }
 
-        /// <summary>
-        /// Transfers a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        [Obsolete("Use TransferMonitoredItemsAsync")]
-        public virtual void TransferMonitoredItems(
-            OperationContext context,
-            bool sendInitialValues,
-            IList<IMonitoredItem> monitoredItems,
-            IList<ServiceResult> errors)
-        {
-            TransferMonitoredItemsAsync(
-                context,
-                sendInitialValues,
-                monitoredItems,
-                errors,
-                new MonitoredItemTransferOptions()).AsTask().GetAwaiter().GetResult();
-        }
-
-        /// <summary>
-        /// Transfers a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        [Obsolete("Use TransferMonitoredItemsAsync with MonitoredItemTransferOptions.")]
-        public virtual ValueTask TransferMonitoredItemsAsync(
-            OperationContext context,
-            bool sendInitialValues,
-            IList<IMonitoredItem> monitoredItems,
-            IList<ServiceResult> errors,
-            CancellationToken cancellationToken = default)
-        {
-            return TransferMonitoredItemsAsync(
-                context,
-                sendInitialValues,
-                monitoredItems,
-                errors,
-                new MonitoredItemTransferOptions(),
-                cancellationToken);
-        }
-
         /// <inheritdoc/>
         public virtual ValueTask TransferMonitoredItemsAsync(
             OperationContext context,
@@ -715,24 +570,6 @@ namespace Opc.Ua.Server
                 errors,
                 transferOptions,
                 cancellationToken);
-        }
-
-        /// <summary>
-        /// Deletes a set of monitored items.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        [Obsolete("Use DeleteMonitoredItemsAsync")]
-        public virtual void DeleteMonitoredItems(
-            OperationContext context,
-            uint subscriptionId,
-            IList<IMonitoredItem> itemsToDelete,
-            IList<ServiceResult> errors)
-        {
-            DeleteMonitoredItemsAsync(
-                context,
-                subscriptionId,
-                itemsToDelete,
-                errors).AsTask().GetAwaiter().GetResult();
         }
 
         /// <inheritdoc/>
@@ -768,8 +605,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The maximum number of continuation points per Browse request, read live so
-        /// service dispatch observes the configured value on every call.
+        /// The maximum number of continuation points per Browse request, as configured; 0 means no limit.
         /// </summary>
         internal uint MaxContinuationPointsPerBrowse => m_maxContinuationPointsPerBrowse;
 
@@ -778,21 +614,7 @@ namespace Opc.Ua.Server
         /// </summary>
         protected internal static ServiceResult? ValidateMonitoringAttributes(MonitoringParameters attributes)
         {
-            // check for null structure.
-            if (attributes == null)
-            {
-                return new ServiceResult(StatusCodes.BadStructureMissing);
-            }
-
-            // If a filter was specified, it needs to be a known filter structure.
-            if (!attributes.Filter.IsNull &&
-                !attributes.Filter.TryGetValue(out MonitoringFilter? _))
-            {
-                return new ServiceResult(StatusCodes.BadMonitoredItemFilterInvalid);
-            }
-
-            // passed basic validation.
-            return null;
+            return NodeManagerRequestValidation.ValidateMonitoringAttributes(attributes);
         }
 
         /// <summary>
@@ -800,23 +622,7 @@ namespace Opc.Ua.Server
         /// </summary>
         protected internal static ServiceResult? ValidateMonitoringFilter(ExtensionObject filter)
         {
-            // check that no filter is specified for non-value attributes.
-            if (!filter.IsNull)
-            {
-                // validate data change filter.
-                if (filter.TryGetValue(out DataChangeFilter? datachangeFilter))
-                {
-                    ServiceResult error = datachangeFilter.Validate();
-
-                    if (ServiceResult.IsBad(error))
-                    {
-                        return error;
-                    }
-                }
-            }
-
-            // passed basic validation.
-            return null;
+            return NodeManagerRequestValidation.ValidateMonitoringFilter(filter);
         }
 
         /// <summary>
@@ -839,32 +645,7 @@ namespace Opc.Ua.Server
         protected internal static ServiceResult? ValidateMonitoredItemModifyRequest(
             MonitoredItemModifyRequest item)
         {
-            // check for null structure.
-            if (item == null)
-            {
-                return new ServiceResult(StatusCodes.BadStructureMissing);
-            }
-
-            // check for null structure.
-            MonitoringParameters attributes = item.RequestedParameters;
-
-            ServiceResult? error = ValidateMonitoringAttributes(attributes);
-
-            if (ServiceResult.IsBad(error))
-            {
-                return error;
-            }
-
-            // validate monitoring filter.
-            error = ValidateMonitoringFilter(attributes.Filter);
-
-            if (ServiceResult.IsBad(error))
-            {
-                return error;
-            }
-
-            // passed basic validation.
-            return null;
+            return NodeManagerRequestValidation.ValidateMonitoredItemModifyRequest(item);
         }
 
         /// <summary>
@@ -994,7 +775,7 @@ namespace Opc.Ua.Server
         protected ValueTask<ServiceResult> ValidatePermissionsAsync(
             OperationContext context,
             IAsyncNodeManager? nodeManager,
-            object? nodeHandle,
+            NodeHandle? nodeHandle,
             PermissionType requestedPermision,
             Dictionary<NodeId, Variant[]>? uniqueNodesServiceAttributes = null,
             bool permissionsOnly = false,
@@ -1008,35 +789,6 @@ namespace Opc.Ua.Server
                 uniqueNodesServiceAttributes,
                 permissionsOnly,
                 cancellationToken);
-        }
-
-        /// <summary>
-        /// The permissions that are granted on type hierarchy nodes
-        /// (<see cref="NodeMetadata.IsPartOfTypeHierarchy"/>) regardless of
-        /// their RolePermissions and AccessRestrictions: browsing a type, reading
-        /// its attributes (including the Value of InstanceDeclarations) and reading
-        /// its RolePermissions. This keeps the type system discoverable by generic
-        /// clients even though the InstanceDeclarations carry the permissions of the
-        /// instances they describe. Every other permission (Part 3 §8.55), for
-        /// example ReceiveEvents on an EventType, Call on a Method declared on a
-        /// type, or Write/AddReference/DeleteNode, is enforced on type nodes as on
-        /// any other node.
-        /// </summary>
-        internal const PermissionType TypeHierarchyVisibilityPermissions =
-            PermissionType.Browse |
-            PermissionType.ReadRolePermissions |
-            PermissionType.Read;
-
-        /// <summary>
-        /// Returns true if the requested permission is satisfied by the type
-        /// hierarchy visibility exemption.
-        /// </summary>
-        private static bool IsTypeHierarchyVisibilityRequest(
-            in PermissionMetadata nodeMetadata,
-            PermissionType requestedPermission)
-        {
-            return nodeMetadata.IsPartOfTypeHierarchy &&
-                (requestedPermission & ~TypeHierarchyVisibilityPermissions) == 0;
         }
 
         /// <summary>
@@ -1054,7 +806,7 @@ namespace Opc.Ua.Server
             OperationContext context,
             NodeMetadata nodeMetadata)
         {
-            return ValidateAccessRestrictions(context, nodeMetadata, PermissionType.None);
+            return NodeManagerRequestValidation.ValidateAccessRestrictions(context, nodeMetadata);
         }
 
         /// <summary>
@@ -1069,88 +821,7 @@ namespace Opc.Ua.Server
             NodeMetadata nodeMetadata,
             PermissionType requestedPermission)
         {
-            return ValidateAccessRestrictions(
-                context,
-                PermissionMetadata.From(nodeMetadata),
-                requestedPermission);
-        }
-
-        /// <summary>
-        /// Validate the AccessRestrictions attribute for the requested permission.
-        /// </summary>
-        internal static ServiceResult ValidateAccessRestrictions(
-            OperationContext context,
-            in PermissionMetadata nodeMetadata,
-            PermissionType requestedPermission)
-        {
-            ServiceResult serviceResult = StatusCodes.Good;
-
-            // Type hierarchy nodes (ObjectType/VariableType and their children)
-            // stay browsable and readable regardless of AccessRestrictions; any
-            // other operation on them is restricted like on any other node.
-            if (IsTypeHierarchyVisibilityRequest(nodeMetadata, requestedPermission))
-            {
-                return serviceResult;
-            }
-
-            AccessRestrictionType restrictions = AccessRestrictionType.None;
-
-            if (nodeMetadata.AccessRestrictions != AccessRestrictionType.None)
-            {
-                restrictions = nodeMetadata.AccessRestrictions;
-            }
-            else if (nodeMetadata.DefaultAccessRestrictions != AccessRestrictionType.None)
-            {
-                restrictions = nodeMetadata.DefaultAccessRestrictions;
-            }
-            if (restrictions != AccessRestrictionType.None)
-            {
-                bool encryptionRequired =
-                    (restrictions & AccessRestrictionType.EncryptionRequired) ==
-                    AccessRestrictionType.EncryptionRequired;
-                bool signingRequired =
-                    (restrictions & AccessRestrictionType.SigningRequired) ==
-                    AccessRestrictionType.SigningRequired;
-                bool sessionRequired =
-                    (restrictions & AccessRestrictionType.SessionRequired) ==
-                    AccessRestrictionType.SessionRequired;
-                bool applyRestrictionsToBrowse =
-                    (restrictions & AccessRestrictionType.ApplyRestrictionsToBrowse) ==
-                    AccessRestrictionType.ApplyRestrictionsToBrowse;
-
-                bool browseOperation =
-                    context?.RequestType
-                        is RequestType.Browse
-                            or RequestType.BrowseNext
-                            or RequestType.TranslateBrowsePathsToNodeIds;
-
-                // Notifications have no incoming request channel. Only the subscriber's
-                // session endpoint can supply their transport security, never the reporter.
-                EndpointDescription? endpointDescription =
-                    context?.ChannelContext?.EndpointDescription ??
-                    MonitoredReadAuthorization.GetEndpoint(context?.Session);
-
-                if ((
-                        encryptionRequired &&
-                        !MonitoredReadAuthorization.IsConfidential(endpointDescription) &&
-                        ((applyRestrictionsToBrowse && browseOperation) || !browseOperation)
-                    ) ||
-                    (
-                        signingRequired &&
-                        endpointDescription?.SecurityMode != MessageSecurityMode.Sign &&
-                        !MonitoredReadAuthorization.IsConfidential(endpointDescription) &&
-                        ((applyRestrictionsToBrowse && browseOperation) || !browseOperation)
-                    ) ||
-                    (sessionRequired && context?.Session == null))
-                {
-                    serviceResult = ServiceResult.Create(
-                        StatusCodes.BadSecurityModeInsufficient,
-                        "Access restricted to nodeId {0} due to insufficient security mode.",
-                        nodeMetadata.NodeId);
-                }
-            }
-
-            return serviceResult;
+            return NodeManagerRequestValidation.ValidateAccessRestrictions(context, nodeMetadata, requestedPermission);
         }
 
         /// <summary>
@@ -1168,258 +839,8 @@ namespace Opc.Ua.Server
             PermissionType requestedPermission,
             ILogger? logger = null)
         {
-            return ValidateRolePermissions(null, context, nodeMetadata, requestedPermission, logger);
-        }
-
-        /// <summary>
-        /// Validates the role permissions of metadata a node manager supplied, applying the role
-        /// permissions of <paramref name="server"/> for namespaces that configure none.
-        /// </summary>
-        internal static ServiceResult ValidateRolePermissions(
-            IServerInternal? server,
-            OperationContext context,
-            NodeMetadata? nodeMetadata,
-            PermissionType requestedPermission,
-            ILogger? logger = null)
-        {
-            if (nodeMetadata == null)
-            {
-                // no permission is required hence the validation passes
-                return StatusCodes.Good;
-            }
-
-            return ValidateRolePermissions(
-                server,
-                context,
-                PermissionMetadata.From(nodeMetadata),
-                requestedPermission,
-                logger);
-        }
-
-        /// <summary>
-        /// Validates the requested permission against the role permissions the server applies to
-        /// nodes that have none, for the roles granted to the caller.
-        /// </summary>
-        private static ServiceResult ValidateServerDefault(
-            OperationContext context,
-            NodeId nodeId,
-            ArrayOf<RolePermissionType> serverDefault,
-            PermissionType requestedPermission,
-            ILogger? logger)
-        {
-            ArrayOf<NodeId> grantedRoleIds = context?.UserIdentity?.GrantedRoleIds ?? default;
-            if (grantedRoleIds.IsEmpty)
-            {
-                logger?.CurrentUserHasNoGrantedRole();
-                return ServiceResult.Create(
-                    StatusCodes.BadUserAccessDenied,
-                    "Current user has no granted role.");
-            }
-
-            PermissionType actualPermissions = PermissionType.None;
-            for (int ii = 0; ii < serverDefault.Count; ii++)
-            {
-                RolePermissionType rolePermission = serverDefault[ii];
-                for (int jj = 0; jj < grantedRoleIds.Count; jj++)
-                {
-                    if (rolePermission.RoleId == grantedRoleIds[jj])
-                    {
-                        actualPermissions |= (PermissionType)rolePermission.Permissions;
-                        if ((actualPermissions & requestedPermission) == requestedPermission)
-                        {
-                            return StatusCodes.Good;
-                        }
-                        break;
-                    }
-                }
-            }
-
-            logger?.RolePermissionsValidationFailedForNodeNodeId(
-                nodeId,
-                requestedPermission,
-                actualPermissions);
-
-            return ServiceResult.Create(
-                StatusCodes.BadUserAccessDenied,
-                "The requested permission {0} is not granted for node id {1}.",
-                requestedPermission,
-                nodeId);
-        }
-
-        /// <summary>
-        /// The role permissions <paramref name="server"/> applies to a node without role
-        /// permissions in a namespace without default role permissions; empty when it applies none.
-        /// </summary>
-        internal static ArrayOf<RolePermissionType> GetNamespaceDefaultRolePermissions(IServerInternal? server)
-        {
-            return server is IServerNamespaceDefaultPermissionsProvider provider
-                ? provider.NamespaceDefaultRolePermissions
-                : default;
-        }
-
-        /// <summary>
-        /// Validates the role permissions
-        /// </summary>
-        internal static ServiceResult ValidateRolePermissions(
-            IServerInternal? server,
-            OperationContext context,
-            in PermissionMetadata nodeMetadata,
-            PermissionType requestedPermission,
-            ILogger? logger = null)
-        {
-            if (requestedPermission == PermissionType.None)
-            {
-                // no permission is required hence the validation passes
-                return StatusCodes.Good;
-            }
-
-            // Type hierarchy nodes (ObjectType/VariableType and their children)
-            // stay browsable and readable regardless of RolePermissions. All other
-            // permissions are enforced (Part 3 §8.55), e.g. ReceiveEvents on the
-            // EventType of an event or Call on a Method declared on a type.
-            if (IsTypeHierarchyVisibilityRequest(nodeMetadata, requestedPermission))
-            {
-                return StatusCodes.Good;
-            }
-
-            // get the intersection of user role permissions and role permissions
-            ArrayOf<RolePermissionType> userRolePermissions = default;
-            if (!nodeMetadata.UserRolePermissions.IsEmpty)
-            {
-                userRolePermissions = nodeMetadata.UserRolePermissions;
-            }
-            else if (!nodeMetadata.DefaultUserRolePermissions.IsEmpty)
-            {
-                userRolePermissions = nodeMetadata.DefaultUserRolePermissions;
-            }
-
-            ArrayOf<RolePermissionType> rolePermissions;
-            if (!nodeMetadata.RolePermissions.IsEmpty)
-            {
-                rolePermissions = nodeMetadata.RolePermissions;
-            }
-            else
-            {
-                rolePermissions = nodeMetadata.DefaultRolePermissions;
-            }
-
-            if (userRolePermissions.IsEmpty && rolePermissions.IsEmpty)
-            {
-                // neither the node nor its namespace restricts the node: the role permissions the
-                // server applies to such nodes decide. Namespace 0 carries its permissions on the
-                // nodes and never takes them. A node or namespace that grants roles anything,
-                // including through user role permissions only, is evaluated as configured.
-                ArrayOf<RolePermissionType> serverDefault = nodeMetadata.NodeId.NamespaceIndex != 0
-                    ? GetNamespaceDefaultRolePermissions(server)
-                    : default;
-                if (serverDefault.IsEmpty)
-                {
-                    // there is no restriction from role permissions
-                    return StatusCodes.Good;
-                }
-
-                // this is the check of every node a server without configured permissions
-                // serves: the few entries are compared directly, without the lookups below.
-                return ValidateServerDefault(context, nodeMetadata.NodeId, serverDefault, requestedPermission, logger);
-            }
-
-            // group all permissions defined in rolePermissions by RoleId
-            var roleIdPermissions = new Dictionary<NodeId, PermissionType>();
-            if (!rolePermissions.IsEmpty)
-            {
-                foreach (RolePermissionType rolePermission in rolePermissions)
-                {
-                    if (roleIdPermissions.ContainsKey(rolePermission.RoleId))
-                    {
-                        roleIdPermissions[rolePermission.RoleId] |= (PermissionType)rolePermission
-                            .Permissions;
-                    }
-                    else
-                    {
-                        roleIdPermissions[rolePermission.RoleId] =
-                            (PermissionType)rolePermission.Permissions;
-                    }
-                }
-            }
-
-            // group all permissions defined in userRolePermissions by RoleId
-            var roleIdPermissionsDefinedForUser = new Dictionary<NodeId, PermissionType>();
-            if (!userRolePermissions.IsEmpty)
-            {
-                foreach (RolePermissionType rolePermission in userRolePermissions)
-                {
-                    if (roleIdPermissionsDefinedForUser.ContainsKey(rolePermission.RoleId))
-                    {
-                        roleIdPermissionsDefinedForUser[rolePermission.RoleId] |= (PermissionType)
-                            rolePermission.Permissions;
-                    }
-                    else
-                    {
-                        roleIdPermissionsDefinedForUser[rolePermission.RoleId] =
-                            (PermissionType)rolePermission.Permissions;
-                    }
-                }
-            }
-
-            Dictionary<NodeId, PermissionType> commonRoleIdPermissions;
-            if (rolePermissions.IsEmpty)
-            {
-                // there were no role permissions defined for this node only user role permissions
-                commonRoleIdPermissions = roleIdPermissionsDefinedForUser;
-            }
-            else if (userRolePermissions.IsEmpty)
-            {
-                // there were no user role permissions defined only role permissions for the node
-                commonRoleIdPermissions = roleIdPermissions;
-            }
-            else
-            {
-                commonRoleIdPermissions = [];
-                // intersect role permissions from node and user
-                foreach (NodeId roleId in roleIdPermissions.Keys)
-                {
-                    if (roleIdPermissionsDefinedForUser.TryGetValue(
-                        roleId,
-                        out PermissionType value))
-                    {
-                        commonRoleIdPermissions[roleId] = roleIdPermissions[roleId] & value;
-                    }
-                }
-            }
-
-            ArrayOf<NodeId> currentRoleIds = context?.UserIdentity?.GrantedRoleIds ?? default;
-            if (currentRoleIds.IsEmpty)
-            {
-                logger?.CurrentUserHasNoGrantedRole();
-                return ServiceResult.Create(
-                    StatusCodes.BadUserAccessDenied,
-                    "Current user has no granted role.");
-            }
-
-            PermissionType userActualPermissions = PermissionType.None;
-
-            foreach (NodeId currentRoleId in currentRoleIds)
-            {
-                if (commonRoleIdPermissions.TryGetValue(currentRoleId, out PermissionType value))
-                {
-                    userActualPermissions |= value;
-                    if ((userActualPermissions & requestedPermission) == requestedPermission)
-                    {
-                        return StatusCodes.Good;
-                    }
-                }
-            }
-
-            logger?.RolePermissionsValidationFailedForNodeNodeId(
-                nodeMetadata.NodeId,
-                requestedPermission,
-                userActualPermissions);
-
-            return ServiceResult.Create(
-                StatusCodes.BadUserAccessDenied,
-                "The requested permission {0} is not granted for node id {1}.",
-                requestedPermission,
-                nodeMetadata.NodeId);
+            return NodeManagerRequestValidation.ValidateRolePermissions(
+                null, context, nodeMetadata, requestedPermission, logger);
         }
 
         ValueTask<IMonitoredItemTransferTransaction>

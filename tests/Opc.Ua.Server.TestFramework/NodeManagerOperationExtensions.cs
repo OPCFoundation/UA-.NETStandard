@@ -1,0 +1,375 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Opc.Ua.Server.TestFramework
+{
+    /// <summary>
+    /// Calls the services of a node manager directly with request lists, for tests that
+    /// exercise one node manager without the master node manager.
+    /// </summary>
+    /// <remarks>
+    /// Every request is routed to the node manager with the handle it resolves with
+    /// <see cref="IAsyncNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)"/>
+    /// (a request it does not resolve gets a <c>null</c> handle). Results and errors are
+    /// copied into the lists of the caller for the operations the node manager answered;
+    /// the entries of an operation it left alone are not changed. For the monitored-item
+    /// services that take a processed list, only the items not processed yet are passed,
+    /// and the items the node manager answered are marked processed.
+    /// </remarks>
+    public static class NodeManagerOperationExtensions
+    {
+        /// <summary>
+        /// Reads the nodes with the node manager.
+        /// </summary>
+        public static async ValueTask ReadAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            double maxAge,
+            ArrayOf<ReadValueId> nodesToRead,
+            IList<DataValue> values,
+            IList<ServiceResult> errors,
+            CancellationToken cancellationToken = default)
+        {
+            NodeHandle?[] handles = await ResolveAsync(manager, nodesToRead, r => r.NodeId, cancellationToken)
+                .ConfigureAwait(false);
+            ReadOperation[] operations = NodeManagerOperations.CreateRead(
+                nodesToRead, handles, out DataValue[] results, out ServiceResult[] resultErrors);
+            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            await manager.ReadAsync(context, maxAge, operations, cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                if (!ReferenceEquals(initial[ii], resultErrors[ii]))
+                {
+                    values[ii] = results[ii];
+                    errors[ii] = resultErrors[ii];
+                }
+            }
+        }
+
+        /// <summary>
+        /// Writes the nodes with the node manager.
+        /// </summary>
+        public static async ValueTask WriteAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            ArrayOf<WriteValue> nodesToWrite,
+            IList<ServiceResult> errors,
+            CancellationToken cancellationToken = default)
+        {
+            NodeHandle?[] handles = await ResolveAsync(manager, nodesToWrite, r => r.NodeId, cancellationToken)
+                .ConfigureAwait(false);
+            WriteOperation[] operations = NodeManagerOperations.CreateWrite(
+                nodesToWrite, handles, out ServiceResult[] resultErrors);
+            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            await manager.WriteAsync(context, operations, cancellationToken).ConfigureAwait(false);
+            CopyErrors(initial, resultErrors, errors);
+        }
+
+        /// <summary>
+        /// Calls the methods with the node manager, routed by the object.
+        /// </summary>
+        public static async ValueTask CallAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            ArrayOf<CallMethodRequest> methodsToCall,
+            IList<CallMethodResult> results,
+            IList<ServiceResult> errors,
+            CancellationToken cancellationToken = default)
+        {
+            (CallOperation[] operations, CallMethodResult[] callResults, ServiceResult[] resultErrors) =
+                await NodeManagerOperations.CreateRoutedCallAsync(manager, context, methodsToCall, cancellationToken)
+                    .ConfigureAwait(false);
+            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            await manager.CallAsync(context, operations, cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < resultErrors.Length; ii++)
+            {
+                // a call is answered when the manager set it, or when resolving its method failed.
+                if (!ReferenceEquals(initial[ii], resultErrors[ii]) ||
+                    initial[ii].StatusCode != StatusCodes.BadNodeIdUnknown)
+                {
+                    if (callResults[ii] != null)
+                    {
+                        results[ii] = callResults[ii];
+                    }
+                    errors[ii] = resultErrors[ii];
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reads the history of the nodes with the node manager.
+        /// </summary>
+        public static async ValueTask HistoryReadAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            HistoryReadDetails details,
+            TimestampsToReturn timestampsToReturn,
+            bool releaseContinuationPoints,
+            ArrayOf<HistoryReadValueId> nodesToRead,
+            IList<HistoryReadResult> results,
+            IList<ServiceResult> errors,
+            CancellationToken cancellationToken = default)
+        {
+            NodeHandle?[] handles = await ResolveAsync(manager, nodesToRead, r => r.NodeId, cancellationToken)
+                .ConfigureAwait(false);
+            HistoryReadOperation[] operations = NodeManagerOperations.CreateHistoryRead(
+                nodesToRead, handles, out HistoryReadResult[] readResults, out ServiceResult[] resultErrors);
+            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            await manager.HistoryReadAsync(
+                context,
+                details,
+                timestampsToReturn,
+                releaseContinuationPoints,
+                operations,
+                cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                if (!ReferenceEquals(initial[ii], resultErrors[ii]))
+                {
+                    if (readResults[ii] != null)
+                    {
+                        results[ii] = readResults[ii];
+                    }
+                    errors[ii] = resultErrors[ii];
+                }
+            }
+        }
+
+        /// <summary>
+        /// Updates the history of the nodes with the node manager.
+        /// </summary>
+        public static async ValueTask HistoryUpdateAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            Type detailsType,
+            ArrayOf<HistoryUpdateDetails> nodesToUpdate,
+            IList<HistoryUpdateResult> results,
+            IList<ServiceResult> errors,
+            CancellationToken cancellationToken = default)
+        {
+            NodeHandle?[] handles = await ResolveAsync(manager, nodesToUpdate, r => r.NodeId, cancellationToken)
+                .ConfigureAwait(false);
+            HistoryUpdateOperation[] operations = NodeManagerOperations.CreateHistoryUpdate(
+                nodesToUpdate, handles, out HistoryUpdateResult[] updateResults, out ServiceResult[] resultErrors);
+            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            await manager.HistoryUpdateAsync(context, detailsType, operations, cancellationToken)
+                .ConfigureAwait(false);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                if (!ReferenceEquals(initial[ii], resultErrors[ii]))
+                {
+                    if (updateResults[ii] != null)
+                    {
+                        results[ii] = updateResults[ii];
+                    }
+                    errors[ii] = resultErrors[ii];
+                }
+            }
+        }
+
+        /// <summary>
+        /// Creates the monitored items with the node manager.
+        /// </summary>
+        public static async ValueTask CreateMonitoredItemsAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            uint subscriptionId,
+            double publishingInterval,
+            TimestampsToReturn timestampsToReturn,
+            ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
+            IList<ServiceResult> errors,
+            IList<MonitoringFilterResult> filterErrors,
+            IList<IMonitoredItem> monitoredItems,
+            bool createDurable,
+            MonitoredItemIdFactory monitoredItemIdFactory,
+            CancellationToken cancellationToken = default)
+        {
+            NodeHandle?[] handles = await ResolveAsync(
+                manager, itemsToCreate, r => r.ItemToMonitor.NodeId, cancellationToken).ConfigureAwait(false);
+            MonitoredItemCreateOperation[] operations = NodeManagerOperations.CreateMonitoredItemCreate(
+                itemsToCreate,
+                handles,
+                out IMonitoredItem?[] createdItems,
+                out MonitoringFilterResult?[] filterResults,
+                out ServiceResult[] resultErrors);
+            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            await manager.CreateMonitoredItemsAsync(
+                context,
+                subscriptionId,
+                publishingInterval,
+                timestampsToReturn,
+                operations,
+                createDurable,
+                monitoredItemIdFactory,
+                cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                if (filterResults[ii] != null)
+                {
+                    filterErrors[ii] = filterResults[ii]!;
+                }
+                if (!ReferenceEquals(initial[ii], resultErrors[ii]))
+                {
+                    if (createdItems[ii] != null)
+                    {
+                        monitoredItems[ii] = createdItems[ii]!;
+                    }
+                    errors[ii] = resultErrors[ii];
+                }
+            }
+        }
+
+        /// <summary>
+        /// Modifies the monitored items with the node manager.
+        /// </summary>
+        public static async ValueTask ModifyMonitoredItemsAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn,
+            IList<IMonitoredItem> monitoredItems,
+            ArrayOf<MonitoredItemModifyRequest> itemsToModify,
+            IList<ServiceResult> errors,
+            IList<MonitoringFilterResult> filterErrors,
+            CancellationToken cancellationToken = default)
+        {
+            MonitoredItemModifyOperation[] operations = NodeManagerOperations.CreateMonitoredItemModify(
+                itemsToModify,
+                monitoredItems,
+                out MonitoringFilterResult?[] filterResults,
+                out ServiceResult[] resultErrors);
+            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            await manager.ModifyMonitoredItemsAsync(context, timestampsToReturn, operations, cancellationToken)
+                .ConfigureAwait(false);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                if (filterResults[ii] != null)
+                {
+                    filterErrors[ii] = filterResults[ii]!;
+                }
+            }
+            CopyErrors(initial, resultErrors, errors);
+        }
+
+        /// <summary>
+        /// Deletes the monitored items not processed yet with the node manager.
+        /// </summary>
+        public static ValueTask DeleteMonitoredItemsAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            IList<IMonitoredItem> monitoredItems,
+            IList<bool> processedItems,
+            IList<ServiceResult> errors,
+            CancellationToken cancellationToken = default)
+        {
+            return InvokeMonitoredItemsAsync(
+                monitoredItems,
+                processedItems,
+                errors,
+                operations => manager.DeleteMonitoredItemsAsync(context, operations, cancellationToken));
+        }
+
+        /// <summary>
+        /// Changes the monitoring mode of the monitored items not processed yet with the
+        /// node manager.
+        /// </summary>
+        public static ValueTask SetMonitoringModeAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            MonitoringMode monitoringMode,
+            IList<IMonitoredItem> monitoredItems,
+            IList<bool> processedItems,
+            IList<ServiceResult> errors,
+            CancellationToken cancellationToken = default)
+        {
+            return InvokeMonitoredItemsAsync(
+                monitoredItems,
+                processedItems,
+                errors,
+                operations => manager.SetMonitoringModeAsync(
+                    context, monitoringMode, operations, cancellationToken));
+        }
+
+        /// <summary>
+        /// Transfers the monitored items not processed yet with the node manager.
+        /// </summary>
+        public static ValueTask TransferMonitoredItemsAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            bool sendInitialValues,
+            IList<IMonitoredItem> monitoredItems,
+            IList<bool> processedItems,
+            IList<ServiceResult> errors,
+            MonitoredItemTransferOptions transferOptions,
+            CancellationToken cancellationToken = default)
+        {
+            return InvokeMonitoredItemsAsync(
+                monitoredItems,
+                processedItems,
+                errors,
+                operations => manager.TransferMonitoredItemsAsync(
+                    context, sendInitialValues, operations, transferOptions, cancellationToken));
+        }
+
+        private static async ValueTask InvokeMonitoredItemsAsync(
+            IList<IMonitoredItem> monitoredItems,
+            IList<bool> processedItems,
+            IList<ServiceResult> errors,
+            Func<ReadOnlyMemory<MonitoredItemOperation>, ValueTask> invoke)
+        {
+            var indexes = new List<int>(monitoredItems.Count);
+            var items = new List<IMonitoredItem>(monitoredItems.Count);
+            for (int ii = 0; ii < monitoredItems.Count; ii++)
+            {
+                if (!processedItems[ii])
+                {
+                    indexes.Add(ii);
+                    items.Add(monitoredItems[ii]);
+                }
+            }
+
+            MonitoredItemOperation[] operations = NodeManagerOperations.CreateMonitoredItem(
+                items, out ServiceResult[] resultErrors);
+            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            await invoke(operations).ConfigureAwait(false);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                if (!ReferenceEquals(initial[ii], resultErrors[ii]))
+                {
+                    processedItems[indexes[ii]] = true;
+                    errors[indexes[ii]] = resultErrors[ii];
+                }
+            }
+        }
+
+        private static void CopyErrors(ServiceResult[] initial, ServiceResult[] resultErrors, IList<ServiceResult> errors)
+        {
+            for (int ii = 0; ii < resultErrors.Length; ii++)
+            {
+                if (!ReferenceEquals(initial[ii], resultErrors[ii]))
+                {
+                    errors[ii] = resultErrors[ii];
+                }
+            }
+        }
+
+        private static async ValueTask<NodeHandle?[]> ResolveAsync<T>(
+            IAsyncNodeManager manager,
+            ArrayOf<T> requests,
+            Func<T, NodeId> nodeId,
+            CancellationToken cancellationToken)
+        {
+            var handles = new NodeHandle?[requests.Count];
+            for (int ii = 0; ii < handles.Length; ii++)
+            {
+                handles[ii] = await manager.GetManagerHandleAsync(nodeId(requests[ii]), cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            return handles;
+        }
+    }
+}

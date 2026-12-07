@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Dependency Injection
 
 This guide describes the unified `Microsoft.Extensions.DependencyInjection`
@@ -423,14 +428,12 @@ builder.Services
         o.AutoAcceptUntrustedCertificates = false;
         o.EndpointUrls.Add("opc.tcp://localhost:51210/MyServer");
     })
-    .AddNodeManager<MyNodeManagerFactory>()       // IAsyncNodeManagerFactory
-    .AddSyncNodeManager<LegacyNodeManagerFactory>(); // INodeManagerFactory
+    .AddNodeManager<MyNodeManagerFactory>(); // IAsyncNodeManagerFactory
 
 await builder.Build().RunAsync();
 ```
 
-`.AddNodeManager(...)`, `.AddNodeManagers(...)`, and
-`.AddSyncNodeManager<T>()` register factories under an
+`.AddNodeManager(...)` and `.AddNodeManagers(...)` register factories under an
 `OpcUaServerNodeManagerRegistration` wrapper that is
 **scoped to the regular server feature**. Node managers registered this
 way are **not** visible to the GDS / LDS hosted services running in the
@@ -467,7 +470,7 @@ public sealed class RuntimeModelService(INodeManagerLifecycle lifecycle)
 
 The returned `LifecycleResult` identifies the committed publication even when reconciliation reports
 issues. Inspect `Issues` and retry unfinished callbacks with `RetryReconciliationAsync`; do not
-repeat the addition. Retain `result.Registrations[0].Slot` for later replacement or removal.
+repeat the addition. Retain `result.ChangedSlots[0]` for later replacement or removal.
 Use [explicit preparation](NodeManagers.md#preparation-decision-and-abort) when publication must
 follow a durable application decision.
 
@@ -545,12 +548,10 @@ identity comes from the loaded configuration, including any
 ### Node-manager factories
 
 Use `AddNodeManager<TFactory>()` for an `IAsyncNodeManagerFactory` resolved
-from dependency injection, or the existing `AddSyncNodeManager<TFactory>()`
-for an `INodeManagerFactory`. Generic factories are resolved lazily, after
+from dependency injection. Generic factories are resolved lazily, after
 the effective application configuration has been loaded or built.
 Already-constructed instances are also supported through
-`AddNodeManager(IAsyncNodeManagerFactory)` and
-`AddNodeManager(INodeManagerFactory)`.
+`AddNodeManager(IAsyncNodeManagerFactory)`.
 
 Configuration-dependent constructors should use
 `AddNodeManagers(Func<IServiceProvider, ApplicationConfiguration, ArrayOf<IAsyncNodeManagerFactory>>)`.
@@ -618,10 +619,11 @@ using System.Linq;
 using Opc.Ua;
 using Opc.Ua.Server;
 
-IDiagnosticsNodeManager diagnostics =
-    context.FindNodeManagers<IDiagnosticsNodeManager>().Single();
+IServerNodeManager serverNodeManager =
+    context.FindNodeManagers<IServerNodeManager>().Single();
 HistoryServerCapabilitiesState capabilities =
-    await diagnostics.GetDefaultHistoryCapabilitiesAsync(cancellationToken)
+    await serverNodeManager.Capabilities
+        .GetDefaultHistoryCapabilitiesAsync(cancellationToken)
         .ConfigureAwait(false);
 ```
 
@@ -639,7 +641,7 @@ Application `IServerPreStartupTask` registrations run first, in their
 registration order, so they can initialize source registries before the
 stores are copied into the server's registry.
 `ConfigureAliasNames(Action<AliasNameServerOptions>)` controls whether
-the normal `ConfigurationNodeManager` also materializes their aliases
+the normal `ServerNodeManager` also materializes their aliases
 and declared optional capabilities under the standard `TagVariables`
 and `Topics` categories:
 
@@ -1551,9 +1553,8 @@ entry resolves the registered `IAccessTokenProvider` whose
 > `ICertificatePasswordProvider`, or `IAccessTokenProvider`) as a
 > second positional argument.
 
-`ManagedSessionOptions.Identity` (eager) is `[Obsolete]` — set
-`ManagedSessionOptions.IdentityProvider` instead for lazy / refreshable
-identities. The `ManagedSession` proactive-refresh scheduler keys off
+Set `ManagedSessionOptions.IdentityProvider` for lazy / refreshable identities,
+or use `ManagedSessionBuilder.WithUserIdentity` for a fixed identity. The `ManagedSession` proactive-refresh scheduler keys off
 `IClientIdentityProvider.ExpiresAt`.
 
 ## Complex types

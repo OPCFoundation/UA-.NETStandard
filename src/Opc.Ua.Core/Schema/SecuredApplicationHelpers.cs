@@ -319,18 +319,6 @@ namespace Opc.Ua.Security
         }
 
         /// <summary>
-        /// Obsolete version of CalculateSecurityLevel that does not take a logger.
-        /// </summary>
-        [Obsolete("Use CalculateSecurityLevel(MessageSecurityMode mode, string policyUri, ILogger logger) instead.")]
-        public static byte CalculateSecurityLevel(
-            MessageSecurityMode mode,
-            string policyUri)
-        {
-            ILogger logger = AmbientMessageContext.Telemetry.CreateLogger<SecuredApplication>();
-            return CalculateSecurityLevel(mode, policyUri, logger);
-        }
-
-        /// <summary>
         /// Calculates the security level, given the security mode and policy
         /// Invalid and none is discouraged
         /// Just signing is always weaker than any use of encryption
@@ -443,15 +431,6 @@ namespace Opc.Ua.Security
         /// <summary>
         /// Gets the certificate associated with the identifier.
         /// </summary>
-        [Obsolete("Use FindAsync()")]
-        public Task<Certificate?> Find()
-        {
-            return FindAsync(null);
-        }
-
-        /// <summary>
-        /// Gets the certificate associated with the identifier.
-        /// </summary>
         public Task<Certificate?> FindAsync(
             ITelemetryContext? telemetry,
             CancellationToken ct = default)
@@ -464,15 +443,6 @@ namespace Opc.Ua.Security
                 applicationUri: null,
                 telemetry,
                 ct);
-        }
-
-        /// <summary>
-        /// Gets the certificate associated with the identifier.
-        /// </summary>
-        [Obsolete("Use FindAsync(needPrivateKey)")]
-        public Task<Certificate?> Find(bool needPrivateKey)
-        {
-            return FindAsync(needPrivateKey, null);
         }
 
         /// <summary>

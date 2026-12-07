@@ -11,6 +11,7 @@ using NUnit.Framework;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.TestFramework;
 using CoreObjectIds = Opc.Ua.ObjectIds;
 
 namespace Opc.Ua.AI.Tests
@@ -344,8 +345,8 @@ namespace Opc.Ua.AI.Tests
             (InferenceJobState job, Task completed) = await StartJobAsync(nm, owner, backend).ConfigureAwait(false);
             backend.Release();
             await completed.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            Mock<IDataChangeMonitoredItem2> ownerItem = MonitoredItem(1, owner);
-            Mock<IDataChangeMonitoredItem2> otherItem = MonitoredItem(2, other);
+            Mock<ISampledDataChangeMonitoredItem> ownerItem = MonitoredItem(1, owner);
+            Mock<ISampledDataChangeMonitoredItem> otherItem = MonitoredItem(2, other);
             await using var monitored = new MonitoredNode2(nm, nm.SystemContext.Server, job.ResponsePayload!);
             monitored.Add(ownerItem.Object);
             monitored.Add(otherItem.Object);
@@ -525,15 +526,14 @@ namespace Opc.Ua.AI.Tests
                 new InferenceBackendOptions { MaxInlinePayloadSize = InlineLimit }).ConfigureAwait(false);
             try
             {
-                var configuration = new Mock<IConfigurationNodeManager>();
-                configuration
+                var metadata = new Mock<INamespaceMetadataService>();
+                metadata
                     .Setup(m => m.GetNamespaceMetadataStateAsync(
                         It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NamespaceMetadataState?>((NamespaceMetadataState?)null));
                 var master = Mock.Get(nm.SystemContext.Server.NodeManager);
-                master.SetupGet(m => m.ConfigurationNodeManager).Returns(configuration.Object);
                 Mock.Get(nm.SystemContext.Server)
-                    .SetupGet(s => s.ConfigurationNodeManager).Returns(configuration.Object);
+                    .SetupGet(s => s.NamespaceMetadata).Returns(metadata.Object);
                 master
                     .Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns((NodeId nodeId, CancellationToken ct) => ResolveHandleAsync(nm, nodeId, ct));
@@ -546,12 +546,12 @@ namespace Opc.Ua.AI.Tests
             }
         }
 
-        private static async ValueTask<(object? Handle, IAsyncNodeManager? Manager)> ResolveHandleAsync(
+        private static async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)> ResolveHandleAsync(
             AINodeManager nm,
             NodeId nodeId,
             CancellationToken ct)
         {
-            object? handle = await nm.GetManagerHandleAsync(nodeId, ct).ConfigureAwait(false);
+            NodeHandle? handle = await nm.GetManagerHandleAsync(nodeId, ct).ConfigureAwait(false);
             return (handle, handle is null ? null : nm);
         }
 
@@ -680,12 +680,11 @@ namespace Opc.Ua.AI.Tests
 
         private static async Task<DataValue> ReadAsync(AINodeManager nm, Caller caller, BaseVariableState node)
         {
-            var values = new List<DataValue> { new() };
-            var errors = new List<ServiceResult> { ServiceResult.Good };
-            await nm.ReadAsync(
-                caller.Operation, 0, [new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value }],
-                values, errors).ConfigureAwait(false);
-            return values[0];
+            (DataValue[] values, ServiceResult[] errors) = await NodeManagerOperations.ReadAsync(
+                nm, caller.Operation, 0, [new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value }])
+                .ConfigureAwait(false);
+            // the dispatcher copies a bad error into the status of the value.
+            return ServiceResult.IsBad(errors[0]) ? values[0].WithStatus(errors[0].StatusCode) : values[0];
         }
 
         private static async Task<ServiceResult> WriteAsync(
@@ -694,11 +693,11 @@ namespace Opc.Ua.AI.Tests
             BaseVariableState node,
             Variant value)
         {
-            var errors = new List<ServiceResult> { ServiceResult.Good };
-            await nm.WriteAsync(
+            ServiceResult[] errors = await NodeManagerOperations.WriteAsync(
+                nm,
                 caller.Operation,
-                [new WriteValue { NodeId = node.NodeId, AttributeId = Attributes.Value, Value = new DataValue(value) }],
-                errors).ConfigureAwait(false);
+                [new WriteValue { NodeId = node.NodeId, AttributeId = Attributes.Value, Value = new DataValue(value) }])
+                .ConfigureAwait(false);
             return errors[0];
         }
 
@@ -708,19 +707,17 @@ namespace Opc.Ua.AI.Tests
             NodeId objectId,
             NodeId methodId)
         {
-            var results = new List<CallMethodResult> { new() };
-            var errors = new List<ServiceResult> { ServiceResult.Good };
-            await nm.CallAsync(
+            (_, ServiceResult[] errors) = await NodeManagerOperations.CallAsync(
+                nm,
                 caller.Operation,
-                [new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = [] }],
-                results,
-                errors).ConfigureAwait(false);
+                [new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = [] }])
+                .ConfigureAwait(false);
             return errors[0];
         }
 
-        private static Mock<IDataChangeMonitoredItem2> MonitoredItem(uint id, Caller caller)
+        private static Mock<ISampledDataChangeMonitoredItem> MonitoredItem(uint id, Caller caller)
         {
-            var item = new Mock<IDataChangeMonitoredItem2>();
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(id);
             item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
             item.SetupGet(value => value.IndexRange).Returns(NumericRange.Null);
@@ -730,12 +727,12 @@ namespace Opc.Ua.AI.Tests
             return item;
         }
 
-        private static ArrayOf<DataValue> QueuedValues(Mock<IDataChangeMonitoredItem2> item)
+        private static ArrayOf<DataValue> QueuedValues(Mock<ISampledDataChangeMonitoredItem> item)
         {
             var values = new List<DataValue>();
             foreach (IInvocation invocation in item.Invocations)
             {
-                if (invocation.Method.Name == nameof(IDataChangeMonitoredItem2.QueueValue) &&
+                if (invocation.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue) &&
                     invocation.Arguments[0] is DataValue value)
                 {
                     values.Add(value);

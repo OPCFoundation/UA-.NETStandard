@@ -118,19 +118,19 @@ namespace Opc.Ua.Server.Fluent
         INodeBuilder OnNodeRemoved(NodeLifecycleHandler handler);
 
         /// <summary>
-        /// Routes <c>CustomNodeManager2.HistoryRead</c> requests targeting
+        /// Routes <c>AsyncCustomNodeManager.HistoryReadAsync</c> requests targeting
         /// the resolved node to <paramref name="handler"/>.
         /// </summary>
         INodeBuilder OnHistoryRead(HistoryReadHandler handler);
 
         /// <summary>
-        /// Routes <c>CustomNodeManager2.HistoryUpdate</c> requests targeting
+        /// Routes <c>AsyncCustomNodeManager.HistoryUpdateAsync</c> requests targeting
         /// the resolved node to <paramref name="handler"/>.
         /// </summary>
         INodeBuilder OnHistoryUpdate(HistoryUpdateHandler handler);
 
         /// <summary>
-        /// Routes <c>CustomNodeManager2.ConditionRefresh</c> invocations
+        /// Routes <c>AsyncCustomNodeManager.ConditionRefreshAsync</c> invocations
         /// whose monitored item targets the resolved node to
         /// <paramref name="handler"/>.
         /// </summary>

@@ -295,7 +295,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             for (int ii = 0; ii < 3; ii++)
             {
-                ((MonitoredItem)item).QueueEvent(new EventFieldList
+                ((MonitoredItem)item).AsEvent().QueueEvent(new EventFieldList
                 {
                     ClientHandle = 42,
                     EventFields = [new Variant("event" + ii)]
@@ -303,7 +303,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             var notifications = new Queue<QueuedEvent>();
-            ((MonitoredItem)item).Publish(NewContext(), notifications, 100);
+            ((MonitoredItem)item).AsEvent().Publish(NewContext(), notifications, 100);
 
             // an overflowing queue would drop events and append an
             // EventQueueOverflowEvent, so compare the exact payloads.
@@ -356,7 +356,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
 
             var nodeManager = new Mock<IAsyncNodeManager>().Object;
-            var handle = new object();
+            var handle = new NodeHandle();
             var item = (MonitoredItem)manager.RestoreMonitoredItem(
                 nodeManager,
                 handle,
@@ -374,7 +374,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             for (int ii = 1; ii < 3; ii++)
             {
-                item.QueueEvent(new EventFieldList
+                item.AsEvent().QueueEvent(new EventFieldList
                 {
                     ClientHandle = 42,
                     EventFields = [new Variant("event" + ii)]
@@ -382,7 +382,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             var notifications = new Queue<QueuedEvent>();
-            item.Publish(NewContext(), notifications, 100);
+            item.AsEvent().Publish(NewContext(), notifications, 100);
 
             Assert.That(
                 notifications.Select(n => n.EventFields[0].GetString()),
@@ -538,33 +538,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             manager.Dispose();
 
             Assert.That(manager.GetMonitoredItems(), Is.Empty);
-        }
-
-        [Test]
-        public void ReportEventWithNullEventThrows()
-        {
-#pragma warning disable CS0618 // testing the obsolete overload deliberately
-            Assert.That(
-                () => EventManager.ReportEvent(null!, []),
-                Throws.TypeOf<ArgumentNullException>());
-#pragma warning restore CS0618
-        }
-
-        [Test]
-        public void ReportEventQueuesEventToEachItem()
-        {
-            var filterTarget = new Mock<IFilterTarget>();
-            var item1 = new Mock<IEventMonitoredItem>();
-            var item2 = new Mock<IEventMonitoredItem>();
-
-#pragma warning disable CS0618 // testing the obsolete overload deliberately
-            EventManager.ReportEvent(
-                filterTarget.Object,
-                [item1.Object, item2.Object]);
-#pragma warning restore CS0618
-
-            item1.Verify(m => m.QueueEvent(filterTarget.Object), Times.Once);
-            item2.Verify(m => m.QueueEvent(filterTarget.Object), Times.Once);
         }
 
         /// <summary>

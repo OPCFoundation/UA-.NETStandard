@@ -3,6 +3,7 @@
 
 using System;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -280,6 +281,44 @@ namespace Opc.Ua.Client.Tests
             Assert.That(
                 () => handler.BeginReconnect(session.Object, 1000, (_, _) => { }),
                 Throws.TypeOf<NotSupportedException>());
+        }
+
+        [Test]
+        public async Task SessionIdInvalidRecreatesOtherSessionOnANewChannelAsync()
+        {
+            var recreated = new Mock<ISession>();
+            var factory = new Mock<ISessionFactory>();
+            factory.Setup(f => f.RecreateAsync(It.IsAny<ISession>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(recreated.Object);
+            var session = new Mock<ISession>();
+            session.SetupGet(s => s.SessionFactory).Returns(factory.Object);
+            session.Setup(s => s.ReconnectAsync(
+                    It.IsAny<ITransportWaitingConnection?>(),
+                    It.IsAny<ITransportChannel?>(),
+                    It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new ServiceResultException(StatusCodes.BadSessionIdInvalid));
+            using var handler = new SessionReconnectHandler(m_telemetry);
+            SetHandlerSession(handler, session.Object);
+
+            Assert.That(await InvokeDoReconnectAsync(handler).ConfigureAwait(false), Is.True);
+
+            Assert.That(handler.Session, Is.SameAs(recreated.Object));
+            factory.Verify(f => f.RecreateAsync(session.Object, It.IsAny<CancellationToken>()), Times.Once);
+            factory.Verify(f => f.RecreateAsync(
+                It.IsAny<ISession>(), It.IsAny<ITransportChannel>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        private static void SetHandlerSession(SessionReconnectHandler handler, ISession session)
+        {
+            typeof(SessionReconnectHandler).GetProperty(nameof(SessionReconnectHandler.Session))!
+                .GetSetMethod(nonPublic: true)!.Invoke(handler, [session]);
+        }
+
+        private static Task<bool> InvokeDoReconnectAsync(SessionReconnectHandler handler)
+        {
+            return (Task<bool>)typeof(SessionReconnectHandler)
+                .GetMethod("DoReconnectAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(handler, null)!;
         }
     }
 }

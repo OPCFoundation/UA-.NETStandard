@@ -122,7 +122,7 @@ namespace Alarms
         /// </summary>
         /// <remarks>
         /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the CoreNodeManager and
+        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
         /// should have a reference to the root folder node(s) exposed by this node manager.
         /// </remarks>
         /// <exception cref="InvalidOperationException">The Alarms.AlarmController type could not be found.</exception>
@@ -996,84 +996,36 @@ namespace Alarms
         }
 
         /// <summary>
-        /// Calls a method on the specified nodes.
+        /// Calls the methods routed to this node manager, operating on the alarm branch an
+        /// Acknowledge or Confirm call names.
         /// </summary>
+        /// <remarks>
+        /// The dispatcher routes a call by its ObjectId, so this node manager only receives
+        /// calls on its own conditions. Calls on the ConditionType or the Server object
+        /// (ConditionRefresh) are handled by the server.
+        /// </remarks>
         public override async ValueTask CallAsync(
             OperationContext context,
-            ArrayOf<CallMethodRequest> methodsToCall,
-            IList<CallMethodResult> results,
-            IList<ServiceResult> errors,
+            ReadOnlyMemory<CallOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = SystemContext.Copy(context);
             IDictionary<NodeId, NodeState> operationCache = new NodeIdDictionary<NodeState>();
 
-            HashSet<(uint SubscriptionId, uint MonitoredItemId)>? refreshesInCall = null;
-
-            for (int ii = 0; ii < methodsToCall.Count; ii++)
+            for (int ii = 0; ii < operations.Length; ii++)
             {
-                CallMethodRequest methodToCall = methodsToCall[ii];
+                CallOperation operation = operations.Span[ii];
+                CallMethodRequest methodToCall = operation.Request;
 
-                // A second refresh of the same subscription (or monitored item) in one
-                // Call is still in progress when it is processed. Refreshes of other
-                // subscriptions are independent and must reach the server's refresh
-                // queue: OPC 10000-9 §5.5.7 scopes Bad_RefreshInProgress to the
-                // subscription being refreshed. Only valid targets are recorded, so an
-                // unknown subscription or monitored item keeps its own error every time.
-                if (TryGetRefreshTarget(methodToCall, out (uint, uint) refreshTarget) &&
-                    IsValidRefreshTarget(context, refreshTarget) &&
-                    !(refreshesInCall ??= []).Add(refreshTarget))
-                {
-                    errors[ii] = StatusCodes.BadRefreshInProgress;
-                    methodToCall.Processed = true;
-                    continue;
-                }
-
-                bool ackMethod = methodToCall.MethodId
-                    .Equals(MethodIds.AcknowledgeableConditionType_Acknowledge);
-                bool confirmMethod = methodToCall.MethodId
-                    .Equals(MethodIds.AcknowledgeableConditionType_Confirm);
-                bool commentMethod = methodToCall.MethodId
-                    .Equals(MethodIds.ConditionType_AddComment);
-                bool ackConfirmMethod = ackMethod || confirmMethod || commentMethod;
-
-                // Need to try to capture any calls to ConditionType::Acknowledge
-                if (methodToCall.ObjectId.Equals(ObjectTypeIds.ConditionType) && ackConfirmMethod)
-                {
-                    // Mantis Issue 6944 which is a duplicate of 5544 - result is Confirm should be Bad_NodeIdInvalid
-                    // Override any other errors that may be there, even if this is 'Processed'
-                    errors[ii] = StatusCodes.BadNodeIdInvalid;
-                    methodToCall.Processed = true;
-                    continue;
-                }
-
-                // skip items that have already been processed.
-                if (methodToCall.Processed)
-                {
-                    continue;
-                }
-
-                // check for valid handle.
-                NodeHandle? initialHandle = await GetManagerHandleAsync(
-                    systemContext,
-                    methodToCall.ObjectId,
-                    operationCache,
-                    cancellationToken).ConfigureAwait(false);
+                // the handle the dispatcher routed the call by.
+                NodeHandle? initialHandle = operation.Handle
+                    ?? (operation.Node is { } node ? new NodeHandle(node.NodeId, node) : null);
 
                 if (initialHandle == null)
                 {
-                    if (ackConfirmMethod)
-                    {
-                        // Mantis 6944
-                        errors[ii] = StatusCodes.BadNodeIdUnknown;
-                        methodToCall.Processed = true;
-                    }
-
+                    operation.SetError(StatusCodes.BadNodeIdUnknown);
                     continue;
                 }
-
-                // owned by this node manager.
-                methodToCall.Processed = true;
 
                 // Look for an alarm branchId to operate on.
                 NodeHandle handle = FindBranchNodeHandle(
@@ -1090,31 +1042,28 @@ namespace Alarms
 
                 if (source == null)
                 {
-                    errors[ii] = StatusCodes.BadNodeIdUnknown;
+                    operation.SetError(StatusCodes.BadNodeIdUnknown);
                     continue;
                 }
 
-                // find the method.
-                MethodState? method = await FindMethodStateAsync(
-                    context,
-                    methodToCall,
-                    cancellationToken).ConfigureAwait(false);
+                // the method the dispatcher resolved on the object of the call.
+                MethodState? method = operation.Method;
 
                 if (method == null)
                 {
-                    errors[ii] = StatusCodes.BadMethodInvalid;
+                    operation.SetError(StatusCodes.BadMethodInvalid);
                     continue;
                 }
 
                 // call the method.
-                CallMethodResult result = results[ii] = new CallMethodResult();
+                var result = new CallMethodResult();
 
-                errors[ii] = await CallAsync(
+                operation.SetResult(result, await CallAsync(
                     systemContext,
                     methodToCall,
                     method,
                     result,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken).ConfigureAwait(false));
             }
         }
 
@@ -1222,75 +1171,6 @@ namespace Alarms
             foreach (AlarmHolder alarmHolder in m_alarms.Values)
             {
                 alarmHolder.GetBranchesForConditionRefresh(events);
-            }
-        }
-
-        /// <summary>
-        /// Returns the subscription and monitored item a ConditionRefresh or
-        /// ConditionRefresh2 request targets. Requests with malformed arguments
-        /// return false and are left to the method's own argument validation.
-        /// </summary>
-        private static bool TryGetRefreshTarget(
-            CallMethodRequest request,
-            out (uint SubscriptionId, uint MonitoredItemId) target)
-        {
-            target = default;
-            ArrayOf<Variant> arguments = request.InputArguments;
-
-            if (request.MethodId.Equals(MethodIds.ConditionType_ConditionRefresh))
-            {
-                if (arguments.Count == 1 &&
-                    arguments[0].TryGetValue(out uint subscriptionId))
-                {
-                    target = (subscriptionId, 0);
-                    return true;
-                }
-            }
-            else if (request.MethodId.Equals(MethodIds.ConditionType_ConditionRefresh2))
-            {
-                if (arguments.Count == 2 &&
-                    arguments[0].TryGetValue(out uint subscriptionId) &&
-                    arguments[1].TryGetValue(out uint monitoredItemId))
-                {
-                    target = (subscriptionId, monitoredItemId);
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Returns true when the subscription manager would accept a refresh of the target
-        /// for the calling session, apart from a refresh already being in progress.
-        /// </summary>
-        private bool IsValidRefreshTarget(
-            OperationContext context,
-            (uint SubscriptionId, uint MonitoredItemId) target)
-        {
-            if (!Server.SubscriptionManager.TryGetSubscription(
-                target.SubscriptionId,
-                out ISubscription? subscription))
-            {
-                return false;
-            }
-
-            try
-            {
-                if (target.MonitoredItemId == 0)
-                {
-                    subscription.ValidateConditionRefresh(context);
-                }
-                else
-                {
-                    subscription.ValidateConditionRefresh2(context, target.MonitoredItemId);
-                }
-
-                return true;
-            }
-            catch (ServiceResultException e)
-            {
-                return e.StatusCode == StatusCodes.BadRefreshInProgress;
             }
         }
 

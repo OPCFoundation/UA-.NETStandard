@@ -34,7 +34,7 @@ namespace Opc.Ua.Server
             ArrayOf<HistoryReadValueId> nodesToRead,
             CancellationToken cancellationToken = default)
         {
-            var results = new List<HistoryReadResult>(nodesToRead.Count);
+            var results = new HistoryReadResult[nodesToRead.Count];
             HashSet<ByteString>? clientTokens = CaptureClientHistoryTokens(nodesToRead);
             SessionContinuationPoints? sessionContinuationPoints = !releaseContinuationPoints
                 ? context.Session?.ContinuationPoints as SessionContinuationPoints
@@ -87,7 +87,7 @@ namespace Opc.Ua.Server
                 return ServiceResult.Good;
             }
             using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
-            (object? handle, IAsyncNodeManager? source) = await GetManagerHandleAsync(
+            (NodeHandle? handle, IAsyncNodeManager? source) = await GetManagerHandleAsync(
                 context, state.OriginNodeId.IsNull ? state.NodeId : state.OriginNodeId, cancellationToken)
                 .ConfigureAwait(false);
             if (handle is null || source is null)
@@ -198,13 +198,20 @@ namespace Opc.Ua.Server
                     return (result, error!);
                 }
 
-                node.Processed = false;
-                var results = new List<HistoryReadResult> { result };
-                var errors = new List<ServiceResult> { ServiceResult.Good };
+                HistoryReadResult?[] results = [result];
+                var errors = new ServiceResult[] { s_nodeIdUnknown };
                 try
                 {
                     IDisposable currentRequest = historyRequest ??
                         throw new InvalidOperationException("The history request is unavailable.");
+                    NodeHandle? handle = await generation.NodeManager.GetManagerHandleAsync(node.NodeId, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (handle is null)
+                    {
+                        return (result, StatusCodes.BadNodeIdUnknown);
+                    }
+                    var batch = new OperationBatch<HistoryReadValueId, HistoryReadResult>(
+                        [node], [handle], null, results!, errors);
                     using IDisposable historyDispatch = holder.BeginHistoryDispatch(currentRequest, generation);
                     // Each callback gets its own context so work it leaves running keeps this callback's flow.
                     using (var callbackContext = new OperationContext(
@@ -215,19 +222,18 @@ namespace Opc.Ua.Server
                             details,
                             timestampsToReturn,
                             release,
-                            [node],
-                            results,
-                            errors,
+                            new[] { new HistoryReadOperation(batch, 0) },
                             cancellationToken).ConfigureAwait(false);
                     }
-                    if (node.Processed &&
+                    bool handled = !ReferenceEquals(errors[0], s_nodeIdUnknown);
+                    if (handled &&
                         results[0] is { ContinuationPoint.IsEmpty: false } page &&
                         !holder.TryBindHistoryResult(
                             currentRequest, historyDispatch, page.ContinuationPoint, generation))
                     {
                         return (new HistoryReadResult(), StatusCodes.BadContinuationPointInvalid);
                     }
-                    return (results[0] ?? result, node.Processed ? errors[0] : StatusCodes.BadNodeIdUnknown);
+                    return (results[0] ?? result, handled ? errors[0] ?? ServiceResult.Good : StatusCodes.BadNodeIdUnknown);
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
@@ -293,7 +299,7 @@ namespace Opc.Ua.Server
             SessionContinuationPoints holder,
             IDisposable? historyRequest,
             HashSet<ByteString>? clientTokens,
-            List<HistoryReadResult> results,
+            HistoryReadResult?[] results,
             Exception failure)
         {
             List<Exception>? failures = null;

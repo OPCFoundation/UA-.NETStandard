@@ -658,9 +658,7 @@ namespace Opc.Ua.WotCon.Tests.Client
                     ? WoTOutcomeEnum.Failed
                     : WoTOutcomeEnum.Success
             };
-#pragma warning disable CS0618 // Validate generated proxy expects a direct structure Variant.
-            return [new Variant(outcome)];
-#pragma warning restore CS0618
+            return [Variant.FromStructure(outcome)];
         }
 
         private Variant[] OnSetEnabled(CallMethodRequest req)

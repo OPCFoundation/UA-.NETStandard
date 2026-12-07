@@ -24,7 +24,7 @@ namespace Opc.Ua.Server
                 Generations.TryGet(facade, out NodeManagerGeneration? staged) &&
                 staged is { Gate.State: NodeManagerGenerationState.Prepared }
                     ? staged
-                    : GetSourceGeneration(owner.Server, owner);
+                    : NodeManagerEventSources.GetSourceGeneration(owner.Server, owner);
             NodeManagerGeneration? predecessor = generation.Gate.State == NodeManagerGenerationState.Prepared
                 ? generation.Slot.Current
                 : null;
@@ -58,7 +58,7 @@ namespace Opc.Ua.Server
                             {
                                 continue;
                             }
-                            object? handle = await routing.NodeManagers[ownerIndex].GetManagerHandleAsync(
+                            NodeHandle? handle = await routing.NodeManagers[ownerIndex].GetManagerHandleAsync(
                                 servingId, cancellationToken).ConfigureAwait(false);
                             if (handle is not null)
                             {

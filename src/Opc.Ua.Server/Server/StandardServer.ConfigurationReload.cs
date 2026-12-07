@@ -145,14 +145,11 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
-            /// Dispatches a change of the configuration file through the overridable
-            /// event handler hook of the server.
+            /// Queues a reload when the configuration file changes.
             /// </summary>
             private void OnConfigurationFileChanged(object? sender, ConfigurationWatcherEventArgs args)
             {
-#pragma warning disable CS0618 // Type or member is obsolete
-                m_server.OnConfigurationChangedAsync(sender, args);
-#pragma warning restore CS0618 // Type or member is obsolete
+                QueueReload(args);
             }
 
             /// <summary>

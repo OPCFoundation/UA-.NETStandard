@@ -702,8 +702,7 @@ Test-PackageContents $modelPackage "Opc.Ua.SourceGeneration.dll"
 Test-PackageContents $stackPackage "Opc.Ua.SourceGeneration.Stack.dll"
 Test-AnalyzerBands $migrationPackage @("roslyn4.14", "roslyn5.0") @(
     "Opc.Ua.MigrationAnalyzer.dll",
-    "Opc.Ua.MigrationAnalyzer.CodeFixer.dll",
-    "Opc.Ua.MigrationAnalyzer.Generator.dll")
+    "Opc.Ua.MigrationAnalyzer.CodeFixer.dll")
 
 # Only the model generator exposes MSBuild settings to consumers, so only it ships a
 # build/<PackageId>.props; the stack generator must not smuggle in stray build/ content.
@@ -758,10 +757,9 @@ try
     # a broken band ships silently.
     Test-DownlevelAnalyzerHost $modelPackage $validationRoot "roslyn4.14" "4.14.0" "Opc.Ua.SourceGeneration"
     Test-DownlevelAnalyzerHost $stackPackage $validationRoot "roslyn4.14" "4.14.0" "Opc.Ua.SourceGeneration.Stack"
-    # The migration analyzer ships the same two bands from a hand-written nuspec rather
-    # than SourceGeneratorPack.targets, so its down-level payload has its own way to rot.
-    Test-DownlevelAnalyzerHost $migrationPackage $validationRoot "roslyn4.14" "4.14.0" `
-        "Opc.Ua.MigrationAnalyzer.Generator"
+    # The migration analyzer ships the same two bands from a hand-written nuspec. Its
+    # down-level host check asserted that the 1.5.378 generator ran; the 2.1 package has
+    # no generator, so add a check here once it ships a component /reportanalyzer lists.
 }
 finally
 {

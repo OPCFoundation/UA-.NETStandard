@@ -5,6 +5,7 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -19,11 +20,6 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task ReadSharesOneSystemContextPerNodeManagerAndRequestAsync()
         {
-            if (m_managerType == AsyncCustomNodeManagerType.CustomNodeManager2ViaAdapter)
-            {
-                Assert.Ignore("CustomNodeManager2 copies its own system context per call.");
-            }
-
             using ITestNodeManager first = CreateManager();
             using ITestNodeManager second = CreateManager();
             var firstContexts = new List<ISystemContext>();

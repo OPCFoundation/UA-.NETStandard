@@ -364,20 +364,20 @@ namespace Opc.Ua.Server.Programs
                 return new ServiceResult(defaults.Status);
             }
 
-            var metadata = new NodeMetadata(m_root, new NodeId(0u, NamespaceIndex))
+            var metadata = new NodeMetadata(null, new NodeId(0u, NamespaceIndex))
             {
                 DefaultRolePermissions = defaults.DefaultRolePermissions,
                 DefaultUserRolePermissions = defaults.DefaultUserRolePermissions,
                 DefaultAccessRestrictions = defaults.DefaultAccessRestrictions
             };
-            ServiceResult permission = MasterNodeManager.ValidateRolePermissions(
+            ServiceResult permission = NodeManagerRequestValidation.ValidateRolePermissions(
                 Server, context.OperationContext, metadata, PermissionType.AddNode);
             if (ServiceResult.IsBad(permission))
             {
                 return permission;
             }
 
-            permission = MasterNodeManager.ValidateAccessRestrictions(
+            permission = NodeManagerRequestValidation.ValidateAccessRestrictions(
                 context.OperationContext, metadata, PermissionType.AddNode);
             if (ServiceResult.IsBad(permission))
             {

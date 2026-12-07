@@ -17,7 +17,7 @@ namespace Opc.Ua.Server.Fluent
         NodeState node);
 
     /// <summary>
-    /// Per-node handler invoked from <c>CustomNodeManager2.HistoryRead</c>.
+    /// Per-node handler invoked from <c>AsyncCustomNodeManager.HistoryReadAsync</c>.
     /// The implementation is expected to populate <paramref name="result"/>
     /// for the supplied <paramref name="nodeToRead"/> and return the
     /// operation status.
@@ -32,7 +32,7 @@ namespace Opc.Ua.Server.Fluent
         HistoryReadResult result);
 
     /// <summary>
-    /// Per-node handler invoked from <c>CustomNodeManager2.HistoryUpdate</c>.
+    /// Per-node handler invoked from <c>AsyncCustomNodeManager.HistoryUpdateAsync</c>.
     /// The implementation is expected to populate <paramref name="result"/>
     /// for the supplied <paramref name="nodeToUpdate"/> and return the
     /// operation status.
@@ -47,7 +47,7 @@ namespace Opc.Ua.Server.Fluent
     /// Per-source handler that mirrors <see cref="NodeState.OnConditionRefresh"/>.
     /// The fluent builder wires this delegate directly to that slot, so the
     /// signature matches the existing dispatch path used by
-    /// <c>CustomNodeManager2.ConditionRefresh</c>.
+    /// <c>AsyncCustomNodeManager.ConditionRefreshAsync</c>.
     /// </summary>
     public delegate void ConditionRefreshHandler(
         ISystemContext context,

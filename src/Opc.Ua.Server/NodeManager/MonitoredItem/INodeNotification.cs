@@ -20,7 +20,7 @@ namespace Opc.Ua.Server
         /// The consumer releases it exactly once after processing; batching transfers ownership
         /// for each dequeued snapshot to the batch processor.
         /// </summary>
-        MasterNodeManager.SourceEmissionAdmission? SourceEmission { get; }
+        NodeManagerEventSources.SourceEmissionAdmission? SourceEmission { get; }
     }
 
     /// <summary>
@@ -34,7 +34,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets the source emission for <c>DataChangeSnapshot</c>.
         /// </summary>
-        public MasterNodeManager.SourceEmissionAdmission? SourceEmission { get; set; }
+        public NodeManagerEventSources.SourceEmissionAdmission? SourceEmission { get; set; }
 
         /// <summary>
         /// Gets or sets the identifier of the node whose changes were captured.
@@ -44,7 +44,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets the monitored items that were subscribed when the changes were admitted.
         /// </summary>
-        public KeyValuePair<uint, IDataChangeMonitoredItem2>[] MonitoredItems { get; set; } = [];
+        public KeyValuePair<uint, ISampledDataChangeMonitoredItem>[] MonitoredItems { get; set; } = [];
 
         /// <summary>
         /// Gets or sets the node-state changes represented by this snapshot.
@@ -60,8 +60,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The pre-read raw Value attribute, captured without any index range or data encoding
         /// applied. Each consumer (monitored item) applies its own
-        /// <see cref="IDataChangeMonitoredItem2.IndexRange"/> and
-        /// <see cref="IDataChangeMonitoredItem2.DataEncoding"/> at queue time.
+        /// <see cref="ISampledDataChangeMonitoredItem.IndexRange"/> and
+        /// <see cref="ISampledDataChangeMonitoredItem.DataEncoding"/> at queue time.
         /// </summary>
         public DataValue ValueSnapshot { get; set; }
 
@@ -117,7 +117,7 @@ namespace Opc.Ua.Server
         /// <param name="context">The source system context.</param>
         /// <param name="source">The exact source node being sampled.</param>
         /// <param name="item">The monitored item which requested the resample.</param>
-        public SemanticResample(ISystemContext context, NodeState source, IDataChangeMonitoredItem2 item)
+        public SemanticResample(ISystemContext context, NodeState source, ISampledDataChangeMonitoredItem item)
         {
             Context = context;
             Source = source;
@@ -128,7 +128,7 @@ namespace Opc.Ua.Server
         public ISystemContext Context { get; }
 
         /// <inheritdoc/>
-        public MasterNodeManager.SourceEmissionAdmission? SourceEmission => null;
+        public NodeManagerEventSources.SourceEmissionAdmission? SourceEmission => null;
 
         /// <summary>
         /// Gets the exact source node that was admitted.
@@ -138,7 +138,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets the monitored item that was admitted.
         /// </summary>
-        public IDataChangeMonitoredItem2 Item { get; }
+        public ISampledDataChangeMonitoredItem Item { get; }
     }
 
     /// <summary>
@@ -159,7 +159,7 @@ namespace Opc.Ua.Server
         public ISystemContext Context { get; }
 
         /// <inheritdoc/>
-        public MasterNodeManager.SourceEmissionAdmission? SourceEmission => null;
+        public NodeManagerEventSources.SourceEmissionAdmission? SourceEmission => null;
     }
 
     /// <summary>
@@ -173,7 +173,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets or sets the source emission for <c>EventSnapshot</c>.
         /// </summary>
-        public MasterNodeManager.SourceEmissionAdmission? SourceEmission { get; set; }
+        public NodeManagerEventSources.SourceEmissionAdmission? SourceEmission { get; set; }
 
         /// <summary>
         /// Gets or sets the captured event fields used when evaluating event filters.

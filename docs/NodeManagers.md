@@ -18,12 +18,14 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Single-file `Program.cs` — what it looks like](#single-file-programcs--what-it-looks-like)
 - [Built-in node managers](#built-in-node-managers)
   - [Master node manager](#master-node-manager)
-  - [Core node manager](#core-node-manager)
-  - [Diagnostics and configuration node manager](#diagnostics-and-configuration-node-manager)
+    - [Service dispatch: route once](#service-dispatch-route-once)
+    - [Implementer contract](#implementer-contract)
+  - [Server node manager](#server-node-manager)
+  - [Services hosted by the server node manager](#services-hosted-by-the-server-node-manager)
   - [Managers supplied by server features](#managers-supplied-by-server-features)
   - [Runtime lifecycle provider](#runtime-lifecycle-provider)
     - [Why the lifecycle provider exists](#why-the-lifecycle-provider-exists)
-- [Core vs custom node managers](#core-vs-custom-node-managers)
+- [Server vs custom node managers](#server-vs-custom-node-managers)
   - [Storage and data structures](#storage-and-data-structures)
   - [Extensibility](#extensibility)
   - [Operational behaviour](#operational-behaviour)
@@ -117,7 +119,7 @@ a server yet, start with [Getting started](GettingStarted.md).
 
 ## Overview
 
-A node manager is the server-side component that owns a portion of the server address space and implements the service behavior for the nodes in that portion. In this stack a node manager is an `IAsyncNodeManager` (or the older synchronous `INodeManager` adapted to it) that can create nodes during address-space startup, return manager handles for `NodeId`s it owns, browse and translate references, read and write attributes, dispatch methods, validate monitored items, and participate in history, events, and node-management services.
+A node manager is the server-side component that owns a portion of the server address space and implements the service behavior for the nodes in that portion. In this stack a node manager is an `IAsyncNodeManager` that can create nodes during address-space startup, return manager handles for `NodeId`s it owns, browse and translate references, read and write attributes, dispatch methods, validate monitored items, and participate in history, events, and node-management services.
 
 `StandardServer` creates a `MasterNodeManager` while the server starts. The master node manager is the server's routing layer: OPC UA service implementations call it, and it dispatches each operation to the node manager that owns the requested node. Ownership is resolved primarily from the `NodeId.NamespaceIndex`, then confirmed by asking the candidate manager for a handle. This keeps application models, runtime NodeSets, diagnostics, configuration, and namespace 0 infrastructure independent while presenting one coherent address space to clients.
 
@@ -179,9 +181,7 @@ await builder.Build().RunAsync();
 `AddOpcUa()` registers a `ServiceProviderTelemetryContext` that adapts
 the host's `ILoggerFactory` to `ITelemetryContext` — no separate logging
 pipeline is required. `IOpcUaServerBuilder.AddNodeManager<T>()` registers
-an `IAsyncNodeManagerFactory`. `AddSyncNodeManager<T>()` still registers a
-legacy `INodeManagerFactory`, but it is obsolete since 2.0.3 (`UA0031`, see
-[the 2.0.3 migration notes](migrate/2.0.3/node-managers.md)). For advanced configuration (custom security
+an `IAsyncNodeManagerFactory`. For advanced configuration (custom security
 policies, additional builder calls), set `OpcUaServerOptions.ConfigureBuilder`.
 
 That's the whole server. The Boiler version is in
@@ -199,16 +199,17 @@ their constructors, so namespace indexes and callback keys are already final.
 The shared registration policy survives factory rebasing/replacement and runs
 before predefined-node indexing, including during import and hydration. Shared
 model namespaces must be declared up front; loading a new shared namespace at
-runtime requires a coordinated layout revision. Built-in core, diagnostics and
-configuration namespaces retain their replica-local role.
+runtime requires a coordinated layout revision. The built-in namespaces of the
+server node manager (namespace 0 and the diagnostics namespace) retain their
+replica-local role.
 
-Every `StandardServer` creates a `MasterNodeManager` and asks the server's `IMainNodeManagerFactory` for the main managers that are always present. The default `MainNodeManagerFactory` creates one `ConfigurationNodeManager` and one `CoreNodeManager`; application-provided managers from `AddNodeManager` or derived-server overrides are appended after those built-ins.
+Every `StandardServer` creates a `MasterNodeManager`, which asks the server's `IMainNodeManagerFactory` for the one system manager that is always present: `CreateServerNodeManager()` returns the `IServerNodeManager` that owns namespace 0. The default `MainNodeManagerFactory` creates a `ServerNodeManager`; application-provided managers from `AddNodeManager` or derived-server overrides are appended after it. There is no separate core, configuration or diagnostics node manager.
 
 ### Master node manager
 
 `MasterNodeManager` is not an address-space model in the same sense as an application manager. The server stores this coordinator as `IServerInternal.NodeManager` and exposes it through `IMasterNodeManager`. Service implementations route through it for reads, writes, browsing, TranslateBrowsePaths, method calls, node management, monitored-item setup, history, and event-related operations.
 
-Internally, service-call dispatch and lifecycle coordination are separated. The session-service implementations live in the internal `NodeManagerServiceDispatcher`, which depends only on the lock-free routing-table snapshot and never acquires lifecycle semaphores; `MasterNodeManager` keeps the public service surface (every virtual entry point and protected helper delegates to the dispatcher, so derived classes are unaffected) together with NodeManager lifecycle coordination. The node-management services (AddNodes, DeleteNodes, AddReferences, DeleteReferences) sit between the two: they dispatch per item like other services but serialize address-space mutation with runtime NodeManager lifecycle operations.
+Internally, `MasterNodeManager` is a facade over focused collaborators. The session-service implementations live in the internal `NodeManagerServiceDispatcher`, which depends only on the lock-free routing-table snapshot and a narrow `IEventGenerationSource` (notification-dispatch leases and retiring event generations); it holds no reference to the master and never acquires lifecycle semaphores. Event-source emission (`NodeManagerEventSources`), namespace-manager registration (`NodeManagerNamespaceRegistrar`) and the reference cleanup of destroyed node managers (`NodeManagerReferenceCleanup`) are separate collaborators as well. `MasterNodeManager` keeps the public service surface (every virtual entry point and protected helper delegates to a collaborator, so derived classes are unaffected) together with NodeManager lifecycle coordination. A custom node handle lookup is installed explicitly with `MasterNodeManager.SetHandleLookup(INodeManagerHandleLookup)`; dispatch does not inspect the type of the master. The node-management services (AddNodes, DeleteNodes, AddReferences, DeleteReferences) sit between the two: they dispatch per item like other services but serialize address-space mutation with runtime NodeManager lifecycle operations.
 
 `AddNodes` rejects colliding identifiers whether supplied by the client,
 derived from a parent and browse name, or returned by a custom allocator.
@@ -222,7 +223,7 @@ shorter values are valid, while exceeding any dimension returns
 `BadNodeAttributesInvalid` without registering the node. Zero denotes an
 unknown maximum; null and empty arrays remain valid for compatible array types.
 
-The master node manager builds a routing table keyed by namespace index. During construction it ensures the configured dynamic namespace URI is present, registers the configuration/diagnostics manager first, registers the core node manager second, and then registers application managers. For a service request, `GetManagerHandleAsync` uses the `NodeId.NamespaceIndex` to find the candidate manager list and asks each candidate for a handle until one claims the node. If no explicit route exists for the namespace, it falls back to the core node manager. This means a namespace route is a candidate list, not a single-owner map.
+The master node manager builds a routing table keyed by namespace index. During construction it registers the server node manager first, routes namespace 0 to it, and then registers application managers. For a service request, the dispatcher uses the `NodeId.NamespaceIndex` to find the candidate manager list and resolves each operation to exactly one owner (see [Service dispatch: route once](#service-dispatch-route-once)). No built-in manager serves a namespace without an explicit route; such NodeIds normally fail with `BadNodeIdUnknown`. A namespace route is a candidate list, not a single-owner map.
 
 Multiple managers can serve the same namespace. `RegisterNamespaceManager(string namespaceUri, IAsyncNodeManager nodeManager)` appends a manager to the namespace route instead of replacing the existing route; the routing table also preserves manager order during lifecycle replacement. This is important for namespace 0 and for generated or runtime models that add nodes in namespaces already used by another manager.
 
@@ -241,11 +242,10 @@ the current view. Continuous overlap can extend this shared view and delay retir
 bounded-retirement guarantee for a context that never reaches quiescence. Independent contexts retain
 independent views, and callbacks receive the original context instance.
 
-A derived master's legacy `GetManagerHandleAsync` override can delegate to the
-base lookup using the caller's routing view while that override is active.
-The compatibility scope carries no `OperationContext` and releases its image
-on return, cancellation or failure, including in captured execution contexts.
-A later contextless lookup reads live routes.
+A custom lookup installed with `MasterNodeManager.SetHandleLookup` receives the caller's
+context; falling back to `ResolveManagerHandleAsync` with that context resolves through the
+caller's routing view. A lookup with a null context, including the context-free
+`IMasterNodeManager.GetManagerHandleAsync`, reads live routes.
 
 An explicit internal `PinRouting` call transfers the current view to context ownership, even if a
 borrowed service scope acquired it first. Service return does not release that explicit pin.
@@ -257,7 +257,8 @@ Request tracking handles cancellation and deadlines independently of routing lif
 register a separate lifecycle scope, and publication never snapshots or drains all executing requests.
 Retirement waits only for the retired generation's view pins and admitted generation work.
 
-Application-state providers implement `INodeManagerReadImageSource` for live reads. Request-aware consumers call
+Server-internal application-state providers, such as WoT Connectivity, implement `INodeManagerReadImageSource`
+for live reads. Since 2.1 only `INodeManagerReadImage` is public. Request-aware consumers call
 `source.GetReadImage(operationContext, owner)` explicitly. A pinned view with no state for the owner returns
 `null`, even if a later publication has state; work without a request pin reads the provider's live image.
 Application-state images remain request-specific even though metadata is shared.
@@ -265,26 +266,97 @@ Consumers that inspect immutable state on the owners themselves use
 `master.GetNodeManagers(operationContext)` rather than enumerating live `AsyncNodeManagers`.
 This preserves the captured owners across initial publication, replacement, and retirement.
 
-Legacy `MasterNodeManager.GetManagerHandleAsync` overrides remain effective during dispatch. An owner registered
+A lookup installed with `MasterNodeManager.SetHandleLookup` remains effective during dispatch. An owner registered
 only in a newer routing view cannot replace the request's pinned owner. Owners outside both the pinned and live
-managed routing tables are trusted as external proxy owners: the override must manage their lifetime and must
+managed routing tables are trusted as external proxy owners: the lookup must manage their lifetime and must
 not return stale instances already retired through the lifecycle API.
 
-Read and Write call `ReadAsync`/`WriteAsync` only on the managers that appear in the route of a requested namespace, in dispatch order, so a request does not pay for managers that cannot own any of its nodes. If any valid node is in a namespace without a route, every manager is called as before. A manager that processes nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to keep receiving those Reads and Writes.
+A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to receive those operations.
+
+#### Service dispatch: route once
+
+Read, Write, Call, HistoryRead, HistoryUpdate and CreateMonitoredItems (data items) are dispatched in four steps:
+
+1. **Validate and route.** Each request item is validated, then its node is resolved once: the lookup installed with `SetHandleLookup`, if any, then the namespace's managers in order (skipping managers that are not ready). The result is the owning manager and the handle it returned from `GetManagerHandleAsync`. For an `AsyncCustomNodeManager` whose node is in memory the routing resolves the `NodeState` itself without allocating a `NodeHandle`: the operation then has `Node` set and `Handle` `null`. Call routes by `ObjectId`, HistoryUpdate by the details' `NodeId`, CreateMonitoredItems by `ItemToMonitor.NodeId`. An item no manager resolves is answered `Bad_NodeIdUnknown` and never reaches a manager.
+2. **Check permissions.** For client requests (a session, user identity or secure channel is present) the dispatcher checks RolePermissions, AccessRestrictions and the service's access level on the resolved owner and handle, fail-closed: no handle or no metadata is `Bad_NodeIdUnknown`. Denied items get their error (and audit event, for Write) and are never passed to a manager. Internal calls without a session, identity or channel are not checked.
+3. **Partition and run.** The routed items are grouped by owner into one pooled array, request order kept within an owner. Each owner receives one `ReadOnlyMemory<…Operation>` slice. A single owner is awaited directly; several owners run concurrently and the dispatcher waits for all of them. If a manager throws, the others still finish before the service faults; CreateMonitoredItems instead maps a manager's failure to an error on that manager's items.
+4. **Collate.** Managers write results straight into the response arrays by request index, so the response is already in request order. The dispatcher then applies timestamps, diagnostics and audit as before. For Read it charges the response budget once for all returned values and fails with `Bad_ResponseTooLarge` when the limit is exceeded.
+
+ModifyMonitoredItems, SetMonitoringMode, DeleteMonitoredItems and transfer are grouped by the manager each monitored item is bound to and passed as `MonitoredItemModifyOperation` / `MonitoredItemOperation` slices in the same way. Event monitored items stay with the master node manager.
+
+A Call is routed by its `ObjectId`, and the owner of the object resolves the method once with `FindMethodStateAsync(context, request, objectHandle, objectNode)`, which receives the object the routing already resolved. The rules of OPC 10000-4 §5.12.2 apply there: an `ObjectId` that is not an Object or ObjectType is `Bad_NodeIdInvalid` (Table 61); on an ObjectType only a Method without a ModellingRule can be called, so an instance declaration is `Bad_MethodInvalid` (Table 59); a `MethodId` that names the declaration on the type definition of an Object resolves to the Method of the Object with the same BrowseName. For a client request the dispatcher then checks the Call permission on the object and on that Method, and passes the call to the owner with `CallOperation.Method` set. `AsyncCustomNodeManager.CallAsync` executes `operation.Method` on `operation.Node` without another lookup or permission check, and answers an operation without a method with `Bad_MethodInvalid`. A manager that resolves its methods differently overrides `FindMethodState(ServerSystemContext, NodeState, CallMethodRequest)`. AddComment, Acknowledge and Confirm called on the ConditionType node itself are `Bad_NodeIdInvalid` before routing (OPC 10000-9).
+
+Browse, TranslateBrowsePaths, ConditionRefresh, event subscriptions, `RestoreMonitoredItemsAsync` and the node-management services keep their shapes: they already address one manager per node or are broadcasts by design.
+
+#### Implementer contract
+
+The service methods on `IAsyncNodeManager` take the operations of one request that belong to the manager:
+
+```csharp
+ValueTask ReadAsync(OperationContext context, double maxAge,
+    ReadOnlyMemory<ReadOperation> operations, CancellationToken cancellationToken = default);
+ValueTask WriteAsync(OperationContext context,
+    ReadOnlyMemory<WriteOperation> operations, CancellationToken cancellationToken = default);
+ValueTask CallAsync(OperationContext context,
+    ReadOnlyMemory<CallOperation> operations, CancellationToken cancellationToken = default);
+ValueTask HistoryReadAsync(OperationContext context, HistoryReadDetails details,
+    TimestampsToReturn timestampsToReturn, bool releaseContinuationPoints,
+    ReadOnlyMemory<HistoryReadOperation> operations, CancellationToken cancellationToken = default);
+ValueTask HistoryUpdateAsync(OperationContext context, Type detailsType,
+    ReadOnlyMemory<HistoryUpdateOperation> operations, CancellationToken cancellationToken = default);
+// CreateMonitoredItemsAsync, ModifyMonitoredItemsAsync, DeleteMonitoredItemsAsync,
+// SetMonitoringModeAsync and TransferMonitoredItemsAsync follow the same pattern.
+```
+
+An operation is a small struct view of one request index. It exposes `Index`, `Request` (the `ReadValueId`, `WriteValue`, … of that index), `Handle` (the `NodeHandle` the owner returned from `GetManagerHandleAsync`, or `null` when the routing resolved the in-memory node directly), `Node` (that in-memory node, or the node of an already validated handle), for Call the resolved `Method`, and the current outcome, and has `SetResult` / `SetError` to write the outcome. At least one of `Handle` and `Node` is set.
+
+- Every operation passed is the manager's own. There is nothing to skip and nothing to claim.
+- For client requests, permissions were already checked by the dispatcher.
+- Set a result or an error on each operation. An operation left alone is answered `Bad_NodeIdUnknown` (`Bad_MonitoredItemIdInvalid` for monitored-item operations).
+- A manager may run concurrently with other managers for the same request, never concurrently with itself for one request. Each operation writes only its own index, so no locking is needed for the results.
+- `Span` cannot be held across `await`. In async code read `operations.Span[i]` into a local before awaiting; the operation struct itself can be kept across awaits.
+- Read: do not charge the response budget. A manager may stop early once its own estimate exceeds `context.ResponseBytesRemaining`.
+
+```csharp
+public override async ValueTask ReadAsync(
+    OperationContext context, double maxAge,
+    ReadOnlyMemory<ReadOperation> operations, CancellationToken cancellationToken = default)
+{
+    for (int i = 0; i < operations.Length; i++)
+    {
+        ReadOperation operation = operations.Span[i];
+        if (operation.Handle is not MyNodeHandle node)
+        {
+            continue; // stays Bad_NodeIdUnknown
+        }
+
+        DataValue value = await node.ReadAsync(operation.Request.AttributeId, cancellationToken)
+            .ConfigureAwait(false);
+        operation.SetResult(value);
+    }
+}
+```
+
+`AsyncCustomNodeManager` implements these methods. It takes the node from `operation.Node`, validates a handle that is not yet validated with `ValidateNodeAsync` (the extension point for dynamic nodes, together with `GetManagerHandleAsync` and `FindNodeInCacheAsync`), and calls the per-node hooks. Its history hooks (`HistoryReadRawModifiedAsync`, `HistoryUpdateDataAsync`, …) receive `IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)>` lists of the manager's own operations.
+
+Handles are typed. `GetManagerHandleAsync` returns a `NodeHandle`, and every place that passes a handle back to a manager (`GetNodeMetadataAsync`, `TranslateBrowsePathAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync`, `SubscribeToEventsAsync`, `ContinuationPoint.NodeToBrowse`, `IMonitoredItem.ManagerHandle`) takes one. A manager that needs its own per-node state derives a class from `NodeHandle` or keeps it in `NodeHandle.ParsedNodeId`. A handle can come from another manager (a browse continuation point, metadata or event subscription call): check ownership with `IsHandleInNamespace` before casting to a derived handle type.
 
 The master node manager also merges references across managers. Each manager receives the shared `externalReferences` table while `CreateAddressSpaceAsync` runs. After all managers have created their nodes and historical-access advertisement has been reconciled, the master calls `AddReferencesAsync(externalReferences, ...)` on every manager. `MasterNodeManager.CreateExternalReference` is the helper most custom managers use to put a cross-manager reference in that table. The target manager then materialises the reference on the node it owns, so a node owned by one manager can be browseable from a parent, folder, metadata object, or notifier owned by another manager. Attaching a child only in the source manager is not enough when the source and target owners differ.
 
 At runtime, the same reference handling is used for lifecycle-managed managers. A prepared manager builds its address space while hidden from client routing, the master adds its external references during commit, and rollback/removal removes the cross-manager references that were added for that generation.
 
-### Core node manager
+### Server node manager
 
-`CoreNodeManager` is the always-present manager for the core address-space infrastructure. The default master-node-manager constructor registers it for namespace index 0 and for the built-in server namespace route, and it also uses it as the fallback when a namespace has no explicit route. `CoreNodeManager` derives from `AsyncCustomNodeManager`, implements `ICoreNodeManager`, and uses sampling groups for monitored items.
+`ServerNodeManager` is the always-present manager for the standard server address space. It is the single owner of namespace 0 and of the server's diagnostics namespace (`http://opcfoundation.org/UA/Diagnostics`): it loads the namespace-0 nodes, binds the namespace-0 methods it implements (`LockServer`, `SetSubscriptionDurable`, `GetMonitoredItems`, `ResendData`, `ConditionRefresh`) and the well-known OPC UA Part 17 alias-name methods, and hosts the server features as typed services (see [below](#services-hosted-by-the-server-node-manager)). It derives from `AsyncCustomNodeManager` and implements `IServerNodeManager`.
 
-The master identifies its core and configuration/diagnostics roles by their
-system slots, not by positions in the manager enumeration. Its typed accessors
-return the corresponding slot's current generation, or null when that slot is
-withdrawn. Configuration and diagnostics share a slot; diagnostics retains
-priority over core routing during initialization.
+The master routes namespace 0 to the server node manager whatever namespaces it declares. No built-in manager serves the server's own ApplicationUri namespace (index 1) or any other namespace without a route: a NodeId in such a namespace fails with `BadNodeIdUnknown` unless an application manager claims it. Applications that put nodes in the ApplicationUri namespace must register a manager for it.
+
+The master identifies the server node manager by its system slot, not by its
+position in the manager enumeration. `IMasterNodeManager.ServerNodeManager`
+returns the slot's current generation, or null when that slot is withdrawn.
+`IServerInternal.ServerNodeManager` returns the same manager, and
+`IServerInternal.Diagnostics`, `.Capabilities`, `.ServerConfiguration` and
+`.NamespaceMetadata` return its services.
 
 `AsyncCustomNodeManager.Dispose()` stops admission to gate-backed operations and
 starts cleanup without blocking on outstanding work. `DisposeAsync()` also waits
@@ -313,45 +385,29 @@ its acquisition or observe caller cancellation before disposal can complete.
 Do not await the manager's own `DisposeAsync()` inside the callback, because
 disposal is waiting for that callback to return.
 
-`CustomNodeManager2` also closes admission before releasing its monitored-item
-manager. Its synchronous service and lifecycle calls, and its optional
-asynchronous method callbacks, retain operation leases until they return.
-Cleanup waits for those leases without holding the node lock or the admission
-lock, so a sampling worker can observe closed admission and finish. New calls
-after admission closes throw `ObjectDisposedException`, except `Find` and both
-`FindPredefinedNode` overloads, which return null. Nested calls belonging to an
-operation that is still admitted can finish; a captured context cannot grant
-access after that operation returns. `Dispose()` initiates
-this shutdown; `DisposeAsync()` awaits the shared completion and propagates
-cleanup failures even when a legacy `Dispose(bool)` override omits its base call.
-`AsyncNodeManagerAdapter` invokes the wrapped asynchronous disposal directly,
-without first invoking synchronous disposal, so
-the master and server also await cleanup for adapted synchronous managers.
-An admitted callback may initiate shutdown with `Dispose()`, but must return
-before its caller awaits `DisposeAsync()`.
-
 Before serializing address-space deletion or disposal, the master drains
 configuration work that can call back into the server. Session-closing
 notifications and the address space remain available until accepted user
 deactivations and deferred configuration effects complete.
 
-The core manager owns and imports built-in nodes that other server components need to expose as part of the standard server address space. It is also the target for nodes loaded by the diagnostics/configuration manager from generated model output: `DiagnosticsNodeManager.CreateAddressSpaceAsync` loads predefined diagnostics/configuration nodes and then imports them into the core manager with `ImportNodesAsync(..., isInternal: true)`. When application nodes are imported with `isInternal: false`, the core manager updates the diagnostics manager so diagnostics metadata stays in sync.
+The server node manager owns every namespace-0 node; there is no separate import step. Other managers attach their nodes to namespace-0 nodes through external references (`MasterNodeManager.CreateExternalReference`, or `MasterNodeManager.AddReferencesAsync` at runtime), and a manager that adds nodes to namespace 0 or the diagnostics namespace does so through the server node manager's `AddPredefinedNodeAsync`.
 
-### Diagnostics and configuration node manager
+### Services hosted by the server node manager
 
-The default configuration and diagnostics manager is a single object.
-`MainNodeManagerFactory.CreateConfigurationNodeManager` creates a
-`ConfigurationNodeManager`, which derives from `DiagnosticsNodeManager` and
-implements `IConfigurationNodeManager`. The master's diagnostics and
-configuration accessors resolve the current configuration system slot.
-During server binding, `ServerInternalData.SetNodeManager` stores those
-accessors' current values and the current core manager. With the default
-factory, the stored diagnostics and configuration references identify the
-same `ConfigurationNodeManager` through different interfaces.
+The server features that live on namespace-0 nodes are not node managers. The server node manager hosts them as typed services, reached through the `IServerNodeManager` properties and through the matching `IServerInternal` accessors:
 
-As a diagnostics manager, it loads the standard diagnostics and server-support nodes generated for the stack, manages session and subscription diagnostics, diagnostics enable/disable state, aggregate functions, event notifier updates, and the well-known OPC UA Part 17 alias-name methods that dispatch through the server-wide alias-name registry. It registers namespace URIs for the OPC UA namespace and the diagnostics namespace.
+| Service | `IServerNodeManager` / `IServerInternal` property | Concrete type | Responsibility |
+| :--- | :--- | :--- | :--- |
+| `IServerDiagnostics` | `Diagnostics` | `ServerDiagnosticsService` | Part 5 §6.3.3-§6.3.6 server, session and subscription diagnostics, the diagnostics enable/disable state and the diagnostics scan |
+| `IServerCapabilitiesRegistry` | `Capabilities` | `ServerCapabilitiesService` | aggregate functions, modelling rules, conformance units, history capabilities and the `Server` object `EventNotifier` |
+| `IServerConfigurationService` | `ServerConfiguration` (nullable) | `ServerConfigurationService` | the OPC UA Part 12 ServerConfiguration nodes, push configuration and certificate alarms |
+| `INamespaceMetadataService` | `NamespaceMetadata` (nullable) | `NamespaceMetadataService` | the `Server/Namespaces` metadata objects and namespace default permissions |
 
-As a configuration manager, the same instance hosts the OPC UA Part 12 ServerConfiguration nodes, but it does not implement push configuration itself. It composes one internal `ServerPushConfiguration` engine, which owns the push state (certificate groups and stores, transaction coordination, pending regenerated keys, the key generator) and binds the ServerConfiguration methods to its components: `ServerCertificatePush` (the certificate methods and slot bookkeeping), `PushConfigurationApplyChanges` (`ApplyChanges`, `CancelChanges`, `ResetToServerDefaults` and the deferred post-`ApplyChanges` effects), `PushConfigurationTrustMaterial` (the §7.10.9 TrustList effects and the trust-material enforcement pump) and `KeyCredentialPushBinder`. The components reach the shared state through the internal `IServerPushContext`. `ApplicationConfigurationPushBinding` composes its own engine, with `ManagedApplicationPush` for the managed application's effects, instead of a whole configuration node manager. The node manager keeps the certificate alarms (`ConfigurationNodeManager.CertificateAlarms.cs`) and namespace metadata (`.NamespaceMetadata.cs`), and delegates them to the internal `CertificateAlarmScheduler` and `NamespaceMetadataRegistry` collaborators.
+`MainNodeManagerFactory.CreateServerNodeManager` creates the `ServerNodeManager` with the factory's `PushConfigurationDependencies` (the defaults when none are supplied) and `AliasNameServerOptions`. A `ServerNodeManager` constructed without `PushConfigurationDependencies` hosts no server configuration, and `ServerConfiguration` is `null`. During server binding, `ServerInternalData.SetNodeManager` stores the master's current server node manager and its four services in the `IServerInternal` accessors.
+
+To change how the standard address space behaves, subclass `ServerNodeManager` and return the subclass from a custom `IMainNodeManagerFactory.CreateServerNodeManager` (the reference server's `ReferenceServerSystemNodeManager` does this). To use a feature, call the service, for example `server.Diagnostics.SetDiagnosticsEnabledAsync(...)`, `server.Capabilities.AddAggregateFunctionAsync(...)` or `server.NamespaceMetadata?.GetNamespaceMetadataStateAsync(...)`.
+
+`ServerConfigurationService` binds the OPC UA Part 12 ServerConfiguration nodes, but it does not implement push configuration itself. It composes one internal `ServerPushConfiguration` engine, which owns the push state (certificate groups and stores, transaction coordination, pending regenerated keys, the key generator) and binds the ServerConfiguration methods to its components: `ServerCertificatePush` (the certificate methods and slot bookkeeping), `PushConfigurationApplyChanges` (`ApplyChanges`, `CancelChanges`, `ResetToServerDefaults` and the deferred post-`ApplyChanges` effects), `PushConfigurationTrustMaterial` (the §7.10.9 TrustList effects and the trust-material enforcement pump) and `KeyCredentialPushBinder`. The components reach the shared state through the internal `IServerPushContext`. `ApplicationConfigurationPushBinding` composes its own engine, with `ManagedApplicationPush` for the managed application's effects, instead of a whole server node manager. The service keeps the certificate alarms (`ServerConfigurationService.CertificateAlarms.cs`) and delegates their scheduling to the internal `CertificateAlarmScheduler`; `NamespaceMetadataService` delegates to the internal `NamespaceMetadataRegistry`.
 
 ### Managers supplied by server features
 
@@ -359,7 +415,7 @@ The default server does not create file-system, alias-name, or runtime-NodeSet m
 
 ### Runtime lifecycle provider
 
-`StandardServer` also creates a `NodeManagerLifecycle` provider. It is not itself a node manager; it is the host control-plane object behind `INodeManagerLifecycle`. Hosted servers expose it through dependency injection, and direct `StandardServer` users can access `StandardServer.NodeManagerLifecycle`. The lifecycle provider prepares, commits, reloads, removes, and drains lifecycle-managed managers through the master node manager.
+`StandardServer` also creates an internal lifecycle provider. It is not itself a node manager; it is the host control-plane object behind `INodeManagerLifecycle`. Hosted servers expose it through dependency injection, and direct `StandardServer` users can access `StandardServer.NodeManagerLifecycle`. The lifecycle provider prepares, commits, reloads, removes, and drains lifecycle-managed managers through the master node manager.
 
 #### Why the lifecycle provider exists
 
@@ -373,32 +429,23 @@ closes; the client must start a new Browse to continue. See [Reload modes](#relo
 [Continuation points](#continuation-points). If you do not need runtime changes, register the
 manager as a normal startup factory and ignore the provider.
 
-## Core vs custom node managers
+## Server vs custom node managers
 
-`CoreNodeManager` is the built-in owner of core server nodes. It derives from
+`ServerNodeManager` is the built-in owner of the namespace-0 server nodes. It derives from
 `AsyncCustomNodeManager` and therefore shares its NodeState-based service,
 monitoring, and synchronization infrastructure. For application models, prefer
 source-generated managers or an application-owned `AsyncCustomNodeManager`.
 
-> [!WARNING]
-> Since 2.0.3, `CustomNodeManager2`, the synchronous `INodeManager`, `INodeManager2`,
-> `INodeManager3` and `INodeManagerFactory` interfaces, `AsyncNodeManagerAdapter`, and the
-> master and server members that register or return synchronous node managers are marked
-> `[Obsolete]` (diagnostic `UA0031` on .NET 5 and later, `CS0618` on .NET Framework). They
-> keep working unchanged and will be removed in a later major version. `CustomNodeManager2`
-> remains the synchronous compatibility base until then. See
-> [Migrating to the asynchronous node manager API](migrate/2.0.3/node-managers.md).
-
 ### Storage and data structures
 
-| Concern | CoreNodeManager / AsyncCustomNodeManager | CustomNodeManager2 |
-| :--- | :--- | :--- |
-| Nodes | `NodeState` instances indexed by `PredefinedNodes` | `NodeState` instances indexed by `PredefinedNodes` |
-| Service handles | Validated `NodeHandle` objects | Validated `NodeHandle` objects |
-| Namespace ownership | Core owns built-in routes; application managers declare their namespaces | Application managers declare their namespaces |
-| Synchronization | Awaitable manager operations and privately synchronized node state | Synchronous manager operations and privately synchronized node state |
+| Concern | ServerNodeManager / AsyncCustomNodeManager |
+| :--- | :--- |
+| Nodes | `NodeState` instances indexed by `PredefinedNodes` |
+| Service handles | Validated `NodeHandle` objects |
+| Namespace ownership | The server node manager owns namespace 0 and the diagnostics namespace; application managers declare their namespaces |
+| Synchronization | Awaitable manager operations and privately synchronized node state |
 
-Neither design exposes a node's internal lock. Follow the
+The manager does not expose a node's internal lock. Follow the
 [threading contract](#threading-contract-for-nodes-and-browsers), not an external
 `lock (node)`.
 
@@ -406,18 +453,17 @@ Neither design exposes a node's internal lock. Follow the
 
 Use the generated `Configure` partial and fluent callbacks for model behavior.
 For specialized services, use `AsyncCustomNodeManager`'s asynchronous extension
-points. The core manager is server infrastructure, not the preferred home for
-application business logic. Its `ImportNodesAsync` adds predefined nodes and
-updates diagnostics where required.
+points. The server node manager is server infrastructure, not the preferred
+home for application business logic.
 
 ### Operational behaviour
 
 #### Reading & Writing
 
-The async manager validates ownership and delegates attribute access to
-`NodeState.ReadAttributeAsync` / `WriteAttributeAsync`. Core inherits that path.
-The synchronous compatibility manager uses the corresponding synchronous
-attribute operations. Type/rank checks, access checks, audit reporting, and
+The async manager takes the node from each routed operation (see the
+[implementer contract](#implementer-contract)) and delegates attribute access to
+`NodeState.ReadAttributeAsync` / `WriteAttributeAsync`. The server node manager inherits that path.
+Type/rank checks, access checks, audit reporting, and
 semantic-change notifications remain part of the manager service path; directly
 mutating a node value is not a replacement for a client Write service call.
 
@@ -442,15 +488,9 @@ command into a successful write.
 
 #### Method Calls
 
-`CustomNodeManager2.Call` completes synchronously through its synchronous
-`Call` override and `MethodState.Call`. It does not launch asynchronous
-overrides or discard their results. An unhandled dispatch exception is
-returned to the caller as an exception, while errors translated by
-`MethodState` retain their normal `ServiceResult` status.
-
 Use `CallAsync` and the asynchronous overrides for work that can suspend.
-The awaitable path completes only after that work finishes. Both paths
-share node ownership, method resolution, role-permission checks, and
+The awaitable path completes only after that work finishes. It applies
+node ownership, method resolution, role-permission checks, and
 argument-result handling.
 
 #### Browsing and path translation
@@ -478,13 +518,13 @@ session until resumed, released, or expired.
 
 **When to use it.** Reach for this capability when a well-known instance node's concrete type is a *runtime* decision — for example modelling `Server.ServerRedundancy` as `TransparentRedundancyType` vs `NonTransparentRedundancyType` from configuration, and changing that mode live (see `Opc.Ua.Redundancy.Server.ServerRedundancyController`). It is the right tool whenever you would otherwise mutate a node's `TypeDefinitionId` in place and hand-build the subtype-specific children.
 
-**When not to use it.** If you only need to re-index an already-reparented replacement of the *same* type (e.g. promoting a passive nodeset node to a typed proxy), the lighter `ReplacePredefinedNode(nodeId, node)` index-only swap is sufficient — this is what `RoleStateBinding` and the `ConfigurationNodeManager` passive→typed promotion do today. If you are *creating* a new node subtree, use `AddNodeAsync` / `AddPredefinedNodeAsync` or the fluent `CreateInstance<TState>(...)` builder instead.
+**When not to use it.** If you only need to re-index an already-reparented replacement of the *same* type (e.g. promoting a passive nodeset node to a typed proxy), the lighter `ReplacePredefinedNode(nodeId, node)` index-only swap is sufficient — this is what `RoleStateBinding` and the `ServerConfigurationService` passive→typed promotion do today. If you are *creating* a new node subtree, use `AddNodeAsync` / `AddPredefinedNodeAsync` or the fluent `CreateInstance<TState>(...)` builder instead.
 
 Create the replacement with the generated `CreateInstanceOf<Type>` factory, then hand it to the capability:
 
 ```csharp
-// server.DiagnosticsNodeManager (or any AsyncCustomNodeManager) exposes the capability.
-if (server.DiagnosticsNodeManager is IPredefinedNodeSubtypeReplacer replacer)
+// server.ServerNodeManager (or any AsyncCustomNodeManager) exposes the capability.
+if (server.ServerNodeManager is IPredefinedNodeSubtypeReplacer replacer)
 {
     ISystemContext context = server.DefaultSystemContext;
     ServerObjectState serverObject = server.ServerObject;
@@ -513,8 +553,9 @@ The operation is deliberately exposed as a capability interface method rather th
 
 ### Monitoring and subscriptions
 
-Core uses the async manager's `IMonitoredItemManager` infrastructure with
-sampling groups enabled. Application `AsyncCustomNodeManager` instances can use
+The server node manager uses the async manager's `IMonitoredItemManager`
+infrastructure without sampling groups; its diagnostics service samples the
+diagnostics variables itself. Application `AsyncCustomNodeManager` instances can use
 change-triggered monitoring or opt into sampling groups. Both manager bases
 support filter validation, event subscriptions, condition refresh, and role checks.
 See [monitoring selection](AsyncServerSupport.md#monitored-item-manager-selection)
@@ -638,9 +679,9 @@ With `MinSupportedSamplingInterval` set to 2000 ms, a client that requests a
 10 ms sampling interval on a node that declares a minimum of 100 ms is revised
 to 2000 ms; a node that declares 5000 ms still wins and is revised to 5000 ms.
 
-`CustomNodeManager2` and `AsyncCustomNodeManager` pick the configured value up
-automatically through their `MinSupportedSamplingInterval` property. Node
-managers that implement `INodeManager` directly can call
+`AsyncCustomNodeManager` picks the configured value up
+automatically through its `MinSupportedSamplingInterval` property. Node
+managers that implement `IAsyncNodeManager` directly can call
 `SubscriptionManager.CalculateRevisedSamplingInterval` to apply the same rule.
 
 #### Final-value publication before node removal
@@ -677,7 +718,7 @@ failure.** Never await the barrier while holding a gate its callbacks need.
 
 ### History
 
-Core inherits the async manager's history dispatch rather than maintaining a
+The server node manager inherits the async manager's history dispatch rather than maintaining a
 separate `ILocalNode` history path. Advertising history access does not itself
 provide storage: configure the appropriate historian provider and node handlers.
 See [Historical Access](HistoricalAccess.md) for provider contracts, read/update
@@ -686,7 +727,7 @@ operations, and capability advertisement.
 ### Security
 
 Both manager bases participate in access-level, attribute-write, and role-permission
-checks. Core uses the async base's implementation. Application callbacks must
+checks. The server node manager uses the async base's implementation. Application callbacks must
 preserve those service checks and enforce any additional data-source permissions.
 See [role-based user management](RoleBasedUserManagement.md).
 
@@ -730,9 +771,8 @@ browsing needs.
 An **`INodeBrowser` is single-consumer.** It performs no synchronization of its own and belongs
 to whoever created it. Where a browser outlives a single service call — the instance parked in a
 continuation point for `BrowseNext` — its owner serializes access to it: `AsyncCustomNodeManager`
-does so through the continuation point's `BrowserContext`, `CustomNodeManager2` with a lock
-around the iteration. A derived browser must not add locking of its own; `NodeBrowser` no longer
-exposes one to inherit (see [migration](migrate/2.0.x/node-states.md)).
+does so through the continuation point's `BrowserContext`. A derived browser must not add locking of its own; `NodeBrowser` does not
+expose one to inherit.
 
 An **`INodeBrowser` is iterated through `NextAsync`** by the async server paths. `Next()` and
 `NextAsync(CancellationToken)` drain the same sequence, and the default `NextAsync` simply wraps
@@ -760,7 +800,7 @@ public sealed class RemoteBrowser : NodeBrowser
         return m_remote.Count > 0 ? m_remote.Dequeue() : null;
     }
 
-    // Synchronous consumers still exist (the nodeset exporter, CustomNodeManager2);
+    // Synchronous consumers still exist (the nodeset exporter);
     // bridge them rather than duplicating the fetch.
     public override IReference? Next()
     {
@@ -850,14 +890,14 @@ registrations change while the server is running.
 
 For how to author a NodeManager, see [source-generated NodeManagers](#source-generated-node-managers),
 [runtime NodeSets](RuntimeNodeSets.md), and
-[CoreNodeManager vs CustomNodeManager2](#core-vs-custom-node-managers).
+[Server vs custom node managers](#server-vs-custom-node-managers).
 
 There are several ways a NodeManager originates and is added to a server, shown in the following
 table.
 
 | Registration point | API | When the address space is built |
 | --- | --- | --- |
-| Compile time | A source-generated or hand-written `AsyncCustomNodeManager` / `CustomNodeManager2` type | When the server creates its address space |
+| Compile time | A source-generated or hand-written `AsyncCustomNodeManager` type | When the server creates its address space |
 | Startup | `IOpcUaServerBuilder.AddNodeManager(...)`, `IOpcUaServerBuilder.AddRuntimeNodeSet(...)` | During `CreateAddressSpaceAsync`, before the server accepts connections |
 | Runtime | `INodeManagerLifecycle.PrepareAsync` followed by the prepared owner's `CommitAsync` | While the server is running and serving Clients |
 
@@ -868,7 +908,7 @@ set of models has to change without restarting the server.
 
 `AddNodeManager` and `AddRuntimeNodeSet` register a factory on `IOpcUaServerBuilder`; the server
 builds its address space from all factories while it starts. Each application NodeManager then
-appears as a [generation-1 entry](#registration-generations) in `INodeManagerLifecycle.Registrations`.
+appears as a [generation-1 entry](#registration-generations) in `INodeManagerLifecycle.Slots`.
 
 `StandardServer` installs and initializes the system managers before invoking application
 factories. Application factories and `CreateAddressSpaceAsync` receive private staged metadata;
@@ -881,7 +921,7 @@ The protected system roles participate in the initial batch's binding and awaite
 including when no application factories are registered. They retain their stable slot identities
 but are not included in the public application `Registrations` or `Slots` collections.
 
-A `CreateMasterNodeManagerAsync` override (or the obsolete synchronous `CreateMasterNodeManager`) composes registered
+A `CreateMasterNodeManagerAsync` override composes registered
 factories with `GetInitialNodeManagerFactories()` and passes the result to the
 `MasterNodeManager` constructor. Collect factories without invoking them. The server
 owns their creation, publication and readiness; the override must not initialize them again.
@@ -889,7 +929,7 @@ The reference server uses this path for its reference model, optional file syste
 registered application models.
 
 Construct the master with
-`new MasterNodeManager(server, configuration, dynamicNamespaceUri, initialFactories)`.
+`new MasterNodeManager(server, configuration, initialFactories)`.
 Its read-only `InitialFactories` exposes the same configured factory list.
 Before constructing system managers, cold bootstrap reserves the URI strings declared by those
 factories' `NamespacesUris` in configuration order. Repeated declarations reuse their indexes.
@@ -900,14 +940,13 @@ namespaces and other candidate contributions remain private and are discarded on
 Restarting with the same declarations reproduces their order. Runtime additions reserve nothing
 in the serving namespace table until publication, including their declared namespace strings.
 
-Preconstructed-manager constructors are obsolete and remain
-available only for standalone dispatch. Hosted startup rejects preconstructed applications:
-their construction cannot be retroactively isolated from the serving metadata.
+Preconstructed applications cannot be registered at startup: their construction cannot be
+retroactively isolated from the serving metadata. Register a factory instead:
 
 ```csharp
 services.AddOpcUa()
     .AddServer(o => { /* … */ })
-    .AddNodeManager(sp => new MyNodeManager(sp.GetRequiredService<ITelemetryContext>()));
+    .AddNodeManager<MyNodeManagerFactory>(); // an IAsyncNodeManagerFactory
 ```
 
 For a one-shot fluent node manager, the callback creates and places the
@@ -1050,9 +1089,8 @@ scope against the pending generation selected by the request's pinned view. Neit
 lookup nor a routing pin grants readiness.
 
 `AddNodeAsync` and `DeleteNodeAsync` callbacks carry admission in their `OperationContext`.
-Pass that context to `INodeManagerCallbackLifecycle.PrepareFromCallbackAsync` for nested lifecycle
-changes. Use `PrepareFromDecisionAsync` on the same interface when passing a durable decision
-context. The default host registers both lifecycle interfaces on the same instance. For a separate local
+Nested lifecycle preparation that borrows that admission is internal to the server since 2.1;
+start other lifecycle changes after the callback returns. For a separate local
 node-management operation, use `InheritNodeManagerAdmission` to pass admission to its context.
 Each item has its own callback context and permit, while the request keeps its routing view
 and diagnostic string table. Only the issuing host accepts the permit, and callback exit
@@ -1063,9 +1101,8 @@ through a supported manager adapter. Use `ReadAsync` on that context for an auth
 read of pending nodes, or `PublishAsync` for dependent lifecycle changes. Neither method grants
 admission to a different server. The lifecycle revokes admission when initialization ends.
 `INodeManagerReadinessNotification` still runs callbacks that do not need initializer admission.
-Lifecycle providers can implement `INodeManagerCallbackLifecycle.CaptureFromReadiness` to
-carry the initializer into optimistic capture and publication. A provider implementing only
-`INodeManagerLifecycle` keeps its ordinary capture path and receives no added admission.
+A custom `INodeManagerLifecycle` implementation keeps its ordinary capture path and receives no
+added admission.
 
 A completed readiness scope cannot grant access to its own generation or to an enclosing
 initializer. An active descendant keeps access to its own server and generation but cannot
@@ -1078,15 +1115,15 @@ task. A captured context may retain the expired marker, but that marker grants n
 authority. Application callbacks can still retain their own captured objects;
 scope expiration does not remove references from application closures.
 
-Derived `MasterNodeManager` instances override
-`GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`. The
-dispatcher passes the operation's context, so an override that calls the base
-implementation resolves against the caller's pinned routing image and readiness.
-The context-free overload is obsolete as an override point; an override of it
-still dispatches, but its base call resolves on the live routing image.
-`MasterNodeManagerViewOwnershipTests.CompletedLegacyLookupDoesNotRetainOperationInCapturedContextAsync`
-checks that the completed operation and its superseded image can be collected
-while the captured context remains live.
+A custom node lookup implements `INodeManagerHandleLookup` and is installed with
+`MasterNodeManager.SetHandleLookup`. The dispatcher passes the operation's context,
+so a lookup that falls back to `ResolveManagerHandleAsync` resolves against the
+caller's pinned routing image and readiness. The context-free
+`IMasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)` calls the
+installed lookup with a null context, or resolves on the live routing image when
+none is installed. Overriding the obsolete
+`MasterNodeManager.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`
+does not change dispatch.
 
 The direct `NodeManagerReadinessScopeTests` controls verify exact-generation
 authority and collection of the completed initializer's server and generation.
@@ -1107,27 +1144,27 @@ Each declaration carries a `// Ambient (<disposition>): <reason>` comment that
 matches its row.
 
 Explicit parameters or context objects replace an ambient slot wherever the
-call chain is internal. Where a released contract sat between the code that sets
-a slot and the code that reads it, the contract gained an overload that carries
-the state, the old member became `[Obsolete]`, and the slot was removed. The
-obsolete members keep working but lose the guarantee the slot provided; see the
-migration guide. The `Removal` column records one of these dispositions:
+call chain is internal. Where a public contract sits between the code that sets
+the state and the code that reads it, the contract carries the state explicitly.
+The exception is the context-free `ISessionContinuationPoints` history save and
+restore methods: they are obsolete and do not get the request attribution described
+below. The `Removal` column records one of these dispositions:
 
 | Disposition | Meaning | Slots |
 | --- | --- | --- |
 | keep | The slot serves a public callback, event, extension point or re-entrant API that the server does not plan to change | operation admission, `DisposeAsyncCore` admission, permission-read snapshot, push certificate rotation collector, NodeVersion guard, user-change attribution, restored-queue staging, event propagation, `AmbientMessageContext` |
 | reference | The field holds another field's slot | `NodeManagerAmbientScope<T>` |
 
-These slots were removed, together with their replacements:
+This state is passed explicitly instead of through an ambient slot:
 
-| Removed slot | Explicit replacement | Obsolete member |
-| --- | --- | --- |
-| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` | `ISessionContinuationPoints.SaveHistory[Async]`, `RestoreHistory[Async]` |
-| `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` | `AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)` |
-| All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` | the old `SubscribeToEventsAsync` hook, `IAsyncNodeManager.SubscribeToAllEventsAsync` |
-| Legacy virtual lookup context | `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` | `MasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)` as an override point |
-| Session-close callback permit | the `OperationContext` passed to `SessionClosingAsync` carries the permit | none; context-free re-entry no longer borrows the closing admission |
-| Namespace getter decision window | a route-preparation thread marker (the getter is synchronous) | none |
+| State | Explicit carrier |
+| --- | --- |
+| HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` |
+| `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` |
+| All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` |
+| Custom lookup context | `INodeManagerHandleLookup.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
+| Session-close callback permit | the `OperationContext` passed to `SessionClosingAsync`; context-free re-entry does not borrow the closing admission |
+| Namespace getter decision window | a route-preparation thread marker (the getter is synchronous) |
 
 One session can carry several concurrent HistoryRead requests. A saved or
 restored history continuation point must therefore be attributed to its
@@ -1153,6 +1190,16 @@ execution-context flow is not suppressed or treated as a revocable lifetime leas
 
 #### Session binding and shutdown ordering
 
+A generation binds a session when the session is activated or reactivated while the generation is
+live, or while the commit that publishes the generation is in progress. Publishing a generation
+does not replay `SessionActivatedAsync` for idle sessions that are already open, so publication
+and retirement cost the same however many idle sessions the server holds. Retirement calls
+`SessionClosingAsync` only for the sessions bound to the retiring generation, and closing a session
+still notifies every live manager. A manager that keeps
+session-scoped state must release it in `DeleteAddressSpaceAsync` as well, because a session
+that only sent requests to it is not bound to it. Retirement likewise invalidates only the
+continuation points that the retiring generation issued, through the sessions that stored them.
+
 Successfully reactivating a live session with a new effective identity refreshes each generation's binding
 through `SessionActivatedAsync`, without invoking `SessionClosingAsync`. Session-scoped state,
 including staged PushManagement transactions, survives reactivation. Closing, replacing, or
@@ -1167,7 +1214,7 @@ system roles. This dependency ordering is not a single atomic remove-all swap: a
 cleanup keeps the live system services it needs. No new lifecycle mutation is admitted between
 the two transactions.
 
-A failed producer, subscription, or session shutdown stage leaves the system roles, core
+A failed producer, subscription, or session shutdown stage leaves the system role
 and sessions intact for retry; physical retirement cannot run ahead of an unfinished consumer
 shutdown. Application registrations do not wait for that retry. Once lifecycle preparation has
 completed, the failed stop still withdraws them in a separate application-only stage, and the
@@ -1175,7 +1222,7 @@ retry does not replay it.
 A failed retirement retains unfinished cleanup and the server internals for retry. `StopAsync`
 and `DisposeAsync` report the failure; retry the failed operation to finish remaining stages.
 Successful deletion and disposal callbacks are not repeated. A failed manager disposal or a
-participant that retains a failed resource requires [verified cleanup recovery](#recovering-retained-cleanup);
+participant that retains a failed resource stays with [cleanup recovery](#recovering-retained-cleanup);
 retrying server shutdown alone does not repeat the failed disposal. An explicit call to hosted
 `MasterNodeManager.ShutdownAsync` defensively joins the same stop attempt as `ServerBase.StopAsync`,
 including transport closure and failure propagation. Ordinary server stop drives the lifecycle
@@ -1219,12 +1266,12 @@ reloads through `INodeManagerLifecycle` already await readiness; do not call it 
 ### Registration generations
 
 A **generation** identifies one published NodeManager instance within a logical registration.
-`NodeManagerRegistration.Id` stays the same across reloads; `Generation` counts the instances:
+`NodeManagerSlot.Id` stays the same across reloads; `Generation` counts the instances:
 initial and runtime additions create generation 1 and each committed [replacement](#reload-modes)
 creates the next. Generation is independent of the information model's version and namespace
-index. After a replacement, the previous strong registration handle is stale even while an admitted
-request finishes on its old view. The committed result records the replacement in
-`LifecycleResult.Registrations`. A new registration starts at generation 1 with a new `Id`.
+index. After a replacement, a previously captured `NodeManagerSlotSnapshot` is stale even while an
+admitted request finishes on its old view. The committed result lists the replaced slot in
+`LifecycleResult.ChangedSlots`. A new registration starts at generation 1 with a new slot `Id`.
 
 ### Runtime registration
 
@@ -1237,7 +1284,7 @@ public sealed class ModelLoader(INodeManagerLifecycle lifecycle)
     public async ValueTask<LifecycleResult> LoadAsync(IAsyncNodeManagerFactory factory, CancellationToken ct)
     {
         LifecycleResult result = await lifecycle.ApplyAsync([LifecycleChange.Add(factory)], ct);
-        m_slot = result.Registrations[0].Slot;
+        m_slot = result.ChangedSlots[0];
         return result;
     }
 
@@ -1266,23 +1313,22 @@ Use [lifecycle change sets](#lifecycle-change-sets) to combine changes, or
 [explicit preparation](#preparation-decision-and-abort) when publication must
 follow a durable application decision.
 
-Each committed addition or replacement appears in `LifecycleResult.Registrations` as a
-`NodeManagerRegistrationSnapshot`. Replacement advances the generation and makes the previous legacy
-registration handle stale. The provider's `Registrations` property exposes strong handles for live
-application NodeManagers, including those composed before startup. It excludes the protected diagnostics,
-configuration and core managers. A control plane can remove those application managers or, if they implement
+Each committed addition, replacement or removal appears in `LifecycleResult.ChangedSlots`, in
+change order. Replacement advances the generation of the slot. The provider's `Slots` property
+lists the slots of live application NodeManagers, including those composed before startup. It
+excludes the protected server node manager. A control plane can remove those application managers or, if they implement
 `INodeManagerReloadParticipant`, reload them.
 
 Use `server.NodeManagerLifecycle` directly, or resolve `INodeManagerLifecycle` from
 hosted DI. The server owns the lifecycle and remains responsible for completing retirement.
 
-`registration.Slot` is the stable handle shared by every generation of that logical registration.
+A `NodeManagerSlot` is the stable handle shared by every generation of that logical registration.
 Use `TryGetCurrent` to capture the current manager and generation together; it returns `false` after
 the registration is removed. A captured `NodeManagerSlotSnapshot` holds a strong reference to that
 exact manager, even if a later reload publishes another generation:
 
 ```csharp
-NodeManagerSlot slot = registration.Slot;
+NodeManagerSlot slot = result.ChangedSlots[0];
 if (slot.TryGetCurrent(out NodeManagerSlotSnapshot current))
 {
     IAsyncNodeManager manager = current.NodeManager;
@@ -1301,12 +1347,8 @@ the callback or request whose own view or generation admission must drain.
 Service, Method, event-source, session, and hosted-service callbacks use the same context-free
 transaction members and ordinary factories; no callback opt-in or request exclusion is needed.
 No explicit `OperationContext` is passed to lifecycle preparation or publication admission.
-Durable decisions that call back into the host use `CommitWithDecisionAsync` and pass the supplied
-`NodeManagerDecisionContext`. Use the context-taking lifecycle and namespace operations, or set
-`OperationContext.PublicationDecision` for local node management. The context rejects re-entry
-against its own writer or reservation and does not change ordinary admission on another host.
-Context-free decision delegates are for persistence only; do not re-enter through a captured host
-or lifecycle without the supplied context.
+Decision delegates passed to `CommitAsync` are for persistence only; do not re-enter the host or
+lifecycle that is publishing from them.
 
 Node-management and session-closing callbacks retain their host mutation admission while they
 execute. Session closing acquires address-space and server-lifecycle admission together before
@@ -1343,21 +1385,12 @@ LifecycleResult result = await lifecycle.ApplyAsync(
     ], cancellationToken);
 ```
 
-`Registrations` lists additions and replacements in change order; removals
-have no new registration. Duplicate targets, foreign or removed slots, and
+`ChangedSlots` lists the targeted slots in change order, including removals. Duplicate targets, foreign or removed slots, and
 protected system slots are rejected before factories run. `Reload` and
 `Replace` name the same operation. Their default transition mode is `Migrate`;
 see [reload modes](#reload-modes) for monitored-item behavior.
 
-Use an `IAsyncNodeManagerFactory` for candidates. An existing synchronous
-factory can use `factory.AsAsync()`; creation in that adapter stays synchronous
-and does not block on asynchronous work.
-
-A factory that captures state from the generation it succeeds can implement
-`IRegistrationBoundNodeManagerFactory`. Its `ExpectedRegistration` names that
-exact predecessor, or is `null` for a factory that only creates an addition.
-Preparation rejects a change whose target is a different registration with an
-`ArgumentException`, before the factory runs.
+Use an `IAsyncNodeManagerFactory` for candidates.
 
 #### Preparation, decision and abort
 
@@ -1428,10 +1461,9 @@ one owner. Concurrent disposal calls await that attempt and observe its outcome.
 Later calls do not replay those callbacks, even if address-space teardown failed.
 
 When a private candidate was explicitly registered as a conformance contributor, abort leaves
-that registration in place. `NodeManagerCleanupDeferredException.Completion` represents the
-eventual physical cleanup. The registration owner must unregister the contributor; no new
-aggregate reads are then admitted, and cleanup waits for reads already using it. The completion
-task reports a cleanup failure if one occurs. Retrying an unsafe abort or disposal callback is
+that registration in place, and the lifecycle retains the eventual physical cleanup. The registration owner must unregister the contributor; no new
+aggregate reads are then admitted, and cleanup waits for reads already using it. The lifecycle
+retains a cleanup failure if one occurs. Retrying an unsafe abort or disposal callback is
 not implied by releasing the registration.
 
 Disposal of a candidate-owned historian builder is terminal. It detaches existing
@@ -1449,19 +1481,11 @@ When an explicitly abandoned unit finishes physical cleanup, an active writer
 releases its reference to that unit. Pending or failed cleanup stays retained,
 and an earlier disposal failure remains reportable when the writer is disposed.
 
-`LifecycleResult.Registrations` and `PublishedSlots` hold slots and record
-generation metadata. A slot retains its currently published generation, which
-may differ from the recorded generation, and any unresolved subscription items.
-The registration snapshot's references to its registration, generation, and
-NodeManager are weak; `TryGetNodeManager` resolves the recorded manager while
-that reference is still available.
-
-`TryGetRegistration` returns the original registration if its weak reference
-resolves. Otherwise, it reconstructs a handle only while the original generation
-and manager are available. Reusing the manager for another generation does not
-rebind the snapshot; if the original generation is no longer available, the
-method returns `false`. Snapshot equality compares the slot, identifier, and
-generation number, not the exact prepared generation instance.
+`LifecycleResult.Slots` and `ChangedSlots` hold slots. A slot retains its currently
+published generation and any unresolved subscription items. `TryGetCurrent` reads
+live state: another commit can replace or remove the slot before the original
+`CommitAsync` returns, so it is live inspection, not the generation that commit
+published. There is no public API for an exact publication-time snapshot.
 
 Lifecycle registration reserves the exact logical NodeManager identity.
 Transparent stack adapters preserve that identity, including a synchronous
@@ -1501,108 +1525,21 @@ before physical cleanup starts and after its admitted work has drained.
 The routing swap commits the transaction. A later callback failure cannot
 abort it. Retain `LifecycleResult` and retry unfinished
 [reconciliation](#retrying-committed-reconciliation), not the change set.
-`PublishedSlots` records the exact generations in that publication;
 `Slots` contains stable handles whose current contents can change later.
 `Retired` completes independently after retired generations drain and cleanup
-finishes. `RetirementStatus` distinguishes pending, completed,
-completed-with-failure and canceled retirement.
+finishes; its `Status` distinguishes pending, completed, completed-with-failure
+and canceled retirement.
 
 #### Recovering retained cleanup
 
-A NodeManager can implement `INodeManagerCleanupParticipant` to retain an exact resource
-whose disposal failed. The participant keeps the resource and original exception private,
-assigns an opaque failure identifier, and reports a bounded description. It must not repeat
-the failed disposal merely because shutdown or recovery is requested. Confirmation removes
-only the matching retained failure; other failures continue to block cleanup.
-The lifecycle also retains a failed manager-disposal attempt. For a transparent
-stack adapter, verification receives the wrapped disposal target; a custom facade
-remains the resource to verify.
-Each participant returns a stable snapshot whose backing storage is not changed by later
-registry updates. The host revokes each participant capability when its callback returns or
-throws, before inspecting the returned snapshot or confirmation outcome. It copies and validates
-the snapshot before using it.
-Consuming or revoking a capability releases its participant reference. A retained spent
-capability cannot keep the participant alive; confirmation still records whether it was consumed.
-Discovery and confirmation must remain available until lifecycle cleanup finishes, including
-after the manager's disposal callback returns. During published retirement and private-candidate
-cleanup, the lifecycle checks for retained failures before producer preparation and after
-its outer cleanup stages. A callback must also stop its own later cleanup steps if one of its
-internal steps retains a failure.
-
-The host configures trusted `INodeManagerCleanupAuthorization`, `INodeManagerCleanupVerifier`,
-and `INodeManagerCleanupAudit` adapters before the server starts or becomes accessible. With
-the generic host, register those adapters in dependency injection before building the host.
-For a directly constructed `StandardServer`, construct `NodeManagerCleanupRecovery` with the
-server and adapters before starting it. The authority is fixed for that server once bound;
-starting without recovery configuration does not permit installing adapters later.
-
-The authorization adapter authenticates the current host request and authorizes each operation.
-The verifier receives a `NodeManagerCleanupResource` containing the exact synchronous or
-asynchronous resource and must establish that it was actually cleaned up. Use
-`TryGetDisposable` or `TryGetAsyncDisposable` to identify the disposal path and retrieve
-the original resource. Authentication, a resource name, or an operator assertion alone is not proof.
-The host retains the generation until verification returns. The verifier must honor
-cancellation, must not retain the resource after it returns, and must not await cleanup of
-that generation from its callback. Pass the supplied `NodeManagerCleanupVerificationContext`
-to `ConfirmAsync` or `ReconcileAsync` when calling recovery from a verifier.
-A participant gets the context from `NodeManagerCleanupAccess.Context` when the host
-inspects the retained failure, and from `NodeManagerCleanupVerification.Context` when it
-resolves the resource. The context rejects recovery that would wait
-for an active verification of the same generation, even through a nested verification.
-It grants no authorization and does not retain the generation or resource. Recovery through
-a separately captured service without the supplied context is unsupported from these callbacks.
-The audit adapter must persist each record before returning and remain available for recovery
-after a failed stop. The host can resolve `INodeManagerCleanupRecovery` and expose its
-operations through an appropriately protected operator interface. Given the resolved
-`recovery` service and a request cancellation token:
-
-```csharp
-NodeManagerCleanupDiscoveryResult discovery =
-    await recovery.DiscoverDetailedAsync(cancellationToken);
-ArrayOf<RetainedNodeManagerCleanupFailure> failures = discovery.Failures;
-ArrayOf<NodeManagerCleanupDiscoveryIssue> issues = discovery.Issues;
-ArrayOf<NodeManagerCleanupFailureHandle> pending =
-    await recovery.DiscoverPendingConfirmationsAsync(cancellationToken);
-```
-
-These snapshots require authorization and audit. Detailed discovery returns available failures even when
-a participant cannot be inspected, with an opaque generation or participant identifier and a typed issue.
-An issue is not evidence that the affected participant has no failures; cleanup cannot treat an uninspectable
-participant as empty. A generation with closed recovery admission may already be undergoing cleanup.
-The host records a partial discovery outcome. `DiscoverAsync` instead throws if the snapshot is incomplete.
-Failure descriptions contain no resource
-reference or exception. The host exposes the known `DirectoryCursor`, `CompanionResource`,
-`HistoryContinuation`, `NodeManager`, and `RetiredConsumer` kinds, replaces other kinds with `Resource`, omits
-names, and retains only the status code bits without participant-supplied status text or flags. Pending confirmation
-discovery returns opaque handles only. A snapshot can become stale. If a generation has closed recovery
-admission, retry its discovery after the active cleanup operation completes.
-
-After an authorized operator selects a failure, `ConfirmAsync` verifies its exact resource
-and records the request and successful verification before asking the participant to clear
-it. Verification calls can overlap, but once a verified request reserves confirmation, new
-verifications for that generation are rejected and confirmation waits for admitted verifiers
-to exit. Reconciliation also waits for admitted verifiers before inspecting retained failures.
-Cancelling either wait does not clear the failure. If the confirmation outcome cannot
-be observed, or if auditing or resumption fails after
-the participant cleared the failure, the handle remains available through pending
-confirmation discovery while evidence is retained. Rediscover the failures: if the same
-failure remains, confirmation requires fresh verification; if it is absent, use
-`ReconcileAsync` with the pending handle. Reconciliation requires fresh authorization and
-audit, and other retained failures must also be addressed. Discovery itself does not grant
-confirmation or reconciliation authority.
-
-If another failure appears while an audited confirmation is waiting for retirement, the
-host can confirm that failure without discarding the earlier confirmation. The earlier offer
-is held while the new operation runs. If that operation does not establish a safe outcome,
-the earlier handle remains discoverable and must be reconciled before cleanup can resume.
-
-An audit record of `Succeeded` for confirmation or reconciliation records that the relevant
-checks completed; it is written before cleanup resumption and does not report physical
-retirement. A later resumption failure can produce `ResumptionFailed` or a
-`NodeManagerCleanupPostConfirmationException`. Check pending discovery rather than assuming
-the participant was rolled back or that cleanup remains unfinished. Observe the retirement
-or deferred-cleanup completion separately. Those original outcomes are not rewritten when
-later recovery succeeds.
+Cleanup recovery is an internal host service. When disposing a NodeManager, a
+directory cursor, a history continuation or another owned resource fails, the
+lifecycle retains that exact resource and its generation rather than repeating
+the failed disposal. Retrying `StopAsync` or `DisposeAsync` does not repeat it
+either. The server's friend assemblies participate in this service; since 2.1
+applications neither implement participants nor configure the authorization,
+verification and audit adapters. See the
+[2.1 migration notes](MigrationGuide.md#nodemanager-lifecycle-public-surface-in-21).
 
 The original cleanup exception is retained to preserve its identity. An exception, result,
 task, or prepared unit retained by application code can therefore keep referenced resources
@@ -1627,15 +1564,14 @@ revision change makes the writer stale, so preparation fails before factories ru
 
 For a dry run, call `writer.ValidateAsync(changes, inspectAsync, ct)`. The
 inspection callback receives a noncommittable `IPreparedChanges`: it can inspect
-candidate registration snapshots and bind metadata. The lifecycle validates the
+the targeted slots. The lifecycle validates the
 resulting routing and reference image, then disposes candidates even if
 inspection or validation fails. Validation does not publish namespaces, run
 readiness or advance the writer's evidence. Preparing and disposing an ordinary
 unit does not perform this validation.
 The inspection view borrows the provider; the publication owns candidate
 cleanup. When inspection ends, the view releases its direct provider reference
-even if the callback throws. Retaining the view preserves registration snapshots
-and slots; a slot can retain its current generation and unresolved items.
+even if the callback throws. Retaining the view preserves its slots; a slot can retain its current generation and unresolved items.
 
 If inspection or validation fails and candidate cleanup also fails,
 `ValidateAsync` throws an `AggregateException` containing the original failure
@@ -1644,32 +1580,12 @@ once and leaves the serving image unchanged.
 
 #### Publishing typed metadata
 
-Bind immutable `INodeManagerReadImage` metadata before consuming the prepared unit:
-
-```csharp
-NodeManagerRegistrationSnapshot candidate = prepared.Registrations[0];
-if (!candidate.TryGetNodeManager(out IAsyncNodeManager? manager) || manager is null)
-{
-    throw new InvalidOperationException("The prepared candidate is no longer available.");
-}
-INodeManagerReadImage image = application.CreateReadImage(manager);
-prepared.SetMetadata(candidate.Slot, image);
-```
-
-The image's `Owner` must be the exact candidate or unchanged live manager for
-that slot in the resulting routing image. Each slot can be bound once. Foreign,
-removed and replaced predecessor owners are rejected before the decision.
-`prepared.SetMetadata(image)` resolves the owner's existing slot.
-
-This permits a stable registry manager's metadata to publish atomically with
-source and View replacements without replacing the registry manager itself.
-Until publication, readers retain the preceding routes and metadata.
-[WoT Connectivity](WotCon.md#ownership-and-publication) uses this contract for
-source projections and canonical Views.
-
-For metadata-only publication, call `writer.PrepareReadImagesAsync(images, ct)`
-and commit the returned unit. Those images are bound during preparation and
-cannot be changed through `SetMetadata`.
+Immutable read metadata (`INodeManagerReadImage`) binds to a prepared unit before
+it is consumed, so a stable registry manager's metadata publishes atomically with
+source and View replacements. Until publication, readers retain the preceding
+routes and metadata. Since 2.1 binding is internal to the server and its friend
+assemblies; [WoT Connectivity](WotCon.md#ownership-and-publication) uses
+it for source projections and canonical Views.
 
 #### Prepared forwarded sources
 
@@ -1793,12 +1709,12 @@ items before disposing the target.
 
 An unresolved item has no bound manager or node handle: `IMonitoredItem.NodeManager` and
 `IMonitoredItem.ManagerHandle` are nullable. Its subscription owns its identity and queues,
-and its original stable slot owns recovery; the Core manager is not a parking owner.
+and its original stable slot owns recovery; the server node manager is not a parking owner.
 Stack service dispatch handles unresolved modification, monitoring-mode changes and deletion
 locally rather than manufacturing a source binding.
 Unresolved modification uses the server configuration's sampling and queue limits and the
 item's retained type/range metadata. Source-specific validation hooks resume only after adoption;
-Core-manager overrides do not supply policy for an item without a source.
+Server-node-manager overrides do not supply policy for an item without a source.
 
 An item restored before its source manager exists belongs to a server-local unresolved slot.
 Adding a matching manager or notifying the host of matching nodes can adopt that item without
@@ -1836,8 +1752,6 @@ a newer incarnation. Failed provider cleanup remains on the source generation fo
 the original callback failure is preserved, with cleanup failures aggregated after it.
 An idempotent adoption that leaves its native registration unchanged does not repeat
 the provider callback or acquire compensation rights over the existing source.
-Legacy synchronous managers also invoke event-provider adoption and compensation outside
-their native mutation gate; source ownership is revalidated after the provider returns.
 Event providers reconcile against the monitored node's current membership, not paired callback
 counts. Unsubscribe must be idempotent: when release overlaps a pending subscribe callback,
 cleanup may unsubscribe again after that old callback finishes. Cleanup retries follow the
@@ -1861,13 +1775,11 @@ gate drains; reclamation then disposes it before destroying the address space. N
 fences order logical item finalization without acquiring a separate lifetime retention.
 Consumer disposal failures fault the retirement task and remain owned for cleanup retry.
 
-For runtime edits to a legacy `CustomNodeManager2`, await
+For runtime edits through the local address space of an `AsyncCustomNodeManager`, await
 `((ILocalAddressSpaceSource)manager).CreateLocalAddressSpace().AddOrUpdateNodeAsync(node, ct)`.
 The complete subtree is indexed before its unresolved items in that manager's stable slot are
 checked for recovery; other unresolved nodes are not retried. Use `CreateNodeAsync` when creating
-an instance under a parent with child-id assignment and model-change emission. The synchronous
-`AddPredefinedNode` helper and obsolete `CreateNode` only initialize/index nodes; they do not force
-asynchronous recovery to complete synchronously.
+an instance under a parent with child-id assignment and model-change emission.
 
 Both asynchronous paths index nodes before recovery. If recovery is canceled or fails, the call
 can throw after nodes have been registered. Inspect the address space before retrying.
@@ -1896,7 +1808,7 @@ such notification is pending at a time, and it is not preserved across a durable
 restart. Issue [#4102](https://github.com/OPCFoundation/UA-.NETStandard/issues/4102) records the
 specification ambiguity behind this.
 
-`CustomNodeManager2` and `AsyncCustomNodeManager` provide these transitions through the built-in
+`AsyncCustomNodeManager` provides these transitions through the built-in
 monitored-item managers. The lifecycle capabilities are internal, not application extension contracts.
 An implementation the server cannot migrate safely fails with
 `NotSupportedException` before any routing changes.
@@ -2161,12 +2073,11 @@ The following interfaces carry its publication and ownership guarantees:
 
 | Surface | Current responsibility | Consumer guidance |
 |---|---|---|
-| `INodeManagerLifecycle` | Exposes live slots and registrations, captures revisions, and prepares transactions. | Use `StandardServer.NodeManagerLifecycle` or the injected provider. Live registration inspection holds strong handles. |
-| `ILifecycleCapture` and `ILifecycleWriter` | Preserve captured revisions across sequential prepared units. | Capture before reading application inputs or checking an exact registration. A stale writer rejects preparation before factory effects. |
-| `IPreparedChanges` | Owns unpublished candidates and immutable read metadata until commit or disposal. | Commit once or dispose; terminal completion releases the preparation payload. |
-| `LifecycleResult` | Reports the committed revision, weak registration snapshots, reconciliation issues and independent retirement. | Handle `CleanupFailure` without replaying the durable decision. Join `Retired` only outside callbacks whose admissions must drain. |
-| `INodeManagerReadinessNotification` | Completes readiness for native and adapted classic managers through one awaited callback. | Classic managers can perform synchronous initialization and return a completed `ValueTask`; see [Awaited readiness](#awaited-readiness). |
-| `INodeManagerReadImage`, `INodeManagerReadImageSource` and `NodeManagerReadImageExtensions` | Select immutable application state through the request's routing view, or live state without a request pin. A pinned view with no image for an owner does not fall back to newer live state. | Use the context-aware `GetReadImage` and `GetNodeManagers` extensions for request work. Bind new metadata through the [prepared unit](#publishing-typed-metadata); account for any strong references the image holds to its exact `Owner`. |
+| `INodeManagerLifecycle` | Exposes live slots, captures revisions, and prepares transactions. | Use `StandardServer.NodeManagerLifecycle` or the injected provider. `NodeManagerSlot.TryGetCurrent` returns a strong snapshot of the live generation. |
+| `ILifecycleCapture` and `ILifecycleWriter` | Preserve captured revisions across sequential prepared units. | Capture before reading application inputs or checking an exact slot generation. A stale writer rejects preparation before factory effects. |
+| `IPreparedChanges` | Owns unpublished candidates until commit or disposal. | Commit once or dispose; terminal completion releases the preparation payload. |
+| `LifecycleResult` | Reports the committed revision, the changed slots, reconciliation issues and independent retirement. | Handle `CleanupFailure` without replaying the durable decision. Join `Retired` only outside callbacks whose admissions must drain. |
+| `INodeManagerReadinessNotification` | Completes readiness for node managers through one awaited callback. | Managers can perform synchronous initialization and return a completed `ValueTask`; see [Awaited readiness](#awaited-readiness). |
 
 Use `LifecycleChange` with `RuntimeNodeSetNodeManagerFactory` to publish runtime
 NodeSets; see
@@ -2178,10 +2089,8 @@ continuation points in the built-in Session store. It does not notify custom
 `ISessionContinuationPoints` implementations.
 
 These interfaces do not make explicit inspection handles non-owning. A
-`NodeManagerRegistration` or `NodeManagerSlotSnapshot` can
-retain a retired manager after cleanup. Modern result metadata uses
-`NodeManagerRegistrationSnapshot` and `NodeManagerGenerationSnapshot` instead;
-their slots can retain current generations and unresolved subscription items.
+`NodeManagerSlotSnapshot` can retain a retired manager after cleanup, and a
+`NodeManagerSlot` can retain its current generation and unresolved subscription items.
 Callers must also account for references carried by their own exception types,
 exception data and callbacks; exposing an exception does not detach its object
 graph.
@@ -2241,7 +2150,7 @@ visible. Reference observers run afterward, outside publication; abort leaves se
 unchanged. Candidate metadata handles are resolved before the durable decision. Once routes are
 published, prepared reference additions complete even if the post-commit application-state callback
 fails; that failure cannot restore the prior routing view. This path supports the in-memory `NodeState`
-ownership model of `AsyncCustomNodeManager` and adapted `CustomNodeManager2`; a custom external
+ownership model of `AsyncCustomNodeManager`; a custom external
 reference store is rejected before the decision.
 
 For an indexed node owned by an `AsyncCustomNodeManager`, use
@@ -2348,7 +2257,7 @@ Practical guidance:
 
 `RuntimeNodeSetNodeManager` is the only built-in implementation (see
 `src/Opc.Ua.Server/RuntimeNodeSet/RuntimeNodeSetNodeManager.cs`), so runtime NodeSets reload out of
-the box. A `CustomNodeManager2` or `AsyncCustomNodeManager` can be added and removed live and
+the box. An `AsyncCustomNodeManager` can be added and removed live and
 becomes reloadable once it implements the interface.
 
 ### Related documentation
@@ -2417,7 +2326,7 @@ object from its namespace, so when the BrowseName name is a namespace URI
 registered in the server's `NamespaceArray`, only that namespace is
 treated as unknown and all other namespaces are unaffected. Because no
 `NamespaceMetadataState` exists for such a namespace,
-`IConfigurationNodeManager.GetNamespaceMetadataStateAsync` and
+`INamespaceMetadataService.GetNamespaceMetadataStateAsync` and
 `CreateNamespaceMetadataStateAsync` return `null` for it; callers of
 `CreateNamespaceMetadataStateAsync` must treat `null` as "metadata is
 provided, or may be provided, by another object" and leave that object
@@ -2428,7 +2337,7 @@ as is.
 Attaching a child to an object owned by another node manager is not
 enough to make it browseable through the master node manager. This is
 common for namespace metadata because `Server/Namespaces` is a namespace
-0 object owned by the configuration node manager, while the metadata
+0 object owned by the server node manager, while the metadata
 object may be created by another manager. Register the link as a
 cross-manager reference with `AddReferencesAsync` when the owner differs.
 `NamespaceMetadataPublisher` does this check automatically for metadata
@@ -2555,9 +2464,8 @@ namespace (legacy MSBuild mode) or the user class's namespace
   - Both members are `virtual` so consumers can subclass to add a second
     namespace or swap in a manager subclass.
 
-`AddNodeManager` on `StandardServer` has overloads for both
-`INodeManagerFactory` (obsolete since 2.0.3) and `IAsyncNodeManagerFactory`;
-the generated async factory binds to the latter automatically.
+`StandardServer.AddNodeManager` takes an `IAsyncNodeManagerFactory`, so the
+generated async factory binds to it directly.
 
 #### The generated activation pipeline
 
@@ -2796,8 +2704,8 @@ every design in the project. Wire callbacks by adding a sibling
 `partial class {Prefix}NodeManager` that implements `Configure`.
 
 Without either opt-in, only the existing `Add{Ns}*` extensions are
-emitted — hand-written `AsyncCustomNodeManager` (or legacy
-`CustomNodeManager2`) subclasses keep working unchanged.
+emitted — hand-written `AsyncCustomNodeManager` subclasses keep
+working unchanged.
 
 ### Wiring callbacks: the `Configure` partial
 
@@ -2896,9 +2804,6 @@ The builder exposes:
 
 `INodeManagerBuilder.NodeManager` is typed as `IAsyncNodeManager`. Cast it
 to your concrete manager type if you need direct access.
-`builder.NodeManager.SyncNodeManager` still returns the synchronous
-`INodeManager` facade for legacy interop, but `INodeManager` is obsolete
-since 2.0.3; prefer the asynchronous members.
 
 Ordinary `Node(...)` / `Variable(...)` resolution happens **once**
 during `CreateAddressSpaceAsync`, against the in-memory predefined-node
@@ -3096,7 +3001,7 @@ supported and runs before the new async create-complete hook.
 
 Anything a NodeSet can declare, `Configure` can declare identically —
 including references whose target is owned by **another** node manager,
-such as the ns=0 `Objects` folder managed by the `CoreNodeManager`.
+such as the ns=0 `Objects` folder managed by the `ServerNodeManager`.
 Write the inverse reference on your node; after the `Configure`
 partials return, the manager re-runs its reverse-reference pass
 (`FluentNodeManagerBase.CompleteConfigureAsync`) and publishes the
@@ -3458,9 +3363,9 @@ Nested diagnostic text is retained even when the inner status is Good.
 Encoding respects `DiagnosticInfo.MaxInnerDepth`, counting the outer diagnostic
 as one level.
 
-For `BadInvalidArgument`, `AsyncCustomNodeManager` and `CustomNodeManager2`
-retain every supplied input result, including useful diagnostics on Good
-positions, and preserve the original operation diagnostics. They encode input
+For `BadInvalidArgument`, `AsyncCustomNodeManager`
+retains every supplied input result, including useful diagnostics on Good
+positions, and preserves the original operation diagnostics. It encodes input
 diagnostics into the receiving response's string table only when requested.
 Additional information also requires the receiving session's authorization.
 The client cannot supply the internal permission flag: request admission clears
@@ -3471,11 +3376,6 @@ Final Call assembly retains requested operation text on Good results and
 inner-status-only diagnostics even when no strings are added to the response
 table. Ordinary callbacks retain their null-`ServiceResult` success convention;
 a null complete `MethodInvocationResult` remains invalid.
-
-`CustomNodeManager2` subclasses must explicitly implement `ICallAsyncNodeManager`
-to enable asynchronous dispatch through `AsyncNodeManagerAdapter`. Without that
-opt-in, a complete-result handler returns `BadNotSupported` on the legacy
-synchronous path; the adapter never blocks on the asynchronous handler.
 
 These contracts complement the OPC UA Part 4 Call service's ordered argument
 results and diagnostics; they do not add remote execution or change node
@@ -4003,7 +3903,7 @@ tick.
 
 The simulation registry **requires** the manager to derive from
 `FluentNodeManagerBase` (the source generator-emitted manager already
-does); calling `.Simulation()` on a plain `CustomNodeManager2` throws
+does); calling `.Simulation()` on any other manager throws
 `StatusCodes.BadConfigurationError`.
 
 #### Pushing runtime value changes to subscribers
@@ -4052,7 +3952,7 @@ builder.MyEquipment03.AO01
 
 Like `Simulation`, `PollEvery` reuses the manager-owned loop
 infrastructure and therefore **requires** the manager to derive from
-`FluentNodeManagerBase`; calling it on a plain `CustomNodeManager2` throws
+`FluentNodeManagerBase`; calling it on any other manager throws
 `StatusCodes.BadConfigurationError`.
 
 #### Subscription-gated sources

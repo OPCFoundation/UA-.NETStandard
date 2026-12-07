@@ -8,7 +8,7 @@ using System.Threading;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Counts the <see cref="IConfigurationNodeManager.DefaultPermissionsChanged"/>
+    /// Counts the <see cref="INamespaceMetadataService.DefaultPermissionsChanged"/>
     /// notifications of one configuration node manager.
     /// </summary>
     /// <remarks>
@@ -20,7 +20,7 @@ namespace Opc.Ua.Server
     /// </remarks>
     internal sealed class DefaultPermissionsVersion
     {
-        private DefaultPermissionsVersion(IConfigurationNodeManager owner)
+        private DefaultPermissionsVersion(INamespaceMetadataService owner)
         {
             Owner = owner;
             // every counter starts in its own range, so a verdict stamped with the counter of
@@ -31,7 +31,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The configuration node manager whose notifications are counted.
         /// </summary>
-        public IConfigurationNodeManager Owner { get; }
+        public INamespaceMetadataService Owner { get; }
 
         /// <summary>
         /// Moves on every notification. A value read before a verdict was computed that still
@@ -47,15 +47,15 @@ namespace Opc.Ua.Server
             : Interlocked.Read(ref m_value);
 
         /// <summary>
-        /// Returns the counter of the server's current configuration node manager, reusing
+        /// Returns the counter of the server's current namespace metadata, reusing
         /// <paramref name="cached"/> while it still belongs to it.
         /// </summary>
-        /// <returns><c>null</c> when the server has no configuration node manager.</returns>
+        /// <returns><c>null</c> when the server has no namespace metadata.</returns>
         public static DefaultPermissionsVersion? Get(
             IServerInternal server,
             ref DefaultPermissionsVersion? cached)
         {
-            IConfigurationNodeManager? owner = server.TryGetConfigurationNodeManager();
+            INamespaceMetadataService? owner = server.NamespaceMetadata;
             if (owner == null)
             {
                 return null;
@@ -97,7 +97,7 @@ namespace Opc.Ua.Server
             Interlocked.Increment(ref m_value);
         }
 
-        private static readonly ConditionalWeakTable<IConfigurationNodeManager, DefaultPermissionsVersion>
+        private static readonly ConditionalWeakTable<INamespaceMetadataService, DefaultPermissionsVersion>
             s_versions = new();
         private static long s_nextBase;
         private readonly Lock m_subscribeLock = new();

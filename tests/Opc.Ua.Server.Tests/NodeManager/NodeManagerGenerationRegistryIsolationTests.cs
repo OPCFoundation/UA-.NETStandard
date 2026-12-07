@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // The standard adapters wrap the retained synchronous interface.
-
 using Moq;
 using NUnit.Framework;
 
@@ -17,16 +15,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
     public sealed class NodeManagerGenerationRegistryIsolationTests
     {
         /// <summary>
-        /// The same manager, and its transparent adapter alias, resolve to one generation per server. The two
+        /// The same manager resolves to one generation per server. The two
         /// servers' generations, resource lifetimes and monitored-item inventories are distinct, and retiring
         /// one server's generation leaves the other server's gate live.
         /// </summary>
         [Test]
         public void SameManagerHasIndependentGenerationsPerServer()
         {
-            INodeManager synchronous = new Mock<INodeManager>().Object;
-            IAsyncNodeManager manager = new AsyncNodeManagerAdapter(synchronous);
-            IAsyncNodeManager alias = new AsyncNodeManagerAdapter(synchronous);
+            IAsyncNodeManager manager = new Mock<IAsyncNodeManager>().Object;
             IServerInternal firstServer = new Mock<IServerInternal>().Object;
             IServerInternal secondServer = new Mock<IServerInternal>().Object;
             NodeManagerGenerationRegistry first = NodeManagerGenerationRegistry.Of(firstServer);
@@ -38,16 +34,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGeneration firstGeneration = first.GetOrCreate(manager);
             NodeManagerGeneration secondGeneration = second.GetOrCreate(manager);
 
-            // Within one server the alias resolves to that server's generation; across servers they differ.
-            Assert.That(first.GetOrCreate(alias), Is.SameAs(firstGeneration));
-            Assert.That(second.GetOrCreate(alias), Is.SameAs(secondGeneration));
+            // Within one server the manager resolves to that server's generation; across servers they differ.
+            Assert.That(first.GetOrCreate(manager), Is.SameAs(firstGeneration));
+            Assert.That(second.GetOrCreate(manager), Is.SameAs(secondGeneration));
             Assert.That(secondGeneration, Is.Not.SameAs(firstGeneration));
             Assert.That(secondGeneration.Slot, Is.Not.SameAs(firstGeneration.Slot));
             Assert.That(firstGeneration.Registry, Is.SameAs(first));
             Assert.That(secondGeneration.Registry, Is.SameAs(second));
 
             NodeManagerGenerationRegistry.ResourceLifetime firstResource = first.GetResourceOwnership(manager);
-            Assert.That(first.GetResourceOwnership(alias), Is.SameAs(firstResource));
             Assert.That(second.GetResourceOwnership(manager), Is.Not.SameAs(firstResource));
 
             var item = new Mock<IMonitoredItem>().Object;
@@ -62,7 +57,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(secondGeneration.Gate.State, Is.Not.EqualTo(NodeManagerGenerationState.Retiring));
             Assert.That(secondGeneration.Gate.TryEnter(out GenerationGate.Lease? lease), Is.True);
             lease!.Dispose();
-            Assert.That(second.TryGet(alias, out NodeManagerGeneration? resolved), Is.True);
+            Assert.That(second.TryGet(manager, out NodeManagerGeneration? resolved), Is.True);
             Assert.That(resolved, Is.SameAs(secondGeneration));
         }
     }

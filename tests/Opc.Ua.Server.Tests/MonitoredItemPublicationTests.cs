@@ -281,13 +281,19 @@ namespace Opc.Ua.Server.Tests
                 server.SetupGet(value => value.ServerUris).Returns(new StringTable());
                 server.SetupGet(value => value.Factory).Returns(new Mock<IEncodeableFactory>().Object);
                 server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-                var diagnostics = new Mock<IDiagnosticsNodeManager>();
+                var diagnostics = new Mock<IServerDiagnostics>();
                 diagnostics.Setup(value => value.CreateSubscriptionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(),
                     It.IsAny<SubscriptionDiagnosticsDataType>(),
                     It.IsAny<NodeValueSimpleEventHandler>()))
                     .ReturnsAsync(new NodeId(1));
-                server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+                var capabilities = new Mock<IServerCapabilitiesRegistry>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
+                serverNodeManager.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+                serverNodeManager.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
+                server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager.Object);
+                server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+                server.SetupGet(value => value.Capabilities).Returns(capabilities.Object);
                 m_aggregateManager = new AggregateManager(server.Object);
                 server.SetupGet(value => value.AggregateManager).Returns(m_aggregateManager);
                 var session = new Mock<ISession>();
@@ -300,7 +306,7 @@ namespace Opc.Ua.Server.Tests
                 Clock = new FakeTimeProvider();
                 m_subscription = new Subscription(
                     server.Object, Session, 1, 100, 100, 10, 1, 0, true, 10, Clock);
-                Item = new MonitoredItem(
+                Item = new DataChangeMonitoredItem(
                     server.Object,
                     new Mock<IAsyncNodeManager>().Object,
                     null!,
@@ -325,7 +331,7 @@ namespace Opc.Ua.Server.Tests
                 };
             }
 
-            public MonitoredItem Item { get; }
+            public DataChangeMonitoredItem Item { get; }
 
             public ISession Session { get; }
 

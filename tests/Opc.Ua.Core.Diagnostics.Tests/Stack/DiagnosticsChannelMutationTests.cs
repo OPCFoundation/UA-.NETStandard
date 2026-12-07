@@ -63,22 +63,6 @@ namespace Opc.Ua.Pcap.Tests.Stack
             }
         }
 
-        [Test]
-        public void ObsoleteOfflineLoadTokensMethodForwardsToInterface()
-        {
-            using var channel = new TestChannel();
-
-#pragma warning disable CA2000
-            ChannelToken current = CreateToken(channelId: 0x1003, tokenId: 0x2003);
-            ChannelToken previous = CreateToken(channelId: 0x1003, tokenId: 0x2002);
-            channel.LoadViaObsoleteShim(current, previous);
-#pragma warning restore CA2000
-
-            Assert.That(channel.LoadedCurrentToken, Is.SameAs(current));
-            Assert.That(channel.LoadedPreviousToken, Is.SameAs(previous));
-            Assert.That(channel.LoadedRenewedToken, Is.Null);
-        }
-
         private static ChannelToken CreateToken(uint channelId, uint tokenId)
         {
             return new ChannelToken
@@ -115,13 +99,6 @@ namespace Opc.Ua.Pcap.Tests.Stack
             public ChannelToken? LoadedPreviousToken => PreviousToken;
 
             public ChannelToken? LoadedRenewedToken => RenewedToken;
-
-            public void LoadViaObsoleteShim(ChannelToken current, ChannelToken previous)
-            {
-#pragma warning disable CS0618
-                OfflineLoadTokens(current, previous);
-#pragma warning restore CS0618
-            }
         }
     }
 }

@@ -14,7 +14,8 @@ namespace Opc.Ua.SourceGeneration
     /// <remarks>
     /// In addition to the record class, each emitted record contains
     /// a nested <c>public static class Decoder</c> with a positional
-    /// <c>StandardFields</c> browse-path table and a
+    /// browse-path table (<c>StandardFields</c> for the standard model,
+    /// <c>GetStandardFields(NamespaceTable)</c> for a companion model) and a
     /// <c>Decode(IReadOnlyList&lt;Variant&gt;)</c> method that
     /// populates every property (own + inherited) from positional
     /// variant reads. A per-file
@@ -63,7 +64,7 @@ namespace Opc.Ua.SourceGeneration
                 /// <summary>
                 /// Source-generated positional decoder for
                 /// <see cref="{{Tokens.ClassName}}"/>. Reads variant fields
-                /// at indices fixed by <see cref="StandardFields"/> and
+                /// at indices fixed by the positional browse path table and
                 /// populates every own + inherited init-only property.
                 /// </summary>
                 public {{Tokens.AccessModifier}}static class Decoder
@@ -75,7 +76,7 @@ namespace Opc.Ua.SourceGeneration
                     /// <see cref="{{Tokens.ClassName}}"/>.
                     /// </summary>
                     /// <param name="fields">Positional variant array
-                    /// matching <see cref="StandardFields"/>.</param>
+                    /// matching the positional browse path table.</param>
                     /// <returns><c>null</c> when
                     /// <paramref name="fields"/> is null or empty;
                     /// a fully populated record otherwise.</returns>
@@ -154,20 +155,6 @@ namespace Opc.Ua.SourceGeneration
         /// </summary>
         public static readonly TemplateString NamespaceFieldTable = TemplateString.Parse(
             $$"""
-            /// <summary>
-            /// Browse paths in positional order with every browse name in
-            /// namespace index 0: a positional layout only. Positions match
-            /// <see cref="GetStandardFields"/>, which resolves the
-            /// namespace of the browse names declared by the model and
-            /// is what select clauses have to use.
-            /// </summary>
-            [global::System.Obsolete(
-                "The browse names of a companion model are not in namespace 0, so a select " +
-                "clause built from this table does not match them (OPC 10000-4 7.7.4.5). " +
-                "Use GetStandardFields(NamespaceTable) with the session namespace table.")]
-            public static readonly global::Opc.Ua.QualifiedName[][] StandardFields =
-                GetStandardFields(null);
-
             /// <summary>
             /// Browse paths in positional order with the browse names of
             /// the model in their namespace index of

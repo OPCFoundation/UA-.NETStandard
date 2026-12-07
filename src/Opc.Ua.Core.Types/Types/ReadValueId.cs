@@ -11,16 +11,6 @@ namespace Opc.Ua
     public partial class ReadValueId
     {
         /// <summary>
-        /// A handle assigned to the item during processing.
-        /// </summary>
-        public object Handle { get; set; }
-
-        /// <summary>
-        /// Whether the value has been processed.
-        /// </summary>
-        public bool Processed { get; set; }
-
-        /// <summary>
         /// Stores the parsed form of the index range parameter.
         /// </summary>
         public NumericRange ParsedIndexRange { get; set; }

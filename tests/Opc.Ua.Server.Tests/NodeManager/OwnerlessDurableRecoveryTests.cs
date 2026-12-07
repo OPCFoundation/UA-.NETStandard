@@ -27,7 +27,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                using MonitoredItem item = Restore(server.Object, queues);
+                using var item = Restore(server.Object, queues);
                 ISubscription owner = Claim(item);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 long revision = binding.SourceRevision;
@@ -82,7 +82,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             server.SetupGet(value => value.IsRunning).Returns(false);
             using (queues)
             {
-                using MonitoredItem item = Restore(server.Object, queues);
+                using var item = Restore(server.Object, queues);
                 Claim(item);
                 Mock<IAsyncNodeManager> manager = CreateManager(item.NodeId, out var source);
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
@@ -118,7 +118,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                using MonitoredItem item = Restore(server.Object, queues);
+                using var item = Restore(server.Object, queues);
                 Claim(item);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 long revision = binding.SourceRevision;
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                using MonitoredItem item = Restore(server.Object, queues);
+                using var item = Restore(server.Object, queues);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 if (state != "private")
                 {
@@ -207,7 +207,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (firstQueues)
             using (secondQueues)
             {
-                using MonitoredItem item = Restore(first.Object, firstQueues);
+                using var item = Restore(first.Object, firstQueues);
                 Claim(item);
                 Mock<IAsyncNodeManager> foreign = CreateManager(item.NodeId, out var foreignSource);
                 using MasterNodeManager foreignMaster = DeterministicServerMock.CreateMasterNodeManager(
@@ -245,7 +245,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var original = new Mock<IAsyncNodeManager>();
                 original.SetupGet(value => value.NamespaceUris).Returns([DeterministicServerMock.TestNamespaceUri]);
                 StoredMonitoredItem stored = CreateStored(queues);
-                using var item = new MonitoredItem(server.Object, original.Object, new object(), stored);
+                using var item = new DataChangeMonitoredItem(server.Object, original.Object, new NodeHandle(), stored);
                 ISubscription owner = Claim(item);
                 NodeManagerSlot slot =
                     NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(original.Object).Slot;
@@ -288,7 +288,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                using MonitoredItem item = Restore(server.Object, queues);
+                using var item = Restore(server.Object, queues);
                 ISubscription owner = Claim(item);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 long originalRevision = binding.SourceRevision;
@@ -391,9 +391,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <summary>
         /// Restores an item before any source manager is registered.
         /// </summary>
-        private static MonitoredItem Restore(IServerInternal server, MonitoredItemQueueFactory queues)
+        private static DataChangeMonitoredItem Restore(IServerInternal server, MonitoredItemQueueFactory queues)
         {
-            return new MonitoredItem(server, CreateStored(queues));
+            return new DataChangeMonitoredItem(server, CreateStored(queues));
         }
 
         /// <summary>

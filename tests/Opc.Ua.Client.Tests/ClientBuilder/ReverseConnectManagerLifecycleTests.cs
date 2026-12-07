@@ -473,21 +473,6 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void SyncWrapperStartServiceBridgesToAsyncLifecycle()
-        {
-            ITelemetryContext telemetry = CreateTelemetry();
-            var harness = new FakeListenerHarness(Scheme);
-            using var manager = new ReverseConnectManager(telemetry)
-            {
-                TransportBindings = harness.Registry
-            };
-
-            manager.StartService(ConfigFor(Url(20110)));
-
-            Assert.That(harness.Listeners[0].OpenCount, Is.EqualTo(1));
-        }
-
-        [Test]
         public async Task OverlappingConcurrentStartSecondRejectsWhilePreparing()
         {
             ITelemetryContext telemetry = CreateTelemetry();
@@ -1475,99 +1460,6 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
-        public void SyncRegisterWaitingConnectionStartsConfiguredManager()
-        {
-            ITelemetryContext telemetry = CreateTelemetry();
-            var harness = new FakeListenerHarness(Scheme);
-            Uri url = Url(20320);
-            using var manager = new ReverseConnectManager(telemetry)
-            {
-                TransportBindings = harness.Registry
-            };
-            // DI-lazy scenario: an initial startup is configured but deferred.
-            manager.ConfigureInitialStartup(BuildAppConfig(telemetry, url));
-
-            // The obsolete synchronous registration must start the configured
-            // manager (opening the fake listener) before registering.
-            int hashCode = manager.RegisterWaitingConnection(
-                url,
-                null,
-                (sender, e) => { },
-                ReverseConnectManager.ReverseConnectStrategy.Once);
-
-            Assert.That(hashCode, Is.Not.Zero);
-            Assert.That(manager.CurrentStateForTest, Is.EqualTo("Started"));
-            Assert.That(
-                harness.Listeners.Any(l => l.OpenedUrl == url && l.IsOpen),
-                Is.True,
-                "the configured listener must be opened by the sync registration");
-        }
-
-        [Test]
-        public async Task SyncRegisterWaitingConnectionStopAfterStartRejectsWithoutInertRegistration()
-        {
-            ITelemetryContext telemetry = CreateTelemetry();
-            var harness = new FakeListenerHarness(Scheme);
-            Uri url = Url(20321);
-            await using var manager = new ReverseConnectManager(telemetry)
-            {
-                TransportBindings = harness.Registry
-            };
-            manager.ConfigureInitialStartup(BuildAppConfig(telemetry, url));
-
-            var reachedWindow = new TaskCompletionSource<bool>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-            var release = new TaskCompletionSource<bool>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-            manager.BeforeRegisterWaitForTest = async () =>
-            {
-                reachedWindow.TrySetResult(true);
-                await release.Task.ConfigureAwait(false);
-            };
-
-            Task<int> register = Task.Run(() => manager.RegisterWaitingConnection(
-                url,
-                null,
-                (sender, e) => { },
-                ReverseConnectManager.ReverseConnectStrategy.Once));
-            await reachedWindow.Task.ConfigureAwait(false);
-
-            await manager.StopServiceAsync().ConfigureAwait(false);
-            release.SetResult(true);
-
-            ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(
-                () => register))!;
-            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
-            Assert.That(
-                manager.WaitingConnectionCountForTest,
-                Is.Zero,
-                "no inert synchronous registration must survive a committed stop");
-        }
-
-        [Test]
-        public void SyncRegisterWaitingConnectionOnUnconfiguredManagerIsRegistrationOnly()
-        {
-            ITelemetryContext telemetry = CreateTelemetry();
-            var harness = new FakeListenerHarness(Scheme);
-            using var manager = new ReverseConnectManager(telemetry)
-            {
-                TransportBindings = harness.Registry
-            };
-
-            // No initial startup configured: registration must not start the
-            // manager (direct/manual managers remain registration-only).
-            int hashCode = manager.RegisterWaitingConnection(
-                Url(20325),
-                null,
-                (sender, e) => { },
-                ReverseConnectManager.ReverseConnectStrategy.Once);
-
-            Assert.That(hashCode, Is.Not.Zero);
-            Assert.That(manager.CurrentStateForTest, Is.EqualTo("New"));
-            Assert.That(harness.Listeners.Any(l => l.IsOpen), Is.False);
-        }
-
-        [Test]
         public async Task FailedReloadOfPreviouslyStartedEmptyConfigStaysStarted()
         {
             ITelemetryContext telemetry = CreateTelemetry();
@@ -1915,14 +1807,6 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             // A repeated post-disposal async registration is also rejected.
             await Assert.ThrowsAsync<ObjectDisposedException>(
                 () => manager.RegisterWaitingConnectionAsync(
-                    url,
-                    null,
-                    (sender, e) => { },
-                    ReverseConnectManager.ReverseConnectStrategy.Once));
-
-            // The obsolete synchronous overload is rejected too.
-            Assert.Throws<ObjectDisposedException>(
-                () => manager.RegisterWaitingConnection(
                     url,
                     null,
                     (sender, e) => { },

@@ -12,6 +12,7 @@ using NUnit.Framework;
 using Opc.Ua.Identity;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -532,13 +533,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.Server.SetupGet(value => value.MessageContext).Returns(ServiceMessageContext.CreateEmpty(telemetry));
             harness.Server.SetupGet(value => value.IdentityRegistry)
                 .Returns(new ServerIdentityRegistry(new AnonymousAuthenticator()));
-            var diagnostics = new Mock<IDiagnosticsNodeManager>();
+            var diagnostics = new Mock<IServerDiagnostics>();
             diagnostics.Setup(value => value.CreateSessionDiagnosticsAsync(
                     It.IsAny<ServerSystemContext>(), It.IsAny<SessionDiagnosticsDataType>(),
                     It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<SessionSecurityDiagnosticsDataType>(),
                     It.IsAny<NodeValueSimpleEventHandler>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<NodeId>(new NodeId("https-session", 1)));
-            harness.Server.SetupGet(value => value.DiagnosticsNodeManager).Returns(diagnostics.Object);
+            var serverNodeManager = new Mock<IServerNodeManager>();
+            serverNodeManager.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
+            harness.Server.SetupGet(value => value.ServerNodeManager).Returns(serverNodeManager.Object);
+            harness.Server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
             var configuration = new ApplicationConfiguration
             {
                 ServerConfiguration = new ServerConfiguration
@@ -706,7 +710,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             static DataValue Publish(MonitoredItem item, OperationContext context)
             {
                 var values = new Queue<MonitoredItemNotification>();
-                item.Publish(context, values, new Queue<DiagnosticInfo>(), 1, NullLogger.Instance);
+                item.AsData().Publish(context, values, new Queue<DiagnosticInfo>(), 1, NullLogger.Instance);
                 Assert.That(values, Has.Count.EqualTo(1));
                 return values.Dequeue().Value;
             }
@@ -768,7 +772,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Mock.Get(Server.Object.NodeManager)
                     .Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns<NodeId, CancellationToken>((id, _) =>
-                        new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
+                        new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
                             id == Node.NodeId ? (new NodeHandle(id, Node), Owner) : (null, null)));
                 m_monitored = new MonitoredNode2(Owner, Server.Object, Node);
             }
@@ -817,7 +821,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 session.SetupGet(value => value.Id).Returns(new NodeId(id, 1));
                 session.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
                 session.SetupGet(value => value.EndpointDescription).Returns(endpoint);
-                var item = new Mock<IDataChangeMonitoredItem2>();
+                var item = new Mock<ISampledDataChangeMonitoredItem>();
                 item.SetupGet(value => value.Id).Returns(id);
                 item.SetupGet(value => value.NodeId).Returns(Node.NodeId);
                 item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
@@ -849,7 +853,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Mock.Get(Server.Object.NodeManager)
                     .Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns<NodeId, CancellationToken>((id, _) =>
-                        new ValueTask<(object? Handle, IAsyncNodeManager? Manager)>(
+                        new ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Manager)>(
                             visible != null && id == visible.NodeId
                                 ? (new NodeHandle(id, visible), Owner) : (null, null)));
             }
@@ -895,7 +899,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private sealed record Receiver(
             Mock<ISession> Session,
-            Mock<IDataChangeMonitoredItem2> Item,
+            Mock<ISampledDataChangeMonitoredItem> Item,
             EndpointDescription Endpoint,
             ConcurrentQueue<DataValue> Values);
 

@@ -65,7 +65,8 @@ namespace Opc.Ua.Server.Hosting
         public bool AutoAcceptUntrustedCertificates { get; set; }
 
         /// <summary>
-        /// Toggle the OPC UA server diagnostics node manager.
+        /// Whether the server, session and subscription diagnostics
+        /// (<see cref="IServerDiagnostics"/>) are enabled.
         /// </summary>
         public bool DiagnosticsEnabled { get; set; } = true;
 

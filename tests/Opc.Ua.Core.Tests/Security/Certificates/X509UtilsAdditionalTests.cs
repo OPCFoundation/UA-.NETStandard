@@ -51,7 +51,6 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 .Create("CN=NoApplicationUri")
                 .SetRSAKeySize(2048)
                 .CreateForRSA();
-            Assert.That(X509Utils.GetApplicationUriFromCertificate(plainCert), Is.EqualTo(string.Empty));
             Assert.That(X509Utils.GetApplicationUrisFromCertificate(plainCert), Is.Empty);
             Assert.That(X509Utils.CompareApplicationUriWithCertificate(plainCert, string.Empty), Is.False);
             Assert.That(X509Utils.HasApplicationURN(plainCert), Is.False);
@@ -65,7 +64,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 .SetRSAKeySize(2048)
                 .CreateForRSA();
 
-            Assert.That(X509Utils.GetApplicationUriFromCertificate(appCert), Is.EqualTo("urn:test:application"));
+            Assert.That(X509Utils.GetApplicationUrisFromCertificate(appCert), Has.Count.EqualTo(1).And.Contains("urn:test:application"));
             Assert.That(
                 X509Utils.CompareApplicationUriWithCertificate(
                     appCert,

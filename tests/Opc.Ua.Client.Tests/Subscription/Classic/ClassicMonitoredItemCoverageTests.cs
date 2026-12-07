@@ -65,21 +65,6 @@ namespace Opc.Ua.Client.Tests
         }
 
         [Test]
-        public void ObsoleteParameterlessConstructorProducesDefaults()
-        {
-#pragma warning disable CS0618 // Type or member is obsolete
-            var item = new MonitoredItem();
-#pragma warning restore CS0618 // Type or member is obsolete
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(item.DisplayName, Is.EqualTo("MonitoredItem"));
-                Assert.That(item.NodeClass, Is.EqualTo(NodeClass.Variable));
-                Assert.That(item.AttributeId, Is.EqualTo(Attributes.Value));
-            });
-        }
-
-        [Test]
         public void ConstructorWithOptionsAppliesProvidedValues()
         {
             var options = new MonitoredItemOptions

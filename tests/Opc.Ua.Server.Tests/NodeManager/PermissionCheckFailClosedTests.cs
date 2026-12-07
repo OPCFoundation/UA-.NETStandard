@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -128,39 +129,32 @@ namespace Opc.Ua.Server.Tests
                 manager
                     .Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns((NodeId nodeId, CancellationToken _) =>
-                        new ValueTask<object?>(metadata.ContainsKey(nodeId) ? nodeId : null));
+                        new ValueTask<NodeHandle?>(metadata.ContainsKey(nodeId) ? new NodeHandle { NodeId = nodeId } : null));
                 manager
                     .Setup(m => m.GetPermissionMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<Dictionary<NodeId, Variant[]>>(),
                         It.IsAny<bool>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((
                         OperationContext _,
-                        object handle,
+                        NodeHandle handle,
                         BrowseResultMask _,
                         Dictionary<NodeId, Variant[]> _,
                         bool _,
-                        CancellationToken _) => new ValueTask<NodeMetadata?>(metadata[(NodeId)handle]));
+                        CancellationToken _) => new ValueTask<NodeMetadata?>(metadata[handle.NodeId]));
                 manager
                     .Setup(m => m.GetNodeMetadataAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<BrowseResultMask>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, object handle, BrowseResultMask _, CancellationToken _) =>
-                        new ValueTask<NodeMetadata?>(metadata[(NodeId)handle]));
+                    .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, CancellationToken _) =>
+                        new ValueTask<NodeMetadata?>(metadata[handle.NodeId]));
                 manager
-                    .Setup(m => m.ReadAsync(
-                        It.IsAny<OperationContext>(),
-                        It.IsAny<double>(),
-                        It.IsAny<ArrayOf<ReadValueId>>(),
-                        It.IsAny<IList<DataValue>>(),
-                        It.IsAny<IList<ServiceResult>>(),
-                        It.IsAny<CancellationToken>()))
-                    .Returns((
+                    .SetupRead((
                         OperationContext _,
                         double _,
                         ArrayOf<ReadValueId> nodesToRead,
@@ -170,12 +164,10 @@ namespace Opc.Ua.Server.Tests
                     {
                         for (int ii = 0; ii < nodesToRead.Count; ii++)
                         {
-                            if (nodesToRead[ii].Processed ||
-                                !metadata.ContainsKey(nodesToRead[ii].NodeId))
+                            if (!metadata.ContainsKey(nodesToRead[ii].NodeId))
                             {
                                 continue;
                             }
-                            nodesToRead[ii].Processed = true;
                             Interlocked.Increment(ref m_readDispatchCount);
                             values[ii] = new DataValue(new Variant(42));
                             errors[ii] = ServiceResult.Good;
@@ -185,31 +177,29 @@ namespace Opc.Ua.Server.Tests
                 manager
                     .Setup(m => m.TranslateBrowsePathAsync(
                         It.IsAny<OperationContext>(),
-                        It.IsAny<object>(),
+                        It.IsAny<NodeHandle>(),
                         It.IsAny<RelativePathElement>(),
                         It.IsAny<IList<ExpandedNodeId>>(),
                         It.IsAny<IList<NodeId>>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((
                         OperationContext _,
-                        object handle,
+                        NodeHandle handle,
                         RelativePathElement element,
                         IList<ExpandedNodeId> targetIds,
                         IList<NodeId> _,
                         CancellationToken _) =>
                     {
-                        if ((NodeId)handle == m_startNodeId)
+                        if (handle.NodeId == m_startNodeId)
                         {
                             targetIds.Add(new NodeId(element.TargetName.Name!, NamespaceIndex));
                         }
                         return default;
                     });
 
-                var configurationManager = new Mock<IConfigurationNodeManager>();
-                var coreNodeManager = new Mock<ICoreNodeManager>();
+                var serverNodeManager = new Mock<IServerNodeManager>();
                 var factory = new Mock<IMainNodeManagerFactory>();
-                factory.Setup(f => f.CreateConfigurationNodeManager()).Returns(configurationManager.Object);
-                factory.Setup(f => f.CreateCoreNodeManager(It.IsAny<ushort>())).Returns(coreNodeManager.Object);
+                factory.Setup(f => f.CreateServerNodeManager()).Returns(serverNodeManager.Object);
 
                 var server = new Mock<IServerInternal>();
                 server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
@@ -231,8 +221,7 @@ namespace Opc.Ua.Server.Tests
                 Sut = new MasterNodeManager(
                     server.Object,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    null,
-                    [manager.Object]);
+                    manager.Object);
             }
 
             public MasterNodeManager Sut { get; }
@@ -309,7 +298,7 @@ namespace Opc.Ua.Server.Tests
 
             private static NodeMetadata CreateMetadata(NodeId nodeId)
             {
-                return new NodeMetadata(nodeId, nodeId)
+                return new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
                     NodeClass = NodeClass.Variable,
                     RolePermissions =

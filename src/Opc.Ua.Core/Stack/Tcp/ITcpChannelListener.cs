@@ -66,28 +66,6 @@ namespace Opc.Ua.Bindings
             OpenSecureChannelRequest request);
 
         /// <summary>
-        /// Transfers a reverse connection to a waiting client.
-        /// </summary>
-        /// <param name="channelId">
-        /// The identifier of the listener channel that received the reverse hello message.
-        /// </param>
-        /// <param name="serverUri">
-        /// The server application URI supplied in the reverse hello message.
-        /// </param>
-        /// <param name="endpointUrl">
-        /// The server endpoint URL supplied in the reverse hello message.
-        /// </param>
-        /// <returns>
-        /// A task whose result is <see langword="true"/> when a client accepts the connection, or
-        /// <see langword="false"/> when no client accepts it and the listener retains it for another attempt.
-        /// </returns>
-        /// <exception cref="ServiceResultException">
-        /// The requested listener channel no longer exists.
-        /// </exception>
-        [Obsolete("Use TransferListenerChannelAsync instead.")]
-        Task<bool> TransferListenerChannel(uint channelId, string serverUri, Uri endpointUrl);
-
-        /// <summary>
         /// Transfers a reverse connection to a waiting client after draining the listener channel's receive loop.
         /// </summary>
         /// <param name="channelId">

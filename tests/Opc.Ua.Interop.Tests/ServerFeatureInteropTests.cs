@@ -72,12 +72,14 @@ namespace Opc.Ua.Interop.Tests
             // delete their subscriptions when they finish, so without the
             // anchor every test that creates one right after another races
             // with that tick.
-            var anchor = new Subscription(m_session.DefaultSubscription)
+            var anchor = new Subscription(m_session.MessageContext.Telemetry)
             {
                 DisplayName = "fixture anchor",
                 PublishingInterval = 1000,
                 KeepAliveCount = 30,
-                LifetimeCount = 300
+                LifetimeCount = 300,
+                Priority = 255,
+                PublishingEnabled = true
             };
             m_session.AddSubscription(anchor);
             await anchor.CreateAsync().ConfigureAwait(false);
@@ -254,7 +256,7 @@ namespace Opc.Ua.Interop.Tests
         [CancelAfter(60_000)]
         public async Task TriggeringReportsLinkedItemAsync(CancellationToken ct)
         {
-            var subscription = new Subscription(m_session.DefaultSubscription) { PublishingInterval = 100 };
+            var subscription = new Subscription(m_session.MessageContext.Telemetry) { PublishingInterval = 100, KeepAliveCount = 10, LifetimeCount = 1000, Priority = 255, PublishingEnabled = true };
             m_session.AddSubscription(subscription);
             await subscription.CreateAsync(ct).ConfigureAwait(false);
             try
@@ -560,11 +562,13 @@ namespace Opc.Ua.Interop.Tests
 
         private async Task<Subscription> CreateEventSubscriptionAsync(List<EventFieldList> events, CancellationToken ct)
         {
-            var subscription = new Subscription(m_session.DefaultSubscription)
+            var subscription = new Subscription(m_session.MessageContext.Telemetry)
             {
                 PublishingInterval = 100,
                 KeepAliveCount = 10,
-                LifetimeCount = 100
+                LifetimeCount = 100,
+                Priority = 255,
+                PublishingEnabled = true
             };
             m_session.AddSubscription(subscription);
             await subscription.CreateAsync(ct).ConfigureAwait(false);
@@ -604,11 +608,13 @@ namespace Opc.Ua.Interop.Tests
             int publishingInterval,
             CancellationToken ct)
         {
-            var subscription = new Subscription(m_session.DefaultSubscription)
+            var subscription = new Subscription(m_session.MessageContext.Telemetry)
             {
                 PublishingInterval = publishingInterval,
                 KeepAliveCount = 10,
-                LifetimeCount = 100
+                LifetimeCount = 100,
+                Priority = 255,
+                PublishingEnabled = true
             };
             m_session.AddSubscription(subscription);
             await subscription.CreateAsync(ct).ConfigureAwait(false);

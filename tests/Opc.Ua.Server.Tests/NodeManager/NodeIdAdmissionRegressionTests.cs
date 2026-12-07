@@ -38,7 +38,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var subscription = new Mock<ISubscription>();
                 subscription.SetupGet(value => value.Session).Returns(session.Object);
                 subscription.SetupGet(value => value.EffectiveIdentity).Returns(identity.Object);
-                using var monitoredItem = new MonitoredItem(
+                using var monitoredItem = new DataChangeMonitoredItem(
                     server.Object, manager, new NodeHandle(), 1, 2,
                     new ReadValueId { NodeId = nodeId, AttributeId = Attributes.DisplayName },
                     DiagnosticsMasks.None, TimestampsToReturn.Both, MonitoringMode.Reporting, 3,
@@ -53,9 +53,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var master = new Mock<IMasterNodeManager>();
                 Mock<IDynamicNodeManagerHost> recovery = master.As<IDynamicNodeManagerHost>();
                 NodeManagerGenerationRegistry.Of(server.Object).GetOrCreate(manager).Slot.BindHost(recovery.Object);
-                master.SetupGet(value => value.ConfigurationNodeManager)
-                    .Returns(server.Object.NodeManager.ConfigurationNodeManager);
-                master.SetupGet(value => value.CoreNodeManager).Returns(server.Object.CoreNodeManager);
+                master.SetupGet(value => value.ServerNodeManager)
+                    .Returns(server.Object.NodeManager.ServerNodeManager);
                 server.SetupGet(value => value.NodeManager).Returns(master.Object);
                 recovery.Setup(value => value.ResolveUnresolvedSourcesAsync(
                         It.IsAny<IAsyncNodeManager>(), It.IsAny<IReadOnlyCollection<NodeId>>(),
@@ -714,7 +713,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public ValueTask RegisterAsync(NodeState node)
             {
-                return AddPredefinedNodeAsync(SystemContext, node);
+                return AddPredefinedNodeAsync(node);
             }
 
             /// <summary>

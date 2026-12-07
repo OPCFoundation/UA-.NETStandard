@@ -28,71 +28,6 @@ namespace Opc.Ua
         /// <summary>
         /// Constructs an object by specifying each property.
         /// </summary>
-        [Obsolete("Use StatusCode constructor with symbolic id")]
-        public ServiceResult(
-            uint code,
-            string? symbolicId,
-            string? namespaceUri,
-            LocalizedText localizedText,
-            string? additionalInfo,
-            ServiceResult? innerResult)
-            : this(
-                  namespaceUri,
-                  new StatusCode(code, symbolicId),
-                  localizedText,
-                  additionalInfo,
-                  innerResult)
-        {
-        }
-
-        /// <summary>
-        /// Constructs an object by specifying each property.
-        /// </summary>
-        /// <remarks>
-        /// The innerException is used to construct the inner result.
-        /// </remarks>
-        [Obsolete("Use StatusCode constructor with symbolic id")]
-        public ServiceResult(
-            uint code,
-            string? symbolicId,
-            string? namespaceUri,
-            LocalizedText localizedText,
-            Exception innerException)
-            : this(
-                  namespaceUri,
-                  new StatusCode(code, symbolicId),
-                  localizedText,
-                  null,
-                  innerException)
-        {
-        }
-
-        /// <summary>
-        /// Constructs an object by specifying each property.
-        /// </summary>
-        /// <remarks>
-        /// The innerException is used to construct the inner result.
-        /// </remarks>
-        [Obsolete("Use StatusCode constructor with symbolic id")]
-        public ServiceResult(
-            uint code,
-            string? symbolicId,
-            string? namespaceUri,
-            LocalizedText localizedText,
-            string? additionalInfo,
-            Exception innerException)
-            : this(
-                  namespaceUri,
-                  new StatusCode(code, symbolicId),
-                  localizedText,
-                  additionalInfo,
-                  innerException)
-        {
-        }
-
-        /// <summary>
-        /// Constructs an object by specifying each property.
-        /// </summary>
         public ServiceResult(
             string? namespaceUri,
             StatusCode code,
@@ -656,15 +591,6 @@ namespace Opc.Ua
             }
 
             return status.StatusCode;
-        }
-
-        /// <summary>
-        /// Looks up the symbolic name for a status code.
-        /// </summary>
-        [Obsolete("Use Status code type with symbolic id directly.")]
-        public static string? LookupSymbolicId(uint code)
-        {
-            return StatusCode.LookupSymbolicId(code);
         }
 
         /// <summary>

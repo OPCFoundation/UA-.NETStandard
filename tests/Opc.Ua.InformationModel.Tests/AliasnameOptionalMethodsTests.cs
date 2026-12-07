@@ -46,7 +46,7 @@ namespace Opc.Ua.InformationModel.Tests
             // Part 17 §9 allocates a NodeId for each optional child of the
             // three well-known categories. The ModelDesign does not declare
             // these children, so the source generator cannot assign the ids
-            // — DiagnosticsNodeManager.ReservedChildIds supplies them
+            // — AliasNameNodeMaterializer.ReservedChildIds supplies them
             // explicitly when the children are created.
             (string Name, uint Id)[] expected =
             [

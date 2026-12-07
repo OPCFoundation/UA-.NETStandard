@@ -132,8 +132,8 @@ namespace Opc.Ua.Server.FileSystem
 
         /// <summary>
         /// Synchronous bridge for the consumers that still iterate with
-        /// <see cref="NodeBrowser.Next"/> (the nodeset exporter, the legacy
-        /// <c>CustomNodeManager2</c>). It blocks on the provider enumeration.
+        /// <see cref="NodeBrowser.Next"/> (the nodeset exporter). It blocks
+        /// on the provider enumeration.
         /// </summary>
         public override IReference? Next()
         {

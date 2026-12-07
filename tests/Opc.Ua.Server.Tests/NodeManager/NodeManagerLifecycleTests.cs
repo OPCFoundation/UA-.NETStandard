@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#pragma warning disable CS0618, UA0031 // Covers the deprecated synchronous node manager API on purpose.
-
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -21,10 +19,6 @@ using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 using Quickstarts.ReferenceServer;
 using static Opc.Ua.Server.Tests.NodeManager.LifecycleInspection;
-
-// Test code exercises RequestManager.RequestCompleted, which is obsolete for callers
-// because requests are completed by disposing the OperationContext.
-#pragma warning disable CS0618
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -186,6 +180,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
+        /// <summary>
+        /// Reactivates the fixture's session so that every live generation binds it. Publication does not bind
+        /// sessions that are already open, so a test that observes a bound session's callbacks on a generation
+        /// published after setup binds the session first.
+        /// </summary>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        private async Task BindFixtureSessionAsync(CancellationToken cancellationToken = default)
+        {
+            IServerInternal server = m_server.CurrentInstance;
+            ISession session = RequireLifecycleValue(
+                server.SessionManager.GetSession(m_requestHeader.AuthenticationToken));
+            using var context = new OperationContext(session, DiagnosticsMasks.None);
+            await ((MasterNodeManager)server.NodeManager).SessionActivatedAsync(context, session.Id, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         [Test]
         [Category("NodeManagerLifecycle")]
         public async Task EmptyRetiredGenerationDrainDoesNotBlockShutdownAsync()
@@ -193,7 +203,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerLifecycle lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
             var master = (MasterNodeManager)m_server.CurrentInstance.NodeManager;
             Assert.That(lifecycle.RetiredNodeManagerCount, Is.Zero);
-            master.NotifyRetiredGenerationDrainObserver();
+            master.EventSources.NotifyRetiredGenerationDrainObserver();
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
             await lifecycle.BeginShutdownAsync(m_server.CurrentInstance, timeout.Token)
@@ -278,6 +288,53 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// A protocol reactivation binds a session that was idle when the manager was published, and a later
+        /// activation that keeps the identity does not call the bound manager again; retirement closes it once.
+        /// </summary>
+        [Test]
+        [Category("NodeManagerLifecycle")]
+        public async Task ReactivationBindsIdleSessionOnceAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            Mock<IAsyncNodeManager> manager = CreateLifecycleNodeManager(kModelNamespaceUri + ":UnchangedIdentity");
+            var factory = new Mock<IAsyncNodeManagerFactory>();
+            factory.Setup(value => value.CreateAsync(
+                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(),
+                It.IsAny<CancellationToken>())).ReturnsAsync(manager.Object);
+            LifecycleResult publication = await CommitChangeAsync(
+                m_server.NodeManagerLifecycle, LifecycleChange.Add(factory.Object), timeout.Token)
+                .ConfigureAwait(false);
+            NodeManagerRegistration registration = RequireRegistration(publication.Registrations[0]);
+            ISession session = RequireLifecycleValue(
+                m_server.CurrentInstance.SessionManager.GetSession(m_requestHeader.AuthenticationToken));
+            manager.Verify(value => value.SessionActivatedAsync(
+                It.IsAny<OperationContext>(), session.Id, It.IsAny<CancellationToken>()), Times.Never);
+
+            m_requestHeader.Timestamp = DateTimeUtc.Now;
+            await m_server.ActivateSessionAsync(
+                m_secureChannelContext,
+                m_requestHeader,
+                null,
+                [],
+                [],
+                default,
+                null,
+                RequestLifetime.None).ConfigureAwait(false);
+            using (var context = new OperationContext(session, DiagnosticsMasks.None))
+            {
+                await ((MasterNodeManager)m_server.CurrentInstance.NodeManager).NotifyRegisteredSessionActivatedAsync(
+                    context, session, timeout.Token, unchangedIdentity: true).ConfigureAwait(false);
+            }
+
+            manager.Verify(value => value.SessionActivatedAsync(
+                It.IsAny<OperationContext>(), session.Id, It.IsAny<CancellationToken>()), Times.Once);
+            await RemoveAndRetireAsync(m_server.NodeManagerLifecycle, registration, timeout.Token)
+                .ConfigureAwait(false);
+            manager.Verify(value => value.SessionClosingAsync(
+                It.IsAny<OperationContext>(), session.Id, false, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
         /// Reclamation never retains the publication writer while a manager closes sessions, deletes, or disposes.
         /// </summary>
         [TestCase("SessionClosing")]
@@ -331,6 +388,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(
                 factory.Object), timeout.Token).ConfigureAwait(false);
             NodeManagerRegistration registration = RequireRegistration(publicationResult6.Registrations[0]);
+            // Retirement closes only sessions bound to the generation; bind the fixture session first.
+            await BindFixtureSessionAsync(timeout.Token).ConfigureAwait(false);
 
             await RemoveAndRetireAsync(m_server.NodeManagerLifecycle, registration, timeout.Token)
                 .ConfigureAwait(false);
@@ -477,7 +536,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 unsupportedManager
                     .Setup(manager => manager.GetManagerHandleAsync(
                         unsupportedSourceId, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<object?>(new object()));
+                    .Returns(new ValueTask<NodeHandle?>(new NodeHandle()));
 
                 var candidate = CreateLifecycleNodeManager(candidateUri);
                 candidate.Setup(manager => manager.CreateAddressSpaceAsync(
@@ -656,7 +715,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 unsupportedManager
                     .Setup(manager => manager.GetManagerHandleAsync(
                         unsupportedSourceId, It.IsAny<CancellationToken>()))
-                    .Returns(new ValueTask<object?>(new object()));
+                    .Returns(new ValueTask<NodeHandle?>(new NodeHandle()));
 
                 var candidate = CreateLifecycleNodeManager(candidateUri);
                 candidate.Setup(manager => manager.CreateAddressSpaceAsync(
@@ -808,7 +867,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var source = new NodeId(9900, (ushort)server.NamespaceUris.GetIndex(ownerUri));
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            object handle = new();
+            NodeHandle handle = new();
             owner.Setup(value => value.GetManagerHandleAsync(source, It.IsAny<CancellationToken>()))
                 .Returns(async () =>
                 {
@@ -892,7 +951,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ownerFactory.Object), timeout.Token).ConfigureAwait(false)).Registrations[0]);
             IServerInternal server = m_server.CurrentInstance;
             var source = new NodeId(9902, (ushort)server.NamespaceUris.GetIndex(ownerUri));
-            object handle = new();
+            NodeHandle handle = new();
             owner.Setup(value => value.GetManagerHandleAsync(source, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(handle);
             owner.Setup(value => value.GetNodeMetadataAsync(
@@ -1467,7 +1526,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                server.RequestManager.RequestCompleted(context);
+                server.RequestManager.CompleteAttachedRequest(context);
             }
 
             if (registration is not null)
@@ -1515,7 +1574,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                server.RequestManager.RequestCompleted(context);
+                server.RequestManager.CompleteAttachedRequest(context);
             }
 
             bool remainsRegistered = false;
@@ -3314,7 +3373,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         original.Slot, CreateNodeManagementFactory(
                         kGeneration2Value, includeEuRange: false)), CancellationToken.None));
                 await WaitForConditionAsync(
-                        () => master.RetiringEventGenerations.Contains(original.Identity))
+                        () => master.EventSources.RetiringEventGenerations.Contains(original.Identity))
                     .ConfigureAwait(false);
                 retiredManager!.AllEventsUnsubscribeResult = new ServiceResult(unsubscribeStatus);
 
@@ -3368,7 +3427,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await retiredManager.DisposalCompleted.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
 
             Assert.That(retiredManager.Find(valueNodeId), Is.Null);
-            Assert.That(master.RetiringEventGenerations, Has.None.SameAs(original.Identity));
+            Assert.That(master.EventSources.RetiringEventGenerations, Has.None.SameAs(original.Identity));
             Assert.That(retiredManager.AllEventsUnsubscribeCount, Is.EqualTo(unsubscribeFails ? 2 : 1),
                 "Cleanup retries only the release that failed during deletion.");
             Assert.That(eventBinding.IsDisposed, Is.True);
@@ -3787,7 +3846,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         original.Slot, CreateNodeManagementFactory(
                         kGeneration2Value, includeEuRange: false)), CancellationToken.None));
                 await WaitForConditionAsync(
-                        () => master.RetiringEventGenerations.Contains(original.Identity))
+                        () => master.EventSources.RetiringEventGenerations.Contains(original.Identity))
                     .ConfigureAwait(false);
 
                 (postSubscriptionId, uint postMonitoredItemId) =
@@ -3830,7 +3889,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 retiredManager.AllEventsUnsubscribeCount,
                 Is.EqualTo(1),
                 "Cleanup must not replay a release that deletion already performed.");
-            Assert.That(master.RetiringEventGenerations, Has.None.SameAs(original.Identity));
+            Assert.That(master.EventSources.RetiringEventGenerations, Has.None.SameAs(original.Identity));
 
             await CommitChangeAsync(
                 Capture(
@@ -3989,7 +4048,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 retiredManager.AllEventsUnsubscribeCount,
                 Is.EqualTo(1),
                 "Cleanup must release the retired generation's recorded binding exactly once.");
-            Assert.That(master.RetiringEventGenerations, Has.None.SameAs(original.Identity));
+            Assert.That(master.EventSources.RetiringEventGenerations, Has.None.SameAs(original.Identity));
 
             (uint postSubscriptionId, uint postMonitoredItemId) =
                 await CreateSubscriptionAndEventMonitoredItemAsync(
@@ -5569,14 +5628,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort ownerNamespaceIndex = (ushort)server.NamespaceUris.GetIndex(
                 OwnerNamespaceUri);
             var ownerSourceId = new NodeId(2101, ownerNamespaceIndex);
-            object ownerHandle = new();
+            NodeHandle ownerHandle = new();
             int deleteReferenceCalls = 0;
             bool failRollbackDelete = true;
             ownerManager
                 .Setup(manager => manager.GetManagerHandleAsync(
                     ownerSourceId,
                     It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             ownerManager
                 .Setup(manager => manager.DeleteReferenceAsync(
                     ownerHandle,
@@ -5748,13 +5807,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IDisposable> nodeManagerAsDisposable = nodeManager.As<IDisposable>();
             nodeManagerAsDisposable.Setup(manager => manager.Dispose())
                 .Callback(() => disposalCompleted.TrySetResult(true));
-            var syncNodeManager = new Mock<INodeManager>();
             nodeManager
                 .Setup(m => m.NamespaceUris)
                 .Returns([NamespaceUri]);
-            nodeManager
-                .Setup(m => m.SyncNodeManager)
-                .Returns(syncNodeManager.Object);
             nodeManager
                 .Setup(m => m.CreateAddressSpaceAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
@@ -5868,13 +5923,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort ownerNamespaceIndex = (ushort)server.NamespaceUris.GetIndex(
                 OwnerNamespaceUri);
             var ownerSourceId = new NodeId(2001, ownerNamespaceIndex);
-            object ownerHandle = new();
+            NodeHandle ownerHandle = new();
             int deleteReferenceCalls = 0;
             ownerManager
                 .Setup(manager => manager.GetManagerHandleAsync(
                     ownerSourceId,
                     It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             ownerManager.Setup(manager => manager.GetNodeMetadataAsync(
                 It.IsAny<OperationContext>(), ownerHandle, It.IsAny<BrowseResultMask>(),
                 It.IsAny<CancellationToken>()))
@@ -5911,7 +5966,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var lateOwnerSourceId = new NodeId(2002, ownerNamespaceIndex);
             ownerManager.Setup(manager => manager.GetManagerHandleAsync(
                 lateOwnerSourceId, It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             NodeState root = RequireLifecycleValue(removedManager.Find(
                 new NodeId(kRootNodeId, removedManager.NamespaceIndexes[0])));
             root.AddReference(ReferenceTypeIds.HasComponent, true, lateOwnerSourceId);
@@ -6363,6 +6418,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(
                 factory.Object), CancellationToken.None).ConfigureAwait(false);
             NodeManagerRegistration registration = RequireRegistration(publicationResult86.Registrations[0]);
+            // Retirement closes only sessions bound to the generation; bind the fixture session first.
+            await BindFixtureSessionAsync().ConfigureAwait(false);
 
             Mock<IAsyncNodeManager> peerManager =
                 CreateLifecycleNodeManager(NamespaceUri);
@@ -6498,6 +6555,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(
                 originalFactory.Object), CancellationToken.None).ConfigureAwait(false);
             NodeManagerRegistration original = RequireRegistration(publicationResult87.Registrations[0]);
+            // Retirement closes only sessions bound to the generation; bind the fixture session first.
+            await BindFixtureSessionAsync().ConfigureAwait(false);
 
             Mock<IAsyncNodeManager> replacementManager =
                 CreateLifecycleNodeManager(NamespaceUri);
@@ -6616,13 +6675,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort ownerNamespaceIndex = (ushort)server.NamespaceUris.GetIndex(
                 OwnerNamespaceUri);
             var ownerSourceId = new NodeId(1001, ownerNamespaceIndex);
-            object ownerHandle = new();
+            NodeHandle ownerHandle = new();
             bool failDeleteReference = true;
             ownerManager
                 .Setup(manager => manager.GetManagerHandleAsync(
                     ownerSourceId,
                     It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             ownerManager
                 .Setup(manager => manager.DeleteReferenceAsync(
                     ownerHandle,
@@ -6751,16 +6810,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort ownerNamespaceIndex = (ushort)server.NamespaceUris.GetIndex(
                 OwnerNamespaceUri);
             var ownerSourceId = new NodeId(2001, ownerNamespaceIndex);
-            object ownerHandle = new();
+            NodeHandle ownerHandle = new();
             bool failRollbackDelete = true;
             ownerManager
                 .Setup(manager => manager.GetManagerHandleAsync(
                     ownerSourceId,
                     It.IsAny<CancellationToken>()))
-                .Returns(new ValueTask<object?>(ownerHandle));
+                .Returns(new ValueTask<NodeHandle?>(ownerHandle));
             ownerManager
                 .Setup(manager => manager.DeleteReferenceAsync(
-                    It.IsAny<object>(),
+                    It.IsAny<NodeHandle>(),
                     It.IsAny<NodeId>(),
                     It.IsAny<bool>(),
                     It.IsAny<ExpandedNodeId>(),
@@ -7336,13 +7395,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 "urn:opcfoundation.org:Tests:NodeManagerLifecycle:ActivationFailure";
             const string ExpectedMessage = "SessionActivatedAsync failed.";
             var nodeManager = new Mock<IAsyncNodeManager>();
-            var syncNodeManager = new Mock<INodeManager>();
             nodeManager
                 .Setup(manager => manager.NamespaceUris)
                 .Returns([NamespaceUri]);
-            nodeManager
-                .Setup(manager => manager.SyncNodeManager)
-                .Returns(syncNodeManager.Object);
             nodeManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
@@ -7378,7 +7433,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             await using IPreparedChanges prepared = await m_server.NodeManagerLifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory.Object)]).ConfigureAwait(false);
-            LifecycleResult exception = await prepared.CommitAsync().ConfigureAwait(false);
+            // Idle sessions are not replayed into published generations: the fixture session activates while the
+            // commit runs, so the committed bindings stage activates it on the new manager.
+            LifecycleResult exception = await prepared.CommitAsync(
+                async token => await BindFixtureSessionAsync(token).ConfigureAwait(false), CancellationToken.None)
+                .ConfigureAwait(false);
             Assert.That(prepared.IsCommitted, Is.True);
             Exception activationFailure = exception.Issues.ToList().Single(
                 issue => issue.Stage == NodeManagerReconciliationStage.Bindings).InitialFailure;
@@ -8790,7 +8849,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             string namespaceUri)
         {
             var nodeManager = new Mock<IAsyncNodeManager>();
-            var syncNodeManager = new Mock<INodeManager>();
             if (namespaceUri is null)
             {
                 nodeManager
@@ -8803,9 +8861,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Setup(manager => manager.NamespaceUris)
                     .Returns([namespaceUri]);
             }
-            nodeManager
-                .Setup(manager => manager.SyncNodeManager)
-                .Returns(syncNodeManager.Object);
             nodeManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
                     It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
@@ -9042,10 +9097,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     variable.AddChild(euRange);
                 }
                 root.AddChild(variable);
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    root,
-                    cancellationToken).ConfigureAwait(false);
+                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
                 MasterNodeManager.CreateExternalReference(
                     externalReferences,
                     externalParentId,
@@ -9080,7 +9132,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             private LifecycleTestServer(ITelemetryContext telemetry, LifecycleHostBoundary boundary)
                 : base(telemetry, (server, configuration, factories) =>
-                    new MasterNodeManager(boundary, server, configuration, null, factories))
+                    new MasterNodeManager(boundary, server, configuration, factories))
             {
                 HostBoundary = boundary;
             }
@@ -9359,7 +9411,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Value = 42
                     };
                     root.AddChild(child);
-                    await AddPredefinedNodeAsync(SystemContext, child, cancellationToken).ConfigureAwait(false);
+                    await AddPredefinedNodeAsync(child, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -9369,25 +9421,33 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override async ValueTask ReadAsync(
                 OperationContext context,
                 double maxAge,
-                ArrayOf<ReadValueId> nodesToRead,
-                IList<DataValue> values,
-                IList<ServiceResult> errors,
+                ReadOnlyMemory<ReadOperation> operations,
                 CancellationToken cancellationToken = default)
             {
                 Interlocked.Increment(ref m_readCount);
                 if (ReadCallback is not null &&
-                    (ReadCallbackNodeId.IsNull || nodesToRead.Contains(node => node.NodeId == ReadCallbackNodeId)))
+                    (ReadCallbackNodeId.IsNull || ContainsNode(operations.Span, ReadCallbackNodeId)))
                 {
                     await ReadCallback(context, cancellationToken).ConfigureAwait(false);
                 }
                 await base.ReadAsync(
                         context,
                         maxAge,
-                        nodesToRead,
-                        values,
-                        errors,
+                        operations,
                         cancellationToken)
                     .ConfigureAwait(false);
+            }
+
+            private static bool ContainsNode(ReadOnlySpan<ReadOperation> operations, NodeId nodeId)
+            {
+                foreach (ReadOperation operation in operations)
+                {
+                    if (operation.Request.NodeId == nodeId)
+                    {
+                        return true;
+                    }
+                }
+                return false;
             }
 
             /// <summary>

@@ -30,9 +30,9 @@ namespace Opc.Ua.Server.Tests
             using var ownedQueues = queues;
             var source = new Mock<IAsyncNodeManager>();
             using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source.Object]);
-            Assert.That(MasterNodeManager.TryCaptureItemEmission(
+            Assert.That(NodeManagerEventSources.TryCaptureItemEmission(
                 server.Object, source.Object, null, out var admission), Is.True);
-            using MasterNodeManager.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
+            using NodeManagerEventSources.SourceEmissionOrigin? origin = admission?.TransferToOrigin();
             template.SourceEmissionOrigin = origin;
 
             ServerSystemContext copy = template.Copy();

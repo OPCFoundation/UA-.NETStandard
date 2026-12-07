@@ -11,6 +11,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.Tests.NodeManager;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Fluent
 {
@@ -360,11 +361,22 @@ namespace Opc.Ua.Server.Tests.Fluent
                 await manager.CallAsync(context, requests, new CallMethodResult[4], errors).ConfigureAwait(false);
             }
 
+            // the object of a call is resolved once, so a resolver that only fails a second
+            // resolution does not fail the call.
+            Assert.That(badResolutions, Is.EqualTo(1));
             Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
             Assert.That(ServiceResult.IsGood(errors[1]), Is.True);
-            Assert.That(errors[2].StatusCode, Is.EqualTo(StatusCodes.BadCommunicationError));
             Assert.That(ServiceResult.IsGood(errors[3]), Is.True);
-            Assert.That(called, Is.EqualTo([good, good]));
+            if (failSecondResolution)
+            {
+                Assert.That(ServiceResult.IsGood(errors[2]), Is.True);
+                Assert.That(called, Is.EqualTo([good, bad, good]));
+            }
+            else
+            {
+                Assert.That(errors[2].StatusCode, Is.EqualTo(StatusCodes.BadCommunicationError));
+                Assert.That(called, Is.EqualTo([good, good]));
+            }
         }
 
         [TestCase(false)]
@@ -668,15 +680,15 @@ namespace Opc.Ua.Server.Tests.Fluent
                         Fail(token);
                     }
                     return nodes.TryGetValue(id, out BaseObjectState? node)
-                        ? new ValueTask<object?>(node)
+                        ? new ValueTask<NodeHandle?>(new NodeHandle(node.NodeId, node))
                         : throw new AssertionException($"Unexpected external node {id}.");
                 });
             external.Setup(value => value.GetNodeMetadataAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(),
+                    It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, object handle, BrowseResultMask _, CancellationToken token) =>
+                .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, CancellationToken token) =>
                 {
-                    var node = (BaseObjectState)handle;
+                    var node = (BaseObjectState)handle.Node;
                     if (node.NodeId == branches[1])
                     {
                         failedBranchMetadataRead = true;
@@ -689,7 +701,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     {
                         Fail(token);
                     }
-                    return new ValueTask<NodeMetadata?>(new NodeMetadata(node, node.NodeId)
+                    return new ValueTask<NodeMetadata?>(new NodeMetadata(handle, node.NodeId)
                     {
                         NodeClass = NodeClass.Object,
                         BrowseName = node.BrowseName,
@@ -698,12 +710,12 @@ namespace Opc.Ua.Server.Tests.Fluent
                     });
                 });
             external.Setup(value => value.TranslateBrowsePathAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<object>(), It.IsAny<RelativePathElement>(),
+                    It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<RelativePathElement>(),
                     It.IsAny<IList<ExpandedNodeId>>(), It.IsAny<IList<NodeId>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, object handle, RelativePathElement element,
+                .Returns((OperationContext _, NodeHandle handle, RelativePathElement element,
                     IList<ExpandedNodeId> targets, IList<NodeId> _, CancellationToken token) =>
                 {
-                    var node = (BaseObjectState)handle;
+                    var node = (BaseObjectState)handle.Node;
                     translated.Add(node.NodeId);
                     Assert.That(element.TargetName, Is.EqualTo(leafName),
                         "The external manager must be reached for the second relative element.");
@@ -1330,7 +1342,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     new ValueTask<NodeState?>((NodeState?)null));
             await manager.Builder.SealAsync().ConfigureAwait(false);
 
-            object handle = (await manager.GetManagerHandleAsync(requestedId).ConfigureAwait(false))!;
+            NodeHandle handle = (await manager.GetManagerHandleAsync(requestedId).ConfigureAwait(false))!;
             Assert.That(handle, Is.Null);
         }
 
@@ -1733,7 +1745,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             bool browse,
             CancellationToken cancellationToken)
         {
-            object handle = (await manager.GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false)
+            NodeHandle handle = (await manager.GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false)
                 ?? throw new AssertionException("The registered virtual source must have a manager handle."))!;
             if (browse)
             {
@@ -1804,13 +1816,11 @@ namespace Opc.Ua.Server.Tests.Fluent
             IAsyncNodeManager? externalManager = null)
         {
             var factory = new Mock<IMainNodeManagerFactory>();
-            factory.Setup(value => value.CreateConfigurationNodeManager())
-                .Returns(new Mock<IConfigurationNodeManager>().Object);
-            factory.Setup(value => value.CreateCoreNodeManager(It.IsAny<ushort>()))
-                .Returns(new Mock<ICoreNodeManager>().Object);
+            factory.Setup(value => value.CreateServerNodeManager())
+                .Returns(new Mock<IServerNodeManager>().Object);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var master = new MasterNodeManager(server.Object,
-                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() }, null,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 externalManager == null ? [manager] : [manager, externalManager]);
             server.SetupGet(value => value.NodeManager).Returns(master);
             return master;
@@ -1826,7 +1836,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             item.SetupGet(value => value.MonitoringMode)
                 .Returns(MonitoringMode.Reporting);
             item.SetupGet(value => value.SamplingInterval).Returns(100);
-            return item;
+            return item.WithDataChangeFacet();
         }
 
         private sealed class TestVirtualManager : FluentNodeManagerBase

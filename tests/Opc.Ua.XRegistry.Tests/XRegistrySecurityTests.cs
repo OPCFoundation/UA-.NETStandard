@@ -321,8 +321,8 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(items[0], Is.Null, "A denied request cannot retain a document-bearing monitored item.");
                 return;
             }
-            Assert.That(items[0], Is.InstanceOf<MonitoredItem>());
-            var item = (MonitoredItem)items[0];
+            Assert.That(items[0], Is.InstanceOf<DataChangeMonitoredItem>());
+            var item = (DataChangeMonitoredItem)items[0];
             var subscription = new Mock<ISubscription>();
             subscription.SetupGet(value => value.Session).Returns(monitor.Session);
             subscription.SetupGet(value => value.EffectiveIdentity).Returns(monitor.UserIdentity);
@@ -354,7 +354,7 @@ namespace Opc.Ua.XRegistry.Tests
             session.SetupGet(value => value.EffectiveIdentity).Returns(identity);
             session.SetupGet(value => value.EndpointDescription).Returns(endpoint);
             session.SetupGet(value => value.PreferredLocales).Returns([]);
-            var item = new Mock<IDataChangeMonitoredItem2>();
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
             item.SetupGet(value => value.Id).Returns(1u);
             item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
             item.SetupGet(value => value.NodeId).Returns(node.NodeId);
