@@ -72,13 +72,20 @@ ready for them:
   return types.
 - **`AddNode` registers like `AddPredefinedNodeAsync`.** It assigns NodeIds
   and calls the new `OnPredefinedNodeAdded` hook; move work that must follow
-  every registration into that hook.
+  every registration into that hook. In 2.1 both methods are removed in favour
+  of the address space editor (`AddressSpace.AddNode` / `AddNodeAsync`); see
+  [Declarative address space build](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor).
 - **Sample factories.** `MemoryBufferNodeManagerFactory` is asynchronous only,
   and `Quickstarts.Servers.Utils.NodeManagerFactories` was removed; use
   `Utils.AsyncNodeManagerFactories`.
 
 2.1 also makes most NodeManager lifecycle types internal; see
 [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21).
+Node managers describe their address space in `DefineAddressSpace` and edit it
+through `NodeManager.AddressSpace`; `LoadPredefinedNodesAsync`,
+`AddBehaviourToPredefinedNodeAsync`, `CreateAddressSpaceAsync` overrides and
+the `AddPredefinedNodeAsync` / `DeleteNodeAsync` family are removed. See
+[Declarative address space build and the address space editor](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor).
 The other breaking changes on `master` so far are the removal of the obsolete
 API and the replacement of the built-in system node managers, below.
 
@@ -112,7 +119,7 @@ below.
 | Client | `PublishSequenceNumbersToAcknowledge` | `ManagedSessionOptions.AcknowledgementProvider` | [PublishSequenceNumbersToAcknowledge](#migrating-from-the-publishsequencenumberstoacknowledge-event) |
 | Client | `ManagedSessionOptions.Identity` setter | `IdentityProvider`, `WithUserIdentity` | [identity](migrate/2.0.x/identity.md#managedsessionoptionsidentity--identityprovider) |
 | Node managers | `CustomNodeManager2`, `INodeManager`, `INodeManager2`, `INodeManager3`, `IAsyncNodeManager.SyncNodeManager`, `SyncNodeManagerAdapter`, `ToSyncNodeManager`, `INodeManagerFactory`, `AsyncNodeManagerAdapter`, `ToAsyncNodeManager`, `AsAsync`, `AddSyncNodeManager`, `AddNodeManager(INodeManagerFactory)`, the sync factory members of `IStandardServer`, `FileSystemNodeManagerFactory.Create`, `ProgramNodeManagerFactory.Create` | `AsyncCustomNodeManager`, `IAsyncNodeManagerFactory`, `AddNodeManager(IAsyncNodeManagerFactory)`, `CreateAsync` | [node managers](migrate/2.0.3/node-managers.md#removed-in-21) |
-| Node managers | The obsolete `IMasterNodeManager` / `MasterNodeManager` members and constructors, the obsolete `AsyncCustomNodeManager` overloads, `EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` / `OnMonitoredNodeChanged`, the server `MonitoredItem` constructor | The asynchronous members, `AddPredefinedNodeAsync(PredefinedNodeRegistration)`, `SubscribeToEventsAsync(…, AllEventsRootChange)` | [Master node manager overloads](#master-node-manager-callback-and-lookup-overloads), [AddPredefinedNodeAsync](#addpredefinednodeasync-registration-overload), [event subscription](#event-subscription-overloads) |
+| Node managers | The obsolete `IMasterNodeManager` / `MasterNodeManager` members and constructors, the obsolete `AsyncCustomNodeManager` overloads, `EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` / `OnMonitoredNodeChanged`, the server `MonitoredItem` constructor | The asynchronous members, `AddressSpace.AddNodeAsync` (`AddPredefinedNodeAsync` is removed in 2.1 too), `SubscribeToEventsAsync(…, AllEventsRootChange)` | [Master node manager overloads](#master-node-manager-callback-and-lookup-overloads), [AddPredefinedNodeAsync](#addpredefinednodeasync-registration-overload), [address space editor](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor), [event subscription](#event-subscription-overloads) |
 | Server | `ServerBase` sync hooks and `GetServiceContract`, `StandardServer.RegisterWithDiscoveryServer`, `Lock`, `ShutDownDelay`, `GetStatus`, sync `OnConfigurationChanged`, `ServerInternalData.Status`, `TransferListenerChannel` | The `*Async` hooks, `OnConfigurationChangedAsync`, `CurrentState`, `TransferListenerChannelAsync` | [startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks) |
 | Server | `ISessionManager.ImpersonateUser` and `ValidateSessionLessRequest` events and their argument types | `IUserTokenAuthenticator`, `AddSessionlessInvocation` | [identity](migrate/2.0.x/identity.md#sessionmanagerimpersonateuser--registry-authenticators), [session-less invocation](SessionlessInvocation.md) |
 | Server | `OperationContext.SetStatusCode`, `RequestManager.RequestCompleted`, `ServerUtils.CreateDiagnosticInfo` (3 arguments), `AggregateCalculator` / `Aggregators.CreateStandardCalculator` without telemetry, two `AuditEvents` history overloads | `RequestLifetime.TryCancel`, disposing the `OperationContext`, the telemetry and `ILogger` overloads | [sessions](migrate/2.0.x/sessions-subscriptions.md#request-completion-is-owned-by-operationcontext) |
@@ -275,7 +282,7 @@ The services are not node managers. Replace the old names as follows:
 | Was | Now |
 | --- | --- |
 | `CoreNodeManager`, `ICoreNodeManager` | removed; `ServerNodeManager` owns every namespace 0 node |
-| `ICoreNodeManager.ImportNodesAsync` | add references to namespace 0 nodes through `MasterNodeManager.AddReferencesAsync`; add nodes through the owning manager's `AddPredefinedNodeAsync` |
+| `ICoreNodeManager.ImportNodesAsync` | add references to namespace 0 nodes through `MasterNodeManager.AddReferencesAsync`; add nodes through the owning manager's editor, `AddressSpace.AddNodeAsync` |
 | `DiagnosticsNodeManager`, `ConfigurationNodeManager` (class, base class of a subclass) | `ServerNodeManager` (same constructors as the former `DiagnosticsNodeManager`) |
 | `IDiagnosticsNodeManager`, `IConfigurationNodeManager` | `IServerNodeManager` |
 | `DiagnosticsEnabled`, `SetDiagnosticsEnabledAsync`, `ForceDiagnosticsScan`, `Create*DiagnosticsAsync`, `Delete*DiagnosticsAsync` | `server.Diagnostics.X` (`IServerDiagnostics`) |
