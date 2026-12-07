@@ -121,10 +121,12 @@ admission, cancellation, and disposal remain coordinated.
 
 #### 1. Per-node write serialization
 
-Write operations on the same node run one after another, in request order; writes
-to different nodes never wait for each other, even within one Write request or
-across sessions. A slow write callback therefore delays only later writes to its
-own node. Value writes to an `ExternalValueSource` are collected per `IValueIo`
+Write operations on the same node run one after another, in request order, when
+they read before they write or run node code (callback sources, node middleware,
+index range and OptionSet merges, Properties, auditing); a plain stored Value
+write commits atomically without a lock. Writes to different nodes never wait for
+each other, even within one Write request or across sessions. A slow write
+callback therefore delays only later writes to its own node. Value writes to an `ExternalValueSource` are collected per `IValueIo`
 and written in one `WriteAsync` batch after the request's other writes; the
 `IValueIo` serializes concurrent batches for the same address itself.
 History updates take no manager lock: the historian serializes per node.

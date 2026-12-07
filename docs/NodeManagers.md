@@ -585,9 +585,16 @@ returns the current monitored value of a variable.
 
 `AsyncCustomNodeManager` has no manager-wide write lock:
 
-- Writes to one node are serialized, in request order. Writes to different nodes,
-  from one request or from several sessions, run concurrently; a slow write
-  callback delays only later writes to its own node.
+- Writes to one node are serialized, in request order, whenever the write reads
+  before it writes or runs node code: a callback source, node middleware, an
+  index range or OptionSet merge, a Property, a non-Value attribute, or auditing.
+  Writes to different nodes, from one request or from several sessions, run
+  concurrently; a slow write callback delays only later writes to its own node.
+- A plain Value write of a stored variable takes no lock: it commits atomically
+  in the variable, and concurrent writers of one node are last-writer-wins. A
+  `ValidateValueWrite` override of a stored variable can therefore run
+  concurrently for the same node; add node middleware (or a callback source) if
+  it needs exclusive access.
 - Batched external writes are not serialized per node: an `IValueIo` may receive
   two batches at once and orders writes to the same address itself.
 - Reads, sampling and value reports never wait for writes. A read can observe a

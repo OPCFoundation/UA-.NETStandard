@@ -169,7 +169,8 @@ and removed when free):
 
 | Operation | Serialized by |
 | --- | --- |
-| Write of a stored or callback Value, any non-Value attribute | the node's lock, per operation (OptionSet read-merge-write, audit old value, Property semantic-change compare, `ValidateValueWrite` + commit are atomic per node) |
+| Write of a callback Value, any non-Value attribute, or a stored Value that reads before it writes (index range, OptionSet merge, auditing, Property, node middleware) | the node's lock, per operation (read-merge-write, audit old value, semantic-change compare and commit are atomic per node) |
+| Plain write of a stored Value | no lock: the commit is atomic in `BaseVariableState`; concurrent writers of one node are last-writer-wins. Measured: with 20 sessions writing the same 100 nodes, locking every write cost 7 % throughput and +25 % CPU per write against the old manager lock (an async hand-off per contended node) |
 | Deferred external Value write | no node lock: the `IValueIo` owns ordering of its device. The cache commit after the batch is atomic in `BaseVariableState` |
 | HistoryUpdate | no manager lock: the historian serializes updates per node (since #5274); the old write lock only covered the classification loop |
 | Read, sampling, Call | no manager or node lock (unchanged) |
