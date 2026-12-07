@@ -604,7 +604,7 @@ The existing onboarding commands do not run the FDO exchange. The separate
 transfer, TO0/TO1/TO2, and certificate enrollment before connecting to the
 registrar. It uses FDO 2.0 `fdo.csr` by default, or a paired `opcua.dca`
 module when explicitly run with FDO 1.1. It does not establish FDO
-interoperability. See [the handoff contract](../../docs/Onboarding.md#external-authentication-certificate-handoff)
+interoperability. See [the handoff contract](../../docs/OnboardingExternalAuthentication.md)
 for provider registration and recovery.
 
 The FDO demo wires two sample components into its enrollment callbacks.

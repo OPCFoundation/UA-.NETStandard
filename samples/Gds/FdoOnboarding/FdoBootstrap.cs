@@ -34,10 +34,14 @@ namespace FdoOnboarding
         /// <summary>
         /// Creates per-run manufacturing, Owner and attestation keys. None are shared with the UA issuer.
         /// </summary>
-        public FdoBootstrap(Uri address, ushort protocolVersion, Uri? ownerAddress = null)
+        public FdoBootstrap(
+            Uri address, ushort protocolVersion, Uri? ownerAddress = null, Uri? deviceRendezvousAddress = null,
+            IPAddress? redirectAddress = null)
         {
             m_address = address;
             m_ownerAddress = ownerAddress ?? address;
+            m_deviceRendezvousAddress = deviceRendezvousAddress ?? address;
+            m_redirectAddress = redirectAddress ?? IPAddress.Loopback;
             m_protocolVersion = protocolVersion;
             using ECDsa rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var ca = new CertificateRequest("CN=Demo Attestation CA", rootKey, HashAlgorithmName.SHA256);
@@ -79,7 +83,7 @@ namespace FdoOnboarding
         {
             var (credential, voucher) = await ProvisionAsync(http, ct).ConfigureAwait(false);
             Uri deviceTarget = ReadTargets(credential, FdoRendezvousProtocol.DeviceLookup)
-                .Single(candidate => candidate.BaseAddress == m_address).BaseAddress;
+                .Single(candidate => candidate.BaseAddress == m_deviceRendezvousAddress).BaseAddress;
             var lookingUpDevice = new FdoDeviceRendezvousSession(new FdoDeviceRendezvousOptions
             {
                 ProtocolVersion = m_protocolVersion,
@@ -151,8 +155,11 @@ namespace FdoOnboarding
                 DeviceTrustAnchor = m_rootDer,
                 DeviceRevocationMode = X509RevocationMode.NoCheck,
                 OwnerSigningKey = OwnerKey,
-                OwnerAddress = new FdoRendezvousAddress(IPAddress.Loopback.GetAddressBytes(), null,
-                    (ushort)m_ownerAddress.Port, FdoRendezvousTransportProtocol.Http),
+                OwnerAddress = new FdoRendezvousAddress(
+                    m_redirectAddress.GetAddressBytes(),
+                    m_ownerAddress.HostNameType == UriHostNameType.Dns ? m_ownerAddress.IdnHost : null,
+                    (ushort)m_ownerAddress.Port, m_ownerAddress.Scheme == Uri.UriSchemeHttps
+                        ? FdoRendezvousTransportProtocol.Https : FdoRendezvousTransportProtocol.Http),
                 WaitSeconds = 120,
                 MaxMessageSize = MaxMessageSize,
                 UseProvisionalPairedProfile = m_protocolVersion == 200
@@ -202,7 +209,7 @@ namespace FdoOnboarding
                 credential.EncodedVoucherHeaderTag.ToArray(), manufactured.DeviceGuid.ToArray(),
                 digest.Encode(),
                 manufactured.EncodedDeviceCertificateChain.ToArray(), attestationStore, leaf.Thumbprint, "P-256",
-                Guid.NewGuid(), "HMAC-SHA-256", Endpoint(m_address), Endpoint(m_ownerAddress));
+                Guid.NewGuid(), "HMAC-SHA-256", Endpoint(m_deviceRendezvousAddress), Endpoint(m_ownerAddress));
             await File.WriteAllBytesAsync(Path.Combine(root, $"{record.SecretId:N}.hmac"), m_voucherSecret, ct)
                 .ConfigureAwait(false);
             var manifest = new FileStream(Path.Combine(root, $"{record.RecordId:N}.json"),
@@ -346,15 +353,28 @@ namespace FdoOnboarding
         private byte[] EncodeRendezvousConfiguration()
         {
             var writer = new CborWriter(CborConformanceMode.Canonical);
+            bool useDns = m_deviceRendezvousAddress.HostNameType == UriHostNameType.Dns;
             writer.WriteStartArray(2);
-            writer.WriteStartArray(1);
+            writer.WriteStartArray(useDns ? 2 : 1);
+            if (useDns)
+            {
+                WriteDirective(1, value => value.WriteNull());
+            }
             WriteDirective(5, value => value.WriteTextString("rvserver.local"));
             writer.WriteEndArray();
             writer.WriteStartArray(4);
             WriteDirective(0, value => value.WriteNull());
-            WriteDirective(2, value => value.WriteByteString(IPAddress.Loopback.GetAddressBytes()));
-            WriteDirective(3, value => value.WriteUInt32((uint)m_address.Port));
-            WriteDirective(12, value => value.WriteUInt32(RendezvousDirectiveHttp));
+            if (useDns)
+            {
+                WriteDirective(5, value => value.WriteTextString(m_deviceRendezvousAddress.IdnHost));
+            }
+            else
+            {
+                WriteDirective(2, value => value.WriteByteString(IPAddress.Loopback.GetAddressBytes()));
+            }
+            WriteDirective(3, value => value.WriteUInt32((uint)m_deviceRendezvousAddress.Port));
+            WriteDirective(12, value => value.WriteUInt32(m_deviceRendezvousAddress.Scheme == Uri.UriSchemeHttps
+                ? RendezvousDirectiveHttps : RendezvousDirectiveHttp));
             writer.WriteEndArray();
             writer.WriteEndArray();
             return writer.Encode();
@@ -387,9 +407,13 @@ namespace FdoOnboarding
         private const string DeviceInfo = "opc-ua-onboarding-demo";
         /// <summary>HTTP in the RendezvousInfo protocol directive, not in an Owner address.</summary>
         private const uint RendezvousDirectiveHttp = 1;
+        /// <summary>HTTPS in the Device RendezvousInfo protocol directive.</summary>
+        private const uint RendezvousDirectiveHttps = 2;
         /// <summary>The sole permitted loopback endpoint for this run.</summary>
         private readonly Uri m_address;
+        private readonly Uri m_deviceRendezvousAddress;
         private readonly Uri m_ownerAddress;
+        private readonly IPAddress m_redirectAddress;
         private readonly ushort m_protocolVersion;
         /// <summary>The retained public attestation root certificate.</summary>
         private readonly byte[] m_rootDer;

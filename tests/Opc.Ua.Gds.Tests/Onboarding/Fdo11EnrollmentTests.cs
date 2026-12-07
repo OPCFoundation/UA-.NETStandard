@@ -3,7 +3,10 @@
 
 #if NET10_0_OR_GREATER
 using System;
+using System.Collections.Concurrent;
 using System.IO;
+using System.Net;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -46,19 +49,45 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase("wrong-version", 0, false, false)]
         [TestCase("wrong-owner", 0, false, false)]
         [TestCase("cancel-done2", 1, true, false)]
+        [TestCase("https-complete", 1, true, true)]
+        [TestCase("https-wrong-redirect-ip", 0, false, false)]
+        [TestCase("https-rendezvous-wrong-name", 0, false, false)]
+        [TestCase("https-rendezvous-untrusted", 0, false, false)]
+        [TestCase("https-owner-wrong-name", 0, false, false)]
+        [TestCase("https-owner-untrusted", 0, false, false)]
         public async Task InstalledInitialCredentialUsesAdmissionAndAuthenticatedCompletionGates(
             string scenario, int expectedIssuance, bool expectedCommit, bool expectedInstallation)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             CancellationToken ct = timeout.Token;
             using var deviceCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            bool useHttps = scenario.StartsWith("https-", StringComparison.Ordinal);
+            const string rendezvousName = "fdo-rendezvous.invalid";
+            const string ownerName = "fdo-owner.invalid";
+            using X509Certificate2? rootCa = useHttps ? CreateTlsRoot() : null;
+            using X509Certificate2? otherCa = scenario.EndsWith("-untrusted", StringComparison.Ordinal)
+                ? CreateTlsRoot() : null;
+            using X509Certificate2? rendezvousCertificate = rootCa == null ? null : CreateServerCertificate(
+                rootCa, scenario == "https-rendezvous-wrong-name" ? ownerName : rendezvousName);
+            using X509Certificate2? ownerCertificate = rootCa == null ? null : CreateServerCertificate(
+                rootCa, scenario == "https-owner-wrong-name" ? rendezvousName : ownerName);
+            var rendezvousNames = new ConcurrentQueue<string?>();
+            var ownerNames = new ConcurrentQueue<string?>();
             LoopbackFdoHost http = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct)
                 .ConfigureAwait(false);
             await using var lifetime = http.ConfigureAwait(false);
-            LoopbackFdoHost ownerHost = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct)
+            LoopbackFdoHost rendezvousHost = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct,
+                SelectCertificate(rendezvousCertificate, rendezvousNames)).ConfigureAwait(false);
+            await using var rendezvousLifetime = rendezvousHost.ConfigureAwait(false);
+            LoopbackFdoHost ownerHost = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct,
+                SelectCertificate(ownerCertificate, ownerNames))
                 .ConfigureAwait(false);
             await using var ownerLifetime = ownerHost.ConfigureAwait(false);
-            using var bootstrap = new FdoBootstrap(http.Address, 101, ownerHost.Address);
+            Uri rendezvousAddress = useHttps
+                ? new UriBuilder(rendezvousHost.Address) { Host = rendezvousName }.Uri : rendezvousHost.Address;
+            Uri ownerAddress = useHttps ? new UriBuilder(ownerHost.Address) { Host = ownerName }.Uri : ownerHost.Address;
+            using var bootstrap = new FdoBootstrap(http.Address, 101, ownerAddress, rendezvousAddress,
+                scenario == "https-wrong-redirect-ip" ? IPAddress.Parse("127.0.0.2") : IPAddress.Loopback);
             var (credential, voucher) = await bootstrap.ProvisionAsync(http, ct).ConfigureAwait(false);
 
             const string product = "urn:test:fdo11:product";
@@ -88,6 +117,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             bool committedBeforeDone2 = false;
             int to1Requests = 0;
             int to2Requests = 0;
+            int enrollmentStarts = 0;
             var handler = new FdoDeviceEnrollmentHandler(guid, csr,
                 async (received, token) =>
                 {
@@ -120,8 +150,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     });
                 using var lookupRole = bootstrap.CreateLookup();
                 using var lookup = FdoHttpServerSession.ForRendezvous(lookupRole, FdoBootstrap.MaxMessageSize);
-                var redirect = await http.RunAsync(lookup,
-                    token => FdoHttp.RunDeviceRendezvousAsync(lookupSession, http.Address,
+                var redirect = await rendezvousHost.RunAsync(lookup,
+                    token => FdoHttp.RunDeviceRendezvousAsync(lookupSession, rendezvousAddress,
                         FdoBootstrap.MaxMessageSize, token), ct).ConfigureAwait(false);
                 var unconfigured = new Fdo11DeviceReuseSession(
                     credential, redirect, bootstrap.DeviceKey, metadata);
@@ -140,6 +170,21 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     ITelemetryContext telemetry = NUnitTelemetryContext.Create();
                     Fdo11SampleRecord record = await bootstrap.WriteInstalledRecordAsync(
                         credential, root.FullName, telemetry, ct).ConfigureAwait(false);
+                    if (rootCa != null)
+                    {
+                        record = record with
+                        {
+                            Rendezvous = record.Rendezvous with
+                            {
+                                PrivateCa = scenario == "https-rendezvous-untrusted"
+                                    ? otherCa!.RawData : rootCa.RawData
+                            },
+                            Owner = record.Owner with
+                            {
+                                PrivateCa = scenario == "https-owner-untrusted" ? otherCa!.RawData : rootCa.RawData
+                            }
+                        };
+                    }
                     record = scenario switch
                     {
                         "unauthorized-record" => record with { AuthorizeReuse = false },
@@ -157,7 +202,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         new Fdo11SampleProvisioning(root.FullName, telemetry));
                     using var lookupRole = bootstrap.CreateLookup(scenario == "wrong-version" ? (ushort)200 : null);
                     using var lookup = FdoHttpServerSession.ForRendezvous(lookupRole, FdoBootstrap.MaxMessageSize);
-                    if (scenario == "complete")
+                    if (expectedInstallation)
                     {
                         Assert.That(await RunAsync().ConfigureAwait(false), Is.EqualTo(leaf));
                     }
@@ -183,7 +228,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                                 Assert.That(caught.Message, Does.Contain("Rendezvous exchange failed"));
                                 break;
                             case "wrong-owner":
+                            case "https-wrong-redirect-ip":
                                 Assert.That(caught.Message, Does.Contain("does not contain the admitted Owner"));
+                                break;
+                            case "https-rendezvous-wrong-name":
+                            case "https-rendezvous-untrusted":
+                            case "https-owner-wrong-name":
+                            case "https-owner-untrusted":
+                                Assert.That(HasTlsAuthenticationFailure(caught), Is.True, caught.ToString());
                                 break;
                             case "cancel-done2":
                                 Assert.That(deviceCancellation.IsCancellationRequested, Is.True);
@@ -194,18 +246,36 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     int expectedTo1 = scenario switch
                     {
                         "unauthorized-record" or "replacement-record" or "wrong-device" or "wrong-rendezvous" => 0,
+                        "https-rendezvous-wrong-name" or "https-rendezvous-untrusted" => 0,
                         "wrong-version" => 1,
                         _ => 2
                     };
                     Assert.That(to1Requests, Is.EqualTo(expectedTo1));
-                    if (expectedTo1 < 2 || scenario == "wrong-owner")
+                    if (expectedTo1 < 2 ||
+                        scenario is "wrong-owner" or "https-wrong-redirect-ip" or
+                            "https-owner-wrong-name" or "https-owner-untrusted")
                     {
                         Assert.That(to2Requests, Is.Zero);
+                    }
+                    if (useHttps)
+                    {
+                        Assert.That(rendezvousNames, Is.Not.Empty.And.All.EqualTo(rendezvousName));
+                        bool reachesOwnerTls = scenario is "https-complete" or
+                            "https-owner-wrong-name" or "https-owner-untrusted";
+                        Assert.That(enrollmentStarts, Is.EqualTo(reachesOwnerTls ? 1 : 0));
+                        if (reachesOwnerTls)
+                        {
+                            Assert.That(ownerNames, Is.Not.Empty.And.All.EqualTo(ownerName));
+                        }
+                        else
+                        {
+                            Assert.That(ownerNames, Is.Empty);
+                        }
                     }
                     Assert.That((await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false)).AsSpan()
                         .SequenceEqual(manifest), Is.True);
 
-                    Task<ByteString> RunAsync() => http.RunAsync(
+                    Task<ByteString> RunAsync() => rendezvousHost.RunAsync(
                         (request, token) =>
                         {
                             Assert.That(request.Target, Does.StartWith("/fdo/101/msg/"));
@@ -217,6 +287,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                             () => owner.IsComplete, ownerToken => device.RunAsync(record.RecordId, metadata, csr,
                                 (id, _) =>
                                 {
+                                    enrollmentStarts++;
                                     Assert.That(id, Is.EqualTo(guid));
                                     return ValueTask.FromResult(handler);
                                 }, ownerToken), token)), deviceCancellation.Token);
@@ -269,6 +340,65 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 }
                 return response;
             }
+        }
+
+        private static Func<string?, X509Certificate2>? SelectCertificate(
+            X509Certificate2? certificate, ConcurrentQueue<string?> observedNames)
+        {
+            return certificate == null ? null : name =>
+            {
+                observedNames.Enqueue(name);
+                return certificate;
+            };
+        }
+
+        private static X509Certificate2 CreateTlsRoot()
+        {
+            using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var request = new CertificateRequest("CN=FDO test TLS authority", key, HashAlgorithmName.SHA256);
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            return request.CreateSelfSigned(now.AddMinutes(-10), now.AddDays(1));
+        }
+
+        private static X509Certificate2 CreateServerCertificate(X509Certificate2 authority, string name)
+        {
+            using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddDnsName(name);
+            request.CertificateExtensions.Add(names.Build());
+            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
+            request.CertificateExtensions.Add(
+                new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+                [new Oid("1.3.6.1.5.5.7.3.1")], false));
+            using X509Certificate2 leaf = request.Create(authority, DateTimeOffset.UtcNow.AddMinutes(-5),
+                DateTimeOffset.UtcNow.AddHours(1), RandomNumberGenerator.GetBytes(16));
+            using X509Certificate2 withKey = leaf.CopyWithPrivateKey(key);
+            // Schannel needs an imported server key rather than the fixture's ephemeral signing handle.
+            byte[] pfx = withKey.Export(X509ContentType.Pfx);
+            try
+            {
+                return X509CertificateLoader.LoadPkcs12(pfx, password: null);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(pfx);
+            }
+        }
+
+        private static bool HasTlsAuthenticationFailure(Exception error)
+        {
+            for (Exception? cause = error; cause != null; cause = cause.InnerException)
+            {
+                if (cause is AuthenticationException)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
