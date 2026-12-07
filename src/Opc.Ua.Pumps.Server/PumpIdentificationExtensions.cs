@@ -112,8 +112,10 @@ namespace Opc.Ua.Pumps.Server
                 {
                     variables[i] = identification.Child(fields[i]) as BaseVariableState ??
                         throw new InvalidOperationException("The identification field is not a variable.");
+                    // Persistence keeps only a callback reader, so an external source (even a
+                    // read-only one) would lose its live reads.
                     if (variables[i].ValueSource is CallbackValueSource { Write: not null } or
-                        ExternalValueSource { Writable: true })
+                        ExternalValueSource)
                     {
                         throw new InvalidOperationException("An identification field is already bound.");
                     }

@@ -468,6 +468,29 @@ namespace Opc.Ua.Pumps.Tests
         }
 
         /// <summary>
+        /// A read-only external source keeps its live reader: persistence would replace it.
+        /// </summary>
+        [Test]
+        public async Task ReadOnlyExternalSourcePreventsRetainedBindingAsync()
+        {
+            await using var fixture = new PumpsServerFixture();
+            await fixture.StartAsync();
+            IPumpBuilder pump = await CreateAsync(fixture, "ExternalBinding");
+            var assetId = (BaseVariableState)pump.Identification.Child(Opc.Ua.Di.BrowseNames.AssetId)!;
+            assetId.ValueSource = new ExternalValueSource(new Mock<IExternalValueProvider>().Object)
+            {
+                Writable = false
+            };
+            VariableValueSource original = assetId.ValueSource;
+            Mock<IAssetConfigurationStore> store = Store();
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await fixture.Manager.Runtime.WithRetainedIdentificationAsync(pump, store.Object, Permissions));
+            Assert.That(assetId.ValueSource, Is.SameAs(original));
+            store.Verify(value => value.GetValueAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
         /// Creates a pump with stable persistence identity and explicit startup defaults.
         /// </summary>
         private static async ValueTask<IPumpBuilder> CreateAsync(PumpsServerFixture fixture, string name)
