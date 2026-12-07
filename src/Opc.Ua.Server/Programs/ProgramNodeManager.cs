@@ -127,9 +127,15 @@ namespace Opc.Ua.Server.Programs
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.Configure(CreateProgramsAsync);
+        }
+
+        private async ValueTask CreateProgramsAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
             await m_lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -149,7 +155,7 @@ namespace Opc.Ua.Server.Programs
                     {
                         throw new ArgumentException("Program models must not replace namespace-zero nodes.");
                     }
-                    await AddPredefinedNodeAsync(model, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(model, cancellationToken).ConfigureAwait(false);
                 }
                 for (int index = 0; index < m_definitions.Count; index++)
                 {
@@ -171,7 +177,7 @@ namespace Opc.Ua.Server.Programs
                     {
                         throw new ArgumentException("A concrete Program type may be registered only once.");
                     }
-                    await AddPredefinedNodeAsync(type, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(type, cancellationToken).ConfigureAwait(false);
                 }
                 m_root = new FolderState(null)
                 {
@@ -184,9 +190,8 @@ namespace Opc.Ua.Server.Programs
                 m_root.Create(SystemContext, NodeId.Null, m_root.BrowseName, default, true);
                 m_root.EventNotifier = EventNotifiers.SubscribeToEvents;
                 m_root.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
-                await AddPredefinedNodeAsync(m_root, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(m_root, cancellationToken).ConfigureAwait(false);
                 await AddRootNotifierAsync(m_root, cancellationToken).ConfigureAwait(false);
-                await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -339,7 +344,10 @@ namespace Opc.Ua.Server.Programs
                 // BaseInstanceState already propagates events to Parent; the inverse is metadata only.
                 node.AddReference(ReferenceTypeIds.HasNotifier, true, m_root.NodeId);
                 // The base registration preserves prepared ids, refreshes the parent cache and emits model changes.
-                await base.AddNodeAsync(context, parentId, node, linked.Token).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(
+                        node,
+                        new AddNodeOptions { ParentId = parentId, NodeIds = NodeIdAssignment.Assign },
+                        linked.Token).ConfigureAwait(false);
                 if (!m_invocations.TryAdd(node.NodeId, runtime))
                 {
                     throw new ServiceResultException(StatusCodes.BadNodeIdExists);
@@ -362,7 +370,7 @@ namespace Opc.Ua.Server.Programs
                         m_root?.RemoveNotifier(SystemContext, node, true);
                         if (Find(node.NodeId) == node)
                         {
-                            await base.DeleteNodeAsync(SystemContext, node.NodeId, CancellationToken.None)
+                            await AddressSpace.RemoveNodeAsync(node.NodeId, CancellationToken.None)
                                 .ConfigureAwait(false);
                         }
                         else
@@ -453,7 +461,7 @@ namespace Opc.Ua.Server.Programs
             try
             {
                 // Accepted deletion is not rolled back by a disconnected client's cancellation.
-                await base.DeleteNodeAsync(SystemContext, runtime.Node.NodeId, CancellationToken.None)
+                await AddressSpace.RemoveNodeAsync(runtime.Node.NodeId, CancellationToken.None)
                     .ConfigureAwait(false);
                 return ServiceResult.Good;
             }

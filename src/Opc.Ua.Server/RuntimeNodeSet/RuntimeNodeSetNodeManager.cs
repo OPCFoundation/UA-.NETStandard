@@ -78,15 +78,31 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            if (externalReferences is null)
+            base.DefineAddressSpace(definition);
+            definition.Configure(ImportDocumentsAsync);
+            if (m_configure is not null || m_configureAsync is not null)
             {
-                throw new ArgumentNullException(nameof(externalReferences));
+                definition.Configure(ApplyConfigurationAsync);
             }
+            definition.OnActivated((_, _) =>
+            {
+                m_generationOwner = Interlocked.Exchange(ref m_pendingGenerationOwner, null);
+                return default;
+            });
+        }
 
+        /// <inheritdoc/>
+        protected override ushort DefaultBrowseNamespaceIndex =>
+            m_configure is null && m_configureAsync is null
+                ? base.DefaultBrowseNamespaceIndex
+                : ResolveDefaultNamespaceIndex();
+
+        private async ValueTask ImportDocumentsAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
             // Step 1 – Import every document into one batch. The importer
             // registers each document's mapping NamespaceUris before parsing
             // it and rejects duplicate NodeIds across documents. A runtime
@@ -115,13 +131,14 @@ namespace Opc.Ua.Server.RuntimeNodeSet
             NodeStateCollection predefinedNodes = importer.ImportedNodes;
             ValidateOwnedNodeNamespaces(predefinedNodes);
 
-            // Step 3 – Add every imported node through the base flow so they
-            // are indexed and properly linked. XML node order does not define
+            // Step 3 – Add every imported node through the editor so they are
+            // indexed and properly linked. XML node order does not define
             // inheritance order, so supertypes are registered before derived
-            // types, and the remaining roots follow.
+            // types, and the remaining roots follow. The activation publishes
+            // the references to nodes of other managers once every step ran.
             foreach (BaseTypeState type in OrderTypes(predefinedNodes, cancellationToken))
             {
-                await AddPredefinedNodeAsync(type, cancellationToken).ConfigureAwait(false);
+                await activation.Editor.AddNodeAsync(type, cancellationToken).ConfigureAwait(false);
             }
             for (int i = 0; i < predefinedNodes.Count; i++)
             {
@@ -130,80 +147,78 @@ namespace Opc.Ua.Server.RuntimeNodeSet
                     continue;
                 }
 
-                await AddPredefinedNodeAsync(predefinedNodes[i],
+                await activation.Editor.AddNodeAsync(predefinedNodes[i],
                     cancellationToken).ConfigureAwait(false);
             }
 
-            // Step 4 – Establish reverse references to external node managers.
-            // A fluent configuration runs the same pass through
-            // CompleteConfigureAsync below, once its own nodes and imports are
-            // staged, so it is not run twice.
-            if (m_configure is null && m_configureAsync is null)
+            ReportUnbackedExternalParents(predefinedNodes);
+        }
+
+        /// <summary>
+        /// Step 4 – Applies the optional fluent configuration to the activation's
+        /// builder. The generation owner it returns is kept once activation completes
+        /// and disposed when a later activation step fails.
+        /// </summary>
+        private async ValueTask ApplyConfigurationAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
+            NodeManagerBuilder builder = ActivationBuilder;
+            m_configure?.Invoke(builder);
+            if (m_configureAsync is not null)
             {
-                await AddReverseReferencesAsync(externalReferences, cancellationToken)
+                m_pendingGenerationOwner = await m_configureAsync(builder, cancellationToken)
                     .ConfigureAwait(false);
             }
+        }
 
-            ReportUnbackedExternalParents(predefinedNodes);
-
-            // Step 5 – Apply the optional fluent configuration.
-            if (m_configure is not null || m_configureAsync is not null)
+        /// <inheritdoc/>
+        private protected override async ValueTask OnCompleteAuthoringAsync(
+            IDictionary<NodeId, IList<IReference>> externalReferences,
+            CancellationToken cancellationToken)
+        {
+            try
             {
-                ushort defaultNsIndex = ResolveDefaultNamespaceIndex();
+                await base.OnCompleteAuthoringAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception activationException) when (activationException is not OutOfMemoryException)
+            {
+                await DisposePendingGenerationOwnerAsync(activationException).ConfigureAwait(false);
+                throw;
+            }
+        }
 
-                NodeManagerBuilder builder = CreateFluentBuilder(defaultNsIndex);
-                m_configure?.Invoke(builder);
+        /// <inheritdoc/>
+        private protected override async ValueTask OnSealAddressSpaceAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                await base.OnSealAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception activationException) when (activationException is not OutOfMemoryException)
+            {
+                await DisposePendingGenerationOwnerAsync(activationException).ConfigureAwait(false);
+                throw;
+            }
+        }
 
-                IAsyncDisposable? generationOwner = m_configureAsync is null
-                    ? null
-                    : await m_configureAsync(builder, cancellationToken).ConfigureAwait(false);
-                try
-                {
-                    // Register nodes the configuration created through the
-                    // builder's Add* methods, then register any NodeSet it
-                    // imported on top of the documents this manager was created
-                    // with, and re-run the reverse-reference pass so their
-                    // references to externally owned nodes reach the
-                    // externalReferences dictionary as well.
-                    await RegisterAuthoredNodesAsync(builder, cancellationToken)
-                        .ConfigureAwait(false);
-                    await CompleteConfigureAsync(externalReferences, cancellationToken)
-                        .ConfigureAwait(false);
-
-                    // Step 6 – Seal, replay NotifyNodeAdded for every
-                    // predefined node so that OnNodeAdded handlers registered
-                    // in Configure fire, and only then complete the staged
-                    // registrations and start the simulations.
-                    //
-                    // Behavior registrations are already drained by the
-                    // CompleteConfigureAsync call above, so this path needs no
-                    // activation of its own.
-                    await SealConfigurationAsync(builder, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception activationException) when (
-                    activationException is not OutOfMemoryException)
-                {
-                    if (generationOwner is not null)
-                    {
-                        try
-                        {
-                            await generationOwner.DisposeAsync().ConfigureAwait(false);
-                        }
-                        catch (Exception disposalException) when (
-                            disposalException is not OutOfMemoryException)
-                        {
-                            throw new AggregateException(
-                                "RuntimeNodeSet configuration and generation owner disposal both failed.",
-                                activationException,
-                                disposalException);
-                        }
-                    }
-                    throw;
-                }
-
-                m_dispatcher = builder.Dispatcher;
-                m_generationOwner = generationOwner;
+        private async ValueTask DisposePendingGenerationOwnerAsync(Exception activationException)
+        {
+            IAsyncDisposable? owner = Interlocked.Exchange(ref m_pendingGenerationOwner, null);
+            if (owner is null)
+            {
+                return;
+            }
+            try
+            {
+                await owner.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception disposalException) when (disposalException is not OutOfMemoryException)
+            {
+                throw new AggregateException(
+                    "RuntimeNodeSet configuration and generation owner disposal both failed.",
+                    activationException,
+                    disposalException);
             }
         }
 
@@ -264,20 +279,6 @@ namespace Opc.Ua.Server.RuntimeNodeSet
             }
         }
 
-        /// <inheritdoc/>
-        protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
-        {
-            base.OnPredefinedNodeAdded(context, node);
-            m_dispatcher?.NotifyNodeAdded(context, node);
-        }
-
-        protected override ValueTask OnNodeRemovedAsync(
-            NodeState node,
-            CancellationToken cancellationToken = default)
-        {
-            m_dispatcher?.NotifyNodeRemoved(SystemContext, node);
-            return base.OnNodeRemovedAsync(node, cancellationToken);
-        }
 
         /// <inheritdoc/>
         protected override ValueTask DisposeAsyncCore()
@@ -775,7 +776,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         private readonly SemaphoreSlim m_referenceMutationGate = new(1, 1);
         private readonly Lock m_addedReferencesLock = new();
         private readonly Dictionary<NodeId, List<IReference>> m_addedReferences = [];
-        private IFluentDispatcher? m_dispatcher;
+        private IAsyncDisposable? m_pendingGenerationOwner;
         private IAsyncDisposable? m_generationOwner;
     }
 

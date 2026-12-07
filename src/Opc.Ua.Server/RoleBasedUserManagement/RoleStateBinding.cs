@@ -1048,7 +1048,7 @@ namespace Opc.Ua.Server
             roleSet.AddReference(ReferenceTypeIds.HasComponent, isInverse: false, roleState.NodeId);
             roleState.AddReference(ReferenceTypeIds.HasComponent, isInverse: true, roleSet.NodeId);
 
-            await m_nodeManager.AddPredefinedNodeAsync(roleState, cancellationToken)
+            await m_nodeManager.AddressSpace.AddNodeAsync(roleState, cancellationToken)
                 .ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -1184,8 +1184,7 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                await m_nodeManager.DeleteNodeAsync(
-                        m_nodeManager.SystemContext,
+                await m_nodeManager.AddressSpace.RemoveNodeAsync(
                         roleNodeId,
                         operation.Token)
                     .ConfigureAwait(false);

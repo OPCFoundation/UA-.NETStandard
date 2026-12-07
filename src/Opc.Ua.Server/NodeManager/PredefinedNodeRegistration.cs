@@ -5,7 +5,7 @@ namespace Opc.Ua.Server
 {
     /// <summary>
     /// Describes one call of
-    /// <see cref="AsyncCustomNodeManager.AddPredefinedNodeAsync(ISystemContext, NodeState, PredefinedNodeRegistration, System.Threading.CancellationToken)"/>
+    /// the registration pipeline of <see cref="AsyncCustomNodeManager"/>
     /// within the registration of a subtree.
     /// </summary>
     /// <remarks>

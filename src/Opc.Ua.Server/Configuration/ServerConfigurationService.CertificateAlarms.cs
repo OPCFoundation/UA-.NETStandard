@@ -93,11 +93,7 @@ namespace Opc.Ua.Server
                     if (node.CertificateExpired != null)
                     {
                         node.CertificateExpired.EventNotifier |= EventNotifiers.SubscribeToEvents;
-                        await m_host.AddServerNodeAsync(
-                                context,
-                                node.CertificateExpired,
-                                externalReferences,
-                                cancellationToken)
+                        await m_host.AddServerNodeAsync(node.CertificateExpired, cancellationToken)
                             .ConfigureAwait(false);
                         await m_host.AddServerRootNotifierAsync(node.CertificateExpired, cancellationToken)
                             .ConfigureAwait(false);
@@ -106,11 +102,7 @@ namespace Opc.Ua.Server
                     if (node.TrustListOutOfDate != null)
                     {
                         node.TrustListOutOfDate.EventNotifier |= EventNotifiers.SubscribeToEvents;
-                        await m_host.AddServerNodeAsync(
-                                context,
-                                node.TrustListOutOfDate,
-                                externalReferences,
-                                cancellationToken)
+                        await m_host.AddServerNodeAsync(node.TrustListOutOfDate, cancellationToken)
                             .ConfigureAwait(false);
                         await m_host.AddServerRootNotifierAsync(node.TrustListOutOfDate, cancellationToken)
                             .ConfigureAwait(false);
