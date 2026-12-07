@@ -121,4 +121,4 @@ generates its own trust material and does not check attestation revocation
 for its short-lived demo CA. It does not demonstrate HTTPS, crash recovery,
 later resale, full Base Profile support, or interoperability with another
 FDO implementation. For deployment responsibilities, see the
-[FDO onboarding guide](../../../docs/OnboardingFdo.md).
+[FDO onboarding guide](../../../docs/Onboarding.md#fdo-onboarding-for-opc-ua-gds).

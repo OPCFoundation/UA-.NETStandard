@@ -14,7 +14,7 @@ ServiceInfo module. A standalone Device can import a previously installed
 initial credential through a host-authorized provisioning provider, without
 running Device Initialize again or replacing the FDO credential.
 
-See the [onboarding guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/OnboardingFdo.md)
+See the [onboarding guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/Onboarding.md#fdo-onboarding-for-opc-ua-gds)
 for trust and deployment requirements and the
 [sample](https://github.com/OPCFoundation/UA-.NETStandard/tree/master/samples/Gds/FdoOnboarding)
 for the paired Device, Owner, Rendezvous and OPC UA registrar handoff.
