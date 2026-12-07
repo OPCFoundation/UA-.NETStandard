@@ -242,10 +242,10 @@ the current view. Continuous overlap can extend this shared view and delay retir
 bounded-retirement guarantee for a context that never reaches quiescence. Independent contexts retain
 independent views, and callbacks receive the original context instance.
 
-A derived master's `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`
-override receives the caller's context; delegating to the base lookup with that
-context resolves through the caller's routing view. A lookup with a null context,
-including the context-free `IMasterNodeManager.GetManagerHandleAsync`, reads live routes.
+A custom lookup installed with `MasterNodeManager.SetHandleLookup` receives the caller's
+context; falling back to `ResolveManagerHandleAsync` with that context resolves through the
+caller's routing view. A lookup with a null context, including the context-free
+`IMasterNodeManager.GetManagerHandleAsync`, reads live routes.
 
 An explicit internal `PinRouting` call transfers the current view to context ownership, even if a
 borrowed service scope acquired it first. Service return does not release that explicit pin.
@@ -266,9 +266,9 @@ Consumers that inspect immutable state on the owners themselves use
 `master.GetNodeManagers(operationContext)` rather than enumerating live `AsyncNodeManagers`.
 This preserves the captured owners across initial publication, replacement, and retirement.
 
-`MasterNodeManager.GetManagerHandleAsync` overrides remain effective during dispatch. An owner registered
+A lookup installed with `MasterNodeManager.SetHandleLookup` remains effective during dispatch. An owner registered
 only in a newer routing view cannot replace the request's pinned owner. Owners outside both the pinned and live
-managed routing tables are trusted as external proxy owners: the override must manage their lifetime and must
+managed routing tables are trusted as external proxy owners: the lookup must manage their lifetime and must
 not return stale instances already retired through the lifecycle API.
 
 A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to receive those operations.
@@ -277,7 +277,7 @@ A manager receives only the operations routed to it. A manager that serves nodes
 
 Read, Write, Call, HistoryRead, HistoryUpdate and CreateMonitoredItems (data items) are dispatched in four steps:
 
-1. **Validate and route.** Each request item is validated, then its node is resolved once: the lookup override, then the namespace's managers in order (skipping managers that are not ready). The result is the owning manager and the handle it returned from `GetManagerHandleAsync`. For an `AsyncCustomNodeManager` whose node is in memory the routing resolves the `NodeState` itself without allocating a `NodeHandle`: the operation then has `Node` set and `Handle` `null`. Call routes by `ObjectId`, HistoryUpdate by the details' `NodeId`, CreateMonitoredItems by `ItemToMonitor.NodeId`. An item no manager resolves is answered `Bad_NodeIdUnknown` and never reaches a manager.
+1. **Validate and route.** Each request item is validated, then its node is resolved once: the lookup installed with `SetHandleLookup`, if any, then the namespace's managers in order (skipping managers that are not ready). The result is the owning manager and the handle it returned from `GetManagerHandleAsync`. For an `AsyncCustomNodeManager` whose node is in memory the routing resolves the `NodeState` itself without allocating a `NodeHandle`: the operation then has `Node` set and `Handle` `null`. Call routes by `ObjectId`, HistoryUpdate by the details' `NodeId`, CreateMonitoredItems by `ItemToMonitor.NodeId`. An item no manager resolves is answered `Bad_NodeIdUnknown` and never reaches a manager.
 2. **Check permissions.** For client requests (a session, user identity or secure channel is present) the dispatcher checks RolePermissions, AccessRestrictions and the service's access level on the resolved owner and handle, fail-closed: no handle or no metadata is `Bad_NodeIdUnknown`. Denied items get their error (and audit event, for Write) and are never passed to a manager. Internal calls without a session, identity or channel are not checked.
 3. **Partition and run.** The routed items are grouped by owner into one pooled array, request order kept within an owner. Each owner receives one `ReadOnlyMemory<…Operation>` slice. A single owner is awaited directly; several owners run concurrently and the dispatcher waits for all of them. If a manager throws, the others still finish before the service faults; CreateMonitoredItems instead maps a manager's failure to an error on that manager's items.
 4. **Collate.** Managers write results straight into the response arrays by request index, so the response is already in request order. The dispatcher then applies timestamps, diagnostics and audit as before. For Read it charges the response budget once for all returned values and fails with `Bad_ResponseTooLarge` when the limit is exceeded.
@@ -1115,13 +1115,15 @@ task. A captured context may retain the expired marker, but that marker grants n
 authority. Application callbacks can still retain their own captured objects;
 scope expiration does not remove references from application closures.
 
-Derived `MasterNodeManager` instances override
-`GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`. The
-dispatcher passes the operation's context, so an override that calls the base
-implementation resolves against the caller's pinned routing image and readiness.
-The context-free `IMasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)`
-is not an override point; it calls the context overload with a null context,
-which resolves on the live routing image.
+A custom node lookup implements `INodeManagerHandleLookup` and is installed with
+`MasterNodeManager.SetHandleLookup`. The dispatcher passes the operation's context,
+so a lookup that falls back to `ResolveManagerHandleAsync` resolves against the
+caller's pinned routing image and readiness. The context-free
+`IMasterNodeManager.GetManagerHandleAsync(NodeId, CancellationToken)` calls the
+installed lookup with a null context, or resolves on the live routing image when
+none is installed. Overriding the obsolete
+`MasterNodeManager.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)`
+does not change dispatch.
 
 The direct `NodeManagerReadinessScopeTests` controls verify exact-generation
 authority and collection of the completed initializer's server and generation.
@@ -1160,7 +1162,7 @@ This state is passed explicitly instead of through an ambient slot:
 | HistoryRead request, manager callback and resumed read | the `OperationContext` history flow; `SaveHistoryContinuationPoint[Async]`, `RestoreHistoryContinuationPoint[Async]` |
 | `AddPredefinedNodeAsync` registration scope, AddNodes NodeId, driving address-space operation | the `PredefinedNodeRegistration` overload of `AddPredefinedNodeAsync` |
 | All-events root change and dispatch binding | the `SubscribeToEventsAsync` overload with `AllEventsRootChange`; `IAllEventsSubscriptionAsyncNodeManager` with `AllEventsBinding` |
-| Virtual lookup context | `GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
+| Custom lookup context | `INodeManagerHandleLookup.GetManagerHandleAsync(OperationContext?, NodeId, CancellationToken)` |
 | Session-close callback permit | the `OperationContext` passed to `SessionClosingAsync`; context-free re-entry does not borrow the closing admission |
 | Namespace getter decision window | a route-preparation thread marker (the getter is synchronous) |
 
