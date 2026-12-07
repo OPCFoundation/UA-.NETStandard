@@ -38,7 +38,7 @@ namespace BasicFluentApiServer
 
             builder
                 .AddMethod("Add", devices.NodeId)
-                .OnCall(MethodCall.FromSync(OnAdd))
+                .OnCall(OnAdd)
                 .AddInputArguments(args => args
                     .Add(arg => arg
                         .WithName("a")
@@ -60,7 +60,7 @@ namespace BasicFluentApiServer
 
             builder
                 .AddMethod("Multiply", devices.NodeId)
-                .OnCall(MethodCall.FromSync(OnMultiply))
+                .OnCall(OnMultiply)
                 .AddInputArguments(
                     arg => arg
                         .WithName("a")
@@ -85,17 +85,15 @@ namespace BasicFluentApiServer
 
         private ServiceResult OnAdd(NodeCallbackContext context, MethodCall call)
         {
-            ArrayOf<Variant> inputArguments = call.InputArguments;
-            Variant[] outputArguments = call.OutputArguments;
-            if (inputArguments.Count < 2 ||
-                !inputArguments[0].TryGetValue(out int a) ||
-                !inputArguments[1].TryGetValue(out int b))
+            if (call.InputArguments.Count < 2 ||
+                !call.InputArguments[0].TryGetValue(out int a) ||
+                !call.InputArguments[1].TryGetValue(out int b))
             {
                 return StatusCodes.BadInvalidArgument;
             }
 
             int result = a + b;
-            outputArguments[0] = result;
+            call.OutputArguments[0] = result;
 
             if (lastResult is null)
             {
@@ -113,17 +111,15 @@ namespace BasicFluentApiServer
 
         private ServiceResult OnMultiply(NodeCallbackContext context, MethodCall call)
         {
-            ArrayOf<Variant> inputArguments = call.InputArguments;
-            Variant[] outputArguments = call.OutputArguments;
-            if (inputArguments.Count < 2 ||
-                !inputArguments[0].TryGetValue(out int a) ||
-                !inputArguments[1].TryGetValue(out int b))
+            if (call.InputArguments.Count < 2 ||
+                !call.InputArguments[0].TryGetValue(out int a) ||
+                !call.InputArguments[1].TryGetValue(out int b))
             {
                 return StatusCodes.BadInvalidArgument;
             }
 
             int result = a * b;
-            outputArguments[0] = result;
+            call.OutputArguments[0] = result;
 
             if (lastResult is null)
             {

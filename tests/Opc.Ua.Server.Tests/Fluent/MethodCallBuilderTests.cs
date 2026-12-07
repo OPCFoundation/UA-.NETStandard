@@ -78,6 +78,44 @@ namespace Opc.Ua.Server.Tests.Fluent
             Assert.That(argumentErrors[0].StatusCode, Is.EqualTo(StatusCodes.GoodClamped));
         }
 
+        /// <summary>
+        /// Verifies that every builder family binds a synchronous handler, which
+        /// sets the outputs, and rejects a second binding.
+        /// </summary>
+        /// <param name="family">The public builder entry point exercised by this case.</param>
+        [Test]
+        public async Task BuiltInBuildersBindASynchronousOnCallAsync(
+            [Values("predefined", "instance", "reference-child", "resolved")] string family)
+        {
+            var root = new BaseObjectState(null)
+            {
+                NodeId = new NodeId("Root", kNamespace),
+                BrowseName = new QualifiedName("Root", kNamespace)
+            };
+            INodeBuilder<MethodState> builder = CreateBuilder(family, root);
+            MethodState method = builder.Node;
+            method.InputArguments = CreateArguments(method, BrowseNames.InputArguments, "In");
+            method.OutputArguments = CreateArguments(method, BrowseNames.OutputArguments, "Out");
+
+            Assert.That(builder.OnCall(static (_, call) =>
+            {
+                call.OutputArguments[0] = Variant.From(call.InputArguments[0].GetInt32() * 2);
+                return ServiceResult.Good;
+            }), Is.SameAs(builder));
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(
+                () => builder.OnCall(static (_, _) => ServiceResult.Good));
+
+            var argumentErrors = new List<ServiceResult>();
+            var outputs = new List<Variant>();
+            ServiceResult result = await method.CallAsync(
+                CreateContext(), root.NodeId, [Variant.From(21)], argumentErrors, outputs).ConfigureAwait(false);
+
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+            Assert.That(ServiceResult.IsGood(result), Is.True);
+            Assert.That(outputs, Has.Count.EqualTo(1));
+            Assert.That(outputs[0].GetInt32(), Is.EqualTo(42));
+        }
+
         private static PropertyState<ArrayOf<Argument>> CreateArguments(
             MethodState method,
             string browseName,

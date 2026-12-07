@@ -487,13 +487,17 @@ to the stored value. Set `CallbackValueSource.SupportsIndexRangeWrites` when the
 write callback applies `request.IndexRange` itself; otherwise index-range writes
 are rejected with `Bad_WriteNotSupported`.
 
+`variable.OnRead(handler)` and `variable.OnWrite(handler)` set one direction and
+keep the other, so a read handler and a write handler combine into one callback
+source. They throw `InvalidOperationException` on a variable with an external
+source; assign `ValueSource` to replace it.
+
 ```csharp
-temperature.ValueSource = VariableValueSource.Callback(
-    (NodeCallbackContext context, BaseVariableState node, ref Variant value) =>
-    {
-        value = Variant.From(sensor.Read());
-        return ServiceResult.Good;
-    });
+temperature.OnRead((context, node, ref value) =>
+{
+    value = Variant.From(sensor.Read());
+    return ServiceResult.Good;
+});
 
 setpoint.ValueSource = new CallbackValueSource(
     async (context, node, request) =>
@@ -578,7 +582,8 @@ reset.OnCall = async (context, call) =>
 ```
 
 `call.OutputArguments` is pre-sized to the declared outputs. Use
-`MethodCall.FromSync(...)` to bind a synchronous handler, and
+`MethodCall.FromSync(...)` to bind a synchronous handler (fluent builders take
+one directly: `.OnCall((context, call) => ...)`), and
 `call.Complete(MethodInvocationResult)` to return operation diagnostics and
 per-input results. Generated method states (`XMethodState`) expose a typed
 `OnCall` that receives the unpacked inputs and returns an `XMethodStateResult`.

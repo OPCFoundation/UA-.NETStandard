@@ -444,6 +444,72 @@ namespace Opc.Ua.Types.Tests.State
             Assert.Throws<ArgumentNullException>(() => _ = new NodeCallbackContext(null!));
         }
 
+        [Test]
+        public async Task OnReadAndOnWriteCombineIntoOneCallbackSourceAsync()
+        {
+            SystemContext context = CreateContext();
+            BaseDataVariableState variable = CreateVariable(new Variant(1.0));
+            Variant written = Variant.Null;
+
+            Assert.That(variable.OnRead((_, _, ref value) =>
+            {
+                value = new Variant(2.0);
+                return ServiceResult.Good;
+            }), Is.SameAs(variable));
+            variable.OnWrite((_, _, ref value) =>
+            {
+                written = value;
+                return ServiceResult.Good;
+            });
+
+            Assert.That(variable.ValueSource, Is.InstanceOf<CallbackValueSource>());
+            var source = (CallbackValueSource)variable.ValueSource;
+            Assert.That(source.Read, Is.Not.Null);
+            Assert.That(source.Write, Is.Not.Null);
+            Assert.That(Read(variable).WrappedValue.GetDouble(), Is.EqualTo(2.0));
+            ServiceResult write = await variable.WriteAttributeAsync(
+                context, Attributes.Value, NumericRange.Null, new DataValue(new Variant(5.0))).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(write), Is.True);
+            Assert.That(written.GetDouble(), Is.EqualTo(5.0));
+        }
+
+        [Test]
+        public void OnReadReplacesTheReaderAndKeepsTheWriter()
+        {
+            BaseDataVariableState variable = CreateVariable(new Variant(1.0));
+            ValueWriteCallback writer = static (_, _, _) =>
+                new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
+            variable.ValueSource = new CallbackValueSource(
+                static (_, _, _) => new ValueTask<ValueReadResult>(new ValueReadResult(new Variant(2.0))),
+                writer)
+            {
+                SupportsIndexRangeWrites = true
+            };
+
+            variable.OnRead(static (_, _, _) => new ValueTask<ValueReadResult>(new ValueReadResult(new Variant(3.0))));
+
+            var source = (CallbackValueSource)variable.ValueSource;
+            Assert.That(source.Write, Is.SameAs(writer));
+            Assert.That(source.SupportsIndexRangeWrites, Is.True);
+            Assert.That(Read(variable).WrappedValue.GetDouble(), Is.EqualTo(3.0));
+        }
+
+        [Test]
+        public void OnReadAndOnWriteRejectAnExternalSourceAndNullArguments()
+        {
+            BaseDataVariableState variable = CreateVariable(new Variant(1.0));
+            var external = VariableValueSource.External(new RecordingProvider());
+            variable.ValueSource = external;
+
+            Assert.Throws<InvalidOperationException>(() => variable.OnRead((_, _, ref value) => ServiceResult.Good));
+            Assert.Throws<InvalidOperationException>(() => variable.OnWrite((_, _, ref value) => ServiceResult.Good));
+            Assert.That(variable.ValueSource, Is.SameAs(external));
+            Assert.Throws<ArgumentNullException>(() => variable.OnRead((ValueReadHandler)null!));
+            Assert.Throws<ArgumentNullException>(() => variable.OnWrite((ValueWriteCallback)null!));
+            Assert.Throws<ArgumentNullException>(
+                () => ((BaseDataVariableState)null!).OnRead((_, _, ref value) => ServiceResult.Good));
+        }
+
         private static DataValue Read(BaseVariableState variable, NumericRange indexRange = default)
         {
             var value = new DataValue();

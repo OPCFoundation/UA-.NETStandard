@@ -63,6 +63,12 @@ namespace Opc.Ua.Server.Fluent
         IVirtualNodeBuilder OnCall(MethodCallHandler handler);
 
         /// <summary>
+        /// Assigns <see cref="MethodState.OnCall"/> of the materialized methods from a
+        /// handler that completes synchronously (see <see cref="MethodCall.FromSync"/>).
+        /// </summary>
+        IVirtualNodeBuilder OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult> handler);
+
+        /// <summary>
         /// Routes history reads for the virtual family.
         /// </summary>
         IVirtualNodeBuilder OnHistoryRead(HistoryReadHandler handler);
@@ -227,6 +233,11 @@ namespace Opc.Ua.Server.Fluent
             Owner.ThrowIfSealed();
             m_call = SetOnce(m_call, handler, "OnCall");
             return this;
+        }
+
+        public IVirtualNodeBuilder OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult> handler)
+        {
+            return OnCall(MethodCall.FromSync(handler));
         }
 
         private void ThrowIfValueSourceRegistered(string name)

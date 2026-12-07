@@ -384,6 +384,12 @@ namespace Opc.Ua.Server.Fluent
             }
 
             /// <inheritdoc/>
+            public INodeBuilder OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult> handler)
+            {
+                return OnCall(MethodCall.FromSync(handler));
+            }
+
+            /// <inheritdoc/>
             public INodeBuilder UseMiddleware(AttributeMiddleware middleware)
             {
                 return Wire(node => node.UseMiddleware(middleware));

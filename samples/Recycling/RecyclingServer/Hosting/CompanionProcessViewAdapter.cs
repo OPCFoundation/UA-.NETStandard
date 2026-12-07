@@ -309,7 +309,7 @@ namespace Opc.Ua.Recycling
             variable.OnReadUserAccessLevel = ReadAccess;
             bool availability = variable.BrowseName == new QualifiedName("Available",
                 RequireContext().Context.NamespaceUris.GetIndexOrAppend(RecyclingModelMapping.NamespaceUri));
-            variable.ValueSource = new CallbackValueSource((context, target, request) =>
+            variable.OnRead((context, target, request) =>
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 ProjectionImage? image = Volatile.Read(ref m_image);

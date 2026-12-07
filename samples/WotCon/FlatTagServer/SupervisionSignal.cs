@@ -131,7 +131,7 @@ namespace FlatTagServer
             // Writing the tag is what trips the signal, so the write has to drive
             // the condition rather than only store a value; otherwise the two
             // views of one signal would disagree.
-            Tag.ValueSource = new CallbackValueSource(null, (writeContext, _, request) =>
+            Tag.OnWrite((writeContext, _, request) =>
             {
                 if (!request.Value.TryGetValue(out bool requested))
                 {

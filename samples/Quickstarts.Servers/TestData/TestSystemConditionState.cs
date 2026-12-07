@@ -14,7 +14,7 @@ namespace TestData
         protected override void OnAfterCreate(ISystemContext context, NodeState node, CancellationToken ct = default)
         {
             base.OnAfterCreate(context, node, ct);
-            MonitoredNodeCount!.ValueSource = VariableValueSource.Callback(OnReadMonitoredNodeCount);
+            MonitoredNodeCount!.OnRead(OnReadMonitoredNodeCount);
         }
 
         /// <summary>

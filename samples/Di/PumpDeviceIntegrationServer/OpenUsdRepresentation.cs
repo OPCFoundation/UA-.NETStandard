@@ -365,8 +365,7 @@ namespace Pumps
             // a monitored item sample it.
             twin.AlarmActive.MinimumSamplingInterval = SignalSamplingIntervalMilliseconds;
             PumpTwin alarmTwin = twin;
-            twin.AlarmActive.ValueSource = VariableValueSource.Callback(
-                (NodeCallbackContext context, BaseVariableState node, ref Variant value) =>
+            twin.AlarmActive.OnRead((_, _, ref value) =>
                 {
                     value = new Variant(alarmTwin.AlarmActiveState);
                     return ServiceResult.Good;
@@ -380,8 +379,7 @@ namespace Pumps
                 pump, "ShaftAngle", Opc.Ua.DataTypeIds.Double, new Variant(0.0), writable: false);
             twin.ShaftAngle.MinimumSamplingInterval = SignalSamplingIntervalMilliseconds;
             PumpTwin shaftTwin = twin;
-            twin.ShaftAngle.ValueSource = VariableValueSource.Callback(
-                (NodeCallbackContext context, BaseVariableState node, ref Variant value) =>
+            twin.ShaftAngle.OnRead((_, _, ref value) =>
                 {
                     value = new Variant(shaftTwin.ShaftAngleDegrees);
                     return ServiceResult.Good;

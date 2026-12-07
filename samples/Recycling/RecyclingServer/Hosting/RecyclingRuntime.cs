@@ -477,7 +477,7 @@ namespace Opc.Ua.Recycling
             snapshot.UserAccessLevel = AccessLevels.CurrentRead;
             snapshot.OnReadUserAccessLevel = ReadUserAccessLevel;
             snapshot.MinimumSamplingInterval = 100;
-            snapshot.ValueSource = new CallbackValueSource((context, _, request) =>
+            snapshot.OnRead((context, _, request) =>
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 if (!request.IndexRange.IsNull || !request.DataEncoding.IsNull)
@@ -503,7 +503,7 @@ namespace Opc.Ua.Recycling
             available.UserAccessLevel = AccessLevels.CurrentRead;
             available.OnReadUserAccessLevel = ReadUserAccessLevel;
             available.MinimumSamplingInterval = 100;
-            available.ValueSource = new CallbackValueSource((context, _, _) =>
+            available.OnRead((context, _, _) =>
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 ProjectionFrame? frame = Volatile.Read(ref m_projection);

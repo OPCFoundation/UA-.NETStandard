@@ -206,7 +206,7 @@ namespace Alarms
                     NamespaceIndex,
                     analogTriggerNodeName,
                     analogTriggerName);
-                analogTrigger.ValueSource = VariableValueSource.Callback(null, OnWriteAlarmTrigger);
+                analogTrigger.OnWrite(OnWriteAlarmTrigger);
                 var analogAlarmController = (AlarmController)
                     Activator.CreateInstance(
                         alarmControllerType,
@@ -227,7 +227,7 @@ namespace Alarms
                     booleanTriggerNodeName,
                     booleanTriggerName,
                     boolValue: true);
-                booleanTrigger.ValueSource = VariableValueSource.Callback(null, OnWriteAlarmTrigger);
+                booleanTrigger.OnWrite(OnWriteAlarmTrigger);
                 var booleanAlarmController = (AlarmController)
                     Activator.CreateInstance(
                         alarmControllerType,
@@ -457,7 +457,7 @@ namespace Alarms
                     alarmsNodeName + ".MaintenanceMode",
                     "MaintenanceMode",
                     boolValue: false);
-                m_maintenanceMode.ValueSource = VariableValueSource.Callback(null, OnMaintenanceModeWritten);
+                m_maintenanceMode.OnWrite(OnMaintenanceModeWritten);
 
                 m_suppressionEngine = new AlarmSuppressionEngine();
                 m_suppressionEngine.RegisterSuppressionGroup(

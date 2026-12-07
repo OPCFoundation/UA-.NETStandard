@@ -197,9 +197,9 @@ for the full description.
 
 | 2.0 | 2.1 |
 | --- | --- |
-| `OnSimpleReadValue = H` (`ISystemContext, NodeState, ref Variant`) | `ValueSource = VariableValueSource.Callback(H)` with `ServiceResult H(NodeCallbackContext, BaseVariableState, ref Variant)` (`ValueReadHandler`) |
-| `OnSimpleWriteValue = H` | `ValueSource = VariableValueSource.Callback(null, H)` (`ValueWriteHandler`; a changed `value` is stored) |
-| read and write slots on one variable | one `VariableValueSource.Callback(read, write)` (assigning twice replaces the first) |
+| `OnSimpleReadValue = H` (`ISystemContext, NodeState, ref Variant`) | `x.OnRead(H)` (or `ValueSource = VariableValueSource.Callback(H)`) with `ServiceResult H(NodeCallbackContext, BaseVariableState, ref Variant)` (`ValueReadHandler`) |
+| `OnSimpleWriteValue = H` | `x.OnWrite(H)` (or `ValueSource = VariableValueSource.Callback(null, H)`) (`ValueWriteHandler`; a changed `value` is stored) |
+| read and write slots on one variable | `x.OnRead(read)` and `x.OnWrite(write)`, which combine, or one `VariableValueSource.Callback(read, write)` (assigning `ValueSource` twice replaces the first) |
 | `OnReadValue` / `OnReadValueAsync` (index range, encoding, status, timestamp) | `new CallbackValueSource(ValueReadCallback)`: `ValueTask<ValueReadResult>(NodeCallbackContext, BaseVariableState, ValueReadRequest)`; set `IndexRangeApplied` when the callback applied the range |
 | `OnSimpleReadValueAsync` | `ValueReadCallback` returning `new ValueReadResult(value)` |
 | `OnWriteValue` / `OnWriteValueAsync` | `new CallbackValueSource(read, ValueWriteCallback) { SupportsIndexRangeWrites = true }`: `ValueTask<AttributeWriteResult>(NodeCallbackContext, BaseVariableState, ValueWriteRequest)` |
@@ -221,7 +221,7 @@ silently returning the stored value. Every service uses the asynchronous path.
 
 | 2.0 | 2.1 |
 | --- | --- |
-| `OnCallMethod`, `OnCallMethod2` (sync, `List<Variant>` outputs) | `OnCall = MethodCall.FromSync((context, call) => ...)`; outputs are `call.OutputArguments[i] = ...` (pre-sized, never `Add`), the object is `call.ObjectId` |
+| `OnCallMethod`, `OnCallMethod2` (sync, `List<Variant>` outputs) | `OnCall = MethodCall.FromSync((context, call) => ...)`, or fluent `.OnCall((context, call) => ...)`; outputs are `call.OutputArguments[i] = ...` (pre-sized, never `Add`), the object is `call.ObjectId` |
 | `OnCallMethod2Async` | `OnCall = async (context, call) => ...` (`MethodCallHandler`) |
 | `OnCallMethodWithResultAsync`, fluent `OnCallWithResult` | `OnCall = async (context, call) => call.Complete(await InvokeAsync(...))` |
 | generated `x.OnCall` (sync, `ref` outputs) + `x.OnCallAsync` | generated typed `x.OnCall`: `ValueTask<XMethodStateResult>(NodeCallbackContext, XMethodState, NodeId objectId, inputs...)`; outputs are properties of the result, and a `ServiceResult` / `StatusCode` converts to it |
@@ -265,12 +265,17 @@ every manager.
 
 `INodeBuilder` has `OnRead(ValueReadHandler)`, `OnRead(ValueReadCallback)`,
 `OnWrite(ValueWriteHandler)`, `OnWrite(ValueWriteCallback)`,
-`WithValueSource(VariableValueSource)`, `OnCall(MethodCallHandler)` and
+`WithValueSource(VariableValueSource)`, `OnCall(MethodCallHandler)`, the
+synchronous `OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult>)` and
 `UseMiddleware(AttributeMiddleware)`. One `OnRead` and one `OnWrite` combine
 into one callback source; a second read, write or source on the same node
 throws `Bad_ConfigurationError`. Lambdas change their parameter types:
 `.OnRead((ISystemContext c, NodeState n, ref Variant v) => ...)` becomes
-`.OnRead((NodeCallbackContext c, BaseVariableState n, ref Variant v) => ...)`.
+`.OnRead((c, n, ref v) => ...)` (`NodeCallbackContext`, `BaseVariableState`).
+A synchronous method handler such as
+`ServiceResult OnAdd(NodeCallbackContext context, MethodCall call)` binds with
+`.OnCall(OnAdd)`; read the inputs from `call.InputArguments` and set
+`call.OutputArguments[i]`.
 The typed `IVariableBuilder<T>` getters and setters that took an
 `ISystemContext` take a `NodeCallbackContext`. Generated typed `OnCall`
 wrappers are unchanged for callers.

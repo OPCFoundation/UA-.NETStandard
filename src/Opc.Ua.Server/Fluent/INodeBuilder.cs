@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+
 namespace Opc.Ua.Server.Fluent
 {
     /// <summary>
@@ -88,6 +90,12 @@ namespace Opc.Ua.Server.Fluent
         /// Assigns <see cref="MethodState.OnCall"/>.
         /// </summary>
         INodeBuilder OnCall(MethodCallHandler handler);
+
+        /// <summary>
+        /// Assigns <see cref="MethodState.OnCall"/> from a handler that completes
+        /// synchronously (see <see cref="MethodCall.FromSync"/>).
+        /// </summary>
+        INodeBuilder OnCall(Func<NodeCallbackContext, MethodCall, ServiceResult> handler);
 
         /// <summary>
         /// Adds attribute middleware to the node (see
