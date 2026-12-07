@@ -35,6 +35,18 @@ namespace Opc.Ua.PADIM.Tests
     public sealed class PadimClientServerTests
     {
         /// <summary>
+        /// Budget for starting the hosted server and running the PA-DIM configuration. The first
+        /// server in a test process pays the cold start: on net48 building namespace 0 alone takes
+        /// about 7 s locally (1 s on net10.0) and several times that on a loaded CI runner.
+        /// </summary>
+        private static readonly TimeSpan s_hostStartupTimeout = TimeSpan.FromMinutes(3);
+
+        /// <summary>
+        /// Budget for the client work once the server is configured, measured from that point.
+        /// </summary>
+        private static readonly TimeSpan s_clientOperationsTimeout = TimeSpan.FromSeconds(60);
+
+        /// <summary>
         /// Reads semantic values, reverses simulation, invokes a generated method and observes retained alarms.
         /// </summary>
         [Test]
@@ -47,7 +59,7 @@ namespace Opc.Ua.PADIM.Tests
             listener.Stop();
             string endpoint = $"opc.tcp://localhost:{port.ToString(CultureInfo.InvariantCulture)}/Padim";
             string root = Path.Combine(TestContext.CurrentContext.WorkDirectory, "padim", Guid.NewGuid().ToString("N"));
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var startup = new CancellationTokenSource(s_hostStartupTimeout);
             var provider = new Mock<IPadimValueProvider>(MockBehavior.Strict);
             DateTimeUtc timestamp = new(new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc));
             provider.Setup(p => p.ReadAsync("temperature", It.IsAny<CancellationToken>()))
@@ -108,7 +120,7 @@ namespace Opc.Ua.PADIM.Tests
             });
             await using ServiceProvider container = services.BuildServiceProvider();
             IHostedService host = container.GetServices<IHostedService>().Single();
-            await host.StartAsync(timeout.Token);
+            await host.StartAsync(startup.Token);
             try
             {
                 while (!configured.Task.IsCompleted)
@@ -117,8 +129,9 @@ namespace Opc.Ua.PADIM.Tests
                     {
                         await failed;
                     }
-                    await Task.Delay(20, timeout.Token);
+                    await Task.Delay(20, startup.Token);
                 }
+                using var timeout = new CancellationTokenSource(s_clientOperationsTimeout);
                 using var fixture = new ClientFixture(telemetry)
                 {
                     SessionFactory = new ManagedSessionFactory(telemetry)
@@ -300,7 +313,7 @@ namespace Opc.Ua.PADIM.Tests
             string endpoint = $"opc.tcp://localhost:{port.ToString(CultureInfo.InvariantCulture)}/PadimFacets";
             string root = Path.Combine(TestContext.CurrentContext.WorkDirectory, "padim-facets",
                 Guid.NewGuid().ToString("N"));
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var startup = new CancellationTokenSource(s_hostStartupTimeout);
             var configured = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var samples = new PadimPublishedSampleSet();
             DateTimeUtc administrativeTimestamp =
@@ -483,13 +496,14 @@ namespace Opc.Ua.PADIM.Tests
             });
             await using ServiceProvider container = services.BuildServiceProvider();
             IHostedService host = container.GetServices<IHostedService>().Single();
-            await host.StartAsync(timeout.Token);
+            await host.StartAsync(startup.Token);
             try
             {
-                using (timeout.Token.Register(() => configured.TrySetCanceled()))
+                using (startup.Token.Register(() => configured.TrySetCanceled()))
                 {
                     await configured.Task.ConfigureAwait(false);
                 }
+                using var timeout = new CancellationTokenSource(s_clientOperationsTimeout);
                 samples.AssertPublished();
                 administration.Verify(
                     provider => provider.ReadAsync("displayLanguage", It.IsAny<CancellationToken>()), Times.Once);
@@ -754,7 +768,7 @@ namespace Opc.Ua.PADIM.Tests
             string endpoint = $"opc.tcp://localhost:{port.ToString(CultureInfo.InvariantCulture)}/PadimPublication";
             string root = Path.Combine(TestContext.CurrentContext.WorkDirectory, "padim-publication",
                 Guid.NewGuid().ToString("N"));
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var startup = new CancellationTokenSource(s_hostStartupTimeout);
             var configured = new TaskCompletionSource<PadimDevice>(TaskCreationOptions.RunContinuationsAsynchronously);
             var services = new ServiceCollection();
             services.AddLogging();
@@ -778,14 +792,15 @@ namespace Opc.Ua.PADIM.Tests
             });
             await using ServiceProvider container = services.BuildServiceProvider();
             IHostedService host = container.GetServices<IHostedService>().Single();
-            await host.StartAsync(timeout.Token);
+            await host.StartAsync(startup.Token);
             try
             {
                 PadimDevice device;
-                using (timeout.Token.Register(() => configured.TrySetCanceled()))
+                using (startup.Token.Register(() => configured.TrySetCanceled()))
                 {
                     device = await configured.Task.ConfigureAwait(false);
                 }
+                using var timeout = new CancellationTokenSource(s_clientOperationsTimeout);
                 var unit = new QualifiedName("PA-DIM TwoStateDiscreteVariable");
                 using var fixture = new ClientFixture(telemetry)
                 {
