@@ -68,14 +68,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Verifies cleanup waits for owners of the manager's write and monitored-item semaphores.
+        /// Verifies cleanup waits for the owner of the manager's monitored-item semaphore. Writes no
+        /// longer take a manager-wide semaphore: they serialize per node.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task CleanupWaitsForOwnedSemaphoreOwnerBeforeDisposingAsync(bool monitoredItemSemaphore)
+        [Test]
+        public async Task CleanupWaitsForOwnedSemaphoreOwnerBeforeDisposingAsync()
         {
             var manager = new BlockingNodeManager(NewServer());
-            await manager.AcquireCleanupSemaphoreAsync(monitoredItemSemaphore).ConfigureAwait(false);
+            await manager.AcquireCleanupSemaphoreAsync().ConfigureAwait(false);
             Task disposal = DisposeAsync(manager);
             try
             {
@@ -83,10 +83,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             finally
             {
-                manager.ReleaseCleanupSemaphore(monitoredItemSemaphore);
+                manager.ReleaseCleanupSemaphore();
                 await disposal.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             }
-            manager.AssertCleanupSemaphoreDisposed(monitoredItemSemaphore);
+            manager.AssertCleanupSemaphoreDisposed();
         }
 
         /// <summary>
@@ -375,32 +375,29 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Acquires a manager-owned semaphore directly to isolate its disposal drain from operation admission.
+            /// Acquires the monitored-item semaphore directly to isolate its disposal drain from operation admission.
             /// </summary>
-            /// <param name="monitoredItemSemaphore">Whether to acquire the monitored-item semaphore.</param>
             /// <returns>Completion of the semaphore acquisition.</returns>
-            public Task AcquireCleanupSemaphoreAsync(bool monitoredItemSemaphore)
+            public Task AcquireCleanupSemaphoreAsync()
             {
-                return (monitoredItemSemaphore ? m_monitoredItemSemaphore : m_writeSemaphore).WaitAsync();
+                return m_monitoredItemSemaphore.WaitAsync();
             }
 
             /// <summary>
-            /// Releases the manager-owned semaphore held by the regression test.
+            /// Releases the monitored-item semaphore held by the regression test.
             /// </summary>
-            /// <param name="monitoredItemSemaphore">Whether to release the monitored-item semaphore.</param>
-            public void ReleaseCleanupSemaphore(bool monitoredItemSemaphore)
+            public void ReleaseCleanupSemaphore()
             {
-                (monitoredItemSemaphore ? m_monitoredItemSemaphore : m_writeSemaphore).Release();
+                m_monitoredItemSemaphore.Release();
             }
 
             /// <summary>
-            /// Verifies that cleanup disposed the selected manager-owned semaphore.
+            /// Verifies that cleanup disposed the monitored-item semaphore.
             /// </summary>
-            /// <param name="monitoredItemSemaphore">Whether to inspect the monitored-item semaphore.</param>
-            public void AssertCleanupSemaphoreDisposed(bool monitoredItemSemaphore)
+            public void AssertCleanupSemaphoreDisposed()
             {
                 Assert.That(
-                    () => (monitoredItemSemaphore ? m_monitoredItemSemaphore : m_writeSemaphore).Wait(0),
+                    () => m_monitoredItemSemaphore.Wait(0),
                     Throws.InstanceOf<ObjectDisposedException>());
             }
 

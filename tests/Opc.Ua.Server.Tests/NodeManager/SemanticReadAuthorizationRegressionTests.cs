@@ -476,7 +476,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 : base(
                     server,
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                    samplingGroups, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
+                    samplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
             {
             }
 

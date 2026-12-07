@@ -117,7 +117,7 @@ namespace Opc.Ua.Client.TestFramework
         /// null, so only tests that do not use them can run this way.
         /// </summary>
         public string ExternalServerUrl { get; set; } = null!;
-        public bool UseSamplingGroupsInReferenceNodeManager { get; set; }
+        public Opc.Ua.Server.ValueSamplingPolicy ReferenceNodeManagerSamplingPolicy { get; set; }
 
         /// <summary>
         /// When non-null, the fixture's <see cref="ClientFixture"/> is
@@ -396,7 +396,7 @@ namespace Opc.Ua.Client.TestFramework
                 AutoAccept = true,
                 AllNodeManagers = AllNodeManagers,
                 OperationLimits = true,
-                UseSamplingGroupsInReferenceNodeManager = UseSamplingGroupsInReferenceNodeManager,
+                ReferenceNodeManagerSamplingPolicy = ReferenceNodeManagerSamplingPolicy,
                 TransportBindingRegistry = TransportBindingRegistry,
                 ReuseCachedCertificates = ReuseCachedCertificates
             };

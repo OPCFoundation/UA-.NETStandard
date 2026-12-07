@@ -53,7 +53,7 @@ namespace Opc.Ua.Sessions.Tests
             : base(Utils.UriSchemeOpcTcp, NUnitTelemetryContext.Create(logLevel: LogLevel.Warning))
         {
             SingleSession = false;
-            UseSamplingGroupsInReferenceNodeManager = false;
+            ReferenceNodeManagerSamplingPolicy = Opc.Ua.Server.ValueSamplingPolicy.Auto;
         }
 
         [Test]
@@ -129,7 +129,7 @@ namespace Opc.Ua.Sessions.Tests
                 AutoAccept = true,
                 AllNodeManagers = AllNodeManagers,
                 OperationLimits = true,
-                UseSamplingGroupsInReferenceNodeManager = UseSamplingGroupsInReferenceNodeManager,
+                ReferenceNodeManagerSamplingPolicy = ReferenceNodeManagerSamplingPolicy,
                 TransportBindingRegistry = TransportBindingRegistry
             };
 

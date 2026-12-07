@@ -1029,7 +1029,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 : base(
                     server,
                     CreateConfiguration(),
-                    useSamplingGroups,
+                    useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never,
                     server.Telemetry.CreateLogger<TestMonitoredItemManager>(),
                     kNamespaceUri)
             {
