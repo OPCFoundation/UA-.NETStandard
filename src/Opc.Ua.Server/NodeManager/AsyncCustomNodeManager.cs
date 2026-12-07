@@ -6587,7 +6587,10 @@ namespace Opc.Ua.Server
 
                 // operations on one node are serialized; different nodes are written concurrently.
                 ServiceResult? result;
-                using (await m_nodeWriteLocks.AcquireAsync(node.NodeId, cancellationToken).ConfigureAwait(false))
+                NodeOperationLocks.Releaser nodeLock = RequiresNodeWriteLock(node, nodeToWrite, valueToWrite)
+                    ? await m_nodeWriteLocks.AcquireAsync(node.NodeId, cancellationToken).ConfigureAwait(false)
+                    : default;
+                using (nodeLock)
                 {
                     if (inMemory)
                     {
@@ -6619,6 +6622,25 @@ namespace Opc.Ua.Server
                 await WriteExternalValuesAsync(
                     systemContext, middleware, operations, externalWrites, cancellationToken).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Whether a write must hold the lock of its node. A plain write of a stored Value
+        /// commits atomically inside the variable and needs none; everything that reads
+        /// before it writes does: an index range or OptionSet merge, the old value of an
+        /// audit event, the semantic-change check of a Property, a callback or middleware
+        /// of the node (which may assume writes of its node never overlap), and every
+        /// other attribute.
+        /// </summary>
+        private bool RequiresNodeWriteLock(NodeState node, WriteValue nodeToWrite, DataValue valueToWrite)
+        {
+            return !(nodeToWrite.AttributeId == Attributes.Value &&
+                node is BaseVariableState { ValueSource: StoredValueSource } variable &&
+                node is not PropertyState &&
+                variable.Middleware.Count == 0 &&
+                string.IsNullOrEmpty(nodeToWrite.IndexRange) &&
+                valueToWrite.WrappedValue.TypeInfo.BuiltInType != BuiltInType.ExtensionObject &&
+                Server?.Auditing != true);
         }
 
         /// <summary>
