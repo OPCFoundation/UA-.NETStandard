@@ -207,7 +207,7 @@ public override ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> 
 public sealed class ProxyMaster : MasterNodeManager, INodeManagerHandleLookup
 {
     public ProxyMaster(IServerInternal server, ApplicationConfiguration configuration)
-        : base(server, configuration, (string?)null)
+        : base(server, configuration)
     {
         SetHandleLookup(this);
     }
