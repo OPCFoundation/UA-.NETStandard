@@ -4916,6 +4916,13 @@ namespace Opc.Ua.PackML.Tests
         private static readonly int[] s_stateDimensions = [2, 20];
 
         /// <summary>
+        /// Budget for a hosted server start. The first SetUp in a test process pays the cold start:
+        /// on net48 it takes about 9 s locally against 0.5 s warm (2 s on net10.0), and a loaded CI
+        /// runner has needed more than 60 s.
+        /// </summary>
+        private static readonly TimeSpan s_serverStartTimeout = TimeSpan.FromMinutes(3);
+
+        /// <summary>
         /// Waits until the hosted server has run its startup tasks and PackML configuration has completed,
         /// surfacing a faulted host instead of waiting for the full timeout.
         /// </summary>
@@ -4924,7 +4931,7 @@ namespace Opc.Ua.PackML.Tests
             ServerStartedSignal started,
             TaskCompletionSource<bool> configured)
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var timeout = new CancellationTokenSource(s_serverStartTimeout);
             Task startup = host is BackgroundService { ExecuteTask: { } execute }
                 ? await Task.WhenAny(started.Task, execute).WaitAsync(timeout.Token)
                 : started.Task;
